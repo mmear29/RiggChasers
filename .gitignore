@@ -1,0 +1,12 @@
+# Fichiers générés par la compilation (cargo build / cargo run) : des milliers
+# de fichiers et plusieurs Go, recréés automatiquement sur chaque machine
+/target/
+
+# Fichiers de sauvegarde et réglages propres à un éditeur ou au système
+*.rs.bk
+*.pdb
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
