@@ -1,0 +1,89 @@
+//! Traces de pneus.
+
+use crate::*;
+
+/// Une trace de pneu posée au sol (atterrissage ou dérapage), disparaît après un moment.
+#[derive(Component)]
+pub(crate) struct SkidMark {
+    pub(crate) spawned: Instant,
+}
+
+/// Maillage et matériau des traces de pneus, créés une seule fois.
+#[derive(Resource)]
+pub(crate) struct SkidAssets {
+    pub(crate) mesh: Handle<Mesh>,
+    pub(crate) mat: Handle<StandardMaterial>,
+}
+
+/// Pose une paire de traces de pneus (gauche/droite) autour d'un point.
+/// La hauteur de chaque trace est prise sur le relief réel SOUS elle (piste
+/// ou plateau du camion), légèrement au-dessus : avant, elle était calée sur
+/// l'altitude de la caisse, qui au repos est un peu sous la route — les
+/// traces étaient donc dessinées sous le bitume, invisibles.
+pub(crate) fn spawn_skid_pair(
+    commands: &mut Commands,
+    skid: &SkidAssets,
+    ground: &Ground,
+    center: Vec3,
+    right: Vec3,
+    rotation: Quat,
+) {
+    for side in [-1.0_f32, 1.0] {
+        let mut p = center + right * 0.85 * side;
+        p.y = ground_height_at(ground, p.x, p.z) + 0.03;
+        commands.spawn((
+            Mesh3d(skid.mesh.clone()),
+            MeshMaterial3d(skid.mat.clone()),
+            Transform::from_translation(p)
+                .with_rotation(rotation)
+                .with_scale(Vec3::new(0.32, 1.0, 0.32)),
+            SkidMark { spawned: Instant::now() },
+        ));
+    }
+}
+
+/// Pose un morceau de traînée continue entre deux points au sol : une bande
+/// noire étirée de `a` à `b` et inclinée selon le relief. Mises bout à bout
+/// frame après frame, ces bandes forment une trace de dérapage continue.
+pub(crate) fn spawn_skid_strip(commands: &mut Commands, skid: &SkidAssets, ground: &Ground, a: Vec3, b: Vec3) {
+    let ha = ground_height_at(ground, a.x, a.z);
+    let hb = ground_height_at(ground, b.x, b.z);
+    let dx = b.x - a.x;
+    let dz = b.z - a.z;
+    let len = (dx * dx + dz * dz).sqrt();
+    if len < 0.01 {
+        return;
+    }
+    // rotation_y(θ) envoie le +Z local sur (sin θ, 0, cos θ) : on aligne la
+    // longueur de la bande sur le segment ; rotation_x(-p) relève +Z de p.
+    let yaw = dx.atan2(dz);
+    let pitch = ((hb - ha) / len).atan();
+    let center = Vec3::new((a.x + b.x) / 2.0, (ha + hb) / 2.0 + 0.03, (a.z + b.z) / 2.0);
+    commands.spawn((
+        Mesh3d(skid.mesh.clone()),
+        MeshMaterial3d(skid.mat.clone()),
+        Transform::from_translation(center)
+            .with_rotation(Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch))
+            // un léger recouvrement (+0.06) évite les jours entre deux bandes
+            .with_scale(Vec3::new(0.3, 1.0, len + 0.06)),
+        SkidMark { spawned: Instant::now() },
+    ));
+}
+
+/// Retire les traces de pneus les plus anciennes, et garde les autres
+/// collées au sol (qui peut s'être creusé d'ornières depuis leur pose).
+pub(crate) fn despawn_old_skids(
+    mut commands: Commands,
+    ground: Res<Ground>,
+    mut q: Query<(Entity, &SkidMark, &mut Transform)>,
+) {
+    let now = Instant::now();
+    for (entity, mark, mut tf) in &mut q {
+        if now.duration_since(mark.spawned) > SKID_LIFETIME {
+            commands.entity(entity).despawn();
+        } else {
+            let p = tf.translation;
+            tf.translation.y = ground_height_at(&ground, p.x, p.z) + 0.03;
+        }
+    }
+}

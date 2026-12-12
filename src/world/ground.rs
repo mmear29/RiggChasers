@@ -1,0 +1,184 @@
+//! Le « sol » au sens large : la piste et les obstacles posés dessus (le camion).
+
+use crate::*;
+
+// ───────────────────────── Obstacles (système générique) ─────────────────────────
+//
+// Un `Obstacle` est une plateforme orientée, posée quelque part sur la piste :
+// une bande de largeur `half_width*2`, le long d'un axe `forward` partant
+// d'un point `anchor`. Le long de cet axe (coordonnée `u`), une suite de
+// `segments` décrit le profil de hauteur (sol -> rampe -> plateau...) et si
+// le segment est "solide" (bloque comme un mur) ou "franchissable" (on peut
+// rouler dessus, comme une rampe ou un plateau). C'est volontairement générique
+// pour accueillir d'autres obstacles plus tard sans retoucher cette logique.
+
+pub(crate) struct ObstacleSegment {
+    pub(crate) u_start: f32,
+    pub(crate) u_end: f32,
+    /// Étendue latérale du segment (v), dans [-half_width, half_width] :
+    /// permet des segments étroits, comme les deux rampes du camion.
+    pub(crate) v_min: f32,
+    pub(crate) v_max: f32,
+    pub(crate) h_start: f32,
+    pub(crate) h_end: f32, // hauteur interpolée linéairement entre les deux bouts
+    /// Épaisseur du bloc sous son dessus : un point plus bas que ça passe
+    /// dessous (sous une planche soulevée, par exemple)
+    pub(crate) thickness: f32,
+    pub(crate) solid: bool,
+}
+
+pub(crate) struct Obstacle {
+    pub(crate) anchor: Vec2,
+    pub(crate) yaw: f32,
+    pub(crate) half_width: f32,
+    pub(crate) segments: Vec<ObstacleSegment>,
+    /// Vitesse angulaire de l'obstacle, s'il tourne en continu autour du
+    /// centre de la piste (0 s'il est immobile). On en déduit la vitesse
+    /// EXACTE en tout point de l'obstacle (pas seulement à son pivot) via
+    /// v(x,z) = angular_velocity * (-z, x) : un point éloigné du pivot (par
+    /// exemple l'avant du plateau) ne va pas tout à fait dans la même
+    /// direction que le pivot lui-même, et utiliser une seule vitesse pour
+    /// tout l'obstacle provoquait une lente glissade lors de nos premiers
+    /// essais.
+    pub(crate) angular_velocity: f32,
+    /// Hauteur absolue (monde) de l'obstacle à u = 0, et sa pente le long de
+    /// u : un obstacle peut ainsi être incliné (le camion qui chevauche une
+    /// bosse). La hauteur de chaque segment s'ajoute à cette ligne de base.
+    pub(crate) base_y: f32,
+    pub(crate) slope: f32,
+    /// Vitesse verticale de la ligne de base (m/s) et vitesse de variation de
+    /// la pente : le plateau du camion monte et descend sur les bosses, et ce
+    /// mouvement doit compter dans les contacts (sinon il "lance" la voiture)
+    pub(crate) base_vy: f32,
+    pub(crate) slope_rate: f32,
+}
+
+impl Obstacle {
+    /// Vitesse verticale du dessus de l'obstacle en (x, z)
+    pub(crate) fn vertical_velocity_at(&self, x: f32, z: f32) -> f32 {
+        let (u, _) = self.local(x, z);
+        self.base_vy + self.slope_rate * u
+    }
+    pub(crate) fn forward(&self) -> Vec2 {
+        Vec2::new(-self.yaw.sin(), -self.yaw.cos())
+    }
+    pub(crate) fn right(&self) -> Vec2 {
+        let f = self.forward();
+        Vec2::new(-f.y, f.x)
+    }
+    /// Convertit une position monde (x, z) en coordonnées locales (u, v) de l'obstacle.
+    pub(crate) fn local(&self, x: f32, z: f32) -> (f32, f32) {
+        let d = Vec2::new(x, z) - self.anchor;
+        (d.dot(self.forward()), d.dot(self.right()))
+    }
+    /// Longueur totale de l'obstacle le long de u
+    pub(crate) fn length(&self) -> f32 {
+        self.segments.last().map_or(0.0, |s| s.u_end)
+    }
+    /// Hauteur ABSOLUE du dessus de l'obstacle en (x, z), ou None si ce point
+    /// est hors de son emprise.
+    pub(crate) fn top_at(&self, x: f32, z: f32) -> Option<f32> {
+        let (u, v) = self.local(x, z);
+        if v.abs() > self.half_width {
+            return None;
+        }
+        // Plusieurs segments peuvent se chevaucher (deux rampes côte à côte) :
+        // on garde le plus haut à cet endroit.
+        let mut best: Option<f32> = None;
+        for seg in &self.segments {
+            if u >= seg.u_start && u <= seg.u_end && v >= seg.v_min && v <= seg.v_max {
+                let span = (seg.u_end - seg.u_start).max(0.001);
+                let t = ((u - seg.u_start) / span).clamp(0.0, 1.0);
+                let h = seg.h_start + (seg.h_end - seg.h_start) * t;
+                let top = self.base_y + self.slope * u + h;
+                best = Some(best.map_or(top, |b: f32| b.max(top)));
+            }
+        }
+        best
+    }
+}
+
+/// Tout ce qui fait le sol : le terrain déformable de la piste + les
+/// obstacles posés dessus (le camion...).
+#[derive(Resource)]
+pub(crate) struct Ground {
+    pub(crate) obstacles: Vec<Obstacle>,
+    pub(crate) terrain: Terrain,
+}
+
+/// Hauteur du sol à une position donnée, piste ET obstacles compris. C'est la
+/// fonction à utiliser partout à la place de `track_height` seule, pour que
+/// la suspension des voitures réagisse aussi à ce qui est posé sur la piste.
+pub(crate) fn ground_height_at(ground: &Ground, x: f32, z: f32) -> f32 {
+    ground_support_at(ground, x, z).0
+}
+
+/// Comme `ground_height_at`, mais renvoie en plus la vitesse de l'obstacle
+/// qui porte le sol à cet endroit (ZERO si c'est juste la piste, immobile).
+/// Sert à faire avancer avec lui tout ce qui est posé dessus (ex. une
+/// voiture arrêtée sur le plateau d'un camion en mouvement).
+/// Le 3e élément est la vitesse de rotation (rad/s) de cet obstacle autour
+/// du centre de la piste : un objet posé dessus doit aussi tourner avec lui.
+pub(crate) fn ground_support_at(ground: &Ground, x: f32, z: f32) -> (f32, Vec2, f32) {
+    let mut best_h = ground.terrain.height(x, z);
+    let mut best_vel = Vec2::ZERO;
+    let mut best_ang = 0.0_f32;
+    for obs in &ground.obstacles {
+        if let Some(top) = obs.top_at(x, z) {
+            if top > best_h {
+                best_h = top;
+                // Vitesse réelle au point (x, z) précis, pas seulement au pivot.
+                best_vel = Vec2::new(-z, x) * obs.angular_velocity;
+                best_ang = obs.angular_velocity;
+            }
+        }
+    }
+    (best_h, best_vel, best_ang)
+}
+
+/// Comme `ground_support_at`, pour un point à la hauteur `y` : un obstacle
+/// ne compte que si le point n'est pas passé SOUS lui (sous une planche
+/// soulevée, le sol est la piste, pas le dessus de la planche).
+pub(crate) fn ground_support_at_y(ground: &Ground, x: f32, z: f32, y: f32) -> (f32, Vec2, f32) {
+    let mut best_h = ground.terrain.height(x, z);
+    let mut best_vel = Vec2::ZERO;
+    let mut best_ang = 0.0_f32;
+    for obs in &ground.obstacles {
+        let (u, v) = obs.local(x, z);
+        if v.abs() > obs.half_width {
+            continue;
+        }
+        for seg in &obs.segments {
+            if u < seg.u_start || u > seg.u_end || v < seg.v_min || v > seg.v_max {
+                continue;
+            }
+            let span = (seg.u_end - seg.u_start).max(0.001);
+            let t = ((u - seg.u_start) / span).clamp(0.0, 1.0);
+            let top = obs.base_y + obs.slope * u + seg.h_start + (seg.h_end - seg.h_start) * t;
+            if y < top - seg.thickness {
+                continue; // le point est dessous
+            }
+            if top > best_h {
+                best_h = top;
+                best_vel = Vec2::new(-z, x) * obs.angular_velocity;
+                best_ang = obs.angular_velocity;
+            }
+        }
+    }
+    (best_h, best_vel, best_ang)
+}
+
+/// Vitesse verticale du sol en (x, z) : celle du dessus de l'obstacle qui
+/// porte ce point (plateau du camion qui monte ou descend), 0 sur la piste
+pub(crate) fn ground_vertical_velocity(ground: &Ground, x: f32, z: f32) -> f32 {
+    let terrain = ground.terrain.height(x, z);
+    let mut best = (terrain, 0.0);
+    for obs in &ground.obstacles {
+        if let Some(top) = obs.top_at(x, z) {
+            if top > best.0 {
+                best = (top, obs.vertical_velocity_at(x, z));
+            }
+        }
+    }
+    best.1
+}
