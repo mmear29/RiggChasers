@@ -1,6 +1,7 @@
 //! Les voitures (hors physique).
 
 pub(crate) mod visuals;
+pub(crate) mod controls;
 pub(crate) mod models;
 pub(crate) mod spawn;
 

@@ -6,20 +6,6 @@ use crate::*;
 
 #[derive(Component)]
 pub(crate) struct LocalCar {
-    pub(crate) speed: f32,
-    pub(crate) yaw: f32,
-    /// Vitesse du centre de gravité dans le monde
-    pub(crate) vel: Vec3,
-    /// Rotation complète de la voiture (tangage, roulis, lacet)
-    pub(crate) rot: Quat,
-    /// Vitesse de rotation (monde, rad/s)
-    pub(crate) ang_vel: Vec3,
-    /// Débattement de chaque roue calculé par la physique (pour l'affichage)
-    pub(crate) wheel_offset: [f32; 4],
-    /// Temps passé sans aucune roue au sol
-    pub(crate) no_wheel_time: f32,
-    /// Retournée (sur le toit ou le flanc, immobilisée) : Espace pour la remettre
-    pub(crate) flipped: bool,
     pub(crate) last_angle: f32,
     pub(crate) progress: f32, // angle parcouru depuis le dernier tour (0..TAU)
     pub(crate) laps: u32,
@@ -71,8 +57,6 @@ pub(crate) struct LocalCar {
     pub(crate) snd_throttle: bool,
     /// Intensité du bruit de roulage dans la boue (0..1)
     pub(crate) snd_mud: f32,
-    /// Mode de contact de chaque point (caisse puis 4 roues) avec les obstacles
-    pub(crate) contact_modes: [u8; BODY_POINT_COUNT + 4],
 }
 
 impl LocalCar {

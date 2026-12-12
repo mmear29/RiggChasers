@@ -1,5 +1,6 @@
 //! Physique.
 
+pub(crate) mod body;
 pub(crate) mod contacts;
 pub(crate) mod vehicle;
 
@@ -9,6 +10,8 @@ pub(crate) struct PhysicsPlugin;
 
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, drive.in_set(GameSet::Physics));
+        // la physique est une fonction (`step_vehicle`) appelée par la
+        // conduite de chaque véhicule : pas de système à elle pour l'instant
+        let _ = app;
     }
 }

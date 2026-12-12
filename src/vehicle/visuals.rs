@@ -65,10 +65,10 @@ pub(crate) struct Wheel {
 /// de l'avant, légèrement compensé à l'arrière.
 pub(crate) fn update_wheel_suspension(
     time: Res<Time>,
-    car_q: Query<(Entity, &LocalCar), Without<Wheel>>,
+    car_q: Query<(Entity, &VehicleBody), (With<LocalCar>, Without<Wheel>)>,
     mut wheel_q: Query<(&Parent, &mut Transform, &mut Wheel)>,
 ) {
-    let Ok((car_entity, car)) = car_q.get_single() else { return };
+    let Ok((car_entity, body)) = car_q.get_single() else { return };
     let dt = time.delta_secs().min(0.05);
     for (parent, mut tf, mut wheel) in &mut wheel_q {
         if parent.get() != car_entity {
@@ -78,7 +78,7 @@ pub(crate) fn update_wheel_suspension(
         // CAR_WHEELS : avant-gauche, avant-droite, arrière-gauche, arrière-droite),
         // suivi par un petit ressort purement visuel pour l'adoucir.
         let k = (if wheel.local_xz.y < 0.0 { 0 } else { 2 }) + (if wheel.local_xz.x < 0.0 { 0 } else { 1 });
-        let target = car.wheel_offset[k];
+        let target = body.wheel_offset[k];
         let a = WHEEL_SPRING_K * (target - wheel.offset) - WHEEL_SPRING_DAMP * wheel.vel;
         wheel.vel += a * dt;
         wheel.offset = (wheel.offset + wheel.vel * dt).clamp(WHEEL_TRAVEL_MIN, WHEEL_TRAVEL_MAX);

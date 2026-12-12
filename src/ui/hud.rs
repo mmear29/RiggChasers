@@ -55,7 +55,7 @@ pub(crate) fn update_hp_bar(
 
 pub(crate) fn update_hud(
     net: Res<Net>,
-    car: Query<&LocalCar>,
+    car: Query<(&LocalCar, &VehicleBody)>,
     mut hud: Query<&mut Text, (With<Hud>, Without<InvCounter>)>,
     mut counters: Query<(&InvCounter, &mut Text, &mut TextFont), Without<Hud>>,
     mut hud_vis: Query<&mut Visibility, With<Hud>>,
@@ -70,7 +70,7 @@ pub(crate) fn update_hud(
             *vis = want;
         }
     }
-    let (Ok(car), Ok(mut text)) = (car.get_single(), hud.get_single_mut()) else {
+    let (Ok((car, body)), Ok(mut text)) = (car.get_single(), hud.get_single_mut()) else {
         return;
     };
     let players = net.remote.len() + 1;
@@ -85,7 +85,7 @@ pub(crate) fn update_hud(
         Zone::Use if car.use_armed => "ZONE ROUGE : molette (ou 1/2/3) pour choisir, clic gauche pour utiliser",
         Zone::Use => "ZONE ROUGE : objets bloques (il faut y entrer depuis la zone grise)",
     };
-    let health = if car.flipped && !car.dead {
+    let health = if body.flipped && !car.dead {
         "VOITURE RETOURNEE - appuie sur ESPACE pour la remettre sur la piste".to_string()
     } else if car.dead {
         format!(
@@ -103,7 +103,7 @@ pub(crate) fn update_hud(
         car.lap_time,
         fmt_time(car.last),
         fmt_time(car.best),
-        (car.speed.abs() * 3.6) as i32,
+        (body.speed.abs() * 3.6) as i32,
     );
 
     for (counter, mut ctext, mut cfont) in &mut counters {

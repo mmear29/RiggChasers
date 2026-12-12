@@ -7,6 +7,8 @@ use crate::*;
 /// systèmes dans l'une d'elles : l'ordre reste lisible ici, en un seul endroit.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum GameSet {
+    /// Commandes des véhicules : clavier du joueur (plus tard : PNJ)
+    Input,
     /// Lire les messages réseau reçus
     NetReceive,
     /// Faire avancer le camion et ses rampes
@@ -36,6 +38,7 @@ impl Plugin for GamePlugin {
             .configure_sets(
                 Update,
                 (
+                    GameSet::Input,
                     GameSet::NetReceive,
                     GameSet::Truck,
                     GameSet::Items,
@@ -226,14 +229,6 @@ pub(crate) fn setup(
         true,
     );
     commands.entity(entity).insert(LocalCar {
-        speed: 0.0,
-        yaw: PI,
-        vel: Vec3::ZERO,
-        rot: Quat::from_rotation_y(PI),
-        ang_vel: Vec3::ZERO,
-        wheel_offset: [0.0; 4],
-        no_wheel_time: 0.0,
-        flipped: false,
         last_angle: 0.0,
         progress: 0.0,
         laps: 0,
@@ -265,8 +260,8 @@ pub(crate) fn setup(
         snd_land: 0.0,
         snd_throttle: false,
         snd_mud: 0.0,
-        contact_modes: [CONTACT_NONE; BODY_POINT_COUNT + 4],
     });
+    commands.entity(entity).insert((VehicleBody::new(PI), VehicleControls::default()));
 
     // HUD
     commands.spawn((

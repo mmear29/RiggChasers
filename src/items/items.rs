@@ -120,7 +120,7 @@ pub(crate) fn apply_booms(
     mut net: ResMut<Net>,
     mut ground: ResMut<Ground>,
     fx: Res<FxAssets>,
-    mut q: Query<(&Transform, &mut LocalCar)>,
+    mut q: Query<(&Transform, &mut LocalCar, &mut VehicleBody)>,
 ) {
     if net.booms.is_empty() {
         return;
@@ -140,7 +140,7 @@ pub(crate) fn apply_booms(
             let drift = Vec3::new(ang.cos() * 1.5, 2.5, ang.sin() * 1.5);
             spawn_smoke(&mut commands, &fx, Vec3::new(b.x, h + 0.5, b.y), drift);
         }
-        if let Ok((tf, mut car)) = q.get_single_mut() {
+        if let Ok((tf, mut car, mut body)) = q.get_single_mut() {
             let me = Vec2::new(tf.translation.x, tf.translation.z);
             if me.distance(b) < BLAST_RADIUS && car.can_take_damage() {
                 car.damage(ROCKET_DAMAGE);
@@ -148,8 +148,8 @@ pub(crate) fn apply_booms(
                 // Le souffle soulève la voiture et la fait basculer : de quoi
                 // partir en tonneau si l'explosion est sur le côté
                 let away = (me - b).normalize_or_zero();
-                car.vel = car.vel * 0.3 + Vec3::new(away.x * 6.0, 10.0, away.y * 6.0);
-                car.ang_vel += Vec3::new(away.y, 0.0, -away.x) * 4.0;
+                body.vel = body.vel * 0.3 + Vec3::new(away.x * 6.0, 10.0, away.y * 6.0);
+                body.ang_vel += Vec3::new(away.y, 0.0, -away.x) * 4.0;
             }
         }
     }
