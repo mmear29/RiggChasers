@@ -18,6 +18,11 @@ pub(crate) enum MenuAction {
     BackToMain,
     BackToModes,
     Replay,
+    MusicDown,
+    MusicUp,
+    SfxDown,
+    SfxUp,
+    ToggleMute,
 }
 
 /// Reconstruit l'interface quand l'écran change
@@ -25,6 +30,7 @@ pub(crate) fn rebuild_screen_ui(
     mut commands: Commands,
     screen: Res<State<AppState>>,
     settings: Res<Settings>,
+    settings_return: Res<SettingsReturn>,
     net: Res<Net>,
     fonts: Res<HudFonts>,
     asset_server: Res<AssetServer>,
@@ -49,10 +55,22 @@ pub(crate) fn rebuild_screen_ui(
         AppState::Settings => {
             menu_root(&mut commands).with_children(|p| {
                 menu_title(p, f, "Paramètres", 48.0);
-                let mark = if settings.hide_hud { "☑" } else { "☐" };
-                menu_button(p, f, &format!("{mark}  Masquer le HUD"), MenuAction::ToggleHud);
+                let mark = |on: bool| if on { "☑" } else { "☐" };
+                menu_button(p, f, &format!("{}  Masquer le HUD", mark(settings.hide_hud)), MenuAction::ToggleHud);
                 menu_note(p, f, "La barre de vie et les objets restent affichés");
-                menu_button(p, f, "Fermer", MenuAction::CloseSettings);
+                menu_volume_row(p, f, "Musique", settings.music_volume, MenuAction::MusicDown, MenuAction::MusicUp);
+                menu_volume_row(p, f, "Effets", settings.sfx_volume, MenuAction::SfxDown, MenuAction::SfxUp);
+                menu_button(p, f, &format!("{}  Couper le son", mark(settings.muted)), MenuAction::ToggleMute);
+                if settings_return.0 == AppState::Playing {
+                    menu_button(p, f, "Reprendre", MenuAction::CloseSettings);
+                    menu_button(p, f, "Quitter la partie", MenuAction::BackToMain);
+                    if !net.enabled {
+                        menu_note(p, f, "Partie en pause");
+                    }
+                } else {
+                    menu_button(p, f, "Fermer", MenuAction::CloseSettings);
+                }
+                menu_note(p, f, "Échap : ouvrir / fermer ce menu");
             });
         }
         AppState::ModeSelect => {
@@ -87,6 +105,7 @@ pub(crate) fn menu_actions(
     ui: Res<UiSounds>,
     mut next_screen: ResMut<NextState<AppState>>,
     mut settings: ResMut<Settings>,
+    mut settings_return: ResMut<SettingsReturn>,
     mut net: ResMut<Net>,
     mut choice: ResMut<CarChoice>,
     mut exit: EventWriter<AppExit>,
@@ -98,7 +117,7 @@ pub(crate) fn menu_actions(
             Interaction::Hovered => {
                 bg.0 = MENU_BUTTON_HOVER;
                 border.0 = Color::WHITE;
-                play_ui(&mut commands, &ui.hover, 0.35);
+                play_ui(&mut commands, &settings, &ui.hover, 0.35);
             }
             Interaction::None => {
                 bg.0 = MENU_BUTTON_BG;
@@ -106,12 +125,25 @@ pub(crate) fn menu_actions(
             }
             Interaction::Pressed => {
                 // son de clic (ou de case à cocher) pour tous les boutons
-                let snd = if matches!(*action, MenuAction::ToggleHud) { &ui.toggle } else { &ui.click };
-                play_ui(&mut commands, snd, 0.6);
+                let snd = if matches!(*action, MenuAction::ToggleHud | MenuAction::ToggleMute) {
+                    &ui.toggle
+                } else {
+                    &ui.click
+                };
+                // (le son du clic se joue avec le réglage d'avant le clic)
+                play_ui(&mut commands, &settings, snd, 0.6);
                 match *action {
                 MenuAction::Play => next_screen.set(AppState::ModeSelect),
-                MenuAction::OpenSettings => next_screen.set(AppState::Settings),
-                MenuAction::CloseSettings => next_screen.set(AppState::MainMenu),
+                MenuAction::OpenSettings => {
+                    settings_return.0 = AppState::MainMenu;
+                    next_screen.set(AppState::Settings);
+                }
+                MenuAction::CloseSettings => next_screen.set(settings_return.0),
+                MenuAction::MusicDown => settings.music_volume = step_volume(settings.music_volume, -0.1),
+                MenuAction::MusicUp => settings.music_volume = step_volume(settings.music_volume, 0.1),
+                MenuAction::SfxDown => settings.sfx_volume = step_volume(settings.sfx_volume, -0.1),
+                MenuAction::SfxUp => settings.sfx_volume = step_volume(settings.sfx_volume, 0.1),
+                MenuAction::ToggleMute => settings.muted = !settings.muted,
                 MenuAction::ToggleHud => settings.hide_hud = !settings.hide_hud,
                 MenuAction::Quit => {
                     exit.send(AppExit::Success);
@@ -140,6 +172,7 @@ pub(crate) fn menu_actions(
                     net.oil.clear();
                     net.rockets.clear();
                     choice.0 = None;
+                    settings_return.0 = AppState::MainMenu;
                     next_screen.set(AppState::MainMenu);
                 }
                 MenuAction::Replay => {
@@ -152,4 +185,44 @@ pub(crate) fn menu_actions(
             }
         }
     }
+}
+
+/// Volume par pas de 10 %, entre 0 et 100 %
+fn step_volume(v: f32, step: f32) -> f32 {
+    ((v + step) * 10.0).round().clamp(0.0, 10.0) / 10.0
+}
+
+/// Échap : ouvre les paramètres depuis n'importe quel écran (partie
+/// comprise), et les referme pour revenir là où on était
+pub(crate) fn escape_menu(
+    keys: Res<ButtonInput<KeyCode>>,
+    screen: Res<State<AppState>>,
+    mut next_screen: ResMut<NextState<AppState>>,
+    mut settings_return: ResMut<SettingsReturn>,
+) {
+    if !keys.just_pressed(KeyCode::Escape) {
+        return;
+    }
+    if *screen.get() == AppState::Settings {
+        next_screen.set(settings_return.0);
+    } else {
+        settings_return.0 = *screen.get();
+        next_screen.set(AppState::Settings);
+    }
+}
+
+/// En solo, ouvrir les paramètres pendant la partie la met en pause : le
+/// temps du jeu s'arrête (voitures, camion, objets), pas celui des menus.
+pub(crate) fn pause_on_settings(
+    settings_return: Res<SettingsReturn>,
+    net: Res<Net>,
+    mut time: ResMut<Time<Virtual>>,
+) {
+    if settings_return.0 == AppState::Playing && !net.enabled {
+        time.pause();
+    }
+}
+
+pub(crate) fn resume_after_settings(mut time: ResMut<Time<Virtual>>) {
+    time.unpause();
 }

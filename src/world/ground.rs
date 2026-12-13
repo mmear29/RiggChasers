@@ -7,9 +7,9 @@ use crate::*;
 // Un `Obstacle` est une plateforme orientée, posée quelque part sur la piste :
 // une bande de largeur `half_width*2`, le long d'un axe `forward` partant
 // d'un point `anchor`. Le long de cet axe (coordonnée `u`), une suite de
-// `segments` décrit le profil de hauteur (sol -> rampe -> plateau...) et si
-// le segment est "solide" (bloque comme un mur) ou "franchissable" (on peut
-// rouler dessus, comme une rampe ou un plateau). C'est volontairement générique
+// `segments` décrit le profil de hauteur (sol -> rampe -> plateau...) ; chaque
+// segment est aussi une vraie boîte pour les collisions (voir
+// `physics/colliders.rs`). C'est volontairement générique
 // pour accueillir d'autres obstacles plus tard sans retoucher cette logique.
 
 pub(crate) struct ObstacleSegment {
@@ -24,7 +24,6 @@ pub(crate) struct ObstacleSegment {
     /// Épaisseur du bloc sous son dessus : un point plus bas que ça passe
     /// dessous (sous une planche soulevée, par exemple)
     pub(crate) thickness: f32,
-    pub(crate) solid: bool,
 }
 
 pub(crate) struct Obstacle {
@@ -70,10 +69,6 @@ impl Obstacle {
     pub(crate) fn local(&self, x: f32, z: f32) -> (f32, f32) {
         let d = Vec2::new(x, z) - self.anchor;
         (d.dot(self.forward()), d.dot(self.right()))
-    }
-    /// Longueur totale de l'obstacle le long de u
-    pub(crate) fn length(&self) -> f32 {
-        self.segments.last().map_or(0.0, |s| s.u_end)
     }
     /// Hauteur ABSOLUE du dessus de l'obstacle en (x, z), ou None si ce point
     /// est hors de son emprise.

@@ -90,17 +90,25 @@ pub(crate) fn update_wheel_suspension(
 /// cabine du camion) puis rotation autour de l'essieu (x local), d'un angle
 /// égal à la distance parcourue divisée par le rayon de la roue. À l'arrêt,
 /// la vitesse est nulle : les roues ne tournent pas.
+/// Vitesse de rotation imposée aux roues arrière quand elles patinent
+/// (donut) ; 0 = elles tournent comme les autres
+#[derive(Component, Default)]
+pub(crate) struct RearWheelSpin(pub(crate) f32);
+
 pub(crate) fn update_wheel_rotation(
     time: Res<Time>,
-    vehicles: Query<(&SpinSpeed, Option<&CarSteer>)>,
+    vehicles: Query<(&SpinSpeed, Option<&CarSteer>, Option<&RearWheelSpin>)>,
     mut wheels: Query<(&Parent, &mut Transform, &mut WheelRot)>,
 ) {
     let dt = time.delta_secs().min(0.05);
     for (parent, mut tf, mut wheel) in &mut wheels {
-        let Ok((speed, steer)) = vehicles.get(parent.get()) else { continue };
+        let Ok((speed, steer, rear_spin)) = vehicles.get(parent.get()) else { continue };
+        // roues arrière (celles qui ne braquent pas) d'une voiture qui patine
+        let rear_override = rear_spin.map_or(0.0, |r| r.0);
+        let speed = if !wheel.steers && steer.is_some() && rear_override != 0.0 { rear_override } else { speed.0 };
         // En avançant (vers -z), le haut de la roue part vers l'avant :
         // rotation négative autour de +x
-        wheel.spin = (wheel.spin - speed.0 / wheel.radius.max(0.05) * dt).rem_euclid(TAU);
+        wheel.spin = (wheel.spin - speed / wheel.radius.max(0.05) * dt).rem_euclid(TAU);
         let steer_angle = if wheel.steers { steer.map_or(0.0, |s| s.angle) } else { wheel.fixed_steer };
         tf.rotation = Quat::from_rotation_y(steer_angle) * Quat::from_rotation_x(wheel.spin) * wheel.lying;
     }

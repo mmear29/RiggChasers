@@ -228,40 +228,19 @@ pub(crate) fn setup(
         Transform::from_translation(start_slot(0).0),
         true,
     );
-    commands.entity(entity).insert(LocalCar {
-        last_angle: 0.0,
-        progress: 0.0,
-        laps: 0,
-        lap_time: 0.0,
-        last: None,
-        best: None,
-        placed_as: None,
-        body,
-        inv_booster: 0,
-        inv_oil: 0,
-        inv_rocket: 0,
-        selected: ItemKind::Booster,
-        boost_timer: None,
-        stun_timer: None,
-        zone: Zone::Pickup,
-        use_armed: false,
-        skid_timer: 0.0,
-        skid_prev: None,
-        hp: MAX_HP,
-        immune: 0.0,
-        dead: false,
-        dead_wait: 0.0,
-        hit_cooldown: 0.0,
-        heal_acc: 0.0,
-        lives: START_LIVES,
-        snd_skid: 0.0,
-        snd_scrape: 0.0,
-        snd_impact: 0.0,
-        snd_land: 0.0,
-        snd_throttle: false,
-        snd_mud: 0.0,
-    });
-    commands.entity(entity).insert((VehicleBody::new(PI), VehicleControls::default()));
+    commands.entity(entity).insert((
+        LocalCar { placed_as: None, body },
+        VehicleBody::new(PI),
+        VehicleControls::default(),
+        Health::default(),
+        Lives::default(),
+        Inventory::default(),
+        ActiveEffects::default(),
+        RaceProgress::default(),
+        SkidTrail::default(),
+        CarAudioState::default(),
+        RearWheelSpin::default(),
+    ));
 
     // HUD
     commands.spawn((
@@ -340,6 +319,19 @@ pub(crate) fn setup(
             base_color: Color::srgba(0.22, 0.22, 0.22, 0.55),
             alpha_mode: AlphaMode::Blend,
             perceptual_roughness: 1.0,
+            ..default()
+        }),
+        tire_smoke_mat: materials.add(StandardMaterial {
+            base_color: Color::srgba(0.92, 0.92, 0.9, 0.25),
+            alpha_mode: AlphaMode::Blend,
+            perceptual_roughness: 1.0,
+            ..default()
+        }),
+        spark_mesh: meshes.add(Cuboid::new(0.06, 0.06, 0.22)),
+        spark_mat: materials.add(StandardMaterial {
+            base_color: Color::srgb(1.0, 0.8, 0.3),
+            emissive: LinearRgba::rgb(12.0, 6.0, 1.0),
+            unlit: true,
             ..default()
         }),
     });

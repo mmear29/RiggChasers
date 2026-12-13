@@ -7,12 +7,18 @@ pub(crate) fn keyboard_controls(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut wheel_events: EventReader<MouseWheel>,
+    screen: Res<State<AppState>>,
     mut q: Query<&mut VehicleControls, With<LocalCar>>,
 ) {
     // Molette : on lit TOUS les évènements de la frame, et on ne garde que
     // le sens global du défilement (bas = suivant, haut = précédent)
     let scroll: f32 = wheel_events.read().map(|e| e.y).sum();
     let Ok(mut c) = q.get_single_mut() else { return };
+    // Dans un menu (paramètres ouverts en pleine partie), on lâche tout
+    if *screen.get() != AppState::Playing {
+        *c = VehicleControls::default();
+        return;
+    }
     let left = keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::ArrowLeft);
     let right = keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight);
     *c = VehicleControls {

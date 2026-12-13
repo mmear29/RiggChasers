@@ -1,8 +1,11 @@
 //! Le joueur.
 
 pub(crate) mod drive;
+pub(crate) mod health;
 pub(crate) mod input;
+pub(crate) mod inventory;
 pub(crate) mod local;
+pub(crate) mod race;
 
 use crate::*;
 

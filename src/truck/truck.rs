@@ -11,6 +11,12 @@ pub(crate) struct Truck {
     /// Hauteur à l'arrière (u = 0) et pente de la caisse, lissées dans le temps
     pub(crate) base_y: f32,
     pub(crate) slope: f32,
+    /// Vitesse actuelle (m/s) : ralentit sur l'huile
+    pub(crate) speed: f32,
+    /// Temps restant à patiner après être passé sur une flaque d'huile
+    pub(crate) oil_time: f32,
+    /// Horloge de la chasse de l'arrière sur l'huile
+    pub(crate) wobble_phase: f32,
 }
 
 /// Roue du camion avec sa propre suspension (voir `update_truck_wheels`).
@@ -37,8 +43,7 @@ pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_ang
             h_start: h_tip,
             h_end: TRUCK_BED_HEIGHT,
             thickness: RAMP_PHYS_THICK,
-            solid: false,
-        });
+            });
     }
     // Le plateau, plat, qu'on peut traverser
     segments.push(ObstacleSegment {
@@ -49,7 +54,6 @@ pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_ang
         h_start: TRUCK_BED_HEIGHT,
         h_end: TRUCK_BED_HEIGHT,
         thickness: TRUCK_BED_HEIGHT - TRUCK_BED_BOTTOM,
-        solid: false,
     });
     // La cabine : un bloc plein, aussi haut que la vraie cabine
     segments.push(ObstacleSegment {
@@ -60,7 +64,6 @@ pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_ang
         h_start: TRUCK_CAB_HEIGHT,
         h_end: TRUCK_CAB_HEIGHT,
         thickness: TRUCK_CAB_HEIGHT,
-        solid: true,
     });
     Obstacle {
         anchor: Vec2::new(TRUCK_RADIUS * angle.cos(), TRUCK_RADIUS * angle.sin()),
@@ -117,6 +120,9 @@ pub(crate) fn spawn_truck(commands: &mut Commands, asset_server: &AssetServer) {
                 ramp_angles: [RAMP_REST_ANGLE; 2],
                 base_y: track_height(TRUCK_START_ANGLE),
                 slope: 0.0,
+                speed: TRUCK_SPEED,
+                oil_time: 0.0,
+                wobble_phase: 0.0,
             },
         ))
         .with_children(|p| {
@@ -177,12 +183,53 @@ pub(crate) fn update_truck_wheels(
 
 /// Fait avancer le camion le long de la piste et tient `Obstacles` à jour
 /// (seule l'entrée d'indice 0 est le camion pour l'instant).
-pub(crate) fn update_truck(time: Res<Time>, mut ground: ResMut<Ground>, mut q: Query<(&mut Transform, &mut Truck)>) {
-    let Ok((mut tf, mut truck)) = q.get_single_mut() else {
+pub(crate) fn update_truck(
+    time: Res<Time>,
+    mut ground: ResMut<Ground>,
+    net: Res<Net>,
+    fx: Res<FxAssets>,
+    mut commands: Commands,
+    mut smoke_timer: Local<f32>,
+    mut q: Query<(&mut Transform, &mut Truck, &mut SpinSpeed)>,
+) {
+    let Ok((mut tf, mut truck, mut spin)) = q.get_single_mut() else {
         return;
     };
     let dt = time.delta_secs().min(0.05);
-    truck.angle = normalize_angle(truck.angle + (TRUCK_SPEED / TRUCK_RADIUS) * dt);
+    if dt <= 0.0 {
+        return; // partie en pause
+    }
+
+    // ── Huile : une roue du camion sur une flaque, et il patine un moment ──
+    {
+        let probe = build_truck_obstacle(truck.angle, 0.0, 0.0, truck.ramp_angles);
+        let wheels_u = [
+            TRUCK_RAMP_LEN + TRUCK_BED_LEN * 0.2,
+            TRUCK_RAMP_LEN + TRUCK_BED_LEN * 0.8,
+            TRUCK_RAMP_LEN + TRUCK_BED_LEN + TRUCK_CAB_LEN / 2.0,
+        ];
+        let on_oil = wheels_u.iter().any(|&u| {
+            [-1.0_f32, 1.0].iter().any(|&side| {
+                let p = probe.anchor + probe.forward() * u + probe.right() * (side * TRUCK_HALF_WIDTH);
+                net.oil.iter().any(|o| o.pos.distance(p) < OIL_RADIUS)
+            })
+        });
+        if on_oil {
+            truck.oil_time = TRUCK_OIL_TIME;
+        }
+    }
+    truck.oil_time = (truck.oil_time - dt).max(0.0);
+    let oily = truck.oil_time > 0.0;
+    let target_speed = if oily { TRUCK_SPEED * TRUCK_OIL_SPEED_FACTOR } else { TRUCK_SPEED };
+    // perd vite sa vitesse sur l'huile, la reprend doucement ensuite
+    let rate = if oily { 3.0 } else { 0.8 };
+    truck.speed += (target_speed - truck.speed) * (1.0 - (-rate * dt).exp());
+    truck.wobble_phase += dt * 5.5;
+    // Chasse de l'arrière : oscillation qui s'éteint avec le temps d'huile
+    let wobble = TRUCK_OIL_WOBBLE * (truck.oil_time / TRUCK_OIL_TIME) * truck.wobble_phase.sin();
+    // les roues patinent : elles tournent plus vite que le camion n'avance
+    spin.0 = if oily { TRUCK_SPEED * 1.6 } else { truck.speed };
+    truck.angle = normalize_angle(truck.angle + (truck.speed / TRUCK_RADIUS) * dt);
 
     // Le camion repose sur ses roues. On cherche la ligne de caisse
     // (hauteur à l'arrière + pente) qui passe par les essieux, puis on la
@@ -233,14 +280,37 @@ pub(crate) fn update_truck(time: Res<Time>, mut ground: ResMut<Ground>, mut q: Q
     truck.slope += (slope - truck.slope) * k;
     let (base_y, body_slope) = (truck.base_y, truck.slope);
 
+    // Chasse : tout le camion pivote autour de sa cabine (c'est l'arrière qui part)
+    let cab = probe.anchor + probe.forward() * axle_cab;
+    let rel = probe.anchor - cab;
+    let (s, c) = wobble.sin_cos();
+    // même sens de rotation que `Quat::from_rotation_y` sur (x, z)
+    let anchor = cab + Vec2::new(rel.x * c + rel.y * s, -rel.x * s + rel.y * c);
+
     if let Some(obs) = ground.obstacles.get_mut(0) {
         *obs = build_truck_obstacle(truck.angle, base_y, body_slope, truck.ramp_angles);
+        obs.anchor = anchor;
+        obs.yaw += wobble;
+        obs.angular_velocity = truck.speed / TRUCK_RADIUS;
         if dt > 0.0 {
             obs.base_vy = (base_y - old_base) / dt;
             obs.slope_rate = (body_slope - old_slope) / dt;
         }
     }
 
-    tf.translation = Vec3::new(probe.anchor.x, base_y, probe.anchor.y);
-    tf.rotation = Quat::from_rotation_y(PI - truck.angle) * Quat::from_rotation_x(body_slope.atan());
+    tf.translation = Vec3::new(anchor.x, base_y, anchor.y);
+    tf.rotation = Quat::from_rotation_y(PI - truck.angle + wobble) * Quat::from_rotation_x(body_slope.atan());
+
+    // Fumée des pneus arrière qui patinent sur l'huile
+    *smoke_timer -= dt;
+    if oily && *smoke_timer <= 0.0 {
+        *smoke_timer = TIRE_SMOKE_INTERVAL * 1.5;
+        let fwd = Vec2::new(-(PI - truck.angle + wobble).sin(), -(PI - truck.angle + wobble).cos());
+        let right = Vec2::new(-fwd.y, fwd.x);
+        for side in [-1.0_f32, 1.0] {
+            let p = anchor + fwd * (TRUCK_RAMP_LEN + TRUCK_BED_LEN * 0.5) + right * (side * (TRUCK_HALF_WIDTH + 0.17));
+            let pos = Vec3::new(p.x, base_y + 0.3, p.y);
+            spawn_tire_smoke(&mut commands, &fx, pos, Vec3::new(-fwd.x, 0.4, -fwd.y));
+        }
+    }
 }

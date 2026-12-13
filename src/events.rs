@@ -28,6 +28,25 @@ pub(crate) struct VehicleRespawned {
     pub(crate) entity: Entity,
 }
 
+/// Un véhicule vient de cogner quelque chose (mur, camion, autre voiture, sol)
+#[derive(Event, Debug)]
+pub(crate) struct VehicleImpact {
+    pub(crate) position: Vec3,
+    pub(crate) speed: f32,
+    pub(crate) kind: ImpactKind,
+}
+
+/// Un véhicule frotte son flanc contre un autre (étincelles en continu)
+#[derive(Event, Debug)]
+pub(crate) struct VehicleScrape {
+    pub(crate) position: Vec3,
+    pub(crate) speed: f32,
+    /// Sens du glissement de ce véhicule par rapport à l'autre
+    pub(crate) dir: Vec3,
+    /// Vers l'extérieur de l'autre véhicule
+    pub(crate) normal: Vec3,
+}
+
 /// Le joueur n'a plus de vies : la partie est finie
 #[derive(Event, Debug)]
 pub(crate) struct OutOfLives;
@@ -40,6 +59,8 @@ impl Plugin for EventsPlugin {
         app.add_event::<VehicleDamaged>()
             .add_event::<VehicleDestroyed>()
             .add_event::<VehicleRespawned>()
+            .add_event::<VehicleImpact>()
+            .add_event::<VehicleScrape>()
             .add_event::<OutOfLives>();
     }
 }

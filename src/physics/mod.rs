@@ -1,6 +1,7 @@
 //! Physique.
 
 pub(crate) mod body;
+pub(crate) mod colliders;
 pub(crate) mod contacts;
 pub(crate) mod vehicle;
 

@@ -38,15 +38,21 @@ pub(crate) fn setup_ambience_sounds(commands: &mut Commands, asset_server: &Asse
     });
 }
 
-pub(crate) fn play_ui(commands: &mut Commands, sound: &Handle<AudioSource>, volume: f32) {
+pub(crate) fn play_ui(commands: &mut Commands, settings: &Settings, sound: &Handle<AudioSource>, volume: f32) {
+    let volume = volume * settings.sfx_gain();
+    if volume <= 0.0 {
+        return;
+    }
     commands.spawn((AudioPlayer::new(sound.clone()), PlaybackSettings::DESPAWN.with_volume(Volume::new(volume))));
 }
 
 /// Musique (menu ou course, en fondu enchaîné), ambiance extérieure et boue
 pub(crate) fn ambience_audio(
-    time: Res<Time>,
+    // temps réel : les fondus continuent même quand la partie est en pause
+    time: Res<Time<Real>>,
     screen: Res<State<AppState>>,
-    car_q: Query<&LocalCar>,
+    settings: Res<Settings>,
+    car_q: Query<&CarAudioState, With<LocalCar>>,
     menu_music: Query<&AudioSink, With<MenuMusic>>,
     race_music: Query<&AudioSink, With<RaceMusic>>,
     ambient: Query<&AudioSink, With<AmbientSound>>,
@@ -56,7 +62,7 @@ pub(crate) fn ambience_audio(
 ) {
     let dt = time.delta_secs().min(0.05);
     let playing = *screen.get() == AppState::Playing;
-    let mud_amount = car_q.get_single().map_or(0.0, |c| c.snd_mud);
+    let mud_amount = car_q.get_single().map_or(0.0, |c| c.mud);
     let targets = [
         if playing { 0.0 } else { 0.4 },
         if playing { 0.18 } else { 0.0 },
@@ -69,17 +75,18 @@ pub(crate) fn ambience_audio(
         let k = if i == 3 { fast } else { slow };
         smooth[i] += (targets[i] - smooth[i]) * k;
     }
+    let (music, sfx) = (settings.music_gain(), settings.sfx_gain());
     if let Ok(s) = menu_music.get_single() {
-        s.set_volume(smooth[0]);
+        s.set_volume(smooth[0] * music);
     }
     if let Ok(s) = race_music.get_single() {
-        s.set_volume(smooth[1]);
+        s.set_volume(smooth[1] * music);
     }
     if let Ok(s) = ambient.get_single() {
-        s.set_volume(smooth[2]);
+        s.set_volume(smooth[2] * sfx);
     }
     if let Ok(s) = mud.get_single() {
-        s.set_volume(smooth[3]);
+        s.set_volume(smooth[3] * sfx);
         s.set_speed(0.8 + 0.5 * mud_amount);
     }
 }

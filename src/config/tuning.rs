@@ -7,7 +7,6 @@ use crate::*;
 pub(crate) const PORT: u16 = 34254;
 pub(crate) const INNER_R: f32 = 30.0; // rayon intérieur de la piste
 pub(crate) const OUTER_R: f32 = 50.0; // rayon extérieur de la piste
-pub(crate) const CAR_MARGIN: f32 = 1.2; // distance voiture/mur
 
 pub(crate) const MAX_SPEED: f32 = 38.0; // m/s (~137 km/h)
 pub(crate) const ACCEL: f32 = 22.0;
@@ -67,8 +66,6 @@ pub(crate) const COLLISION_COOLDOWN: f32 = 0.5;
 pub(crate) const RESPAWN_DELAY: f32 = 5.0; // temps immobilisé avant de réapparaître
 pub(crate) const START_LIVES: u8 = 3;
 pub(crate) const IMMUNITY_DURATION: f32 = 5.0;
-/// Distance minimale entre les centres de deux voitures
-pub(crate) const CAR_COLLIDE_DIST: f32 = 2.6;
 /// État d'une voiture, transmis sur le réseau (4e valeur de `CarState`)
 pub(crate) const STATUS_OK: f32 = 0.0;
 pub(crate) const STATUS_IMMUNE: f32 = 1.0;
@@ -211,10 +208,6 @@ pub(crate) const RUT_WEAR: f32 = 8.0; // vitesse à laquelle le sol "salit" (cou
 /// avant-droite, arrière-gauche, arrière-droite (z local négatif = avant).
 pub(crate) const CAR_WHEELS: [(f32, f32); 4] = [(-0.95, -1.2), (0.95, -1.2), (-0.95, 1.2), (0.95, 1.2)];
 
-/// Hauteur de marche maximale qu'une voiture peut escalader d'un coup
-pub(crate) const MAX_STEP: f32 = 0.4;
-/// Demi-largeur d'une voiture (pour que la caisse ne rentre pas dans le flanc)
-pub(crate) const CAR_HALF_WIDTH: f32 = 0.9;
 
 // ───────────────────────── Camion-PNJ avec rampe ─────────────────────────
 // Il suit en continu le centre de la piste (rayon moyen), à vitesse
@@ -289,3 +282,58 @@ pub(crate) const MENU_BUTTON_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.25);
 
 pub(crate) const HP_GREEN: Color = Color::srgb(0.2, 0.85, 0.25);
 pub(crate) const HP_RED: Color = Color::srgb(0.75, 0.1, 0.1);
+
+// ───────────────────── Ajouts : donuts, étincelles, camion huilé ─────────────────────
+
+/// Donuts (frein à main + accélérateur + direction, à basse vitesse) :
+/// la voiture pivote autour de ses roues avant, les roues arrière patinent
+pub(crate) const DONUT_MAX_SPEED: f32 = 9.0;
+/// Vitesse de rotation visée pendant un donut (rad/s)
+pub(crate) const DONUT_YAW_RATE: f32 = 3.2;
+/// Force avec laquelle la voiture est amenée à cette rotation (× l'aide au braquage)
+pub(crate) const DONUT_YAW_GAIN: f32 = 3.0;
+/// Adhérence latérale restante des roues arrière pendant un donut
+pub(crate) const DONUT_REAR_GRIP: f32 = 0.12;
+/// Vitesse de rotation affichée des roues arrière qui patinent (m/s)
+pub(crate) const DONUT_WHEEL_SPIN: f32 = 28.0;
+/// Temps entre deux bouffées de fumée de pneus
+pub(crate) const TIRE_SMOKE_INTERVAL: f32 = 0.07;
+
+/// Une voiture commence à fumer sous ce nombre de points de vie (10 %)
+pub(crate) const SMOKE_HP: i32 = MAX_HP / 10;
+/// Moteur qui fume (peu de PV) : transmis aux autres joueurs comme un état
+pub(crate) const STATUS_SMOKING: f32 = 3.0;
+
+/// Étincelles : chocs contre le camion ou une autre voiture plus rapides que ça (m/s)
+pub(crate) const SPARK_SPEED: f32 = 8.0;
+
+/// Le camion qui roule sur une flaque d'huile patine pendant ce temps (s)...
+pub(crate) const TRUCK_OIL_TIME: f32 = 2.5;
+/// ... ralentit à cette fraction de sa vitesse...
+pub(crate) const TRUCK_OIL_SPEED_FACTOR: f32 = 0.45;
+/// ... et chasse de l'arrière de cet angle au plus (rad)
+pub(crate) const TRUCK_OIL_WOBBLE: f32 = 0.22;
+
+/// Frottement flanc contre flanc (voiture/voiture ou voiture/camion) : des
+/// étincelles jaillissent au-delà de cette vitesse de glissement (m/s)
+pub(crate) const SCRAPE_SPARK_SPEED: f32 = 2.5;
+
+// ───────────────────── Collisions entre boîtes (voitures, camion, murs) ─────────────────────
+
+/// Rebond d'un choc (0 = la voiture s'arrête net contre l'obstacle)
+pub(crate) const CONTACT_RESTITUTION: f32 = 0.15;
+/// Frottement au contact (carrosserie contre camion, mur, autre voiture)
+pub(crate) const CONTACT_FRICTION: f32 = 0.35;
+/// Frottement du bas de caisse qui frôle une rampe ou le plateau (très faible :
+/// la voiture glisse dessus au lieu de buter comme contre une marche)
+pub(crate) const CONTACT_GLIDE_FRICTION: f32 = 0.03;
+/// Enfoncement toléré avant de ressortir la voiture (m)
+pub(crate) const CONTACT_SLOP: f32 = 0.005;
+/// Part de l'enfoncement corrigée à chaque pas de physique
+pub(crate) const CONTACT_PUSH: f32 = 0.6;
+/// Les murs de bordure : la carrosserie ne peut pas aller au-delà de ces rayons
+pub(crate) const WALL_INNER: f32 = INNER_R + 0.05;
+pub(crate) const WALL_OUTER: f32 = OUTER_R - 0.05;
+/// Hauteur de marche qu'une roue franchit d'elle-même (fraction de son rayon) ;
+/// au-delà, c'est un mur pour elle
+pub(crate) const WHEEL_STEP: f32 = 0.5;

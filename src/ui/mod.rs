@@ -12,6 +12,10 @@ pub(crate) struct UiPlugin;
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Settings>()
+            .init_resource::<SettingsReturn>()
+            .add_systems(Update, escape_menu)
+            .add_systems(OnEnter(AppState::Settings), pause_on_settings)
+            .add_systems(OnExit(AppState::Settings), resume_after_settings)
             .add_systems(Update, update_hud.in_set(GameSet::Hud))
             .add_systems(Update, (update_hp_bar, car_menu_buttons))
             .add_systems(Update, (menu_actions, rebuild_screen_ui).chain());

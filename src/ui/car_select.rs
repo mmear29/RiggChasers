@@ -86,6 +86,7 @@ pub(crate) fn car_menu_buttons(
     mut choice: ResMut<CarChoice>,
     screen: Res<State<AppState>>,
     mut next_screen: ResMut<NextState<AppState>>,
+    settings: Res<Settings>,
     models: Res<CarModels>,
     net: Res<Net>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -98,7 +99,7 @@ pub(crate) fn car_menu_buttons(
             Interaction::Hovered => {
                 bg.0 = MENU_BUTTON_HOVER;
                 border.0 = Color::WHITE;
-                play_ui(&mut commands, &ui.hover, 0.35);
+                play_ui(&mut commands, &settings, &ui.hover, 0.35);
             }
             Interaction::None => {
                 bg.0 = MENU_BUTTON_BG;
@@ -108,7 +109,7 @@ pub(crate) fn car_menu_buttons(
                 if *screen.get() != AppState::CarSelect {
                     continue;
                 }
-                play_ui(&mut commands, &ui.click, 0.6);
+                play_ui(&mut commands, &settings, &ui.click, 0.6);
                 choice.0 = Some(button.0);
                 // Le menu disparaît avec le changement d'écran ; la partie démarre
                 next_screen.set(AppState::Playing);

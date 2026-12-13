@@ -1,0 +1,97 @@
+//! Points de vie, invulnérabilité et mise hors service d'un véhicule.
+
+use crate::*;
+
+#[derive(Component)]
+pub(crate) struct Health {
+    /// Points de vie (0..MAX_HP)
+    pub(crate) hp: i32,
+    /// Temps d'invulnérabilité restant (après une réapparition, une remise sur roues)
+    pub(crate) immune: f32,
+    /// Hors service (plus de points de vie) : en attente de réapparition
+    pub(crate) dead: bool,
+    /// Temps passé immobilisé depuis la mise hors service
+    pub(crate) dead_wait: f32,
+    /// Délai avant de pouvoir reprendre des dégâts de collision
+    pub(crate) hit_cooldown: f32,
+    /// Fraction de point de vie accumulée en stationnant sur le plateau
+    pub(crate) heal_acc: f32,
+}
+
+impl Default for Health {
+    fn default() -> Self {
+        Health { hp: MAX_HP, immune: 0.0, dead: false, dead_wait: 0.0, hit_cooldown: 0.0, heal_acc: 0.0 }
+    }
+}
+
+impl Health {
+    pub(crate) fn can_take_damage(&self) -> bool {
+        !self.dead && self.immune <= 0.0
+    }
+
+    /// Retire des points de vie. Renvoie vrai si ce coup met le véhicule
+    /// hors service (à l'appelant d'en tirer les conséquences : vie perdue...).
+    pub(crate) fn damage(&mut self, amount: i32) -> bool {
+        if !self.can_take_damage() {
+            return false;
+        }
+        self.hp = (self.hp - amount).max(0);
+        if self.hp == 0 {
+            self.dead = true;
+            self.dead_wait = 0.0;
+            return true;
+        }
+        false
+    }
+
+    /// Choc contre un mur ou un véhicule, `speed` = vitesse d'impact
+    /// perpendiculaire à la surface touchée (m/s). Renvoie vrai si ce choc
+    /// met le véhicule hors service.
+    pub(crate) fn impact(&mut self, speed: f32) -> bool {
+        if self.hit_cooldown > 0.0 {
+            return false;
+        }
+        let dmg = if speed >= BIG_IMPACT_SPEED {
+            BIG_IMPACT_DAMAGE
+        } else if speed >= SMALL_IMPACT_SPEED {
+            SMALL_IMPACT_DAMAGE
+        } else {
+            0
+        };
+        if dmg > 0 && self.can_take_damage() {
+            let knocked_out = self.damage(dmg);
+            self.hit_cooldown = COLLISION_COOLDOWN;
+            return knocked_out;
+        }
+        false
+    }
+
+    /// État transmis aux autres joueurs (clignotement, fumée)
+    pub(crate) fn status(&self) -> f32 {
+        if self.dead {
+            STATUS_DEAD
+        } else if self.immune > 0.0 {
+            STATUS_IMMUNE
+        } else if self.hp <= SMOKE_HP {
+            STATUS_SMOKING
+        } else {
+            STATUS_OK
+        }
+    }
+}
+
+/// Vies restantes : une de perdue à chaque mise hors service
+#[derive(Component)]
+pub(crate) struct Lives(pub(crate) u8);
+
+impl Default for Lives {
+    fn default() -> Self {
+        Lives(START_LIVES)
+    }
+}
+
+/// Conséquences d'une mise hors service : une vie en moins, boost coupé
+pub(crate) fn knock_out(lives: &mut Lives, effects: &mut ActiveEffects) {
+    effects.boost = None;
+    lives.0 = lives.0.saturating_sub(1);
+}

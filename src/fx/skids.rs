@@ -87,3 +87,12 @@ pub(crate) fn despawn_old_skids(
         }
     }
 }
+
+/// Traînée de dérapage en cours derrière une voiture
+#[derive(Component, Default)]
+pub(crate) struct SkidTrail {
+    /// Décompte avant la prochaine trace pendant un dérapage prolongé
+    pub(crate) timer: f32,
+    /// Dernier point posé, roue gauche et droite
+    pub(crate) prev: Option<[Vec3; 2]>,
+}
