@@ -158,7 +158,7 @@ pub(crate) fn segment_box(obs: &Obstacle, seg: &ObstacleSegment) -> Obb {
 /// Vitesse d'un point d'obstacle (le camion tourne autour du centre de la
 /// piste et sa caisse monte ou descend)
 pub(crate) fn obstacle_velocity_at(obs: &Obstacle, p: Vec3) -> Vec3 {
-    let h = Vec2::new(-p.z, p.x) * obs.angular_velocity;
+    let h = obs.velocity_at(p.x, p.z);
     Vec3::new(h.x, obs.vertical_velocity_at(p.x, p.z), h.y)
 }
 

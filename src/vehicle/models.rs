@@ -3,17 +3,9 @@
 use crate::*;
 
 // ───────────────────────── Modèles de voitures ─────────────────────────
-// 0 = voiture d'origine (formes simples), 1..3 = voitures voxel modélisées
-// dans Blender et exportées en .glb (caisse + une roue, réutilisée 4 fois).
-
-/// Placement des roues d'un modèle voxel, dans le repère de la voiture
-pub(crate) struct VoxelCarDef {
-    pub(crate) file: &'static str,
-    pub(crate) wheel_x: f32,  // écart latéral des roues (±)
-    pub(crate) wheel_y: f32,  // hauteur du centre des roues (= leur rayon)
-    pub(crate) front_z: f32,  // position des roues avant (avant = -z)
-    pub(crate) rear_z: f32,
-}
+// Chaque voiture est décrite par un fichier (voir `content/car.rs`) : la
+// voiture d'origine (formes simples) ou une voiture voxel modélisée dans
+// Blender et exportée en .glb, en pièces (+ une roue, réutilisée 4 fois).
 
 /// Dimensions PHYSIQUES d'un modèle de voiture : elles doivent coller à son
 /// apparence, sinon la caisse affichée peut s'enfoncer dans le sol ou le
@@ -102,50 +94,15 @@ impl CarDims {
     }
 }
 
-pub(crate) fn car_dims(model: u8) -> CarDims {
-    let wheels = |x: f32, zf: f32, zr: f32| [(-x, zf), (x, zf), (-x, zr), (x, zr)];
-    match model {
-        // Bolide : bas, roues de 0,45 m
-        1 => CarDims {
-            wheel_r: 0.45,
-            wheels: wheels(0.825, -1.2, 1.35),
-            com_y: 0.45,
-            body: (0.85, 0.15, 0.75, -2.1, 2.1),
-            roof: (0.65, 1.2, -0.6, 0.75),
-        },
-        // 4x4 : haut, grosses roues de 0,6 m, centre de gravité plus haut
-        2 => CarDims {
-            wheel_r: 0.6,
-            wheels: wheels(0.9, -1.2, 1.35),
-            com_y: 0.7,
-            body: (0.9, 0.3, 1.2, -2.35, 2.25),
-            roof: (0.75, 1.8, -0.9, 0.3),
-        },
-        // Taxi : court et haut
-        3 => CarDims {
-            wheel_r: 0.45,
-            wheels: wheels(0.75, -0.9, 1.05),
-            com_y: 0.6,
-            body: (0.75, 0.15, 0.9, -1.65, 1.65),
-            roof: (0.6, 1.7, -0.75, 1.05),
-        },
-        // Voiture d'origine
-        _ => CarDims {
-            wheel_r: WHEEL_RADIUS,
-            wheels: wheels(0.95, -1.2, 1.2),
-            com_y: COM_Y,
-            body: (0.9, 0.4, 1.0, -1.8, 1.8),
-            roof: (0.7, 1.45, -0.6, 1.0),
-        },
-    }
-}
+// (le gabarit de chaque voiture vient de son fichier : voir `content/car.rs`)
 
 /// Scènes glTF chargées pour les voitures voxel (caisse et roue de chaque modèle)
 #[derive(Resource)]
 pub(crate) struct CarModels {
-    pub(crate) wheels: Vec<Handle<Scene>>,
-    /// Pièces détachables de chaque modèle voxel (dans l'ordre de `PartKind::ALL`)
-    pub(crate) parts: Vec<[Handle<Scene>; 8]>,
+    /// Roue de chaque voiture (index = numéro de modèle ; None : voiture simple)
+    pub(crate) wheels: Vec<Option<Handle<Scene>>>,
+    /// Pièces détachables de chaque voiture voxel (dans l'ordre de `PartKind::ALL`)
+    pub(crate) parts: Vec<Option<[Handle<Scene>; 8]>>,
 }
 
 /// Modèle choisi au menu de départ (None tant que le joueur n'a pas choisi)

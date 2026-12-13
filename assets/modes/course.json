@@ -1,0 +1,25 @@
+{
+  "format": "ring_racers_mode",
+  "version": 1,
+  "id": "course",
+  "name": "Course",
+  "description": "Le premier à boucler 5 tours gagne. Vies illimitées : on repart après chaque panne.",
+  "author": "Ring Racers",
+  "rules": {
+    "win": "tours",
+    "lives": 0,
+    "laps": 5,
+    "items": {
+      "booster": true,
+      "oil": true,
+      "rocket": true
+    },
+    "truck_events": true
+  },
+  "tuning": {
+    "rocket_damage": 30,
+    "damage_mult": 1.0,
+    "heal_per_sec": 10.0
+  },
+  "assets": {}
+}

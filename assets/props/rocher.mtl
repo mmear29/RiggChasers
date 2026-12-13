@@ -1,0 +1,7 @@
+newmtl pierre
+Kd 0.48 0.46 0.43
+Ka 0 0 0
+Ks 0.05 0.05 0.05
+Ns 10
+d 1.0
+illum 2

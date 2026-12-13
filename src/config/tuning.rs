@@ -5,8 +5,11 @@ use crate::*;
 // ───────────────────────────── Réglages ─────────────────────────────
 
 pub(crate) const PORT: u16 = 34254;
-pub(crate) const INNER_R: f32 = 30.0; // rayon intérieur de la piste
-pub(crate) const OUTER_R: f32 = 50.0; // rayon extérieur de la piste
+// Anneau du circuit de base (les autres circuits ont leur propre forme et
+// largeur : voir `world/layout.rs` ; partout ailleurs, utiliser inner_r(),
+// outer_r(), mid_r())
+pub(crate) const INNER_R: f32 = 30.0; // rayon intérieur de l'anneau de base
+pub(crate) const OUTER_R: f32 = 50.0; // rayon extérieur de l'anneau de base
 
 pub(crate) const MAX_SPEED: f32 = 38.0; // m/s (~137 km/h)
 pub(crate) const ACCEL: f32 = 22.0;
@@ -20,14 +23,7 @@ pub(crate) const TIMEOUT: Duration = Duration::from_secs(4);
 // d'adhérence latérale, d'où le dérapage
 pub(crate) const HANDBRAKE_REAR_GRIP: f32 = 0.35;
 
-// Zones de la piste : ramassage (vert, [0, PI/2)), neutre (non peinte,
-// [PI/2, PI)), utilisation (rouge, [PI, TAU))
-#[allow(dead_code)]
-pub(crate) const ZONE_PICKUP_START: f32 = 0.0;
-pub(crate) const ZONE_PICKUP_END: f32 = FRAC_PI_2;
-pub(crate) const ZONE_USE_START: f32 = PI;
-#[allow(dead_code)]
-pub(crate) const ZONE_USE_END: f32 = TAU;
+// (Les zones de la piste sont définies par chaque circuit : voir `world/layout.rs`)
 
 // Booster (champignon)
 pub(crate) const BOOST_DURATION: f32 = 2.0;
@@ -97,8 +93,6 @@ pub(crate) const TEST_ROCKET_INTERVAL: f32 = 10.0;
 /// Sons des autres voitures : distance (m) à laquelle ils sont deux fois
 /// moins forts que tout près du joueur
 pub(crate) const VOICE_HALF_DIST: f32 = 14.0;
-/// Nombre de briques des murs de bordure (rouges aux numéros pairs)
-pub(crate) const WALL_SEGMENTS: usize = 96;
 /// Réapparition : la voiture ne réapparaît pas là où le camion passe (sur
 /// lui, ou dans les mètres qu'il va parcourir en ~3 s) ; sinon elle
 /// réapparaît derrière lui, à cette distance de ses rampes
@@ -243,10 +237,9 @@ pub(crate) const SKID_SLIP_SPEED: f32 = 8.0;
 // Le maillage est découpé en morceaux (chunks) le long de l'anneau : quand
 // on creuse quelque part, seuls les morceaux touchés sont reconstruits.
 
-pub(crate) const TERRAIN_NA: usize = 960; // points autour de l'anneau (≈ 26 cm au rayon moyen)
-pub(crate) const TERRAIN_NR: usize = 81; // points en travers de la piste (25 cm)
+// (le nombre de points dépend de la longueur et de la largeur du circuit :
+// ≈ 26 cm le long de la piste, 25 cm en travers ; voir `TrackLayout`)
 pub(crate) const TERRAIN_CHUNK: usize = 40; // colonnes par morceau de maillage
-pub(crate) const TERRAIN_CHUNKS: usize = TERRAIN_NA / TERRAIN_CHUNK;
 // Ornières : profondeur creusée par mètre parcouru, bonus quand ça glisse
 // (dérapage), rayon d'action d'un pneu, profondeur max sous le sol d'origine.
 pub(crate) const RUT_PER_METER: f32 = 0.045;
@@ -266,8 +259,8 @@ pub(crate) const CAR_WHEELS: [(f32, f32); 4] = [(-0.95, -1.2), (0.95, -1.2), (-0
 // `Truck` (son angle courant) et le système `update_truck` plus bas, qui
 // avancent cet angle et replacent à la fois le maillage ET l'entrée
 // correspondante dans `Obstacles` (utilisée pour la physique).
-pub(crate) const TRUCK_RADIUS: f32 = (INNER_R + OUTER_R) / 2.0; // suit le centre de la piste
-pub(crate) const TRUCK_START_ANGLE: f32 = 1.9; // position de départ, peu importe laquelle
+// (il suit le centre de la piste : truck_r())
+pub(crate) const TRUCK_START_ANGLE: f32 = 1.9; // départ sur l'anneau de base
 pub(crate) const TRUCK_SPEED: f32 = 15.0; // m/s, vitesse de croisière du PNJ
 pub(crate) const TRUCK_RAMP_LEN: f32 = 4.0;
 pub(crate) const TRUCK_BED_LEN: f32 = 5.0;
@@ -303,11 +296,6 @@ pub(crate) const TAG_BOOM: u8 = 7; // hôte -> clients : "une roquette vient d'e
 /// Angle de braquage maximal affiché pour les roues avant (≈ 26°)
 pub(crate) const STEER_VIS_MAX: f32 = 0.45;
 
-pub(crate) const VOXEL_CARS: [VoxelCarDef; 3] = [
-    VoxelCarDef { file: "bolide", wheel_x: 0.825, wheel_y: 0.45, front_z: -1.2, rear_z: 1.35 },
-    VoxelCarDef { file: "4x4", wheel_x: 0.9, wheel_y: 0.6, front_z: -1.2, rear_z: 1.35 },
-    VoxelCarDef { file: "taxi", wheel_x: 0.75, wheel_y: 0.45, front_z: -0.9, rear_z: 1.05 },
-];
 pub(crate) const BODY_POINT_COUNT: usize = 18;
 /// Mode de contact d'un point de la voiture avec un obstacle (camion),
 /// décidé au moment où il y entre puis conservé tant qu'il y reste :
@@ -319,14 +307,7 @@ pub(crate) const CONTACT_SIDE: u8 = 2;
 /// planche qui doit se soulever, pas la voiture qui doit être poussée
 pub(crate) const CONTACT_BELOW: u8 = 3;
 
-pub(crate) const CAR_MODEL_COUNT: u8 = 4;
-pub(crate) const CAR_MODEL_NAMES: [&str; 4] = ["Origine", "Bolide", "4x4", "Taxi"];
-pub(crate) const CAR_ICONS: [&str; 4] = [
-    "icons/voiture_origine.png",
-    "icons/voiture_bolide.png",
-    "icons/voiture_4x4.png",
-    "icons/voiture_taxi.png",
-];
+// (les voitures, leurs noms et icônes viennent de leurs fichiers : content/car.rs)
 
 pub(crate) const MENU_BUTTON_BG: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);
 pub(crate) const MENU_BUTTON_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.25);
@@ -395,9 +376,9 @@ pub(crate) const CONTACT_GLIDE_FRICTION: f32 = 0.03;
 pub(crate) const CONTACT_SLOP: f32 = 0.005;
 /// Part de l'enfoncement corrigée à chaque pas de physique
 pub(crate) const CONTACT_PUSH: f32 = 0.6;
-/// Les murs de bordure : la carrosserie ne peut pas aller au-delà de ces rayons
-pub(crate) const WALL_INNER: f32 = INNER_R + 0.05;
-pub(crate) const WALL_OUTER: f32 = OUTER_R - 0.05;
+/// Les murs de bordure : la carrosserie ne peut pas aller au-delà
+/// (inner_r() + WALL_MARGIN, outer_r() - WALL_MARGIN)
+pub(crate) const WALL_MARGIN: f32 = 0.05;
 /// Hauteur de marche qu'une roue franchit d'elle-même (fraction de son rayon) ;
 /// au-delà, c'est un mur pour elle
 pub(crate) const WHEEL_STEP: f32 = 0.5;
@@ -587,6 +568,9 @@ pub(crate) const TRUCK_EVENT_OIL_ON: bool = true;
 /// voiture, frottement au sol (×mollesse du sol), sillon creusé par mètre
 pub(crate) const CRATE_SIZE: f32 = 1.0;
 pub(crate) const CRATE_CABLE_LEN: f32 = 7.0;
+/// Le câble : nombre de morceaux (plus = plus souple) et rayon (m)
+pub(crate) const CRATE_CABLE_SEGMENTS: usize = 4;
+pub(crate) const CRATE_CABLE_RADIUS: f32 = 0.035;
 /// Rotation libre de la caisse : basculement dû au frottement du sol, force
 /// qui la remet à plat sur une face une fois posée, amortissement au sol
 pub(crate) const CRATE_TUMBLE: f32 = 0.05;

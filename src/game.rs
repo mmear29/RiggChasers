@@ -68,6 +68,7 @@ impl Plugin for GamePlugin {
                 crate::audio::SoundPlugin,
                 crate::ai::AiPlugin,
             ))
+            .add_plugins(crate::content::ContentPlugin)
             .add_systems(Startup, setup)
             .add_systems(Update, (game_flow, log_vehicle_events).after(GameSet::Physics));
     }
@@ -85,9 +86,12 @@ pub(crate) struct MatchOutcome {
     epoch: Option<u32>,
 }
 
-/// Enchaînement des écrans déclenché par la partie elle-même : la partie
-/// s'arrête quand on n'a plus de vies (perdu), ou quand on est le dernier
-/// joueur en vie (gagné) — PNJ et joueurs en réseau comptent
+/// Enchaînement des écrans déclenché par la partie elle-même, selon la règle
+/// du mode en cours :
+/// - dernier debout : perdu quand on n'a plus de vies, gagné quand on est le
+///   dernier joueur en vie (PNJ et joueurs en réseau comptent)
+/// - tours : le premier à boucler le nombre de tours gagne (en réseau, les
+///   tours des autres joueurs ne sont pas encore transmis)
 #[allow(clippy::too_many_arguments)]
 fn game_flow(
     mut out_of_lives: EventReader<OutOfLives>,
@@ -96,8 +100,8 @@ fn game_flow(
     setup: Res<MatchSetup>,
     net: Res<Net>,
     mut outcome: ResMut<MatchOutcome>,
-    local: Query<&DrivenCar, With<LocalCar>>,
-    bots: Query<&DrivenCar, With<crate::ai::Bot>>,
+    local: Query<(&DrivenCar, &RaceProgress), With<LocalCar>>,
+    bots: Query<(&DrivenCar, &RaceProgress), With<crate::ai::Bot>>,
 ) {
     if outcome.epoch != Some(setup.epoch) {
         *outcome = MatchOutcome { won: false, peak: 0, epoch: Some(setup.epoch) };
@@ -110,11 +114,23 @@ fn game_flow(
     if *screen.get() != AppState::Playing {
         return;
     }
-    let Ok(me) = local.get_single() else { return };
+    let Ok((me, my_race)) = local.get_single() else { return };
     if me.out || me.placed_as.is_none() {
         return;
     }
-    let bots_alive = bots.iter().filter(|d| !d.out).count();
+    let mode = active_mode();
+    if mode.rules.win == WinRule::Laps {
+        let goal = mode.rules.laps.max(1);
+        if my_race.laps >= goal {
+            outcome.won = true;
+            next_screen.set(AppState::GameOver);
+        } else if bots.iter().any(|(_, r)| r.laps >= goal) {
+            outcome.won = false;
+            next_screen.set(AppState::GameOver);
+        }
+        return;
+    }
+    let bots_alive = bots.iter().filter(|(d, _)| !d.out).count();
     let remote_alive = if net.enabled {
         net.remote.values().filter(|(s, _)| status_base(s[7]) != STATUS_OUT).count()
     } else {
@@ -173,101 +189,22 @@ pub(crate) fn setup(
         brightness: 400.0,
     });
 
-    // Herbe : un disque au centre + une couronne à l'extérieur, mais RIEN sous
-    // l'anneau de la piste. Un grand plan d'herbe unique recouvrait le creux
-    // (plus bas que l'herbe) et le masquait vu de loin : voitures et camion
-    // semblaient alors traverser le sol.
-    let grass_mat = materials.add(Color::srgb(0.25, 0.55, 0.25));
-    // Les formes 2D sont dans le plan XY, face vers +Z : on les couche à plat.
-    let lay_flat = Quat::from_rotation_x(-FRAC_PI_2);
-    commands.spawn((
-        Mesh3d(meshes.add(Circle::new(INNER_R - 0.6).mesh().resolution(96))),
-        MeshMaterial3d(grass_mat.clone()),
-        Transform::from_xyz(0.0, -0.1, 0.0).with_rotation(lay_flat),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(Annulus::new(OUTER_R + 0.6, 250.0).mesh().resolution(96))),
-        MeshMaterial3d(grass_mat),
-        Transform::from_xyz(0.0, -0.1, 0.0).with_rotation(lay_flat),
-    ));
-
-    // Piste : un vrai maillage continu, construit depuis la grille de hauteurs
-    // du terrain (bosse, creux, irrégularités), coloré par zone via la
-    // couleur de chaque sommet (la ligne de départ y est peinte aussi).
-    let terrain = Terrain::new();
-    let terrain_mat = materials.add(StandardMaterial {
-        base_color: Color::WHITE, // la couleur vient des sommets
-        perceptual_roughness: 0.95,
-        ..default()
-    });
-    for c in 0..TERRAIN_CHUNKS {
-        commands.spawn((
-            Mesh3d(meshes.add(build_chunk_mesh(&terrain, c))),
-            MeshMaterial3d(terrain_mat.clone()),
-            Transform::default(),
-            TerrainChunk(c),
-        ));
-    }
-
-    // Murs/vibreurs rouge et blanc, intérieur et extérieur, suivant eux aussi le relief
-    const SEGMENTS: usize = WALL_SEGMENTS;
-    let red = materials.add(Color::srgb(0.85, 0.1, 0.1));
-    let white = materials.add(Color::srgb(0.9, 0.9, 0.9));
-    for (radius, offset) in [(INNER_R, -0.3), (OUTER_R, 0.3)] {
-        let wall_r = radius + offset;
-        let chord = 2.0 * wall_r * (PI / SEGMENTS as f32).sin() * 1.02;
-        let mesh = meshes.add(Cuboid::new(0.6, 0.8, chord));
-        for i in 0..SEGMENTS {
-            let a = TAU * i as f32 / SEGMENTS as f32;
-            let h = track_height(a);
-            commands.spawn((
-                Mesh3d(mesh.clone()),
-                MeshMaterial3d(if i % 2 == 0 { red.clone() } else { white.clone() }),
-                Transform::from_xyz(wall_r * a.cos(), 0.4 + h, wall_r * a.sin())
-                    .with_rotation(Quat::from_rotation_y(-a)),
-            ));
-        }
-    }
-
-    // Quelques arbres pour donner une impression de vitesse
-    let trunk = meshes.add(Cylinder::new(0.4, 3.0));
-    let leaves = meshes.add(Sphere::new(2.0));
-    let trunk_mat = materials.add(Color::srgb(0.4, 0.25, 0.1));
-    let leaves_mat = materials.add(Color::srgb(0.1, 0.4, 0.15));
-    for i in 0..40 {
-        let t = i as f32;
-        let angle = t * 2.399_963; // angle d'or : répartition régulière
-        let radius = if i % 2 == 0 {
-            OUTER_R + 8.0 + (t * 7.13).sin().abs() * 30.0
-        } else {
-            (INNER_R - 8.0) - (t * 3.7).cos().abs() * 16.0
-        };
-        let pos = Vec3::new(radius * angle.cos(), 0.0, radius * angle.sin());
-        commands.spawn((
-            Mesh3d(trunk.clone()),
-            MeshMaterial3d(trunk_mat.clone()),
-            Transform::from_translation(pos + Vec3::Y * 1.5),
-        ));
-        commands.spawn((
-            Mesh3d(leaves.clone()),
-            MeshMaterial3d(leaves_mat.clone()),
-            Transform::from_translation(pos + Vec3::Y * 4.0),
-        ));
-    }
+    // La piste, les murs, l'herbe, le décor et les arbres dépendent du
+    // circuit : ils sont construits par `apply_circuit` (world/build.rs)
+    let terrain = Terrain::new(layout());
 
     // Voiture locale (placée sur la grille dès que son numéro est connu)
     // Voitures voxel exportées depuis Blender (caisse + roue pour chaque modèle)
+    // (une entrée par voiture du registre de contenu ; rien pour les voitures simples)
     let models = CarModels {
-        wheels: VOXEL_CARS
+        wheels: cars()
             .iter()
-            .map(|d| asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("models/{}_roue.glb", d.file))))
+            .map(|c| c.prefix().map(|p| asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("{p}_roue.glb")))))
             .collect(),
-        parts: VOXEL_CARS
+        parts: cars()
             .iter()
-            .map(|d| {
-                PartKind::ALL.map(|k| {
-                    asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("models/{}_{}.glb", d.file, k.file_suffix())))
-                })
+            .map(|c| {
+                c.prefix().map(|p| PartKind::ALL.map(|k| asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("{p}_{}.glb", k.file_suffix())))))
             })
             .collect(),
     };
@@ -420,8 +357,9 @@ pub(crate) fn setup(
             unlit: true,
             ..default()
         }),
-        chip_mats: std::iter::once(Color::srgb(0.2, 0.3, 0.6))
-            .chain(VOXEL_PARTS.iter().map(|v| Color::from(v.paint)))
+        chip_mats: cars()
+            .iter()
+            .map(|c| Color::from(LinearRgba::rgb(c.paint[0], c.paint[1], c.paint[2])))
             .map(|c| materials.add(StandardMaterial { base_color: c, perceptual_roughness: 0.5, ..default() }))
             .collect(),
         spark_mesh: meshes.add(Cuboid::new(0.06, 0.06, 0.22)),
@@ -486,13 +424,9 @@ pub(crate) fn setup(
 
     // Camion-PNJ avec rampe, posé dans la zone neutre
     spawn_truck(&mut commands, &asset_server);
+    let start_u = layout().truck_u;
     commands.insert_resource(Ground {
-        obstacles: vec![build_truck_obstacle(
-            TRUCK_START_ANGLE,
-            track_height(TRUCK_START_ANGLE),
-            0.0,
-            [RAMP_REST_ANGLE; 2],
-        )],
+        obstacles: vec![build_truck_obstacle(start_u, track_height(start_u), 0.0, [RAMP_REST_ANGLE; 2])],
         terrain,
     });
 }

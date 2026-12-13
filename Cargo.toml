@@ -5,6 +5,11 @@ edition = "2021"
 
 [dependencies]
 bevy = "0.15"
+# éditeur de circuit (interface), format des circuits (JSON), objets .obj importés
+bevy_egui = "0.33"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+bevy_obj = "0.15"
 
 # Compilation rapide pour le code du jeu, optimisée pour Bevy lui-même
 [profile.dev]

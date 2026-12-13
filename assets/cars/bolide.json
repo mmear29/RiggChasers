@@ -1,0 +1,68 @@
+{
+  "format": "ring_racers_car",
+  "version": 1,
+  "id": "bolide",
+  "name": "Bolide",
+  "author": "Ring Racers",
+  "icon": "icons/voiture_bolide.png",
+  "model": {
+    "kind": "voxel",
+    "prefix": "models/bolide",
+    "parts": {
+      "capot": {
+        "center": [0.0, 0.525, -1.275],
+        "half": [0.75, 0.075, 0.675]
+      },
+      "carrosserie": {
+        "center": [0.0, 0.675, 0.0],
+        "half": [0.9, 0.525, 2.1]
+      },
+      "parebrise": {
+        "center": [0.0, 0.975, -0.525],
+        "half": [0.6, 0.075, 0.075]
+      },
+      "parechoc_ar": {
+        "center": [0.0, 0.525, 1.95],
+        "half": [0.9, 0.375, 0.15]
+      },
+      "parechoc_av": {
+        "center": [0.0, 0.225, -2.025],
+        "half": [0.9, 0.075, 0.075]
+      },
+      "porte_d": {
+        "center": [0.825, 0.45, 0.075],
+        "half": [0.075, 0.3, 0.675]
+      },
+      "porte_g": {
+        "center": [-0.75, 0.45, 0.075],
+        "half": [0.15, 0.3, 0.675]
+      },
+      "vitres": {
+        "center": [0.075, 0.975, 0.15],
+        "half": [0.675, 0.075, 0.6]
+      }
+    }
+  },
+  "wheels": {
+    "radius": 0.45,
+    "x": 0.825,
+    "front_z": -1.2,
+    "rear_z": 1.35
+  },
+  "body": {
+    "half_width": 0.85,
+    "bottom": 0.15,
+    "top": 0.75,
+    "front": -2.1,
+    "rear": 2.1
+  },
+  "roof": {
+    "half_width": 0.65,
+    "top": 1.2,
+    "front": -0.6,
+    "rear": 0.75
+  },
+  "com_y": 0.45,
+  "paint": [0.462, 0.004, 0.003],
+  "rocket_style": 0
+}

@@ -208,7 +208,7 @@ pub(crate) fn model_and_boost(s: &CarState) -> (u8, bool) {
     let v = s[8].max(0.0);
     let boosting = v >= STATE_BOOST_FLAG;
     let m = if boosting { v - STATE_BOOST_FLAG } else { v };
-    ((m as u8).min(CAR_MODEL_COUNT - 1), boosting)
+    ((m as u8).min(car_count().saturating_sub(1)), boosting)
 }
 
 /// L'état réseau d'une voiture code aussi l'état de ses pièces :

@@ -59,6 +59,10 @@ pub(crate) struct TowCrate {
     /// Délai avant qu'une même voiture puisse reprendre des dégâts
     hit_cd: HashMap<Entity, f32>,
     last_groove: Option<Vec2>,
+    /// Le câble : ses points (du camion à la caisse) et leur position à
+    /// l'image précédente (corde simulée qui pend et se pose sur le sol)
+    rope: Vec<Vec3>,
+    rope_prev: Vec<Vec3>,
 }
 
 /// Le câble (deux morceaux, il pend un peu quand il n'est pas tendu)
@@ -152,7 +156,10 @@ pub(crate) fn run_truck_events(
                 None
             };
             ev.next_in -= dt;
-            if ev.next_in <= 0.0 || forced.is_some() {
+            // (le mode en cours peut couper les événements, sauf raccourci de debug)
+            if !active_mode().rules.truck_events && forced.is_none() {
+                ev.next_in = ev.next_in.max(1.0);
+            } else if ev.next_in <= 0.0 || forced.is_some() {
                 // tirage au sort (suite fixe : le même chez tous les joueurs)
                 let mut x = ev.count.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
                 x ^= x >> 16;
@@ -242,7 +249,7 @@ fn spawn_crate(
         .spawn((
             Transform::from_translation(start),
             Visibility::default(),
-            TowCrate { vel: Vec3::ZERO, spin: Vec3::ZERO, hit_cd: HashMap::new(), last_groove: None },
+            TowCrate { vel: Vec3::ZERO, spin: Vec3::ZERO, hit_cd: HashMap::new(), last_groove: None, rope: Vec::new(), rope_prev: Vec::new() },
             TruckEventThing,
         ))
         .with_children(|p| {
@@ -263,8 +270,8 @@ fn spawn_crate(
             ));
         });
     let cable = materials.add(StandardMaterial { base_color: Color::srgb(0.08, 0.08, 0.09), metallic: 0.5, ..default() });
-    let cyl = meshes.add(Cylinder::new(0.035, 1.0));
-    for k in 0..2 {
+    let cyl = meshes.add(Cylinder::new(CRATE_CABLE_RADIUS, 1.0));
+    for k in 0..CRATE_CABLE_SEGMENTS {
         commands.spawn((Mesh3d(cyl.clone()), MeshMaterial3d(cable.clone()), Transform::default(), TowCable(k), TruckEventThing));
     }
 }
@@ -315,11 +322,7 @@ pub(crate) fn update_tow_crate(
                 tf.translation.y = floor;
             }
             // murs de la piste
-            let flat = tf.translation.xz();
-            let rr = flat.length();
-            let (r0, r1) = (INNER_R + half + 0.1, OUTER_R - half - 0.1);
-            if rr < r0 || rr > r1 {
-                let at = flat / rr.max(1e-3) * rr.clamp(r0, r1);
+            if let Some((at, _)) = layout().wall_clamp(tf.translation.xz(), half + 0.1) {
                 tf.translation.x = at.x;
                 tf.translation.z = at.y;
             }
@@ -327,7 +330,7 @@ pub(crate) fn update_tow_crate(
             c.vel = (tf.translation - prev) / sdt;
             if grounded {
                 // frottement : glisse sur le béton, freinée par la boue
-                let soft = soil_softness(p.z.atan2(p.x), p.xz().length());
+                let soft = soil_softness_at(p.xz());
                 let drag = CRATE_GROUND_DRAG * (0.5 + 0.6 * soft);
                 let k = (-drag * sdt).exp();
                 let slide = Vec3::new(c.vel.x, 0.0, c.vel.z);
@@ -423,19 +426,89 @@ pub(crate) fn update_tow_crate(
             c.spin += arm.cross(-n * rel) / (half * half) * 0.4;
         }
     }
-    // le câble, en deux morceaux qui pendent un peu s'il n'est pas tendu
+    // le câble : une corde en plusieurs morceaux qui pend sous son poids et
+    // se pose sur le sol (sans jamais passer dessous)
     let a = h;
     let b = tf.translation + (h - tf.translation).normalize_or_zero() * half;
-    let len = a.distance(b);
-    let sag = ((CRATE_CABLE_LEN * CRATE_CABLE_LEN - len * len).max(0.0)).sqrt() * 0.35;
-    let mid = (a + b) * 0.5 - Vec3::Y * sag;
+    let n = CRATE_CABLE_SEGMENTS.max(1);
+    let seg = CRATE_CABLE_LEN / n as f32;
+    let rad = CRATE_CABLE_RADIUS + 0.04;
+    let floor_at = |ground: &Ground, p: Vec3| ground.terrain.height(p.x, p.z) + rad;
+    if c.rope.len() != n + 1 {
+        c.rope = (0..=n).map(|k| a.lerp(b, k as f32 / n as f32)).collect();
+        c.rope_prev = c.rope.clone();
+    }
+    if dt > 0.0 {
+        // inertie + pesanteur (un peu amortie : un câble d'acier ne fouette pas)
+        for k in 1..n {
+            let p = c.rope[k];
+            let v = (p - c.rope_prev[k]) * 0.96;
+            c.rope_prev[k] = p;
+            c.rope[k] = p + v - Vec3::Y * 9.8 * dt * dt;
+        }
+    }
+    c.rope[0] = a;
+    c.rope[n] = b;
+    for _ in 0..24 {
+        // chaque morceau ne peut pas s'allonger (mais le câble peut se
+        // détendre : le mou retombe alors au sol au lieu de se plier en l'air)
+        for k in 0..n {
+            let (p, q) = (c.rope[k], c.rope[k + 1]);
+            let d = q - p;
+            let l = d.length();
+            if l <= seg || l < 1e-5 {
+                continue;
+            }
+            let corr = d * ((l - seg) / l);
+            match (k == 0, k + 1 == n) {
+                (true, true) => {}
+                (true, false) => c.rope[k + 1] -= corr,
+                (false, true) => c.rope[k] += corr,
+                (false, false) => {
+                    c.rope[k] += corr * 0.5;
+                    c.rope[k + 1] -= corr * 0.5;
+                }
+            }
+        }
+        // le sol : aucun point dessous, ni le milieu d'un morceau
+        for k in 1..n {
+            let f = floor_at(&ground, c.rope[k]);
+            if c.rope[k].y < f {
+                c.rope[k].y = f;
+            }
+        }
+        for k in 0..n {
+            for t in [0.125_f32, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875] {
+                let m = c.rope[k].lerp(c.rope[k + 1], t);
+                let below = floor_at(&ground, m) - m.y;
+                if below > 0.0 {
+                    if k > 0 {
+                        c.rope[k].y += below;
+                    }
+                    if k + 1 < n {
+                        c.rope[k + 1].y += below;
+                    }
+                }
+            }
+        }
+    }
+    // posé au sol : il frotte et ne glisse pas tout seul
+    for k in 1..n {
+        if c.rope[k].y <= floor_at(&ground, c.rope[k]) + 0.01 {
+            let p = c.rope[k];
+            let prev = c.rope_prev[k];
+            c.rope_prev[k] = Vec3::new(p.x + (prev.x - p.x) * 0.5, prev.y, p.z + (prev.z - p.z) * 0.5);
+        }
+    }
     for (cable, mut ctf) in &mut cables {
-        let (p, q) = if cable.0 == 0 { (a, mid) } else { (mid, b) };
+        let k = cable.0.min(n - 1);
+        let (p, q) = (c.rope[k], c.rope[k + 1]);
         let d = q - p;
         let l = d.length().max(0.01);
         ctf.translation = (p + q) * 0.5;
         ctf.rotation = Quat::from_rotation_arc(Vec3::Y, d / l);
-        ctf.scale = Vec3::new(1.0, l, 1.0);
+        // (un poil plus long : pas de jour aux jointures)
+        ctf.scale = Vec3::new(1.0, l + CRATE_CABLE_RADIUS * 2.0, 1.0);
     }
 }
 

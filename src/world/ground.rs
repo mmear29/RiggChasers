@@ -42,6 +42,10 @@ pub(crate) struct Obstacle {
     /// tout l'obstacle provoquait une lente glissade lors de nos premiers
     /// essais.
     pub(crate) angular_velocity: f32,
+    /// Vitesse (m/s) du point `pivot` : avec `angular_velocity`, elle donne
+    /// la vitesse de n'importe quel point de l'obstacle (voir `velocity_at`)
+    pub(crate) lin_vel: Vec2,
+    pub(crate) pivot: Vec2,
     /// Hauteur absolue (monde) de l'obstacle à u = 0, et sa pente le long de
     /// u : un obstacle peut ainsi être incliné (le camion qui chevauche une
     /// bosse). La hauteur de chaque segment s'ajoute à cette ligne de base.
@@ -55,6 +59,12 @@ pub(crate) struct Obstacle {
 }
 
 impl Obstacle {
+    /// Vitesse horizontale exacte d'un point de l'obstacle (translation du
+    /// pivot + rotation autour de lui ; même sens de rotation que l'anneau)
+    pub(crate) fn velocity_at(&self, x: f32, z: f32) -> Vec2 {
+        let d = Vec2::new(x, z) - self.pivot;
+        self.lin_vel + Vec2::new(-d.y, d.x) * self.angular_velocity
+    }
     /// Vitesse verticale du dessus de l'obstacle en (x, z)
     pub(crate) fn vertical_velocity_at(&self, x: f32, z: f32) -> f32 {
         let (u, _) = self.local(x, z);
@@ -125,7 +135,7 @@ pub(crate) fn ground_support_at(ground: &Ground, x: f32, z: f32) -> (f32, Vec2, 
             if top > best_h {
                 best_h = top;
                 // Vitesse réelle au point (x, z) précis, pas seulement au pivot.
-                best_vel = Vec2::new(-z, x) * obs.angular_velocity;
+                best_vel = obs.velocity_at(x, z);
                 best_ang = obs.angular_velocity;
             }
         }
@@ -158,7 +168,7 @@ pub(crate) fn ground_support_at_y(ground: &Ground, x: f32, z: f32, y: f32) -> (f
             }
             if top > best_h {
                 best_h = top;
-                best_vel = Vec2::new(-z, x) * obs.angular_velocity;
+                best_vel = obs.velocity_at(x, z);
                 on_obstacle = true;
             }
         }

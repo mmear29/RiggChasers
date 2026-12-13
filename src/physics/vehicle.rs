@@ -154,6 +154,7 @@ pub(crate) fn step_vehicle(
     others: &[OtherCar],
     dt: f32,
 ) -> StepReport {
+    let lay = layout();
     let DriveInput { throttle, brake, handbrake, boosting, stunned, dead, in_oil, donut, .. } = *input;
     let mut impacts = Vec::new();
     let mut scrapes = Vec::new();
@@ -230,7 +231,7 @@ pub(crate) fn step_vehicle(
         let (_, mut pv2, mut pw) = ground_support_at(ground, com.x, com.z);
         if carried && pv2 == Vec2::ZERO {
             if let Some(obs) = ground.obstacles.iter().find(|o| over_footprint(o, com)) {
-                pv2 = Vec2::new(-com.z, com.x) * obs.angular_velocity;
+                pv2 = obs.velocity_at(com.x, com.z);
                 pw = obs.angular_velocity;
             }
         }
@@ -521,21 +522,22 @@ pub(crate) fn step_vehicle(
                 }
                 // Murs de bordure : aucun coin ne passe au-delà
                 let mine = Obb::from_local(*cb.com, rot, c - com_local, half);
-                let mut outer: Option<(f32, Vec3)> = None;
-                let mut inner: Option<(f32, Vec3)> = None;
+                let mut outer: Option<(f32, Vec3, f32)> = None;
+                let mut inner: Option<(f32, Vec3, f32)> = None;
+                let (wall_in, wall_out) = (lay.inner_r() + WALL_MARGIN, lay.outer_r() - WALL_MARGIN);
                 for vtx in mine.vertices() {
-                    let rr = Vec2::new(vtx.x, vtx.z).length();
-                    if rr > WALL_OUTER && outer.map_or(true, |o| rr - WALL_OUTER > o.0) {
-                        outer = Some((rr - WALL_OUTER, vtx));
+                    let (vu, rr) = lay.uv(Vec2::new(vtx.x, vtx.z));
+                    if rr > wall_out && outer.map_or(true, |o| rr - wall_out > o.0) {
+                        outer = Some((rr - wall_out, vtx, vu));
                     }
-                    if rr < WALL_INNER && inner.map_or(true, |o| WALL_INNER - rr > o.0) {
-                        inner = Some((WALL_INNER - rr, vtx));
+                    if rr < wall_in && inner.map_or(true, |o| wall_in - rr > o.0) {
+                        inner = Some((wall_in - rr, vtx, vu));
                     }
                 }
                 for (side, found) in [(-1.0_f32, outer), (1.0, inner)] {
-                    let Some((depth, vtx)) = found else { continue };
-                    let radial = Vec3::new(vtx.x, 0.0, vtx.z).normalize_or_zero();
-                    let n = radial * side; // vers l'intérieur de la piste
+                    let Some((depth, vtx, vu)) = found else { continue };
+                    let across = lay.frame(vu).2;
+                    let n = Vec3::new(across.x, 0.0, across.y) * side; // vers l'intérieur de la piste
                     let (hit, slide) = cb.resolve(vtx, n, depth, Vec3::ZERO, 1.0, false);
                     hits.note(ImpactKind::Wall, hit, vtx, n, slide, our_fwd);
                 }
@@ -553,12 +555,9 @@ pub(crate) fn step_vehicle(
     body.on_truck = carried;
 
     // ── Filet de sécurité : le centre de la voiture reste dans la piste ──
-    let r = Vec2::new(com.x, com.z).length();
-    let (r_min, r_max) = (INNER_R + 0.3, OUTER_R - 0.3);
-    if r < r_min || r > r_max {
-        let k = r.clamp(r_min, r_max) / r.max(0.001);
-        com.x *= k;
-        com.z *= k;
+    if let Some((at, _)) = lay.wall_clamp(Vec2::new(com.x, com.z), 0.3) {
+        com.x = at.x;
+        com.z = at.y;
     }
 
     // ── Chocs de l'image (le plus fort de chaque sorte) : dégâts, sons,

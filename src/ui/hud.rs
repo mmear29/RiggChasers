@@ -37,10 +37,7 @@ pub(crate) fn update_hp_bar(
 ) {
     let Ok((me, health, lives)) = car.get_single() else { return };
     if let Ok(mut t) = lives_text.get_single_mut() {
-        let hearts: String = (0..START_LIVES)
-            .map(|i| if i < lives.0 { "♥" } else { "♡" })
-            .collect::<Vec<_>>()
-            .join(" ");
+        let hearts = lives.hearts();
         // voxels ramassés qu'on traîne (à rapporter au camion)
         let n = carried.iter().filter(|lv| lv.owner == me).count();
         let mut want = if n > 0 { format!("Vies  {hearts}     Voxels  {n}") } else { format!("Vies  {hearts}") };
@@ -117,8 +114,12 @@ pub(crate) fn update_hud(
     } else {
         format!("{} PV", health.hp)
     };
+    // mode en cours (et nombre de tours à faire s'il se gagne aux tours)
+    let mode = active_mode();
+    let laps_goal = if mode.rules.win == WinRule::Laps { format!("/{}", mode.rules.laps) } else { String::new() };
+    let status = format!("{status}   [{}]", mode.name);
     text.0 = format!(
-        "{status}   {:.0} FPS\n{health_label}\nTour {}   Chrono {:.1}s\nDernier {}   Meilleur {}\n{} km/h\n{zone_label}\n\nFleches ou WASD/ZQSD pour conduire - Espace = frein a main - touche sous Echap = afficher/masquer ce texte",
+        "{status}   {:.0} FPS\n{health_label}\nTour {}{laps_goal}   Chrono {:.1}s\nDernier {}   Meilleur {}\n{} km/h\n{zone_label}\n\nFleches ou WASD/ZQSD pour conduire - Espace = frein a main - touche sous Echap = afficher/masquer ce texte",
         fps,
         race.laps + 1,
         race.lap_time,

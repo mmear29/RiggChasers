@@ -1,0 +1,25 @@
+{
+  "format": "ring_racers_mode",
+  "version": 1,
+  "id": "course_pure",
+  "name": "Course pure",
+  "description": "5 tours, sans objets ni événements du camion : rien que le pilotage.",
+  "author": "Ring Racers",
+  "rules": {
+    "win": "tours",
+    "lives": 0,
+    "laps": 5,
+    "items": {
+      "booster": false,
+      "oil": false,
+      "rocket": false
+    },
+    "truck_events": false
+  },
+  "tuning": {
+    "rocket_damage": 30,
+    "damage_mult": 1.0,
+    "heal_per_sec": 10.0
+  },
+  "assets": {}
+}

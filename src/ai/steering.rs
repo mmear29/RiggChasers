@@ -1,16 +1,17 @@
-//! Outils de conduite des PNJ : repérage sur l'anneau, viser un point,
+//! Outils de conduite des PNJ : repérage sur la piste, viser un point,
 //! tenir une vitesse. Purement géométrique, sans état.
 
 use crate::*;
 
-/// Angle d'un point autour du centre de la piste (sens de la course : croissant)
+/// Position `u` d'un point le long de la piste (sens de la course : croissant ;
+/// sur l'anneau de base, c'est l'angle autour du centre)
 pub(crate) fn track_angle(p: Vec2) -> f32 {
-    p.y.atan2(p.x)
+    track_uv(p).0
 }
 
-/// Point de la piste à un angle et un rayon donnés
+/// Point de la piste en `u` (le long) et `r` (en travers)
 pub(crate) fn track_point(angle: f32, radius: f32) -> Vec2 {
-    Vec2::new(angle.cos(), angle.sin()) * radius
+    layout().point(angle, radius)
 }
 
 /// Angle ramené dans (-PI, PI]
@@ -22,12 +23,12 @@ pub(crate) fn wrap_pi(a: f32) -> f32 {
 /// si `to` est devant dans le sens de la course, dans [0, tour complet)
 pub(crate) fn arc_ahead(from: Vec2, to: Vec2) -> f32 {
     let d = (track_angle(to) - track_angle(from)).rem_euclid(TAU);
-    d * TRUCK_RADIUS
+    d * mid_r()
 }
 
 /// Comme `arc_ahead`, mais signée : dans (-demi-tour, demi-tour]
 pub(crate) fn arc_signed(from: Vec2, to: Vec2) -> f32 {
-    wrap_pi(track_angle(to) - track_angle(from)) * TRUCK_RADIUS
+    wrap_pi(track_angle(to) - track_angle(from)) * mid_r()
 }
 
 /// Angle signé (radians) entre la direction `fwd` et la direction `dir`
@@ -77,20 +78,20 @@ pub(crate) fn speed_control(current: f32, target: f32, deadband: f32) -> (bool, 
 /// Le segment `from` → `from + dir * len` sort-il de la piste (murs) ?
 /// Renvoie la distance parcourue avant le premier mur.
 pub(crate) fn ray_to_wall(from: Vec2, dir: Vec2) -> f32 {
-    let hit = |r: f32| -> Option<f32> {
-        // |from + dir t| = r
-        let b = from.dot(dir);
-        let c = from.length_squared() - r * r;
-        let disc = b * b - c;
-        if disc < 0.0 {
-            return None;
+    // on avance le long du rayon jusqu'à sortir de la piste
+    let lay = layout();
+    let (lo, hi) = (lay.inner_r() + 0.2, lay.outer_r() - 0.2);
+    let mut t = 0.0;
+    while t < 80.0 {
+        t += 1.0;
+        let r = lay.uv(from + dir * t).1;
+        if r < lo || r > hi {
+            // (affinage au demi-mètre)
+            let r2 = lay.uv(from + dir * (t - 0.5)).1;
+            return if r2 < lo || r2 > hi { t - 0.5 } else { t };
         }
-        let s = disc.sqrt();
-        [-b - s, -b + s].into_iter().filter(|t| *t > 0.01).fold(None, |acc: Option<f32>, t| Some(acc.map_or(t, |a| a.min(t))))
-    };
-    let inner = hit(INNER_R + 0.2).unwrap_or(f32::MAX);
-    let outer = hit(OUTER_R - 0.2).unwrap_or(f32::MAX);
-    inner.min(outer)
+    }
+    f32::MAX
 }
 
 /// Petit générateur pseudo-aléatoire (0..1), propre à chaque PNJ

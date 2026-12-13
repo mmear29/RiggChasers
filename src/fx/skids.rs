@@ -22,8 +22,7 @@ pub(crate) struct SkidAssets {
 /// Trace dans la boue ? (zone rouge, ou presque) : matériau, largeur et
 /// durée de vie de la trace en ce point
 fn skid_style(skid: &SkidAssets, p: Vec3) -> (Handle<StandardMaterial>, f32, Duration) {
-    let a = p.z.atan2(p.x);
-    let r = Vec2::new(p.x, p.z).length();
+    let (a, r) = track_uv(Vec2::new(p.x, p.z));
     if zone_mix(a, r)[2] > 0.5 {
         (skid.mud_mat.clone(), 1.35, Duration::from_secs_f32(MUD_SKID_LIFETIME))
     } else {

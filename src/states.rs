@@ -19,4 +19,8 @@ pub(crate) enum AppState {
     GameOver,
     /// Classement (vide pour l'instant)
     Leaderboard,
+    /// Menu de l'éditeur (Circuit / Retour)
+    EditorMenu,
+    /// Éditeur de circuit
+    Editor,
 }

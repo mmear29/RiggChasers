@@ -53,17 +53,17 @@ pub(crate) struct CarSounds {
 
 pub(crate) fn load_car_sounds(asset_server: &AssetServer) -> CarSounds {
     CarSounds {
-        impact_small: asset_server.load("sounds/choc_petit.ogg"),
-        impact_big: asset_server.load("sounds/choc_gros.ogg"),
-        landing: asset_server.load("sounds/atterrissage.ogg"),
-        deck_hit: asset_server.load("sounds/plateau_choc.ogg"),
-        mud_hit: asset_server.load("sounds/boue_choc.ogg"),
-        repair: asset_server.load("sounds/reparation.ogg"),
-        engine: asset_server.load("sounds/moteur.ogg"),
-        skid: asset_server.load("sounds/crissement.ogg"),
-        scrape: asset_server.load("sounds/frottement.ogg"),
-        deck: asset_server.load("sounds/plateau.ogg"),
-        mud: asset_server.load("sounds/boue.ogg"),
+        impact_small: asset_server.load(asset_path("sounds/choc_petit.ogg")),
+        impact_big: asset_server.load(asset_path("sounds/choc_gros.ogg")),
+        landing: asset_server.load(asset_path("sounds/atterrissage.ogg")),
+        deck_hit: asset_server.load(asset_path("sounds/plateau_choc.ogg")),
+        mud_hit: asset_server.load(asset_path("sounds/boue_choc.ogg")),
+        repair: asset_server.load(asset_path("sounds/reparation.ogg")),
+        engine: asset_server.load(asset_path("sounds/moteur.ogg")),
+        skid: asset_server.load(asset_path("sounds/crissement.ogg")),
+        scrape: asset_server.load(asset_path("sounds/frottement.ogg")),
+        deck: asset_server.load(asset_path("sounds/plateau.ogg")),
+        mud: asset_server.load(asset_path("sounds/boue.ogg")),
     }
 }
 

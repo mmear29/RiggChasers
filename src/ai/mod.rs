@@ -132,7 +132,7 @@ pub(crate) fn manage_bots(
     for k in 0..setup.bots {
         let slot = first_slot + k;
         // voiture tirée au sort
-        let model = (bot_rand(&mut seed) * CAR_MODEL_COUNT as f32) as u8 % CAR_MODEL_COUNT;
+        let model = (bot_rand(&mut seed) * car_count() as f32) as u8 % car_count().max(1);
         let (pos, yaw) = start_slot(slot);
         let (entity, body) = spawn_car(
             &mut commands,
@@ -289,7 +289,7 @@ pub(crate) fn update_bot_hud(
     };
     let mut lines: Vec<String> = Vec::new();
     for (bot, health, lives, model) in &bots {
-        let hearts: String = (0..START_LIVES).map(|i| if i < lives.0 { "♥" } else { "♡" }).collect();
+        let hearts = lives.hearts();
         let state = if health.dead {
             "hors service".to_string()
         } else if health.healing {
@@ -297,7 +297,7 @@ pub(crate) fn update_bot_hud(
         } else {
             format!("PV {}", health.hp)
         };
-        lines.push(format!("{} · {}   {}   {}", bot.profile.label(), CAR_MODEL_NAMES[model.0 as usize % CAR_MODEL_NAMES.len()], hearts, state));
+        lines.push(format!("{} · {}   {}   {}", bot.profile.label(), car_def(model.0).name, hearts, state));
     }
     for _ in 0..setup.eliminated {
         lines.push("PNJ éliminé !".to_string());

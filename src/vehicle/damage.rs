@@ -63,59 +63,6 @@ pub(crate) struct CarPart {
     pub(crate) half: Vec3,
 }
 
-/// Géométrie des pièces des voitures voxel (centre, demi-tailles), dans le
-/// repère de la voiture, mesurée sur les fichiers découpés, et couleur de
-/// la peinture (pour les éclats de carrosserie)
-pub(crate) struct VoxelParts {
-    pub(crate) parts: [(Vec3, Vec3); 8],
-    pub(crate) paint: LinearRgba,
-}
-
-pub(crate) const VOXEL_PARTS: [VoxelParts; 3] = [
-    // bolide (dans l'ordre de `PartKind::ALL`)
-    VoxelParts {
-        parts: [
-            (Vec3::new(0.0, 0.675, 0.0), Vec3::new(0.9, 0.525, 2.1)),
-            (Vec3::new(0.0, 0.975, -0.525), Vec3::new(0.6, 0.075, 0.075)),
-            (Vec3::new(0.075, 0.975, 0.15), Vec3::new(0.675, 0.075, 0.6)),
-            (Vec3::new(0.0, 0.225, -2.025), Vec3::new(0.9, 0.075, 0.075)),
-            (Vec3::new(0.0, 0.525, 1.95), Vec3::new(0.9, 0.375, 0.15)),
-            (Vec3::new(0.0, 0.525, -1.275), Vec3::new(0.75, 0.075, 0.675)),
-            (Vec3::new(-0.75, 0.45, 0.075), Vec3::new(0.15, 0.3, 0.675)),
-            (Vec3::new(0.825, 0.45, 0.075), Vec3::new(0.075, 0.3, 0.675)),
-        ],
-        paint: LinearRgba::rgb(0.462, 0.004, 0.003),
-    },
-    // 4x4
-    VoxelParts {
-        parts: [
-            (Vec3::new(0.0, 1.125, 0.0), Vec3::new(0.9, 0.825, 2.25)),
-            (Vec3::new(0.0, 1.5, -0.825), Vec3::new(0.6, 0.15, 0.075)),
-            (Vec3::new(0.0, 1.5, -0.225), Vec3::new(0.75, 0.15, 0.525)),
-            (Vec3::new(0.0, 0.525, -2.25), Vec3::new(0.9, 0.225, 0.15)),
-            (Vec3::new(0.0, 0.375, 2.175), Vec3::new(0.9, 0.075, 0.075)),
-            (Vec3::new(0.0, 0.975, -1.575), Vec3::new(0.75, 0.075, 0.675)),
-            (Vec3::new(-0.75, 0.9, -0.15), Vec3::new(0.15, 0.45, 0.45)),
-            (Vec3::new(0.75, 0.9, -0.15), Vec3::new(0.15, 0.45, 0.45)),
-        ],
-        paint: LinearRgba::rgb(0.025, 0.133, 0.02),
-    },
-    // taxi
-    VoxelParts {
-        parts: [
-            (Vec3::new(0.0, 0.975, 0.0), Vec3::new(0.75, 0.825, 1.65)),
-            (Vec3::new(0.0, 1.275, -0.675), Vec3::new(0.45, 0.225, 0.075)),
-            (Vec3::new(0.0, 1.275, 0.225), Vec3::new(0.6, 0.225, 0.825)),
-            (Vec3::new(0.0, 0.45, -1.5), Vec3::new(0.75, 0.3, 0.15)),
-            (Vec3::new(0.0, 0.45, 1.575), Vec3::new(0.75, 0.3, 0.075)),
-            (Vec3::new(0.0, 0.675, -1.125), Vec3::new(0.6, 0.075, 0.375)),
-            (Vec3::new(-0.6, 0.6, 0.075), Vec3::new(0.15, 0.45, 0.525)),
-            (Vec3::new(0.6, 0.6, 0.075), Vec3::new(0.15, 0.45, 0.525)),
-        ],
-        paint: LinearRgba::rgb(0.73, 0.392, 0.004),
-    },
-];
-
 /// Bits de l'état des pièces (transmis aux autres joueurs avec l'état de la voiture)
 pub(crate) const DMG_GLASS_CRACKED: u8 = 1;
 pub(crate) const DMG_GLASS_GONE: u8 = 2;
@@ -694,7 +641,7 @@ pub(crate) fn local_damage_rules(
         }
     }
     // (la voiture d'origine n'a ni capot ni portes à part)
-    if model.0 == 0 || model.0 >= CAR_MODEL_COUNT {
+    if !car_def(model.0).is_voxel() {
         mask &= !DMG_PANELS;
     }
     let inv = tf.compute_affine().inverse();

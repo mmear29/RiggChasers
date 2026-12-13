@@ -13,14 +13,9 @@ use crate::*;
 /// Nombre de modèles de roquettes
 pub(crate) const ROCKET_STYLES: usize = 3;
 
-/// Roquette tirée par une voiture d'après son modèle (0 = origine, 1 =
-/// bolide, 2 = 4x4, 3 = taxi)
+/// Roquette tirée par une voiture (indiquée dans son fichier)
 pub(crate) fn rocket_style_for_model(model: u8) -> u8 {
-    match model {
-        2 => 1,
-        3 => 2,
-        _ => 0,
-    }
+    car_def(model).rocket_style.min(ROCKET_STYLES as u8 - 1)
 }
 
 // Couleurs (linéaires, comme dans Blender)

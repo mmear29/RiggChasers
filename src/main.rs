@@ -28,12 +28,19 @@ mod truck;
 mod ui;
 mod vehicle;
 mod world;
+mod editor;
+mod content;
 
 // Tout le code du jeu voit tous les types et fonctions des modules.
+pub(crate) use content::car::*;
+pub(crate) use content::mode::*;
+pub(crate) use content::profile::*;
 pub(crate) use world::track::*;
 pub(crate) use world::terrain::*;
 pub(crate) use world::decor::*;
 pub(crate) use world::ground::*;
+pub(crate) use world::layout::*;
+pub(crate) use world::build::*;
 pub(crate) use physics::body::*;
 pub(crate) use physics::colliders::*;
 pub(crate) use physics::contacts::*;
@@ -113,5 +120,7 @@ fn main() {
             ..default()
         }))
         .add_plugins(GamePlugin)
+        // éditeur de circuit (interface egui) et objets .obj importés
+        .add_plugins((bevy_egui::EguiPlugin, bevy_obj::ObjPlugin, editor::EditorPlugin))
         .run();
 }

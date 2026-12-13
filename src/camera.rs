@@ -74,10 +74,8 @@ pub(crate) fn camera_follow(
     let offset = Quat::from_rotation_y(yaw + orbit.yaw) * Vec3::new(0.0, sp, cp) * orbit.distance;
     // Les murs de bordure ne doivent pas cacher la voiture : si la caméra
     // passerait derrière un mur, on la rapproche de la voiture
-    let inside = |p: Vec3| {
-        let r = Vec2::new(p.x, p.z).length();
-        r > INNER_R + 0.6 && r < OUTER_R - 0.6
-    };
+    let lay = layout();
+    let inside = |p: Vec3| lay.wall_clamp(Vec2::new(p.x, p.z), 0.6).is_none();
     let mut scale = 1.0_f32;
     while scale > 0.25 && !inside(car.translation + offset * scale) {
         scale -= 0.05;

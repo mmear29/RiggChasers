@@ -1,0 +1,33 @@
+{
+  "format": "ring_racers_car",
+  "version": 1,
+  "id": "origine",
+  "name": "Origine",
+  "author": "Ring Racers",
+  "icon": "icons/voiture_origine.png",
+  "model": {
+    "kind": "simple"
+  },
+  "wheels": {
+    "radius": 0.55,
+    "x": 0.95,
+    "front_z": -1.2,
+    "rear_z": 1.2
+  },
+  "body": {
+    "half_width": 0.9,
+    "bottom": 0.4,
+    "top": 1.0,
+    "front": -1.8,
+    "rear": 1.8
+  },
+  "roof": {
+    "half_width": 0.7,
+    "top": 1.45,
+    "front": -0.6,
+    "rear": 1.0
+  },
+  "com_y": 0.55,
+  "paint": [0.2, 0.3, 0.6],
+  "rocket_style": 0
+}

@@ -81,7 +81,7 @@ pub(crate) fn spray_mud(
     let mut budget = MUD_MAX.saturating_sub(blobs.iter().count());
     // mollesse du sol × quantité propre à la zone (peu dans l'herbe)
     let soft_at = |p: Vec3| {
-        let (a, r) = (p.z.atan2(p.x), p.xz().length());
+        let (a, r) = track_uv(p.xz());
         let w = zone_mix(a, r);
         let zone = w[0] * MUD_ZONE_AMOUNT[0] + w[1] * MUD_ZONE_AMOUNT[1] + w[2] * MUD_ZONE_AMOUNT[2];
         soil_softness(a, r) * zone

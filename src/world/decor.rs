@@ -104,14 +104,16 @@ fn dollar_mesh(height: f32, stroke: f32) -> Mesh {
         .with_inserted_indices(Indices::U32(idx))
 }
 
-/// Pose le décor au lancement : touffes d'herbe (zone verte) et « $ » (zone grise)
+/// Pose le décor du circuit : touffes d'herbe (sol en terre + herbe) et
+/// « $ » (béton des zones neutres)
 pub(crate) fn spawn_decor(
-    mut commands: Commands,
-    ground: Res<Ground>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    commands: &mut Commands,
+    terrain: &Terrain,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
 ) {
-    // ── Touffes d'herbe éparses dans la zone verte (pas sur le chemin du camion) ──
+    let lay = terrain.layout.clone();
+    // ── Touffes d'herbe éparses sur l'herbe (pas sur le chemin du camion) ──
     let tuft = meshes.add(tuft_mesh());
     let grass_mat = materials.add(StandardMaterial {
         base_color: Color::WHITE,
@@ -121,29 +123,41 @@ pub(crate) fn spawn_decor(
         ..default()
     });
     let mut seed = 0x5eed_u32;
+    // (autant de touffes au m² que sur la zone verte du circuit de base)
+    let base_green_area = 0.25 * TAU * 40.0 * 20.0;
+    let mut grass_area = 0.0;
+    for k in 0..200 {
+        let a = k as f32 / 200.0 * TAU;
+        grass_area += lay.soil_mix(a, lay.mid_r)[0] / 200.0 * lay.length * lay.half_w * 2.0;
+    }
+    let wanted = ((GRASS_TUFTS as f32) * grass_area / base_green_area).round() as usize;
+    let wanted = wanted.min(GRASS_TUFTS * 6);
     let mut placed = 0;
     let mut tries = 0;
-    while placed < GRASS_TUFTS && tries < GRASS_TUFTS * 20 {
+    while placed < wanted && tries < wanted * 20 + 100 {
         tries += 1;
-        let a = rnd(&mut seed) * ZONE_PICKUP_END;
-        let r = INNER_R + 0.8 + rnd(&mut seed) * (OUTER_R - INNER_R - 1.6);
-        if zone_mix(a, r)[0] < 0.95 || (r - TRUCK_RADIUS).abs() < DIRT_PATH_HALF + 0.6 || a * r < 1.0 {
+        let a = rnd(&mut seed) * TAU;
+        let r = lay.inner_r() + 0.8 + rnd(&mut seed) * (lay.half_w * 2.0 - 1.6);
+        let near_start = (wrap_pi_f(a - lay.start_u) * lay.mid_r).abs() < 1.0;
+        if lay.soil_mix(a, r)[0] < 0.95 || (r - lay.mid_r).abs() < DIRT_PATH_HALF + 0.6 || near_start {
             continue;
         }
-        let (x, z) = (r * a.cos(), r * a.sin());
+        let p = lay.point(a, r);
+        let (x, z) = (p.x, p.y);
         let size = 0.7 + rnd(&mut seed) * 0.8;
         let base_rot = Quat::from_rotation_y(rnd(&mut seed) * TAU);
         commands.spawn((
             Mesh3d(tuft.clone()),
             MeshMaterial3d(grass_mat.clone()),
-            Transform::from_xyz(x, ground.terrain.height(x, z), z).with_rotation(base_rot).with_scale(Vec3::splat(size)),
+            Transform::from_xyz(x, terrain.height(x, z), z).with_rotation(base_rot).with_scale(Vec3::splat(size)),
             GrassTuft { base_rot, size, bend: Vec2::ZERO, vel: Vec2::ZERO },
             bevy::pbr::NotShadowCaster,
+            CircuitEntity,
         ));
         placed += 1;
     }
 
-    // ── « $ » verts peints sur le béton de la zone grise, au milieu de la
+    // ── « $ » verts peints sur le béton des zones neutres, au milieu de la
     // piste, tous les `DOLLAR_SPACING` mètres (lisibles en arrivant) ──
     let dollar = meshes.add(dollar_mesh(2.4, 0.3));
     let paint = materials.add(StandardMaterial {
@@ -152,21 +166,26 @@ pub(crate) fn spawn_decor(
         perceptual_roughness: 0.6,
         ..default()
     });
-    let r = TRUCK_RADIUS;
+    let r = lay.mid_r;
     let step = DOLLAR_SPACING / r;
-    let mut a = ZONE_PICKUP_END + BUMP_WIDTH * 0.5 + step * 0.5; // après la bosse
-    while a < ZONE_USE_START - 0.05 {
-        if zone_mix(a, r)[1] > 0.97 {
-            let (x, z) = (r * a.cos(), r * a.sin());
-            let travel = Vec3::new(-a.sin(), 0.0, a.cos()); // sens de la course
-            commands.spawn((
-                Mesh3d(dollar.clone()),
-                MeshMaterial3d(paint.clone()),
-                Transform::from_xyz(x, ground.terrain.height(x, z) + 0.025, z).looking_to(travel, Vec3::Y),
-                bevy::pbr::NotShadowCaster,
-            ));
+    let count = (TAU / step) as usize;
+    for k in 0..count {
+        let a = (k as f32 + 0.5) * step;
+        // (pas sur les bosses ni les creux)
+        if lay.zone_kind(a) != Zone::Neutral || lay.soil_mix(a, r)[1] < 0.97 || lay.base_height(a, r).abs() > 0.05 {
+            continue;
         }
-        a += step;
+        let p = lay.point(a, r);
+        let (x, z) = (p.x, p.y);
+        let d = lay.frame(a).1;
+        let travel = Vec3::new(d.x, 0.0, d.y); // sens de la course
+        commands.spawn((
+            Mesh3d(dollar.clone()),
+            MeshMaterial3d(paint.clone()),
+            Transform::from_xyz(x, terrain.height(x, z) + 0.025, z).looking_to(travel, Vec3::Y),
+            bevy::pbr::NotShadowCaster,
+            CircuitEntity,
+        ));
     }
 }
 
@@ -188,8 +207,8 @@ pub(crate) fn animate_grass(
         .iter()
         .map(|t| t.translation)
         .filter(|p| {
-            let a = normalize_angle(p.z.atan2(p.x));
-            a < ZONE_PICKUP_END + 0.15 || a > TAU - 0.15
+            let (a, r) = track_uv(p.xz());
+            zone_mix(a, r)[0] > 0.02
         })
         .collect();
     for (mut g, mut tf) in &mut tufts {

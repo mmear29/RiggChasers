@@ -95,8 +95,8 @@ impl BotBrain {
             noise: 0.0,
             noise_target: 0.0,
             noise_timer: 0.0,
-            lane: 38.5,
-            lane_target: 38.5,
+            lane: lane_r(-0.15),
+            lane_target: lane_r(-0.15),
             flip_wait: 0.0,
             dead_wait: 0.0,
             dead_patience: 2.5,
@@ -326,8 +326,9 @@ impl BotBrain {
     /// autres voitures, proche du rayon préféré
     fn choose_lane(&self, me: &SelfView, world: &Perception, preferred: f32, ignore: Option<Entity>) -> f32 {
         let pos = me.car.pos2;
-        let here = pos.length();
-        let candidates = [preferred, 33.5, 35.5, 38.5, 41.5, 44.5, 46.5];
+        let here = track_r(pos);
+        let mid = mid_r();
+        let candidates = [preferred, lane_r(-0.65), lane_r(-0.45), lane_r(-0.15), lane_r(0.15), lane_r(0.45), lane_r(0.65)];
         let mut best = (f32::MAX, preferred);
         for &lane in &candidates {
             let mut cost = (lane - preferred).abs() * 0.6 + (lane - here).abs() * 0.8;
@@ -335,7 +336,7 @@ impl BotBrain {
                 // à côté du camion : impossible de passer de l'autre côté
                 let (u, v) = t.local(pos);
                 let beside = u > t.u_tip - 4.0 && u < t.u_end + 4.0 && v.abs() < 7.0;
-                if beside && (lane - TRUCK_RADIUS).signum() != (here - TRUCK_RADIUS).signum() {
+                if beside && (lane - mid).signum() != (here - mid).signum() {
                     cost += 200.0;
                 }
                 // le camion occupe le centre de la piste sur toute sa longueur
@@ -344,21 +345,21 @@ impl BotBrain {
                 let a_rear = arc_signed(pos, rear);
                 let a_front = arc_signed(pos, front);
                 let ahead = a_front > -6.0 && a_rear < 45.0;
-                if ahead && (lane - TRUCK_RADIUS).abs() < t.half_width + 1.9 {
+                if ahead && (lane - mid).abs() < t.half_width + 1.9 {
                     cost += 100.0;
                 }
-                if self.clear_truck > 0.0 && (lane - TRUCK_RADIUS).abs() < 4.0 {
+                if self.clear_truck > 0.0 && (lane - mid).abs() < 4.0 {
                     cost += 40.0;
                 }
                 // il arrive derrière nous et on n'est pas plus rapide que lui
                 let behind = a_front < 0.0 && a_front > -30.0 && me.speed < t.speed() + 4.0;
-                if behind && (lane - TRUCK_RADIUS).abs() < t.half_width + 1.9 {
+                if behind && (lane - mid).abs() < t.half_width + 1.9 {
                     cost += 80.0;
                 }
             }
             for o in &world.oil {
                 let a = arc_signed(pos, *o);
-                if a > -2.0 && a < 40.0 && (o.length() - lane).abs() < OIL_RADIUS + 1.3 {
+                if a > -2.0 && a < 40.0 && (track_r(*o) - lane).abs() < OIL_RADIUS + 1.3 {
                     cost += 50.0;
                 }
             }
@@ -367,7 +368,7 @@ impl BotBrain {
                     continue;
                 }
                 let a = arc_signed(pos, c.pos2);
-                if a > -1.0 && a < 22.0 && (c.pos2.length() - lane).abs() < 2.6 {
+                if a > -1.0 && a < 22.0 && (track_r(c.pos2) - lane).abs() < 2.6 {
                     cost += if c.dead { 60.0 } else { 18.0 };
                 }
             }
@@ -378,28 +379,30 @@ impl BotBrain {
         best.1
     }
 
-    /// Coup de volant qu'il faut garder pour tourner en rond au rayon
-    /// `radius` à la vitesse `speed` (l'anneau tourne vers la droite) : sans
-    /// lui, la voiture reste toujours un peu à l'extérieur de sa trajectoire
-    fn ring_feedforward(speed: f32, radius: f32) -> f32 {
+    /// Coup de volant qu'il faut garder pour suivre la courbure de la piste
+    /// là où se trouve `pos`, à la vitesse `speed` : sans lui, la voiture
+    /// reste toujours un peu à l'extérieur de sa trajectoire
+    fn ring_feedforward(speed: f32, pos: Vec2) -> f32 {
+        let (u, r) = track_uv(pos);
+        let k = layout().curvature(u, r).clamp(-0.2, 0.2);
         let ramp = (speed.abs() / 8.0).min(1.0).max(0.05);
-        -(speed / radius.max(5.0) / (STEER_RATE * ramp)).clamp(-0.6, 0.6)
+        -(speed * k / (STEER_RATE * ramp)).clamp(-0.6, 0.6)
     }
 
-    /// Avance le long de l'anneau, au rayon `self.lane`
+    /// Avance le long de la piste, sur la voie `self.lane` (position r)
     fn follow_lane(&mut self, me: &SelfView, target_lane: f32, dt: f32) -> f32 {
         // Avant la bosse : pas trop près du mur extérieur (en l'air, la
         // voiture file tout droit et se rapproche du bord)
-        let to_bump = wrap_pi(BUMP_CENTER - track_angle(me.car.pos2)) * TRUCK_RADIUS;
-        let target_lane = if (-3.0..45.0).contains(&to_bump) { target_lane.clamp(33.5, 37.0) } else { target_lane };
+        let to_bump = layout().nearest_jump(track_angle(me.car.pos2)).unwrap_or(f32::MAX);
+        let target_lane = if (-3.0..45.0).contains(&to_bump) { target_lane.clamp(lane_r(-0.65), lane_r(-0.3)) } else { target_lane };
         self.lane_target = target_lane;
         // (le rayon visé part toujours d'où l'on est vraiment)
-        let here = me.car.pos2.length();
+        let here = track_r(me.car.pos2);
         self.lane = self.lane.clamp(here - 2.5, here + 2.5);
         let step = 6.0 * dt;
         self.lane += (self.lane_target - self.lane).clamp(-step, step);
         let look = (me.speed.abs() * 0.5).clamp(7.0, 18.0);
-        let a = track_angle(me.car.pos2) + look / self.lane;
+        let a = track_angle(me.car.pos2) + look / mid_r();
         let target = track_point(a, self.lane);
         // (viser un point de l'anneau tient déjà compte de sa courbure)
         steer_towards(me.car.pos2, me.car.fwd, target, 2.4, false)
@@ -408,7 +411,7 @@ impl BotBrain {
     /// Vitesse à ne pas dépasser à l'approche de la bosse (un saut trop
     /// rapide finit souvent en tonneau), et volant à garder droit au sommet
     fn bump_limit(&self, p: &BotProfile, me: &SelfView) -> (f32, bool) {
-        let to_bump = wrap_pi(BUMP_CENTER - track_angle(me.car.pos2)) * me.car.pos2.length();
+        let to_bump = layout().nearest_jump(track_angle(me.car.pos2)).unwrap_or(f32::MAX);
         let limit = if (-4.0..35.0).contains(&to_bump) { p.bump_speed } else { f32::MAX };
         (limit, (-6.0..10.0).contains(&to_bump))
     }
@@ -422,7 +425,7 @@ impl BotBrain {
             let (th, br) = speed_control(me.speed, p.cruise * MAX_SPEED, 0.5);
             return (steer, th, br, true);
         }
-        let lane = self.choose_lane(me, world, 38.5, None);
+        let lane = self.choose_lane(me, world, lane_r(-0.15), None);
         let mut steer = self.follow_lane(me, lane, dt);
         let (limit, crest) = self.bump_limit(p, me);
         if crest {
@@ -439,7 +442,7 @@ impl BotBrain {
         let steer = if arc < 14.0 {
             steer_towards(me.car.pos2, me.car.fwd, v, 2.4, false)
         } else {
-            let lane = v.length().clamp(32.5, 47.5);
+            let lane = track_r(v).clamp(lane_r(-0.75), lane_r(0.75));
             self.follow_lane(me, lane, dt)
         };
         let target_speed = if arc < 20.0 { 17.0 } else { p.cruise * MAX_SPEED };
@@ -465,7 +468,7 @@ impl BotBrain {
                 self.leaving = false;
                 self.goal = Goal::Race;
                 self.clear_truck = 4.0;
-                self.lane = self.lane.min(36.0);
+                self.lane = self.lane.min(lane_r(-0.4));
                 self.note = "descendu du camion";
                 return self.drive_race(p, me, world, dt);
             }
@@ -495,7 +498,7 @@ impl BotBrain {
         let gap = arc_signed(pos, t.world(t.u_tip, 0.0));
         // Le camion est loin devant : on roule pour le rattraper
         if gap > 45.0 {
-            let lane = self.choose_lane(me, world, TRUCK_RADIUS, None);
+            let lane = self.choose_lane(me, world, mid_r(), None);
             let steer = self.follow_lane(me, lane, dt);
             let (th, br) = speed_control(me.speed, p.cruise * MAX_SPEED, 0.5);
             return (steer, th, br, false);
@@ -504,7 +507,7 @@ impl BotBrain {
         let in_line = u > t.u_tip - 2.0 && u < t.bed_start + 0.5 && v.abs() < t.half_width + 0.4;
         if (in_line || me.car.on_truck) && self.retry <= 0.0 {
             let aim = t.world(u + 6.0, 0.0);
-            let ff = Self::ring_feedforward(me.speed, pos.length()) * 0.8;
+            let ff = Self::ring_feedforward(me.speed, pos) * 0.8;
             let steer = (steer_towards(pos, me.car.fwd, aim, 2.6, false) + ff).clamp(-1.0, 1.0);
             let (th, br) = speed_control(rel, if charge { 8.0 } else { 5.5 }, 0.4);
             return (steer, th, br, true);
@@ -514,12 +517,12 @@ impl BotBrain {
         let front_gap = arc_signed(t.world(t.u_end, 0.0), pos);
         if u > t.u_tip - 1.0 && self.retry <= 0.0 {
             if front_gap > 40.0 {
-                let lane = self.choose_lane(me, world, 38.5, None);
+                let lane = self.choose_lane(me, world, lane_r(-0.15), None);
                 let steer = self.follow_lane(me, lane, dt);
                 let (th, br) = speed_control(me.speed, p.cruise * MAX_SPEED, 0.5);
                 return (steer, th, br, false);
             }
-            let side = if me.car.pos2.length() < TRUCK_RADIUS { 34.5 } else { 45.5 };
+            let side = if track_r(me.car.pos2) < mid_r() { lane_r(-0.55) } else { lane_r(0.55) };
             let steer = self.follow_lane(me, side, dt);
             let (th, br) = speed_control(me.speed, (truck_speed - 7.0).max(4.0), 0.5);
             self.note = "je laisse passer le camion";
@@ -536,7 +539,7 @@ impl BotBrain {
         }
         let look = (5.0 + (u - t.u_tip).abs().min(20.0) * 0.25).clamp(4.0, 9.0);
         let aim = t.world(u + look, 0.0);
-        let ff = Self::ring_feedforward(me.speed, pos.length()) * 0.8;
+        let ff = Self::ring_feedforward(me.speed, pos) * 0.8;
         let steer = (steer_towards(pos, me.car.fwd, aim, 2.6, false) + ff).clamp(-1.0, 1.0);
         let rel_target = if self.retry > 0.0 {
             -4.0
@@ -584,7 +587,7 @@ impl BotBrain {
             if let Some(t) = world.truck {
                 let behind = arc_signed(t.world(t.u_end, 0.0), me.car.pos2);
                 if behind > 2.0 && behind < 40.0 {
-                    let steer = self.follow_lane(me, TRUCK_RADIUS, dt);
+                    let steer = self.follow_lane(me, mid_r(), dt);
                     let (th, br) = speed_control(me.speed, t.speed() + 3.0, 0.5);
                     return (steer, th, br, false);
                 }
@@ -637,7 +640,7 @@ impl BotBrain {
             _ => None,
         };
         let angle_now = (track_angle(pos)).rem_euclid(TAU);
-        let zone_ending = angle_now > TAU - 0.18;
+        let zone_ending = zone_at(angle_now) == Zone::Use && layout().zone_remaining(angle_now) < 7.0;
 
         // ── Roquette ──
         if me.inv.rocket > 0 {
@@ -686,7 +689,7 @@ impl BotBrain {
 
         // ── Booster : charger un adversaire pour le retourner ──
         // (pas juste avant la bosse : à cette vitesse, c'est le tonneau assuré)
-        let to_bump = wrap_pi(BUMP_CENTER - track_angle(pos)) * TRUCK_RADIUS;
+        let to_bump = layout().nearest_jump(track_angle(pos)).unwrap_or(f32::MAX);
         let bump_near = (-5.0..70.0).contains(&to_bump);
         if me.inv.booster > 0 && me.health.hp >= p.ram_min_hp && !me.car.on_truck && !bump_near {
             for c in &opponents {
@@ -721,11 +724,11 @@ impl BotBrain {
         // ── Huile : un adversaire nous colle, ou le camion arrive derrière ──
         // (jamais sur la route du camion, sauf exprès : il glisserait et
         // secouerait ceux qui se soignent dessus... dont nous, bientôt)
-        let on_truck_path = (pos.length() - TRUCK_RADIUS).abs() < TRUCK_HALF_WIDTH + OIL_RADIUS + 0.5;
+        let on_truck_path = (track_r(pos) - mid_r()).abs() < TRUCK_HALF_WIDTH + OIL_RADIUS + 0.5;
         if me.inv.oil > 0 && (!on_truck_path || squatter.is_some()) {
             for c in &opponents {
                 let behind = arc_signed(c.pos2, pos);
-                let same_lane = (c.pos2.length() - pos.length()).abs() < 2.3;
+                let same_lane = (track_r(c.pos2) - track_r(pos)).abs() < 2.3;
                 if (3.0..22.0).contains(&behind) && same_lane && c.vel2.length() > 8.0 && self.rand() < 0.2 + p.aggression * 0.4 {
                     self.pending_item = Some((ItemKind::Oil, p.reaction * 0.5));
                     self.note = "de l'huile pour toi";
@@ -734,7 +737,7 @@ impl BotBrain {
             }
             if let (Some(_), Some(t)) = (squatter, world.truck) {
                 let behind = arc_signed(t.world(t.u_end, 0.0), pos);
-                if (4.0..24.0).contains(&behind) && (pos.length() - TRUCK_RADIUS).abs() < 1.6 {
+                if (4.0..24.0).contains(&behind) && (track_r(pos) - mid_r()).abs() < 1.6 {
                     self.pending_item = Some((ItemKind::Oil, p.reaction * 0.3));
                     self.note = "de l'huile devant le camion";
                     return;

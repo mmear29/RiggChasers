@@ -15,7 +15,7 @@ pub(crate) fn place_car(
 ) {
     body.place(tf, pos, yaw);
     trail.prev = None;
-    race.last_angle = pos.z.atan2(pos.x);
+    race.last_angle = track_angle(Vec2::new(pos.x, pos.z));
 }
 
 /// Tout ce qu'il faut pour faire rouler un véhicule simulé sur cette machine
@@ -208,11 +208,11 @@ fn drive_one(
         if health.dead_wait >= RESPAWN_DELAY || controls.action {
             // Réapparition au milieu de la ligne d'arrivée, dans le sens de la
             // course, sauf si le camion y passe : alors juste derrière lui
-            let a = safe_respawn_angle(ground, 0.0);
-            let r = (INNER_R + OUTER_R) / 2.0;
-            let (x, z) = (r * a.cos(), r * a.sin());
+            let a = safe_respawn_angle(ground, layout().start_u);
+            let p = track_point(a, mid_r());
+            let (x, z) = (p.x, p.y);
             let h = ground_height_at(ground, x, z);
-            place_car(tf, body, trail, race, Vec3::new(x, h, z), PI - a);
+            place_car(tf, body, trail, race, Vec3::new(x, h, z), track_yaw(a));
             race.progress = 0.0; // le tour en cours repart de la ligne
             *effects = ActiveEffects::default();
             health.hp = MAX_HP;
@@ -231,11 +231,11 @@ fn drive_one(
     // piste (ou, si le camion est à cet endroit, une dizaine de mètres
     // derrière lui) ──
     if body.flipped && controls.action {
-        let a = truck_free_angle(ground, tf.translation.z.atan2(tf.translation.x));
-        let r = (INNER_R + OUTER_R) / 2.0;
-        let (x, z) = (r * a.cos(), r * a.sin());
+        let a = truck_free_angle(ground, track_angle(Vec2::new(tf.translation.x, tf.translation.z)));
+        let p = track_point(a, mid_r());
+        let (x, z) = (p.x, p.y);
         let h = ground_height_at(ground, x, z);
-        place_car(tf, body, trail, race, Vec3::new(x, h + 0.3, z), PI - a);
+        place_car(tf, body, trail, race, Vec3::new(x, h + 0.3, z), track_yaw(a));
         health.immune = health.immune.max(FLIP_IMMUNITY);
         car_status.0 = health.status();
         if is_local {
@@ -248,7 +248,7 @@ fn drive_one(
 
     // ── Zone de la piste : vert = ramassage, neutre = rien, rouge = utilisation ──
     let pos2 = Vec2::new(tf.translation.x, tf.translation.z);
-    let zone_angle = normalize_angle(pos2.y.atan2(pos2.x));
+    let zone_angle = track_angle(pos2);
     let prev_zone = race.zone;
     race.zone = zone_at(zone_angle);
     // Les objets ne s'activent que si l'on entre dans la zone rouge par la
@@ -278,10 +278,11 @@ fn drive_one(
     match race.zone {
         Zone::Pickup => {
             // Dans la zone verte, on reçoit automatiquement un exemplaire de
-            // chacun des trois objets (au plus un de chaque type).
-            inv.booster = 1;
-            inv.oil = 1;
-            inv.rocket = 1;
+            // chacun des objets que le mode permet (au plus un de chaque type).
+            let allowed = active_mode().rules.items;
+            inv.booster = allowed.booster as u8;
+            inv.oil = allowed.oil as u8;
+            inv.rocket = allowed.rocket as u8;
         }
         Zone::Use => {
             // Utilisation : clic gauche sur l'objet sélectionné
@@ -650,7 +651,7 @@ fn drive_one(
             // Voxels perdus : on ne se soigne qu'avec ceux qu'on a ramassés
             // et rapportés (chacun vaut sa part de la vie totale)
             // (soins renforcés pendant un événement camion)
-            let mut amount = dt * TRUCK_HEAL_PER_SEC * heal_slot.1;
+            let mut amount = dt * active_mode().tuning.heal_per_sec * heal_slot.1;
             if health.voxels_lost > 0 {
                 amount = amount.min(health.heal_credit);
                 health.heal_credit -= amount;
@@ -747,8 +748,8 @@ fn drive_one(
         trail.prev = None;
     }
 
-    // Comptage des tours : on cumule l'angle parcouru autour du centre
-    let angle = pos.z.atan2(pos.x);
+    // Comptage des tours : on cumule le chemin parcouru le long de la piste
+    let angle = track_angle(Vec2::new(pos.x, pos.z));
     let mut delta = angle - race.last_angle;
     if delta > PI {
         delta -= TAU;
@@ -781,15 +782,15 @@ fn drive_one(
 /// endroit (à une largeur de voiture près), juste derrière lui
 pub(crate) fn truck_free_angle(ground: &Ground, wanted: f32) -> f32 {
     let Some(obs) = ground.obstacles.first() else { return wanted };
-    let r = (INNER_R + OUTER_R) / 2.0;
-    let spot = Vec2::new(r * wanted.cos(), r * wanted.sin());
+    let r = mid_r();
+    let spot = track_point(wanted, r);
     let (u, v) = obs.local(spot.x, spot.y);
     let u_min = obs.segments.iter().map(|s| s.u_start).fold(0.0_f32, f32::min);
     let u_max = obs.segments.iter().map(|s| s.u_end).fold(0.0_f32, f32::max);
     let margin = 3.0; // une voiture : on ne réapparaît ni dans le camion ni collé à lui
     if u > u_min - margin && u < u_max + margin && v.abs() < obs.half_width + margin {
         let rear = obs.anchor + obs.forward() * u_min;
-        rear.y.atan2(rear.x) - RESPAWN_BEHIND_TRUCK / r
+        track_angle(rear) - RESPAWN_BEHIND_TRUCK / r
     } else {
         wanted
     }
@@ -798,14 +799,14 @@ pub(crate) fn truck_free_angle(ground: &Ground, wanted: f32) -> f32 {
 pub(crate) fn safe_respawn_angle(ground: &Ground, wanted: f32) -> f32 {
     let Some(obs) = ground.obstacles.first() else { return wanted };
     let wrap = |x: f32| (x + PI).rem_euclid(TAU) - PI;
-    let r = (INNER_R + OUTER_R) / 2.0;
+    let r = mid_r();
     // arrière (bout des rampes) et avant (cabine) du camion
     let u_min = obs.segments.iter().map(|s| s.u_start).fold(0.0_f32, f32::min);
     let u_max = obs.segments.iter().map(|s| s.u_end).fold(0.0_f32, f32::max);
     let rear = obs.anchor + obs.forward() * u_min;
     let front = obs.anchor + obs.forward() * u_max;
-    let a_rear = rear.y.atan2(rear.x);
-    let length = wrap(front.y.atan2(front.x) - a_rear).abs();
+    let a_rear = track_angle(rear);
+    let length = wrap(track_angle(front) - a_rear).abs();
     // position de la réapparition par rapport à l'arrière du camion
     // (positive : devant lui, dans le sens de la course)
     let s = wrap(wanted - a_rear);

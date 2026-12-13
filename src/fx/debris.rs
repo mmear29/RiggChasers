@@ -116,6 +116,7 @@ pub(crate) fn update_debris(
     mut q: Query<(Entity, &mut Debris, &mut Transform, Option<&ShortLived>, Has<LooseVoxel>)>,
 ) {
     let dt = time.delta_secs().min(0.05);
+    let lay = layout();
     if dt <= 0.0 {
         return;
     }
@@ -157,7 +158,7 @@ pub(crate) fn update_debris(
             tf.translation.x = out.x;
             tf.translation.z = out.y;
             // poussé par le flanc du camion qui passe
-            let carried = Vec2::new(-out.y, out.x) * obs.angular_velocity;
+            let carried = obs.velocity_at(out.x, out.y);
             let push = obs.right() * (side * 2.5) + carried;
             d.vel = Vec3::new(push.x, d.vel.y.max(1.0), push.y);
             d.resting = false;
@@ -177,17 +178,13 @@ pub(crate) fn update_debris(
         tf.translation += d.vel * dt;
         // les murs de bordure les renvoient sur la piste (on peut les ramasser)
         let flat = Vec2::new(tf.translation.x, tf.translation.z);
-        let r = flat.length();
-        let (r_min, r_max) = (INNER_R + 0.15, OUTER_R - 0.15);
-        if (r > r_max || r < r_min) && r > 0.001 {
-            let radial = flat / r;
-            let k = r.clamp(r_min, r_max) / r;
-            tf.translation.x *= k;
-            tf.translation.z *= k;
-            let vr = d.vel.x * radial.x + d.vel.z * radial.y;
-            if (r > r_max && vr > 0.0) || (r < r_min && vr < 0.0) {
-                d.vel.x -= radial.x * vr * 1.4;
-                d.vel.z -= radial.y * vr * 1.4;
+        if let Some((at, out)) = lay.wall_clamp(flat, 0.15) {
+            tf.translation.x = at.x;
+            tf.translation.z = at.y;
+            let vr = d.vel.x * out.x + d.vel.z * out.y;
+            if vr > 0.0 {
+                d.vel.x -= out.x * vr * 1.4;
+                d.vel.z -= out.y * vr * 1.4;
             }
         }
         let spin = d.ang_vel * dt;
@@ -223,27 +220,26 @@ pub(crate) fn keep_voxels_in_play_area(
         Or<(With<Debris>, With<LooseVoxel>)>,
     >,
 ) {
-    let (r_min, r_max) = (INNER_R + PLAY_AREA_MARGIN, OUTER_R - PLAY_AREA_MARGIN);
+    let lay = layout();
     for (mut tf, mut debris, mut trailing) in &mut q {
         let mut p = tf.translation;
+        let mut moved = false;
         if !p.is_finite() {
             // perdu dans les calculs : posé sur la ligne de départ
-            p = Vec3::new((r_min + r_max) * 0.5, 0.0, 0.0);
+            let s = lay.point(lay.start_u, lay.mid_r);
+            p = Vec3::new(s.x, 0.0, s.y);
+            moved = true;
         }
-        // entre les murs (la piste est un anneau : point le plus proche = même angle)
+        // entre les murs : ramené au point le plus proche de la piste
         let flat = Vec2::new(p.x, p.z);
-        let r = flat.length();
-        let mut moved = false;
-        if r < r_min || r > r_max {
-            let dir = if r > 1e-4 { flat / r } else { Vec2::X };
-            let at = dir * r.clamp(r_min, r_max);
+        if let Some((at, dir)) = lay.wall_clamp(flat, PLAY_AREA_MARGIN) {
             p.x = at.x;
             p.z = at.y;
             moved = true;
             // plus d'élan vers le mur
             let kill = |v: &mut Vec3| {
                 let vr = v.x * dir.x + v.z * dir.y;
-                if (r > r_max && vr > 0.0) || (r < r_min && vr < 0.0) {
+                if vr > 0.0 {
                     v.x -= dir.x * vr;
                     v.z -= dir.y * vr;
                 }

@@ -31,6 +31,10 @@ pub(crate) enum MenuAction {
     ToggleNpc,
     /// Choix de la voiture : niveau du PNJ
     CycleDifficulty,
+    /// Menu principal -> menu de l'éditeur
+    OpenEditorMenu,
+    /// Menu de l'éditeur -> éditeur de circuit
+    OpenCircuitEditor,
 }
 
 /// Reconstruit l'interface quand l'écran change
@@ -60,6 +64,7 @@ pub(crate) fn rebuild_screen_ui(
                 menu_button(p, f, "Jouer", MenuAction::Play);
                 menu_button(p, f, "Paramètres", MenuAction::OpenSettings);
                 menu_button(p, f, "Classement", MenuAction::OpenLeaderboard);
+                menu_button(p, f, "Éditeur", MenuAction::OpenEditorMenu);
                 menu_button(p, f, "Quitter", MenuAction::Quit);
             });
         }
@@ -124,7 +129,15 @@ pub(crate) fn rebuild_screen_ui(
                 menu_button(p, f, "Retour", MenuAction::BackToMain);
             });
         }
-        AppState::Playing => {}
+        AppState::EditorMenu => {
+            menu_root(&mut commands).with_children(|p| {
+                menu_title(p, f, "Éditeur", 48.0);
+                menu_button(p, f, "Circuit", MenuAction::OpenCircuitEditor);
+                menu_note(p, f, "Formes, zones, bosses, décor... enregistrés dans assets/circuits");
+                menu_button(p, f, "Retour", MenuAction::BackToMain);
+            });
+        }
+        AppState::Playing | AppState::Editor => {}
     }
 }
 
@@ -141,6 +154,7 @@ pub(crate) fn menu_actions(
     mut exit: EventWriter<AppExit>,
     mut buttons: Query<(&Interaction, &MenuAction, &mut BackgroundColor, &mut BorderColor), Changed<Interaction>>,
     mut local: Query<&mut DrivenCar, With<LocalCar>>,
+    mut editor_test: ResMut<crate::editor::EditorTest>,
 ) {
     for (interaction, action, mut bg, mut border) in &mut buttons {
         match *interaction {
@@ -164,6 +178,8 @@ pub(crate) fn menu_actions(
                 play_ui(&mut commands, &settings, snd, 0.6);
                 match *action {
                 MenuAction::Play => next_screen.set(AppState::ModeSelect),
+                MenuAction::OpenEditorMenu => next_screen.set(AppState::EditorMenu),
+                MenuAction::OpenCircuitEditor => next_screen.set(AppState::Editor),
                 MenuAction::OpenLeaderboard => next_screen.set(AppState::Leaderboard),
                 MenuAction::OpenSettings => {
                     settings_return.0 = AppState::MainMenu;
@@ -216,7 +232,13 @@ pub(crate) fn menu_actions(
                     choice.0 = None;
                     setup.end_match();
                     settings_return.0 = AppState::MainMenu;
-                    next_screen.set(AppState::MainMenu);
+                    // (partie de test lancée depuis l'éditeur : on y retourne)
+                    if editor_test.0 {
+                        editor_test.0 = false;
+                        next_screen.set(AppState::Editor);
+                    } else {
+                        next_screen.set(AppState::MainMenu);
+                    }
                 }
                 MenuAction::Replay => {
                     if let Ok(mut car) = local.get_single_mut() {
@@ -245,7 +267,7 @@ pub(crate) fn escape_menu(
     mut next_screen: ResMut<NextState<AppState>>,
     mut settings_return: ResMut<SettingsReturn>,
 ) {
-    if !keys.just_pressed(KeyCode::Escape) {
+    if !keys.just_pressed(KeyCode::Escape) || *screen.get() == AppState::Editor {
         return;
     }
     if *screen.get() == AppState::Settings {

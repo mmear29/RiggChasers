@@ -1,0 +1,521 @@
+//! Panneaux de l'éditeur : barre du haut, outils, barre d'état, fenêtres de confirmation.
+
+use super::*;
+
+pub(crate) enum Action {
+    None,
+    Quit,
+    Test,
+}
+
+const ZONE_COLORS: [egui::Color32; 3] = [
+    egui::Color32::from_rgb(60, 200, 80),
+    egui::Color32::from_rgb(200, 200, 200),
+    egui::Color32::from_rgb(230, 60, 50),
+];
+
+pub(crate) fn zone_color(k: ZoneKind) -> egui::Color32 {
+    match k {
+        ZoneKind::Pickup => ZONE_COLORS[0],
+        ZoneKind::Neutral => ZONE_COLORS[1],
+        ZoneKind::Use => ZONE_COLORS[2],
+    }
+}
+
+pub(crate) fn top_bar(ui: &mut egui::Ui, st: &mut EditorState) -> Action {
+    let mut action = Action::None;
+    ui.horizontal_wrapped(|ui| {
+        ui.heading("Éditeur de circuit");
+        ui.separator();
+        ui.label("Nom :");
+        ui.add(egui::TextEdit::singleline(&mut st.data.name).desired_width(180.0));
+        ui.separator();
+        ui.menu_button("📄 Nouveau", |ui| {
+            ui.label("Partir d'une forme de base :");
+            for p in ShapePreset::ALL {
+                if ui.button(p.label()).clicked() {
+                    if st.unsaved() {
+                        st.confirm_new = Some(p);
+                    } else {
+                        new_circuit(st, p);
+                    }
+                    ui.close_menu();
+                }
+            }
+        });
+        ui.menu_button("📂 Ouvrir", |ui| {
+            for (id, name) in st.circuits.clone() {
+                let label = if id == BASE_CIRCUIT_ID { format!("{name} (lecture seule)") } else { name.clone() };
+                if ui.button(label).clicked() {
+                    match load_circuit(&id) {
+                        Ok(mut data) => {
+                            if id == BASE_CIRCUIT_ID {
+                                // on travaille sur une copie
+                                data.name = "Copie du circuit de base".into();
+                                st.load("", data);
+                            } else {
+                                st.load(&id, data);
+                            }
+                            st.message = format!("Circuit « {} » ouvert", st.data.name);
+                        }
+                        Err(e) => st.message = format!("Impossible d'ouvrir : {e}"),
+                    }
+                    ui.close_menu();
+                }
+            }
+        });
+        if ui.button("💾 Enregistrer").clicked() {
+            save(st, false);
+        }
+        if ui.button("Enregistrer sous").on_hover_text("Nouveau fichier, d'après le nom du circuit").clicked() {
+            save(st, true);
+        }
+        let can_delete = !st.id.is_empty() && st.id != BASE_CIRCUIT_ID;
+        if ui.add_enabled(can_delete, egui::Button::new("🗑 Supprimer")).clicked() {
+            st.confirm_delete = true;
+        }
+        ui.separator();
+        if ui.add_enabled(!st.undo.is_empty(), egui::Button::new("Annuler")).on_hover_text("Ctrl+Z").clicked() {
+            st.undo();
+        }
+        if ui.add_enabled(!st.redo.is_empty(), egui::Button::new("Rétablir")).on_hover_text("Ctrl+Y").clicked() {
+            st.redo();
+        }
+        ui.separator();
+        if ui.button("🎯 Recentrer").clicked() {
+            st.view.fit_pending = true;
+        }
+        if ui.button(egui::RichText::new("▶ Tester").strong()).on_hover_text("Lancer une partie solo sur ce circuit").clicked() {
+            action = Action::Test;
+        }
+        if ui.button("Quitter").clicked() {
+            if st.unsaved() {
+                st.confirm_quit = true;
+            } else {
+                action = Action::Quit;
+            }
+        }
+    });
+    action
+}
+
+fn new_circuit(st: &mut EditorState, p: ShapePreset) {
+    let mut data = CircuitData::from_preset(p, 1.0, 1.0);
+    data.name = format!("Circuit {}", p.label().to_lowercase());
+    st.preset = p;
+    st.load("", data);
+    st.saved = CircuitData::from_preset(ShapePreset::Ring, 0.0, 1.0); // (jamais enregistré)
+    st.message = format!("Nouveau circuit : {}", p.label());
+}
+
+fn save(st: &mut EditorState, as_new: bool) {
+    if st.data.name.trim().is_empty() {
+        st.message = "Donne un nom au circuit avant de l'enregistrer".into();
+        return;
+    }
+    let mut id = if as_new || st.id.is_empty() || st.id == BASE_CIRCUIT_ID { String::new() } else { st.id.clone() };
+    if id.is_empty() {
+        // nouveau fichier : nom tiré du nom du circuit, sans écraser un autre
+        let base = circuit_file_id(&st.data.name);
+        id = base.clone();
+        let mut k = 2;
+        while std::path::Path::new(&format!("{CIRCUITS_DIR}/{id}.json")).exists() {
+            id = format!("{base}_{k}");
+            k += 1;
+        }
+    }
+    // (circuit sans auteur, ou copie du circuit de base : il devient à nous)
+    if st.data.author.is_empty() || st.data.author == "Ring Racers" {
+        st.data.author = st.author_tag.clone();
+    }
+    match save_circuit(&id, &st.data) {
+        Ok(id) => {
+            st.id = id.clone();
+            st.saved = st.data.clone();
+            st.message = format!("Enregistré dans {CIRCUITS_DIR}/{id}.json");
+            st.refresh_files();
+        }
+        Err(e) => st.message = format!("Échec de l'enregistrement : {e}"),
+    }
+}
+
+pub(crate) fn status_bar(ui: &mut egui::Ui, st: &EditorState) {
+    ui.horizontal_wrapped(|ui| {
+        let lay = &st.layout;
+        ui.label(format!("Longueur : {:.0} m   Largeur : {:.0} m", lay.length, lay.half_w * 2.0));
+        ui.separator();
+        let file = if st.id.is_empty() { "pas encore enregistré".to_string() } else { format!("{}.json", st.id) };
+        ui.label(format!("Fichier : {file}{}", if st.unsaved() { " (modifié)" } else { "" }));
+        if !st.message.is_empty() {
+            ui.separator();
+            ui.label(egui::RichText::new(&st.message).color(egui::Color32::from_rgb(140, 200, 255)));
+        }
+    });
+    for p in &st.problems {
+        ui.label(egui::RichText::new(format!("⚠ {p}")).color(egui::Color32::from_rgb(255, 170, 60)));
+    }
+}
+
+pub(crate) fn tool_panel(ui: &mut egui::Ui, st: &mut EditorState) {
+    ui.horizontal_wrapped(|ui| {
+        for (t, label) in [(Tool::Shape, "Forme"), (Tool::Start, "Départ"), (Tool::Zones, "Zones"), (Tool::Bumps, "Bosses"), (Tool::Props, "Décor")] {
+            if ui.selectable_label(st.tool == t, egui::RichText::new(label).size(16.0)).clicked() {
+                st.tool = t;
+                st.drawing.clear();
+            }
+        }
+    });
+    ui.separator();
+    match st.tool {
+        Tool::Shape => shape_panel(ui, st),
+        Tool::Start => start_panel(ui, st),
+        Tool::Zones => zones_panel(ui, st),
+        Tool::Bumps => bumps_panel(ui, st),
+        Tool::Props => props_panel(ui, st),
+    }
+    ui.add_space(12.0);
+    ui.separator();
+    ui.small("Vue : molette = zoom, clic droit (ou molette) glissé = déplacer");
+}
+
+fn shape_panel(ui: &mut egui::Ui, st: &mut EditorState) {
+    ui.label(egui::RichText::new("Forme de base").strong());
+    egui::Grid::new("presets").num_columns(2).show(ui, |ui| {
+        for (k, p) in ShapePreset::ALL.into_iter().enumerate() {
+            let selected = st.data.shape.preset == p.id();
+            if ui.selectable_label(selected, p.label()).clicked() {
+                st.preset = p;
+                st.size = 1.0;
+                st.stretch = 1.0;
+                st.shape_base = p.points(1.0, 1.0);
+                st.set_points(&st.shape_base.clone());
+                st.data.shape.preset = p.id().into();
+                st.view.fit_pending = true;
+                st.freehand = false;
+            }
+            if k % 2 == 1 {
+                ui.end_row();
+            }
+        }
+    });
+    ui.add_space(6.0);
+    let mut changed = false;
+    changed |= ui.add(egui::Slider::new(&mut st.size, 0.5..=3.0).text("Taille")).changed();
+    changed |= ui.add(egui::Slider::new(&mut st.stretch, 0.4..=2.5).text("Étirement")).changed();
+    if changed {
+        let c = st.shape_base.iter().fold(Vec2::ZERO, |a, p| a + *p) / st.shape_base.len().max(1) as f32;
+        let sx = st.size * st.stretch.sqrt();
+        let sz = st.size / st.stretch.sqrt();
+        let pts: Vec<Vec2> = st.shape_base.iter().map(|p| c + Vec2::new((p.x - c.x) * sx, (p.y - c.y) * sz)).collect();
+        st.set_points(&pts);
+    }
+    ui.add(egui::Slider::new(&mut st.data.track_width, 8.0..=40.0).text("Largeur de piste (m)"));
+    ui.add_space(6.0);
+    ui.separator();
+    ui.label(egui::RichText::new("Dessin à main levée").strong());
+    let label = if st.freehand { "✏ Dessin activé (clic gauche glissé)" } else { "✏ Dessiner une forme" };
+    if ui.selectable_label(st.freehand, label).clicked() {
+        st.freehand = !st.freehand;
+        st.drawing.clear();
+    }
+    ui.small("Le sens du dessin donne le sens de la course. La boucle se referme toute seule.");
+    ui.separator();
+    ui.label(egui::RichText::new("Retoucher la forme").strong());
+    ui.small("Glisse un point blanc de la ligne centrale : les voisins suivent selon le rayon d'influence.");
+    ui.add(egui::Slider::new(&mut st.influence, 0.0..=40.0).text("Rayon d'influence (m)"));
+    ui.horizontal(|ui| {
+        if ui.button("Lisser").clicked() {
+            let mut pts: Vec<Vec2> = st.data.shape.points.iter().map(|p| Vec2::new(p[0], p[1])).collect();
+            smooth_loop(&mut pts, 2);
+            st.set_points(&pts);
+            st.reset_shape_base();
+        }
+        if ui.button("Inverser le sens").clicked() {
+            reverse_direction(&mut st.data);
+            st.reset_shape_base();
+        }
+    });
+}
+
+/// Lissage d'une boucle (chaque point se rapproche de ses voisins)
+pub(crate) fn smooth_loop(pts: &mut [Vec2], passes: usize) {
+    let n = pts.len();
+    if n < 4 {
+        return;
+    }
+    for _ in 0..passes {
+        let old = pts.to_vec();
+        for i in 0..n {
+            pts[i] = old[i] * 0.5 + (old[(i + n - 1) % n] + old[(i + 1) % n]) * 0.25;
+        }
+    }
+}
+
+/// On roule dans l'autre sens : la forme est parcourue à l'envers, et les
+/// positions le long de la boucle (départ, zones, bosses) sont retournées
+pub(crate) fn reverse_direction(c: &mut CircuitData) {
+    c.shape.points.reverse();
+    // le premier point reste le même (u = 0 au même endroit)
+    c.shape.points.rotate_right(1);
+    let flip = |f: f32| (1.0 - f).rem_euclid(1.0);
+    c.start = flip(c.start);
+    c.truck_start = flip(c.truck_start);
+    for z in &mut c.zones {
+        let (s, e) = (flip(z.end), flip(z.start));
+        z.start = s;
+        z.end = e;
+    }
+    for b in &mut c.bumps {
+        b.at = flip(b.at);
+        b.offset = -b.offset;
+    }
+}
+
+fn pct(ui: &mut egui::Ui, v: &mut f32, text: &str) -> bool {
+    let mut p = *v * 100.0;
+    let changed = ui.add(egui::Slider::new(&mut p, 0.0..=100.0).text(text).suffix(" %").fixed_decimals(1)).changed();
+    if changed {
+        *v = (p / 100.0).rem_euclid(1.0);
+    }
+    changed
+}
+
+fn start_panel(ui: &mut egui::Ui, st: &mut EditorState) {
+    ui.label(egui::RichText::new("Ligne de départ / arrivée").strong());
+    ui.small("Clique sur la piste pour placer la ligne (ou glisse-la). Les voitures partent juste derrière.");
+    ui.horizontal(|ui| {
+        ui.radio_value(&mut st.place_truck, false, "Ligne de départ");
+        ui.radio_value(&mut st.place_truck, true, "Départ du camion");
+    });
+    pct(ui, &mut st.data.start, "Ligne de départ");
+    pct(ui, &mut st.data.truck_start, "Camion");
+}
+
+fn zones_panel(ui: &mut egui::Ui, st: &mut EditorState) {
+    ui.label(egui::RichText::new("Zones de la piste").strong());
+    ui.small("Chaque zone va de sa ligne de début à sa ligne de fin (dans le sens de la course). Glisse les poignées dans la vue. Hors zone : neutre, béton.");
+    let mut remove = None;
+    for (i, z) in st.data.zones.iter_mut().enumerate() {
+        let selected = st.selected_zone == Some(i);
+        egui::Frame::group(ui.style())
+            .stroke(egui::Stroke::new(if selected { 2.0_f32 } else { 1.0 }, zone_color(z.kind)))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.selectable_label(selected, format!("Zone {}", i + 1)).clicked() {
+                        st.selected_zone = Some(i);
+                    }
+                    if ui.small_button("🗑").on_hover_text("Supprimer cette zone").clicked() {
+                        remove = Some(i);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    egui::ComboBox::from_id_salt(("kind", i)).selected_text(z.kind.label()).show_ui(ui, |ui| {
+                        for k in ZoneKind::ALL {
+                            ui.selectable_value(&mut z.kind, k, k.label());
+                        }
+                    });
+                    egui::ComboBox::from_id_salt(("soil", i)).selected_text(z.soil.label()).show_ui(ui, |ui| {
+                        for s in Soil::ALL {
+                            ui.selectable_value(&mut z.soil, s, s.label());
+                        }
+                    });
+                });
+                pct(ui, &mut z.start, "Début");
+                pct(ui, &mut z.end, "Fin");
+            });
+    }
+    if let Some(i) = remove {
+        st.data.zones.remove(i);
+        st.selected_zone = None;
+    }
+    if ui.button("➕ Ajouter une zone").clicked() {
+        let start = st.data.zones.last().map_or(0.0, |z| z.end);
+        st.data.zones.push(ZoneData { kind: ZoneKind::Neutral, soil: Soil::Concrete, start, end: (start + 0.1).rem_euclid(1.0) });
+        st.selected_zone = Some(st.data.zones.len() - 1);
+    }
+    ui.add_space(6.0);
+    ui.small("Sols : terre + herbe (marque un peu), béton (lisse, rien ne s'y marque), boue (très molle, ornières et éclaboussures).");
+}
+
+fn bumps_panel(ui: &mut egui::Ui, st: &mut EditorState) {
+    ui.label(egui::RichText::new("Bosses et creux").strong());
+    ui.small("Clique sur la piste pour en ajouter, sur une bosse pour la choisir ; glisse-la pour la déplacer.");
+    ui.horizontal(|ui| {
+        ui.label("Nouvelle :");
+        ui.radio_value(&mut st.new_bump_dip, false, "Bosse");
+        ui.radio_value(&mut st.new_bump_dip, true, "Creux");
+    });
+    let hw = st.layout.half_w;
+    if let Some(i) = st.selected_bump.filter(|i| *i < st.data.bumps.len()) {
+        ui.separator();
+        let b = &mut st.data.bumps[i];
+        ui.label(egui::RichText::new(format!("{} n° {}", if b.height >= 0.0 { "Bosse" } else { "Creux" }, i + 1)).strong());
+        let mut dip = b.height < 0.0;
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut dip, false, "Bosse");
+            ui.radio_value(&mut dip, true, "Creux");
+        });
+        let mut h = b.height.abs();
+        ui.add(egui::Slider::new(&mut h, 0.05..=4.0).text(if dip { "Profondeur (m)" } else { "Hauteur (m)" }));
+        b.height = if dip { -h } else { h };
+        ui.add(egui::Slider::new(&mut b.length, 1.0..=60.0).text("Longueur (m)"));
+        ui.add(egui::Slider::new(&mut b.width, 1.0_f32..=(hw * 2.0 + 20.0)).text("Largeur (m)"));
+        pct(ui, &mut b.at, "Position");
+        ui.add(egui::Slider::new(&mut b.offset, -hw..=hw).text("Décalage (m)"));
+        if ui.button("Toute la largeur").clicked() {
+            b.width = hw * 2.0 + 20.0;
+            b.offset = 0.0;
+        }
+        if ui.button("🗑 Supprimer").clicked() {
+            st.data.bumps.remove(i);
+            st.selected_bump = None;
+        }
+    }
+    ui.separator();
+    ui.small(format!("{} bosse(s) / creux", st.data.bumps.len()));
+}
+
+fn props_panel(ui: &mut egui::Ui, st: &mut EditorState) {
+    ui.label(egui::RichText::new("Décor").strong());
+    ui.horizontal(|ui| {
+        ui.radio_value(&mut st.prop_mode, PropMode::Paint, "Peindre");
+        ui.radio_value(&mut st.prop_mode, PropMode::Erase, "Effacer");
+        ui.radio_value(&mut st.prop_mode, PropMode::Place, "Objet");
+    });
+    let mut models = vec![PROP_TREE.to_string()];
+    models.extend(st.models.iter().cloned());
+    let name = |m: &str| if m == PROP_TREE { "Arbre".to_string() } else { m.trim_start_matches("props/").to_string() };
+    match st.prop_mode {
+        PropMode::Paint | PropMode::Erase => {
+            if st.prop_mode == PropMode::Paint {
+                ui.small("Peins (clic gauche glissé) la zone où les props apparaissent. Jamais sur la piste.");
+                egui::ComboBox::from_label("Prop").selected_text(name(&st.brush_prop)).show_ui(ui, |ui| {
+                    for m in &models {
+                        ui.selectable_value(&mut st.brush_prop, m.clone(), name(m));
+                    }
+                });
+                ui.add(egui::Slider::new(&mut st.brush_density, 0.1..=6.0).text("Densité (/100 m²)"));
+            } else {
+                ui.small("Efface les zones peintes et les objets sous le pinceau.");
+            }
+            ui.add(egui::Slider::new(&mut st.brush_radius, 2.0..=40.0).text("Rayon du pinceau (m)"));
+            if ui.button("Tout effacer (zones peintes)").clicked() {
+                st.data.props.painted.clear();
+            }
+        }
+        PropMode::Place => {
+            ui.small("Clique pour poser l'objet choisi, clique sur un objet pour le choisir, glisse-le pour le déplacer.");
+            egui::ComboBox::from_label("Objet").selected_text(name(&st.place_model)).show_ui(ui, |ui| {
+                for m in &models {
+                    ui.selectable_value(&mut st.place_model, m.clone(), name(m));
+                }
+            });
+            if ui.button("↻ Rafraîchir la liste").on_hover_text(format!("Fichiers .glb, .gltf ou .obj du dossier {PROPS_DIR}")).clicked() {
+                st.models = list_prop_models();
+            }
+            ui.small(format!("Pour importer un objet : copie-le dans {PROPS_DIR}"));
+            ui.small("Arbres posés sur la piste (en rouge) : ils n'apparaissent pas en jeu.");
+            if let Some(i) = st.selected_object.filter(|i| *i < st.data.props.objects.len()) {
+                ui.separator();
+                let o = &mut st.data.props.objects[i];
+                ui.label(egui::RichText::new(format!("Objet : {}", name(&o.model))).strong());
+                egui::Grid::new("obj").num_columns(2).show(ui, |ui| {
+                    ui.label("Position x");
+                    ui.add(egui::DragValue::new(&mut o.pos[0]).speed(0.2).suffix(" m"));
+                    ui.end_row();
+                    ui.label("Position z");
+                    ui.add(egui::DragValue::new(&mut o.pos[2]).speed(0.2).suffix(" m"));
+                    ui.end_row();
+                    ui.label("Hauteur");
+                    ui.add(egui::DragValue::new(&mut o.pos[1]).speed(0.05).suffix(" m"));
+                    ui.end_row();
+                });
+                ui.add(egui::Slider::new(&mut o.rot[1], -180.0..=180.0).text("Rotation (°)"));
+                ui.collapsing("Inclinaison", |ui| {
+                    ui.add(egui::Slider::new(&mut o.rot[0], -180.0..=180.0).text("Autour de x (°)"));
+                    ui.add(egui::Slider::new(&mut o.rot[2], -180.0..=180.0).text("Autour de z (°)"));
+                });
+                ui.add(egui::Slider::new(&mut o.scale, 0.05..=20.0).logarithmic(true).text("Échelle"));
+                if ui.button("🗑 Supprimer l'objet").clicked() {
+                    st.data.props.objects.remove(i);
+                    st.selected_object = None;
+                }
+            }
+        }
+    }
+    ui.separator();
+    ui.small(format!("{} zone(s) peinte(s), {} objet(s)", st.data.props.painted.len(), st.data.props.objects.len()));
+}
+
+/// Fenêtres de confirmation
+pub(crate) fn dialogs(ctx: &egui::Context, st: &mut EditorState) -> Action {
+    let mut action = Action::None;
+    if st.confirm_delete {
+        egui::Window::new("Supprimer le circuit ?")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label(format!("Le fichier {CIRCUITS_DIR}/{}.json sera supprimé.", st.id));
+                ui.horizontal(|ui| {
+                    if ui.button("Supprimer").clicked() {
+                        match delete_circuit(&st.id) {
+                            Ok(()) => {
+                                st.message = format!("Circuit « {} » supprimé", st.data.name);
+                                st.id.clear();
+                                st.saved = CircuitData::from_preset(ShapePreset::Ring, 0.0, 1.0);
+                                st.refresh_files();
+                            }
+                            Err(e) => st.message = e,
+                        }
+                        st.confirm_delete = false;
+                    }
+                    if ui.button("Annuler").clicked() {
+                        st.confirm_delete = false;
+                    }
+                });
+            });
+    }
+    if st.confirm_quit {
+        egui::Window::new("Quitter l'éditeur ?")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label("Les dernières modifications ne sont pas enregistrées.");
+                ui.horizontal(|ui| {
+                    if ui.button("Enregistrer et quitter").clicked() {
+                        save(st, false);
+                        if !st.unsaved() {
+                            action = Action::Quit;
+                        }
+                    }
+                    if ui.button("Quitter sans enregistrer").clicked() {
+                        action = Action::Quit;
+                    }
+                    if ui.button("Annuler").clicked() {
+                        st.confirm_quit = false;
+                    }
+                });
+            });
+    }
+    if let Some(p) = st.confirm_new {
+        egui::Window::new("Nouveau circuit ?")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label("Les dernières modifications ne sont pas enregistrées.");
+                ui.horizontal(|ui| {
+                    if ui.button("Continuer sans enregistrer").clicked() {
+                        new_circuit(st, p);
+                        st.confirm_new = None;
+                    }
+                    if ui.button("Annuler").clicked() {
+                        st.confirm_new = None;
+                    }
+                });
+            });
+    }
+    action
+}

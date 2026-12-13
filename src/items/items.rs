@@ -110,9 +110,9 @@ pub(crate) fn host_simulate_items(
     }
     let now = Instant::now();
     let mut booms: Vec<Vec2> = Vec::new();
+    let lay = layout();
     net.rockets.retain(|r| {
-        let radius = r.pos.length();
-        let hit_wall = radius < INNER_R + 0.2 || radius > OUTER_R - 0.2;
+        let hit_wall = lay.wall_clamp(r.pos, 0.2).is_some();
         let hit_car = cars.iter().any(|c| c.distance(r.pos) < ROCKET_RADIUS);
         let hit_truck = ground.obstacles.iter().any(|o| o.top_at(r.pos.x, r.pos.y).is_some());
         if hit_wall || hit_car || hit_truck {
@@ -151,12 +151,17 @@ pub(crate) fn test_rocket_launcher(
     // Angle de la brique rouge la plus haute de la bosse (briques rouges aux
     // numéros pairs) : la roquette va de celle du mur extérieur à celle du
     // mur intérieur, à `ROCKET_HOVER` au-dessus de la piste
-    let step = TAU / WALL_SEGMENTS as f32;
-    let a = ((BUMP_CENTER / step / 2.0).round() * 2.0) * step;
-    let out = Vec2::new(a.cos(), a.sin());
+    let lay = layout();
+    let a = lay
+        .bumps
+        .iter()
+        .filter(|b| b.height > 0.0)
+        .max_by(|x, y| x.height.total_cmp(&y.height))
+        .map_or(lay.start_u + FRAC_PI_2, |b| b.u);
+    let (_, _, across, _) = lay.frame(a);
     // les trois modèles de roquettes chacun leur tour
     *shot = (*shot + 1) % ROCKET_STYLES as u8;
-    spawn_item(&mut net, 2, out * (OUTER_R - 0.6), -out, *shot);
+    spawn_item(&mut net, 2, lay.point(a, lay.outer_r() - 0.6), -across, *shot);
 }
 
 /// Traite les explosions (chez l'hôte comme chez les clients) : cratère dans
@@ -198,7 +203,7 @@ pub(crate) fn apply_booms(
         for (entity, tf, mut body, mut health, mut lives, mut effects) in &mut q {
             let me = Vec2::new(tf.translation.x, tf.translation.z);
             if me.distance(b) < BLAST_RADIUS && health.can_take_damage() {
-                if health.damage(ROCKET_DAMAGE) {
+                if health.damage(active_mode().tuning.rocket_damage) {
                     knock_out(&mut lives, &mut effects);
                 }
                 // bosse et voxels arrachés (un par PV perdu) du côté de l'explosion

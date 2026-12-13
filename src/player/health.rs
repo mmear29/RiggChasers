@@ -64,6 +64,8 @@ impl Health {
         if !self.can_take_damage() {
             return false;
         }
+        // (le mode en cours peut rendre tous les dégâts plus ou moins forts)
+        let amount = (amount as f32 * active_mode().tuning.damage_mult).round() as i32;
         let before = self.hp;
         self.hp = (self.hp - amount).max(0);
         // règle : chaque PV perdu fait tomber un voxel de la voiture au sol
@@ -113,17 +115,37 @@ impl Health {
 }
 
 /// Vies restantes : une de perdue à chaque mise hors service
+/// (`LIVES_UNLIMITED` : le mode en cours donne des vies illimitées)
 #[derive(Component)]
 pub(crate) struct Lives(pub(crate) u8);
 
+pub(crate) const LIVES_UNLIMITED: u8 = u8::MAX;
+
 impl Default for Lives {
+    /// Le nombre de vies du mode en cours
     fn default() -> Self {
-        Lives(START_LIVES)
+        match active_mode().rules.lives {
+            0 => Lives(LIVES_UNLIMITED),
+            n => Lives(n),
+        }
+    }
+}
+
+impl Lives {
+    /// Les cœurs affichés (« ∞ » si vies illimitées)
+    pub(crate) fn hearts(&self) -> String {
+        let max = active_mode().rules.lives;
+        if self.0 == LIVES_UNLIMITED || max == 0 {
+            return "illimitées".into();
+        }
+        (0..max.max(self.0)).map(|i| if i < self.0 { "♥" } else { "♡" }).collect::<Vec<_>>().join(" ")
     }
 }
 
 /// Conséquences d'une mise hors service : une vie en moins, boost coupé
 pub(crate) fn knock_out(lives: &mut Lives, effects: &mut ActiveEffects) {
     effects.boost = None;
-    lives.0 = lives.0.saturating_sub(1);
+    if lives.0 != LIVES_UNLIMITED {
+        lives.0 = lives.0.saturating_sub(1);
+    }
 }

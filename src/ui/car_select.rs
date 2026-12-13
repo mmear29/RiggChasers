@@ -21,6 +21,8 @@ pub(crate) fn spawn_car_menu(commands: &mut Commands, asset_server: &AssetServer
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 row_gap: Val::Px(28.0),
+                // (place en haut pour le choix du circuit, du mode et du pseudo)
+                padding: UiRect::top(Val::Px(120.0)),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.03, 0.04, 0.08, 0.88)),
@@ -34,17 +36,25 @@ pub(crate) fn spawn_car_menu(commands: &mut Commands, asset_server: &AssetServer
                 TextFont { font: fonts.bold.clone(), font_size: 44.0, ..default() },
                 TextColor(Color::WHITE),
             ));
+            // une carte par voiture du registre de contenu (plus petites s'il y en a beaucoup)
+            let all = cars();
+            let big = all.len() <= 5;
+            let (card_w, icon) = if big { (210.0, 180.0) } else { (150.0, 120.0) };
             root.spawn(Node {
                 flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(22.0),
+                flex_wrap: FlexWrap::Wrap,
+                justify_content: JustifyContent::Center,
+                column_gap: Val::Px(if big { 22.0 } else { 14.0 }),
+                row_gap: Val::Px(14.0),
+                max_width: Val::Px(1200.0),
                 ..default()
             })
             .with_children(|row| {
-                for m in 0..CAR_MODEL_COUNT {
+                for (m, def) in all.iter().enumerate() {
                     row.spawn((
                         Button,
                         Node {
-                            width: Val::Px(210.0),
+                            width: Val::Px(card_w),
                             flex_direction: FlexDirection::Column,
                             align_items: AlignItems::Center,
                             padding: UiRect::all(Val::Px(10.0)),
@@ -54,16 +64,26 @@ pub(crate) fn spawn_car_menu(commands: &mut Commands, asset_server: &AssetServer
                         BorderColor(Color::srgba(1.0, 1.0, 1.0, 0.3)),
                         BorderRadius::all(Val::Px(14.0)),
                         BackgroundColor(MENU_BUTTON_BG),
-                        CarButton(m),
+                        CarButton(m as u8),
                     ))
                     .with_children(|b| {
+                        if def.icon.is_empty() {
+                            // (pas d'icône : un aplat de la couleur de la voiture)
+                            let c = def.paint;
+                            b.spawn((
+                                Node { width: Val::Px(icon), height: Val::Px(icon), ..default() },
+                                BackgroundColor(Color::from(LinearRgba::rgb(c[0], c[1], c[2]))),
+                                BorderRadius::all(Val::Px(10.0)),
+                            ));
+                        } else {
+                            b.spawn((
+                                ImageNode::new(asset_server.load(def.icon.clone())),
+                                Node { width: Val::Px(icon), height: Val::Px(icon), ..default() },
+                            ));
+                        }
                         b.spawn((
-                            ImageNode::new(asset_server.load(CAR_ICONS[m as usize])),
-                            Node { width: Val::Px(180.0), height: Val::Px(180.0), ..default() },
-                        ));
-                        b.spawn((
-                            Text::new(CAR_MODEL_NAMES[m as usize]),
-                            TextFont { font: fonts.bold.clone(), font_size: 26.0, ..default() },
+                            Text::new(def.name.clone()),
+                            TextFont { font: fonts.bold.clone(), font_size: if big { 26.0 } else { 20.0 }, ..default() },
                             TextColor(Color::WHITE),
                         ));
                     });
@@ -109,6 +129,7 @@ pub(crate) fn car_menu_buttons(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut buttons: Query<(&Interaction, &CarButton, &mut BackgroundColor, &mut BorderColor), Changed<Interaction>>,
     mut local: Query<(Entity, &mut DrivenCar, &mut CarModel, &mut CarDamage), With<LocalCar>>,
+    (selected, mut active, mut mode): (Res<crate::editor::SelectedCircuit>, ResMut<ActiveCircuit>, ResMut<ActiveModeId>),
 ) {
     for (interaction, button, mut bg, mut border) in &mut buttons {
         match *interaction {
@@ -127,6 +148,13 @@ pub(crate) fn car_menu_buttons(
                 }
                 play_ui(&mut commands, &settings, &ui.click, 0.6);
                 choice.0 = Some(button.0);
+                // le circuit choisi dans la liste (le monde est reconstruit s'il change)
+                match load_circuit(&selected.id) {
+                    Ok(data) => active.set(&selected.id, data),
+                    Err(e) => warn!("Circuit {} : {e} (on garde le circuit actuel)", selected.id),
+                }
+                // et le mode choisi (avant que les vies soient distribuées)
+                mode.set(&selected.mode);
                 setup.start_match(); // les PNJ éventuels prennent place sur la grille
                 // Le menu disparaît avec le changement d'écran ; la partie démarre
                 next_screen.set(AppState::Playing);

@@ -17,15 +17,17 @@ pub(crate) fn color_for(index: u8) -> Color {
     Color::srgb(r, g, b)
 }
 
-/// Position de départ sur la grille (4 couloirs, plusieurs rangées).
-/// On roule dans le sens des angles croissants (atan2(z, x)).
+/// Position de départ sur la grille (4 couloirs, plusieurs rangées), juste
+/// avant la ligne de départ, voiture tournée dans le sens de la course
 pub(crate) fn start_slot(index: u8) -> (Vec3, f32) {
+    let lay = layout();
     let lane = (index % 4) as f32;
     let row = (index / 4) as f32;
-    let r = INNER_R + 4.0 + lane * 4.5;
-    let a = -0.03 - 0.045 * (row + (lane % 2.0) * 0.5);
-    let pos = Vec3::new(r * a.cos(), 0.0, r * a.sin());
-    (pos, PI - a) // yaw qui oriente la voiture le long de la piste
+    let spacing = (4.5_f32).min((lay.half_w * 2.0 - 3.0) / 4.0);
+    let r = lay.mid_r + (lane - 1.5) * spacing + 0.75 * spacing / 4.5;
+    let a = lay.start_u - (1.2 + 1.8 * (row + (lane % 2.0) * 0.5)) / lay.mid_r;
+    let p = lay.point(a, r);
+    (Vec3::new(p.x, 0.0, p.y), track_yaw(a))
 }
 
 /// Construit les parties visibles d'une voiture (enfants de son entité).
@@ -44,7 +46,8 @@ pub(crate) fn car_visuals(
         perceptual_roughness: 0.4,
         ..default()
     });
-    if model == 0 || model >= CAR_MODEL_COUNT {
+    let def = car_def(model);
+    if !def.is_voxel() {
         let dark = materials.add(Color::srgb(0.08, 0.08, 0.10));
         let light = materials.add(StandardMaterial {
             base_color: Color::srgb(1.0, 0.95, 0.6),
@@ -102,25 +105,26 @@ pub(crate) fn car_visuals(
             }
         }
     } else {
-        let k = (model - 1) as usize;
-        let def = &VOXEL_CARS[k];
+        let k = model as usize;
+        let w = def.wheels;
         // La caisse en pièces détachables : chaque pièce est posée à son
         // centre (son modèle décalé d'autant), pour pouvoir tomber et tourner
         // sur elle-même une fois arrachée
         for kind in PartKind::ALL {
             spawn_car_part(p, meshes, materials, models, model, kind);
         }
-        for (sx, z) in [(-1.0, def.front_z), (1.0, def.front_z), (-1.0, def.rear_z), (1.0, def.rear_z)] {
-            let x = sx * def.wheel_x;
+        let wheel_scene = models.wheels.get(k).cloned().flatten().unwrap_or_default();
+        for (sx, z) in [(-1.0, w.front_z), (1.0, w.front_z), (-1.0, w.rear_z), (1.0, w.rear_z)] {
+            let x = sx * w.x;
             let front = z < 0.0;
-            let mut w = p.spawn((SceneRoot(models.wheels[k].clone()), Transform::from_xyz(x, def.wheel_y, z)));
-            w.insert(WheelRot::new(Quat::IDENTITY, front, def.wheel_y));
+            let mut e = p.spawn((SceneRoot(wheel_scene.clone()), Transform::from_xyz(x, w.radius, z)));
+            e.insert(WheelRot::new(Quat::IDENTITY, front, w.radius));
             if is_local {
-                w.insert(Wheel {
+                e.insert(Wheel {
                     local_xz: Vec2::new(x, z),
                     offset: 0.0,
                     vel: 0.0,
-                    base_y: def.wheel_y,
+                    base_y: w.radius,
                 });
             }
         }
@@ -168,7 +172,8 @@ pub(crate) fn spawn_car_part(
     model: u8,
     kind: PartKind,
 ) -> Entity {
-    if model == 0 || model >= CAR_MODEL_COUNT {
+    let def = car_def(model);
+    if !def.is_voxel() {
         let body_y = CAR_CLEARANCE + 0.3;
         let glass = || StandardMaterial {
             base_color: Color::srgba(0.55, 0.75, 0.9, 0.55),
@@ -209,12 +214,12 @@ pub(crate) fn spawn_car_part(
             })
             .id();
     }
-    let k = (model - 1) as usize;
     let i = PartKind::ALL.iter().position(|x| *x == kind).unwrap_or(0);
-    let (center, half) = VOXEL_PARTS[k].parts[i];
+    let (center, half) = def.part(kind);
+    let scene = models.parts.get(model as usize).and_then(|p| p.as_ref()).map(|p| p[i].clone()).unwrap_or_default();
     let mut e = p.spawn((CarPart { kind, half }, Transform::from_translation(center), Visibility::default()));
     e.with_children(|b| {
-        b.spawn((SceneRoot(models.parts[k][i].clone()), Transform::from_translation(-center)));
+        b.spawn((SceneRoot(scene), Transform::from_translation(-center)));
     });
     // capot et portes : montés sur charnières
     if let Some(hinge) = PanelHinge::for_part(kind, center, half) {
@@ -225,7 +230,8 @@ pub(crate) fn spawn_car_part(
 
 /// Centre d'une pièce dans le repère de la voiture (là où `spawn_car_part` la pose)
 pub(crate) fn part_center(model: u8, kind: PartKind) -> Vec3 {
-    if model == 0 || model >= CAR_MODEL_COUNT {
+    let def = car_def(model);
+    if !def.is_voxel() {
         let body_y = CAR_CLEARANCE + 0.3;
         return match kind {
             PartKind::PareBrise => Vec3::new(0.0, body_y + 0.5, -0.62),
@@ -235,6 +241,5 @@ pub(crate) fn part_center(model: u8, kind: PartKind) -> Vec3 {
             _ => Vec3::new(0.0, body_y, 0.0),
         };
     }
-    let i = PartKind::ALL.iter().position(|x| *x == kind).unwrap_or(0);
-    VOXEL_PARTS[(model - 1) as usize].parts[i].0
+    def.part(kind).0
 }

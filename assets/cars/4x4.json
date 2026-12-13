@@ -1,0 +1,68 @@
+{
+  "format": "ring_racers_car",
+  "version": 1,
+  "id": "4x4",
+  "name": "4x4",
+  "author": "Ring Racers",
+  "icon": "icons/voiture_4x4.png",
+  "model": {
+    "kind": "voxel",
+    "prefix": "models/4x4",
+    "parts": {
+      "capot": {
+        "center": [0.0, 0.975, -1.575],
+        "half": [0.75, 0.075, 0.675]
+      },
+      "carrosserie": {
+        "center": [0.0, 1.125, 0.0],
+        "half": [0.9, 0.825, 2.25]
+      },
+      "parebrise": {
+        "center": [0.0, 1.5, -0.825],
+        "half": [0.6, 0.15, 0.075]
+      },
+      "parechoc_ar": {
+        "center": [0.0, 0.375, 2.175],
+        "half": [0.9, 0.075, 0.075]
+      },
+      "parechoc_av": {
+        "center": [0.0, 0.525, -2.25],
+        "half": [0.9, 0.225, 0.15]
+      },
+      "porte_d": {
+        "center": [0.75, 0.9, -0.15],
+        "half": [0.15, 0.45, 0.45]
+      },
+      "porte_g": {
+        "center": [-0.75, 0.9, -0.15],
+        "half": [0.15, 0.45, 0.45]
+      },
+      "vitres": {
+        "center": [0.0, 1.5, -0.225],
+        "half": [0.75, 0.15, 0.525]
+      }
+    }
+  },
+  "wheels": {
+    "radius": 0.6,
+    "x": 0.9,
+    "front_z": -1.2,
+    "rear_z": 1.35
+  },
+  "body": {
+    "half_width": 0.9,
+    "bottom": 0.3,
+    "top": 1.2,
+    "front": -2.35,
+    "rear": 2.25
+  },
+  "roof": {
+    "half_width": 0.75,
+    "top": 1.8,
+    "front": -0.9,
+    "rear": 0.3
+  },
+  "com_y": 0.7,
+  "paint": [0.025, 0.133, 0.02],
+  "rocket_style": 1
+}

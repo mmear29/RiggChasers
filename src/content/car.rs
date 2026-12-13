@@ -1,0 +1,356 @@
+//! Contrat « voiture » : une voiture = un fichier `assets/cars/<id>.json`.
+//!
+//! Le fichier décrit l'apparence (modèle simple ou voxel en pièces .glb),
+//! le gabarit (roues, caisse, toit : ce qui touche le sol et les autres) et
+//! quelques détails (icône, couleur des éclats, roquette). Les réglages de
+//! conduite (moteur, adhérence, masse...) ne sont PAS dans le fichier : ils
+//! sont communs à toutes les voitures, pour que la sensation au volant soit
+//! la même partout. Le gabarit est borné (voir `sanitized`) pour qu'aucune
+//! voiture ne puisse tricher par sa forme.
+
+use crate::*;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock, RwLock};
+
+pub(crate) const CAR_FORMAT: &str = "ring_racers_car";
+pub(crate) const CAR_VERSION: u32 = 1;
+pub(crate) const CARS_DIR: &str = "assets/cars";
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub(crate) struct CarDef {
+    pub(crate) format: String,
+    pub(crate) version: u32,
+    /// Identifiant unique (nom du fichier sans .json)
+    pub(crate) id: String,
+    pub(crate) name: String,
+    #[serde(default)]
+    pub(crate) author: String,
+    /// Icône du menu de choix (chemin dans assets/)
+    #[serde(default)]
+    pub(crate) icon: String,
+    pub(crate) model: CarModelKind,
+    pub(crate) wheels: WheelsDef,
+    pub(crate) body: BoxDef,
+    pub(crate) roof: RoofDef,
+    /// Hauteur du centre de gravité (m)
+    pub(crate) com_y: f32,
+    /// Couleur (linéaire) des éclats de carrosserie
+    pub(crate) paint: [f32; 3],
+    /// Modèle de roquette tiré (0 rouge, 1 vert, 2 jaune)
+    #[serde(default)]
+    pub(crate) rocket_style: u8,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(tag = "kind")]
+pub(crate) enum CarModelKind {
+    /// La voiture d'origine, faite de formes simples
+    #[serde(rename = "simple")]
+    Simple,
+    /// Voiture voxel en pièces détachables : fichiers `<prefix>_<pièce>.glb`
+    /// (carrosserie, parebrise, vitres, parechoc_av, parechoc_ar, capot,
+    /// porte_g, porte_d) et `<prefix>_roue.glb` ; `parts` donne le centre et
+    /// les demi-tailles de chaque pièce dans le repère de la voiture
+    #[serde(rename = "voxel")]
+    Voxel { prefix: String, parts: BTreeMap<String, PartGeom> },
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub(crate) struct PartGeom {
+    pub(crate) center: [f32; 3],
+    pub(crate) half: [f32; 3],
+}
+
+/// Roues : rayon, écart latéral (±x), position des essieux (avant = -z)
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub(crate) struct WheelsDef {
+    pub(crate) radius: f32,
+    pub(crate) x: f32,
+    pub(crate) front_z: f32,
+    pub(crate) rear_z: f32,
+}
+
+/// Boîte : demi-largeur, bas, haut, avant (z), arrière (z)
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub(crate) struct BoxDef {
+    pub(crate) half_width: f32,
+    pub(crate) bottom: f32,
+    pub(crate) top: f32,
+    pub(crate) front: f32,
+    pub(crate) rear: f32,
+}
+
+/// Toit : demi-largeur, hauteur du haut, avant (z), arrière (z)
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub(crate) struct RoofDef {
+    pub(crate) half_width: f32,
+    pub(crate) top: f32,
+    pub(crate) front: f32,
+    pub(crate) rear: f32,
+}
+
+impl CarDef {
+    pub(crate) fn is_voxel(&self) -> bool {
+        matches!(self.model, CarModelKind::Voxel { .. })
+    }
+
+    /// Préfixe des fichiers .glb (voitures voxel)
+    pub(crate) fn prefix(&self) -> Option<&str> {
+        match &self.model {
+            CarModelKind::Voxel { prefix, .. } => Some(prefix),
+            CarModelKind::Simple => None,
+        }
+    }
+
+    /// Centre et demi-tailles d'une pièce (voitures voxel)
+    pub(crate) fn part(&self, kind: PartKind) -> (Vec3, Vec3) {
+        if let CarModelKind::Voxel { parts, .. } = &self.model {
+            if let Some(g) = parts.get(kind.file_suffix()) {
+                return (Vec3::from(g.center), Vec3::from(g.half));
+            }
+        }
+        // (pièce absente du fichier : une petite boîte au milieu de la caisse)
+        let b = &self.body;
+        (Vec3::new(0.0, (b.bottom + b.top) * 0.5, (b.front + b.rear) * 0.5), Vec3::splat(0.1))
+    }
+
+    /// Gabarit physique (utilisé par la physique commune)
+    pub(crate) fn dims(&self) -> CarDims {
+        let w = &self.wheels;
+        CarDims {
+            wheel_r: w.radius,
+            wheels: [(-w.x, w.front_z), (w.x, w.front_z), (-w.x, w.rear_z), (w.x, w.rear_z)],
+            com_y: self.com_y,
+            body: (self.body.half_width, self.body.bottom, self.body.top, self.body.front, self.body.rear),
+            roof: (self.roof.half_width, self.roof.top, self.roof.front, self.roof.rear),
+        }
+    }
+
+    /// Gabarit ramené dans des limites raisonnables : une voiture ne doit
+    /// pas pouvoir gagner par sa forme (minuscule, immense, centre de
+    /// gravité au ras du sol...)
+    pub(crate) fn sanitized(mut self) -> Self {
+        let w = &mut self.wheels;
+        w.radius = w.radius.clamp(0.3, 0.8);
+        w.x = w.x.clamp(0.6, 1.1);
+        w.front_z = w.front_z.clamp(-2.0, -0.7);
+        w.rear_z = w.rear_z.clamp(0.7, 2.0);
+        let b = &mut self.body;
+        b.half_width = b.half_width.clamp(0.6, 1.1);
+        b.front = b.front.clamp(-2.6, -1.3);
+        b.rear = b.rear.clamp(1.3, 2.6);
+        b.bottom = b.bottom.clamp(0.05, 0.6);
+        b.top = b.top.clamp(b.bottom + 0.3, 1.6);
+        let r = &mut self.roof;
+        r.half_width = r.half_width.clamp(0.3, b.half_width);
+        r.top = r.top.clamp(b.top, 2.2);
+        r.front = r.front.clamp(b.front, b.rear);
+        r.rear = r.rear.clamp(r.front, b.rear);
+        self.com_y = self.com_y.clamp(0.4, 0.9);
+        self.rocket_style = self.rocket_style.min(ROCKET_STYLES as u8 - 1);
+        self
+    }
+
+    #[allow(dead_code)] // (servira à l'éditeur de voitures et de modes)
+    pub(crate) fn to_json(&self) -> String {
+        compact_arrays(&serde_json::to_string_pretty(self).unwrap_or_default())
+    }
+}
+
+/// Les voitures livrées avec le jeu (et utilisées si leur fichier manque)
+pub(crate) fn builtin_cars() -> Vec<CarDef> {
+    let new = |id: &str, name: &str, icon: &str, model: CarModelKind, wheels: WheelsDef, body: BoxDef, roof: RoofDef, com_y: f32, paint: [f32; 3], rocket: u8| CarDef {
+        format: CAR_FORMAT.into(),
+        version: CAR_VERSION,
+        id: id.into(),
+        name: name.into(),
+        author: "Ring Racers".into(),
+        icon: icon.into(),
+        model,
+        wheels,
+        body,
+        roof,
+        com_y,
+        paint,
+        rocket_style: rocket,
+    };
+    let voxel = |prefix: &str, parts: [([f32; 3], [f32; 3]); 8]| CarModelKind::Voxel {
+        prefix: prefix.into(),
+        parts: PartKind::ALL
+            .iter()
+            .zip(parts)
+            .map(|(k, (c, h))| (k.file_suffix().to_string(), PartGeom { center: c, half: h }))
+            .collect(),
+    };
+    let bx = |half_width: f32, bottom: f32, top: f32, front: f32, rear: f32| BoxDef { half_width, bottom, top, front, rear };
+    let rf = |half_width: f32, top: f32, front: f32, rear: f32| RoofDef { half_width, top, front, rear };
+    let wh = |radius: f32, x: f32, front_z: f32, rear_z: f32| WheelsDef { radius, x, front_z, rear_z };
+    vec![
+        new(
+            "origine",
+            "Origine",
+            "icons/voiture_origine.png",
+            CarModelKind::Simple,
+            wh(WHEEL_RADIUS, 0.95, -1.2, 1.2),
+            bx(0.9, 0.4, 1.0, -1.8, 1.8),
+            rf(0.7, 1.45, -0.6, 1.0),
+            COM_Y,
+            [0.2, 0.3, 0.6],
+            0,
+        ),
+        new(
+            "bolide",
+            "Bolide",
+            "icons/voiture_bolide.png",
+            voxel(
+                "models/bolide",
+                [
+                    ([0.0, 0.675, 0.0], [0.9, 0.525, 2.1]),
+                    ([0.0, 0.975, -0.525], [0.6, 0.075, 0.075]),
+                    ([0.075, 0.975, 0.15], [0.675, 0.075, 0.6]),
+                    ([0.0, 0.225, -2.025], [0.9, 0.075, 0.075]),
+                    ([0.0, 0.525, 1.95], [0.9, 0.375, 0.15]),
+                    ([0.0, 0.525, -1.275], [0.75, 0.075, 0.675]),
+                    ([-0.75, 0.45, 0.075], [0.15, 0.3, 0.675]),
+                    ([0.825, 0.45, 0.075], [0.075, 0.3, 0.675]),
+                ],
+            ),
+            wh(0.45, 0.825, -1.2, 1.35),
+            bx(0.85, 0.15, 0.75, -2.1, 2.1),
+            rf(0.65, 1.2, -0.6, 0.75),
+            0.45,
+            [0.462, 0.004, 0.003],
+            0,
+        ),
+        new(
+            "4x4",
+            "4x4",
+            "icons/voiture_4x4.png",
+            voxel(
+                "models/4x4",
+                [
+                    ([0.0, 1.125, 0.0], [0.9, 0.825, 2.25]),
+                    ([0.0, 1.5, -0.825], [0.6, 0.15, 0.075]),
+                    ([0.0, 1.5, -0.225], [0.75, 0.15, 0.525]),
+                    ([0.0, 0.525, -2.25], [0.9, 0.225, 0.15]),
+                    ([0.0, 0.375, 2.175], [0.9, 0.075, 0.075]),
+                    ([0.0, 0.975, -1.575], [0.75, 0.075, 0.675]),
+                    ([-0.75, 0.9, -0.15], [0.15, 0.45, 0.45]),
+                    ([0.75, 0.9, -0.15], [0.15, 0.45, 0.45]),
+                ],
+            ),
+            wh(0.6, 0.9, -1.2, 1.35),
+            bx(0.9, 0.3, 1.2, -2.35, 2.25),
+            rf(0.75, 1.8, -0.9, 0.3),
+            0.7,
+            [0.025, 0.133, 0.02],
+            1,
+        ),
+        new(
+            "taxi",
+            "Taxi",
+            "icons/voiture_taxi.png",
+            voxel(
+                "models/taxi",
+                [
+                    ([0.0, 0.975, 0.0], [0.75, 0.825, 1.65]),
+                    ([0.0, 1.275, -0.675], [0.45, 0.225, 0.075]),
+                    ([0.0, 1.275, 0.225], [0.6, 0.225, 0.825]),
+                    ([0.0, 0.45, -1.5], [0.75, 0.3, 0.15]),
+                    ([0.0, 0.45, 1.575], [0.75, 0.3, 0.075]),
+                    ([0.0, 0.675, -1.125], [0.6, 0.075, 0.375]),
+                    ([-0.6, 0.6, 0.075], [0.15, 0.45, 0.525]),
+                    ([0.6, 0.6, 0.075], [0.15, 0.45, 0.525]),
+                ],
+            ),
+            wh(0.45, 0.75, -0.9, 1.05),
+            bx(0.75, 0.15, 0.9, -1.65, 1.65),
+            rf(0.6, 1.7, -0.75, 1.05),
+            0.6,
+            [0.73, 0.392, 0.004],
+            2,
+        ),
+    ]
+}
+
+/// Charge les voitures : celles du jeu (dans cet ordre), remplacées par leur
+/// fichier s'il existe, puis les autres fichiers du dossier, triés par nom.
+/// L'ordre donne le numéro de modèle utilisé en jeu et sur le réseau.
+pub(crate) fn load_cars() -> (Vec<CarDef>, Vec<String>) {
+    let mut cars = builtin_cars();
+    let mut errors = Vec::new();
+    let mut extra = Vec::new();
+    for (id, text) in read_json_dir(CARS_DIR) {
+        match serde_json::from_str::<CarDef>(&text) {
+            Ok(c) if c.format == CAR_FORMAT => {
+                let mut c = c.sanitized();
+                c.id = id.clone();
+                match cars.iter_mut().find(|b| b.id == id) {
+                    Some(b) => *b = c,
+                    None => extra.push(c),
+                }
+            }
+            Ok(_) => errors.push(format!("{CARS_DIR}/{id}.json : ce n'est pas une voiture")),
+            Err(e) => errors.push(format!("{CARS_DIR}/{id}.json : {e}")),
+        }
+    }
+    extra.sort_by(|a, b| a.id.cmp(&b.id));
+    cars.extend(extra);
+    cars.truncate(255);
+    (cars, errors)
+}
+
+static CARS: LazyLock<RwLock<Arc<Vec<CarDef>>>> = LazyLock::new(|| {
+    let (cars, errors) = load_cars();
+    for e in errors {
+        warn!("Voiture ignorée : {e}");
+    }
+    RwLock::new(Arc::new(cars))
+});
+
+/// Toutes les voitures disponibles (index = numéro de modèle)
+pub(crate) fn cars() -> Arc<Vec<CarDef>> {
+    CARS.read().map(|c| c.clone()).unwrap_or_else(|e| e.into_inner().clone())
+}
+
+/// La voiture d'un numéro de modèle (la première si le numéro est inconnu)
+pub(crate) fn car_def(model: u8) -> CarDef {
+    let all = cars();
+    all.get(model as usize).or_else(|| all.first()).cloned().expect("au moins une voiture")
+}
+
+pub(crate) fn car_count() -> u8 {
+    cars().len().min(255) as u8
+}
+
+/// Numéro de modèle d'une voiture d'après son identifiant
+#[allow(dead_code)] // (servira à l'éditeur de voitures et à la synchro réseau)
+pub(crate) fn car_index(id: &str) -> Option<u8> {
+    cars().iter().position(|c| c.id == id).map(|i| i as u8)
+}
+
+/// Gabarit physique d'un numéro de modèle
+pub(crate) fn car_dims(model: u8) -> CarDims {
+    let all = cars();
+    all.get(model as usize).or_else(|| all.first()).map(|c| c.dims()).expect("au moins une voiture")
+}
+
+/// Contenu (identifiant, texte) des fichiers .json d'un dossier
+pub(crate) fn read_json_dir(dir: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let Some(id) = path.file_stem().and_then(|s| s.to_str()).map(|s| s.to_string()) else { continue };
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                out.push((id, text));
+            }
+        }
+    }
+    out.sort();
+    out
+}

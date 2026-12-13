@@ -30,6 +30,8 @@ pub(crate) struct TruckView {
     pub(crate) fwd: Vec2,
     pub(crate) right: Vec2,
     pub(crate) angular_velocity: f32,
+    pub(crate) lin_vel: Vec2,
+    pub(crate) pivot: Vec2,
     /// Bout des rampes (u le plus en arrière)
     pub(crate) u_tip: f32,
     pub(crate) bed_start: f32,
@@ -48,6 +50,8 @@ impl TruckView {
             fwd: obs.forward(),
             right: obs.right(),
             angular_velocity: obs.angular_velocity,
+            lin_vel: obs.lin_vel,
+            pivot: obs.pivot,
             u_tip,
             bed_start: TRUCK_RAMP_LEN,
             bed_end: TRUCK_RAMP_LEN + TRUCK_BED_LEN,
@@ -65,9 +69,10 @@ impl TruckView {
         self.anchor + self.fwd * u + self.right * v
     }
 
-    /// Vitesse du camion à un point (il tourne autour du centre de la piste)
+    /// Vitesse du camion à un point (il avance en tournant)
     pub(crate) fn vel_at(&self, p: Vec2) -> Vec2 {
-        Vec2::new(-p.y, p.x) * self.angular_velocity
+        let d = p - self.pivot;
+        self.lin_vel + Vec2::new(-d.y, d.x) * self.angular_velocity
     }
 
     /// Vitesse d'avancement du camion

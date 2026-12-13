@@ -26,6 +26,34 @@ pub(crate) struct TruckWheel {
     pub(crate) local_xz: Vec2,
     pub(crate) offset: f32,
     pub(crate) vel: f32,
+    /// Roue de la cabine : elle braque selon le virage
+    pub(crate) steers: bool,
+}
+
+/// Pose du camion quand le milieu de ses essieux arrière est en `u` sur la
+/// ligne centrale (et l'essieu de la cabine aussi, plus loin) : ancre (bout
+/// arrière des rampes), cap, direction de l'avant, point de référence
+/// (milieu des essieux arrière)
+pub(crate) fn truck_pose(u: f32) -> (Vec2, f32, Vec2, Vec2) {
+    let lay = layout();
+    let rear_u = TRUCK_RAMP_LEN + TRUCK_BED_LEN * 0.5;
+    let cab_u = TRUCK_RAMP_LEN + TRUCK_BED_LEN + TRUCK_CAB_LEN / 2.0;
+    let p_rear = lay.point(u, lay.mid_r);
+    let p_cab = lay.point(u + (cab_u - rear_u) / lay.mid_r, lay.mid_r);
+    let fwd = (p_cab - p_rear).normalize_or(lay.frame(u).1);
+    let anchor = p_rear - fwd * rear_u;
+    let yaw = (-fwd.x).atan2(-fwd.y);
+    (anchor, yaw, fwd, p_rear)
+}
+
+/// Mouvement du camion qui roule à `speed` en `u` : vitesse de son ancre et
+/// vitesse de rotation (rad/s, > 0 dans le sens de l'anneau : le cap diminue).
+/// Avec elles, la vitesse exacte de n'importe quel point du camion.
+pub(crate) fn truck_motion(u: f32, speed: f32) -> (Vec2, f32) {
+    let dt = 0.05;
+    let (a1, y1, _, _) = truck_pose(u);
+    let (a2, y2, _, _) = truck_pose(u + speed * dt / mid_r());
+    ((a2 - a1) / dt, -wrap_pi_f(y2 - y1) / dt)
 }
 
 pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_angles: [f32; 2]) -> Obstacle {
@@ -65,11 +93,15 @@ pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_ang
         h_end: TRUCK_CAB_HEIGHT,
         thickness: TRUCK_CAB_HEIGHT,
     });
+    let (anchor, yaw, _, _) = truck_pose(angle);
+    let (lin_vel, angular_velocity) = truck_motion(angle, TRUCK_SPEED);
     Obstacle {
-        anchor: Vec2::new(TRUCK_RADIUS * angle.cos(), TRUCK_RADIUS * angle.sin()),
-        yaw: PI - angle,
+        anchor,
+        yaw,
         half_width: hw,
-        angular_velocity: TRUCK_SPEED / TRUCK_RADIUS,
+        angular_velocity,
+        lin_vel,
+        pivot: anchor,
         base_y,
         slope,
         base_vy: 0.0,
@@ -96,29 +128,22 @@ pub(crate) fn spawn_truck(commands: &mut Commands, asset_server: &AssetServer) {
     // négatifs : u croissant <=> z = -u (cohérent avec le "forward" utilisé
     // partout ailleurs dans ce fichier pour une entité tournée de `yaw`).
     let cab_z = -(TRUCK_RAMP_LEN + TRUCK_BED_LEN + TRUCK_CAB_LEN / 2.0);
-    // Le camion tourne en permanence sur un cercle de rayon TRUCK_RADIUS, vers
-    // la droite (son cap diminue). Ses roues avant (cabine) gardent donc un
-    // braquage constant : angle = atan(empattement / rayon), négatif = à droite.
-    let rear_axle_z = -(TRUCK_RAMP_LEN + TRUCK_BED_LEN * 0.5); // milieu des 2 essieux du plateau
-    let wheelbase = rear_axle_z - cab_z;
-    let truck_steer = -(wheelbase / TRUCK_RADIUS).atan();
-
-    let start_pos = Vec3::new(
-        TRUCK_RADIUS * TRUCK_START_ANGLE.cos(),
-        track_height(TRUCK_START_ANGLE),
-        TRUCK_RADIUS * TRUCK_START_ANGLE.sin(),
-    );
+    // Les roues avant (cabine) braquent selon la courbure de la piste (voir
+    // `update_truck_wheels`)
+    let truck_steer = 0.0;
+    let start_u = layout().truck_u;
+    let (anchor, yaw, _, _) = truck_pose(start_u);
+    let start_pos = Vec3::new(anchor.x, track_height(start_u), anchor.y);
 
     commands
         .spawn((
-            Transform::from_translation(start_pos)
-                .with_rotation(Quat::from_rotation_y(PI - TRUCK_START_ANGLE)),
+            Transform::from_translation(start_pos).with_rotation(Quat::from_rotation_y(yaw)),
             Visibility::default(),
             SpinSpeed(TRUCK_SPEED),
             Truck {
-                angle: TRUCK_START_ANGLE,
+                angle: start_u,
                 ramp_angles: [RAMP_REST_ANGLE; 2],
-                base_y: track_height(TRUCK_START_ANGLE),
+                base_y: track_height(start_u),
                 slope: 0.0,
                 speed: TRUCK_SPEED,
                 oil_time: 0.0,
@@ -145,7 +170,7 @@ pub(crate) fn spawn_truck(commands: &mut Commands, asset_server: &AssetServer) {
                     p.spawn((
                         SceneRoot(wheel_scene.clone()),
                         Transform::from_xyz(sx * wheel_x, wheel_r, dz),
-                        TruckWheel { local_xz: Vec2::new(sx * wheel_x, dz), offset: 0.0, vel: 0.0 },
+                        TruckWheel { local_xz: Vec2::new(sx * wheel_x, dz), offset: 0.0, vel: 0.0, steers: dz == cab_z },
                         WheelRot { fixed_steer: steer, ..WheelRot::new(Quat::IDENTITY, false, wheel_r) },
                     ));
                 }
@@ -161,14 +186,22 @@ pub(crate) fn spawn_truck(commands: &mut Commands, asset_server: &AssetServer) {
 pub(crate) fn update_truck_wheels(
     time: Res<Time>,
     ground: Res<Ground>,
-    truck_q: Query<(Entity, &Transform), (With<Truck>, Without<TruckWheel>)>,
-    mut wheel_q: Query<(&Parent, &mut Transform, &mut TruckWheel)>,
+    truck_q: Query<(Entity, &Transform, &Truck), Without<TruckWheel>>,
+    mut wheel_q: Query<(&Parent, &mut Transform, &mut TruckWheel, &mut WheelRot)>,
 ) {
-    let Ok((truck_entity, truck_tf)) = truck_q.get_single() else { return };
+    let Ok((truck_entity, truck_tf, truck)) = truck_q.get_single() else { return };
     let dt = time.delta_secs().min(0.05);
-    for (parent, mut tf, mut wheel) in &mut wheel_q {
+    // braquage des roues de la cabine : angle = atan(empattement × courbure), négatif = à droite
+    let wheelbase = TRUCK_BED_LEN * 0.5 + TRUCK_CAB_LEN * 0.5;
+    let lay = layout();
+    let k = lay.curvature(truck.angle + wheelbase * 0.5 / lay.mid_r, lay.mid_r);
+    let steer = -(wheelbase * k).atan();
+    for (parent, mut tf, mut wheel, mut rot) in &mut wheel_q {
         if parent.get() != truck_entity {
             continue;
+        }
+        if wheel.steers {
+            rot.fixed_steer = steer;
         }
         // Point de contact "au repos" de la roue (bas de roue), en monde
         let contact = truck_tf.transform_point(Vec3::new(wheel.local_xz.x, 0.0, wheel.local_xz.y));
@@ -240,7 +273,7 @@ pub(crate) fn update_truck(
         truck.oil_time = 0.0;
         spin.0 = 0.0;
     }
-    truck.angle = normalize_angle(truck.angle + (truck.speed / TRUCK_RADIUS) * dt);
+    truck.angle = normalize_angle(truck.angle + (truck.speed / mid_r()) * dt);
 
     // Le camion repose sur ses roues. On cherche la ligne de caisse
     // (hauteur à l'arrière + pente) qui passe par les essieux, puis on la
@@ -302,7 +335,11 @@ pub(crate) fn update_truck(
         *obs = build_truck_obstacle(truck.angle, base_y, body_slope, truck.ramp_angles);
         obs.anchor = anchor;
         obs.yaw += wobble;
-        obs.angular_velocity = truck.speed / TRUCK_RADIUS;
+        let (lin_vel, w) = truck_motion(truck.angle, truck.speed);
+        obs.angular_velocity = w;
+        obs.lin_vel = lin_vel;
+        // (mouvement calculé sans la chasse sur l'huile, comme avant)
+        obs.pivot = probe.anchor;
         if dt > 0.0 {
             obs.base_vy = (base_y - old_base) / dt;
             obs.slope_rate = (body_slope - old_slope) / dt;
@@ -310,13 +347,14 @@ pub(crate) fn update_truck(
     }
 
     tf.translation = Vec3::new(anchor.x, base_y, anchor.y);
-    tf.rotation = Quat::from_rotation_y(PI - truck.angle + wobble) * Quat::from_rotation_x(body_slope.atan());
+    let heading = probe.yaw + wobble;
+    tf.rotation = Quat::from_rotation_y(heading) * Quat::from_rotation_x(body_slope.atan());
 
     // Fumée des pneus arrière qui patinent sur l'huile
     *smoke_timer -= dt;
     if oily && *smoke_timer <= 0.0 {
         *smoke_timer = TIRE_SMOKE_INTERVAL * 1.5;
-        let fwd = Vec2::new(-(PI - truck.angle + wobble).sin(), -(PI - truck.angle + wobble).cos());
+        let fwd = Vec2::new(-heading.sin(), -heading.cos());
         let right = Vec2::new(-fwd.y, fwd.x);
         for side in [-1.0_f32, 1.0] {
             let p = anchor + fwd * (TRUCK_RAMP_LEN + TRUCK_BED_LEN * 0.5) + right * (side * (TRUCK_HALF_WIDTH + 0.17));

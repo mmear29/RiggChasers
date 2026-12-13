@@ -26,20 +26,25 @@ pub(crate) struct TruckSounds {
 }
 
 pub(crate) fn load_sfx(mut commands: Commands, asset_server: Res<AssetServer>) {
+    insert_sfx(&mut commands, &asset_server);
+}
+
+/// Sons des objets et du camion (chemins remplacés par le mode en cours)
+pub(crate) fn insert_sfx(commands: &mut Commands, asset_server: &AssetServer) {
     commands.insert_resource(ItemSounds {
-        rocket_launch: asset_server.load("sounds/roquette_tir.ogg"),
-        rocket_loop: asset_server.load("sounds/roquette_vol.ogg"),
-        rocket_bang: asset_server.load("sounds/roquette_bang.ogg"),
-        oil: asset_server.load("sounds/huile.ogg"),
-        booster: asset_server.load("sounds/booster.ogg"),
+        rocket_launch: asset_server.load(asset_path("sounds/roquette_tir.ogg")),
+        rocket_loop: asset_server.load(asset_path("sounds/roquette_vol.ogg")),
+        rocket_bang: asset_server.load(asset_path("sounds/roquette_bang.ogg")),
+        oil: asset_server.load(asset_path("sounds/huile.ogg")),
+        booster: asset_server.load(asset_path("sounds/booster.ogg")),
     });
     commands.insert_resource(TruckSounds {
-        engine: asset_server.load("sounds/camion_moteur.ogg"),
-        ramps: asset_server.load("sounds/camion_rampes.ogg"),
-        horn: asset_server.load("sounds/camion_klaxon.ogg"),
-        smoke: asset_server.load("sounds/fumee.ogg"),
-        crate_drag: asset_server.load("sounds/caisse_trainee.ogg"),
-        crate_hit: asset_server.load("sounds/caisse_choc.ogg"),
+        engine: asset_server.load(asset_path("sounds/camion_moteur.ogg")),
+        ramps: asset_server.load(asset_path("sounds/camion_rampes.ogg")),
+        horn: asset_server.load(asset_path("sounds/camion_klaxon.ogg")),
+        smoke: asset_server.load(asset_path("sounds/fumee.ogg")),
+        crate_drag: asset_server.load(asset_path("sounds/caisse_trainee.ogg")),
+        crate_hit: asset_server.load(asset_path("sounds/caisse_choc.ogg")),
     });
 }
 
@@ -212,7 +217,7 @@ pub(crate) fn remote_car_audio(
         let on_truck = support > terrain + 0.05 && on_ground;
         snd.throttle = flat.dot(fwd) > 2.0 && (flat - before.xz()).dot(fwd) >= 0.0;
         snd.skid = if on_ground { ((lat - 2.5) / 8.0).clamp(0.0, 1.0) } else { 0.0 };
-        snd.mud = if on_ground && !on_truck { (speed / 25.0).clamp(0.0, 1.0) * soil_softness(p.z.atan2(p.x), p.xz().length()).min(1.0) } else { 0.0 };
+        snd.mud = if on_ground && !on_truck { (speed / 25.0).clamp(0.0, 1.0) * soil_softness_at(p.xz()).min(1.0) } else { 0.0 };
         snd.deck = if on_truck { (speed / 12.0).clamp(0.0, 1.0) } else { 0.0 };
         // brusque changement de vitesse à l'horizontale : un choc
         let jolt = (track.vel.xz() - before.xz()).length();
