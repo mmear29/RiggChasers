@@ -7,7 +7,7 @@ use crate::*;
 /// systèmes dans l'une d'elles : l'ordre reste lisible ici, en un seul endroit.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum GameSet {
-    /// Commandes des véhicules : clavier du joueur (plus tard : PNJ)
+    /// Commandes des véhicules : clavier du joueur, cerveau des PNJ
     Input,
     /// Lire les messages réseau reçus
     NetReceive,
@@ -34,6 +34,7 @@ pub(crate) struct GamePlugin;
 impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
         app.init_state::<AppState>()
+            .init_resource::<MatchOutcome>()
             .insert_resource(ClearColor(Color::srgb(0.53, 0.75, 0.95)))
             .configure_sets(
                 Update,
@@ -65,6 +66,7 @@ impl Plugin for GamePlugin {
                 crate::camera::CameraPlugin,
                 crate::fx::FxPlugin,
                 crate::audio::SoundPlugin,
+                crate::ai::AiPlugin,
             ))
             .add_systems(Startup, setup)
             .add_systems(Update, (game_flow, log_vehicle_events).after(GameSet::Physics));
@@ -72,8 +74,56 @@ impl Plugin for GamePlugin {
 }
 
 /// Enchaînement des écrans déclenché par la partie elle-même
-fn game_flow(mut out_of_lives: EventReader<OutOfLives>, mut next_screen: ResMut<NextState<AppState>>) {
+/// Issue de la partie, pour l'écran de fin
+#[derive(Resource, Default)]
+pub(crate) struct MatchOutcome {
+    /// Dernier en vie : gagné ; plus de vies : perdu
+    pub(crate) won: bool,
+    /// Le plus grand nombre de joueurs en vie vus ensemble dans la partie
+    /// (seul sur la piste, on ne gagne pas d'office)
+    peak: usize,
+    epoch: Option<u32>,
+}
+
+/// Enchaînement des écrans déclenché par la partie elle-même : la partie
+/// s'arrête quand on n'a plus de vies (perdu), ou quand on est le dernier
+/// joueur en vie (gagné) — PNJ et joueurs en réseau comptent
+#[allow(clippy::too_many_arguments)]
+fn game_flow(
+    mut out_of_lives: EventReader<OutOfLives>,
+    mut next_screen: ResMut<NextState<AppState>>,
+    screen: Res<State<AppState>>,
+    setup: Res<MatchSetup>,
+    net: Res<Net>,
+    mut outcome: ResMut<MatchOutcome>,
+    local: Query<&DrivenCar, With<LocalCar>>,
+    bots: Query<&DrivenCar, With<crate::ai::Bot>>,
+) {
+    if outcome.epoch != Some(setup.epoch) {
+        *outcome = MatchOutcome { won: false, peak: 0, epoch: Some(setup.epoch) };
+    }
     if out_of_lives.read().count() > 0 {
+        outcome.won = false;
+        next_screen.set(AppState::GameOver);
+        return;
+    }
+    if *screen.get() != AppState::Playing {
+        return;
+    }
+    let Ok(me) = local.get_single() else { return };
+    if me.out || me.placed_as.is_none() {
+        return;
+    }
+    let bots_alive = bots.iter().filter(|d| !d.out).count();
+    let remote_alive = if net.enabled {
+        net.remote.values().filter(|(s, _)| status_base(s[7]) != STATUS_OUT).count()
+    } else {
+        0
+    };
+    let alive = 1 + bots_alive + remote_alive;
+    outcome.peak = outcome.peak.max(alive);
+    if outcome.peak >= 2 && alive == 1 {
+        outcome.won = true;
         next_screen.set(AppState::GameOver);
     }
 }
@@ -160,7 +210,7 @@ pub(crate) fn setup(
     }
 
     // Murs/vibreurs rouge et blanc, intérieur et extérieur, suivant eux aussi le relief
-    const SEGMENTS: usize = 96;
+    const SEGMENTS: usize = WALL_SEGMENTS;
     let red = materials.add(Color::srgb(0.85, 0.1, 0.1));
     let white = materials.add(Color::srgb(0.9, 0.9, 0.9));
     for (radius, offset) in [(INNER_R, -0.3), (OUTER_R, 0.3)] {
@@ -208,13 +258,17 @@ pub(crate) fn setup(
     // Voiture locale (placée sur la grille dès que son numéro est connu)
     // Voitures voxel exportées depuis Blender (caisse + roue pour chaque modèle)
     let models = CarModels {
-        bodies: VOXEL_CARS
-            .iter()
-            .map(|d| asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("models/{}_caisse.glb", d.file))))
-            .collect(),
         wheels: VOXEL_CARS
             .iter()
             .map(|d| asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("models/{}_roue.glb", d.file))))
+            .collect(),
+        parts: VOXEL_CARS
+            .iter()
+            .map(|d| {
+                PartKind::ALL.map(|k| {
+                    asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("models/{}_{}.glb", d.file, k.file_suffix())))
+                })
+            })
             .collect(),
     };
     // En attendant le choix au menu, notre voiture a l'apparence d'origine
@@ -229,7 +283,8 @@ pub(crate) fn setup(
         true,
     );
     commands.entity(entity).insert((
-        LocalCar { placed_as: None, body },
+        LocalCar,
+        DrivenCar::new(0, body),
         VehicleBody::new(PI),
         VehicleControls::default(),
         Health::default(),
@@ -292,7 +347,11 @@ pub(crate) fn setup(
         });
 
     commands.insert_resource(models);
-    setup_car_sounds(&mut commands, &asset_server);
+    // sons : chaque voiture simulée ici a ses propres boucles (moteur...)
+    let car_sounds = load_car_sounds(&asset_server);
+    let voice = CarVoice::spawn(&mut commands, &car_sounds);
+    commands.entity(entity).insert(voice);
+    commands.insert_resource(car_sounds);
     setup_ambience_sounds(&mut commands, &asset_server);
 
     // Traces de pneus : un seul maillage/matériau réutilisé pour chaque trace posée
@@ -303,7 +362,12 @@ pub(crate) fn setup(
         perceptual_roughness: 1.0,
         ..default()
     });
-    commands.insert_resource(SkidAssets { mesh: skid_mesh, mat: skid_mat });
+    let mud_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.07, 0.04, 0.025),
+        perceptual_roughness: 0.35, // boue mouillée, un peu brillante
+        ..default()
+    });
+    commands.insert_resource(SkidAssets { mesh: skid_mesh, mat: skid_mat, mud_mat });
 
     // Effets : boule de feu (lumineuse) et fumée (grise, semi-transparente)
     commands.insert_resource(FxAssets {
@@ -327,6 +391,39 @@ pub(crate) fn setup(
             perceptual_roughness: 1.0,
             ..default()
         }),
+        cracked_glass_mat: materials.add(StandardMaterial {
+            base_color: Color::srgba(0.86, 0.9, 0.95, 0.85),
+            alpha_mode: AlphaMode::Blend,
+            perceptual_roughness: 0.95,
+            ..default()
+        }),
+        glass_mat: materials.add(StandardMaterial {
+            base_color: Color::srgba(0.7, 0.85, 0.95, 0.7),
+            alpha_mode: AlphaMode::Blend,
+            perceptual_roughness: 0.1,
+            reflectance: 0.8,
+            ..default()
+        }),
+        shard_mesh: meshes.add(Cuboid::new(0.09, 0.03, 0.07)),
+        chip_mesh: meshes.add(Cuboid::new(0.08, 0.08, 0.08)),
+        voxel_mesh: meshes.add(Cuboid::from_length(VOXEL_SIZE * 0.95)),
+        regen_flash_mat: materials.add(StandardMaterial {
+            base_color: Color::srgba(0.7, 1.0, 1.0, 0.45),
+            emissive: LinearRgba::rgb(4.0, 9.0, 10.0),
+            alpha_mode: AlphaMode::Add,
+            unlit: true,
+            ..default()
+        }),
+        regen_spark_mat: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.6, 1.0, 1.0),
+            emissive: LinearRgba::rgb(3.0, 9.0, 10.0),
+            unlit: true,
+            ..default()
+        }),
+        chip_mats: std::iter::once(Color::srgb(0.2, 0.3, 0.6))
+            .chain(VOXEL_PARTS.iter().map(|v| Color::from(v.paint)))
+            .map(|c| materials.add(StandardMaterial { base_color: c, perceptual_roughness: 0.5, ..default() }))
+            .collect(),
         spark_mesh: meshes.add(Cuboid::new(0.06, 0.06, 0.22)),
         spark_mat: materials.add(StandardMaterial {
             base_color: Color::srgb(1.0, 0.8, 0.3),
@@ -376,6 +473,13 @@ pub(crate) fn setup(
                 TextFont { font: fonts.bold.clone(), font_size: 20.0, ..default() },
                 TextColor(Color::srgb(0.95, 0.2, 0.25)),
                 LivesText,
+            ));
+            // Événement camion en cours
+            p.spawn((
+                Text::new(""),
+                TextFont { font: fonts.bold.clone(), font_size: 22.0, ..default() },
+                TextColor(Color::srgb(1.0, 0.8, 0.15)),
+                TruckEventText,
             ));
         });
     commands.insert_resource(fonts);

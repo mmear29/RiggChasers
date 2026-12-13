@@ -22,6 +22,10 @@ pub(crate) struct VehicleBody {
     pub(crate) flipped: bool,
     /// Mode de contact de chaque point (caisse puis 4 roues) avec les obstacles
     pub(crate) contact_modes: [u8; BODY_POINT_COUNT + 4],
+    /// Portée par le camion (vitesses mesurées par rapport à lui)
+    pub(crate) on_truck: bool,
+    /// Projetée par un choc au boost : son envol n'est pas bridé (s restantes)
+    pub(crate) launched: f32,
 }
 
 impl VehicleBody {
@@ -36,6 +40,8 @@ impl VehicleBody {
             no_wheel_time: 0.0,
             flipped: false,
             contact_modes: [CONTACT_NONE; BODY_POINT_COUNT + 4],
+            on_truck: false,
+            launched: 0.0,
         }
     }
 

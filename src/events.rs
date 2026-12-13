@@ -22,6 +22,15 @@ pub(crate) struct VehicleDestroyed {
     pub(crate) lives_left: u8,
 }
 
+/// Une roquette vient de toucher notre véhicule : il se cabosse et perd ses
+/// voxels (un par PV perdu) du côté de l'explosion
+#[derive(Event, Debug)]
+pub(crate) struct RocketHit {
+    pub(crate) entity: Entity,
+    /// Centre de l'explosion
+    pub(crate) blast: Vec3,
+}
+
 /// Un véhicule hors service est de nouveau en jeu
 #[derive(Event, Debug)]
 pub(crate) struct VehicleRespawned {
@@ -31,7 +40,11 @@ pub(crate) struct VehicleRespawned {
 /// Un véhicule vient de cogner quelque chose (mur, camion, autre voiture, sol)
 #[derive(Event, Debug)]
 pub(crate) struct VehicleImpact {
+    /// Le véhicule qui a pris le choc
+    pub(crate) entity: Entity,
     pub(crate) position: Vec3,
+    /// Direction du choc, vers le véhicule touché
+    pub(crate) normal: Vec3,
     pub(crate) speed: f32,
     pub(crate) kind: ImpactKind,
 }
@@ -39,6 +52,8 @@ pub(crate) struct VehicleImpact {
 /// Un véhicule frotte son flanc contre un autre (étincelles en continu)
 #[derive(Event, Debug)]
 pub(crate) struct VehicleScrape {
+    #[allow(dead_code)]
+    pub(crate) entity: Entity,
     pub(crate) position: Vec3,
     pub(crate) speed: f32,
     /// Sens du glissement de ce véhicule par rapport à l'autre
@@ -61,6 +76,12 @@ impl Plugin for EventsPlugin {
             .add_event::<VehicleRespawned>()
             .add_event::<VehicleImpact>()
             .add_event::<VehicleScrape>()
-            .add_event::<OutOfLives>();
+            .add_event::<RocketHit>()
+            .add_event::<OutOfLives>()
+            .add_event::<BoomSound>();
     }
 }
+
+/// Une roquette vient d'exploser (pour le « bang »)
+#[derive(Event, Debug)]
+pub(crate) struct BoomSound(pub(crate) Vec3);

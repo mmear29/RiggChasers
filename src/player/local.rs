@@ -4,17 +4,36 @@ use crate::*;
 
 // ───────────────────────────── Jeu ─────────────────────────────
 
-/// La voiture du joueur sur cette machine. Son état de jeu est réparti dans
-/// des composants réutilisables par n'importe quel véhicule : `VehicleBody`
+/// La voiture du joueur humain sur cette machine (caméra, clavier, HUD,
+/// réseau). Elle est aussi un `DrivenCar`, comme les PNJ.
+#[derive(Component)]
+pub(crate) struct LocalCar;
+
+/// Véhicule simulé sur cette machine : le joueur local ET les PNJ. Toutes
+/// les règles du jeu (physique, PV, objets, soins, dégâts, voxels, sons...)
+/// s'appliquent à l'identique à tous les `DrivenCar` ; seul celui qui tient
+/// le volant change (clavier pour `LocalCar`, cerveau pour `Bot`). Son état
+/// de jeu est réparti dans des composants réutilisables : `VehicleBody`
 /// (physique), `Health` et `Lives`, `Inventory` et `ActiveEffects`,
 /// `RaceProgress`, `SkidTrail`, `CarAudioState`.
 #[derive(Component)]
-pub(crate) struct LocalCar {
-    /// Numéro de joueur pour lequel la voiture a été placée sur la grille
-    /// (`None` : à replacer, avec tout son état remis à zéro)
+pub(crate) struct DrivenCar {
+    /// Place sur la grille de départ (et couleur) ; pour le joueur local,
+    /// c'est son numéro de joueur réseau
+    pub(crate) slot: u8,
+    /// Place pour laquelle la voiture a été posée sur la grille (`None` : à
+    /// replacer, avec tout son état remis à zéro)
     pub(crate) placed_as: Option<u8>,
-    /// Matériau de la caisse (coloré selon le joueur)
+    /// Matériau de la caisse (coloré selon la place)
     pub(crate) body: Handle<StandardMaterial>,
+    /// Éliminé : plus aucune vie (PNJ ; pour le joueur, c'est la fin de partie)
+    pub(crate) out: bool,
+}
+
+impl DrivenCar {
+    pub(crate) fn new(slot: u8, body: Handle<StandardMaterial>) -> Self {
+        DrivenCar { slot, placed_as: None, body, out: false }
+    }
 }
 
 /// Publie les événements de vie des voitures (dégâts, mise hors service,

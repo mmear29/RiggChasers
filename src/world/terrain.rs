@@ -17,7 +17,10 @@ impl Terrain {
         for ia in 0..TERRAIN_NA {
             let a = ia as f32 * TAU / TERRAIN_NA as f32;
             for ir in 0..TERRAIN_NR {
-                heights.push(track_height(a) + irregularity(a, terrain_radius(ir)));
+                // (la zone grise, en béton, est lisse : pas d'irrégularités)
+                let r = terrain_radius(ir);
+                let flat = zone_mix(a, r)[1];
+                heights.push(track_height(a) + irregularity(a, r) * (1.0 - flat));
             }
         }
         Terrain {
@@ -79,27 +82,43 @@ impl Terrain {
         t_a.cross(t_r).try_normalize().unwrap_or(Vec3::Y)
     }
 
-    /// Couleur d'un point : zone (verte / grise / rouge), ligne de départ
-    /// blanche, légères variations, et teinte boue là où le sol est usé.
+    /// Couleur d'un point : herbe (zone verte, avec le chemin de terre du
+    /// camion), béton (zone grise), terre rouge boueuse (zone rouge), fondues
+    /// les unes dans les autres ; ligne de départ blanche ; et teinte boue là
+    /// où le sol a été labouré.
     pub(crate) fn color(&self, ia: usize, ir: usize) -> [f32; 4] {
         let a = (ia % TERRAIN_NA) as f32 * TAU / TERRAIN_NA as f32;
         let r = terrain_radius(ir);
         let signed_a = (a + PI).rem_euclid(TAU) - PI;
-        let base = if (signed_a * r).abs() < 0.5 {
-            Color::srgb(0.92, 0.92, 0.92)
-        } else {
-            match zone_at(a) {
-                Zone::Pickup => Color::srgb(0.15, 0.75, 0.25),
-                Zone::Neutral => Color::srgb(0.22, 0.22, 0.25),
-                Zone::Use => Color::srgb(0.55, 0.13, 0.13),
-            }
+        let lin = |c: Color| {
+            let l = c.to_linear();
+            Vec3::new(l.red, l.green, l.blue)
         };
-        let c = base.to_linear();
-        let mud = Color::srgb(0.20, 0.13, 0.07).to_linear();
-        let tint = 0.94 + 0.06 * ((31.0 * a).sin() * (1.3 * r).cos());
-        let w = (self.wear[Self::idx(ia, ir)] * 0.8).min(0.8);
-        let mix = |x: f32, m: f32| (x * tint) * (1.0 - w) + m * w;
-        [mix(c.red, mud.red), mix(c.green, mud.green), mix(c.blue, mud.blue), 1.0]
+        let w = zone_mix(a, r);
+        // petites variations naturelles
+        let n1 = (31.0 * a).sin() * (1.3 * r).cos();
+        let n2 = (97.0 * a + 2.1 * r).sin() * (5.3 * r - 3.0 * a).cos();
+        // Herbe, et chemin de terre là où passe le camion (bords irréguliers)
+        let grass = lin(Color::srgb(0.17, 0.62, 0.22)) * (0.9 + 0.08 * n1 + 0.05 * n2);
+        let edge = DIRT_PATH_HALF + 0.35 * (13.0 * a).sin() + 0.2 * (41.0 * a + 1.0).sin();
+        let path = (((edge - (r - TRUCK_RADIUS).abs()) / 0.6) + 0.5).clamp(0.0, 1.0);
+        let dirt = lin(Color::srgb(0.42, 0.29, 0.16)) * (0.92 + 0.08 * n2);
+        let green = grass.lerp(dirt, path);
+        // Béton : gris clair, avec des joints de dalle tous les 4 m
+        let arc = a * r;
+        let joint = ((arc.rem_euclid(4.0)) < 0.2 || ((r - INNER_R).rem_euclid(5.0)) < 0.2) as i32 as f32;
+        let grey = lin(Color::srgb(0.6, 0.6, 0.58)) * (0.97 + 0.03 * n2) * (1.0 - 0.22 * joint);
+        // Terre rouge, plus boueuse
+        let red = lin(Color::srgb(0.5, 0.15, 0.11)) * (0.9 + 0.07 * n1 + 0.06 * n2);
+        let mut c = green * w[0] + grey * w[1] + red * w[2];
+        if (signed_a * r).abs() < 0.5 {
+            c = lin(Color::srgb(0.92, 0.92, 0.92));
+        }
+        // labouré : couleur boue (plus sombre et plus mouillée dans la zone rouge)
+        let mud = lin(Color::srgb(0.20, 0.13, 0.07)).lerp(lin(Color::srgb(0.13, 0.07, 0.04)), w[2]);
+        let wear = (self.wear[Self::idx(ia, ir)] * 0.85).min(0.85);
+        let c = c.lerp(mud, wear);
+        [c.x, c.y, c.z, 1.0]
     }
 
     /// Creuse le sol autour de (x, z) : profondeur max `amount` au centre,
@@ -149,6 +168,14 @@ impl Terrain {
                     continue;
                 }
                 let k = Self::idx(ia, ir);
+                // béton : rien ne bouge ; boue : ça marque davantage. Le
+                // facteur varie en douceur d'une zone à l'autre : le creux
+                // reste continu à cheval sur deux zones
+                let soft = soil_softness(va, vr);
+                if soft <= 0.001 {
+                    continue;
+                }
+                let (depth, max_depth, wear, rim) = (depth * soft, max_depth * soft, wear * soft.min(1.4), rim * soft);
                 if d < radius {
                     // cuvette arrondie : profonde au centre, nulle au bord
                     let t = d / radius;
@@ -159,7 +186,12 @@ impl Terrain {
                 } else {
                     // bourrelet : bosse en cloche entre radius et outer
                     let t = (d - radius) / (outer - radius);
-                    self.heights[k] += rim * (t * PI).sin();
+                    // (plafonné : creuser plusieurs fois au même endroit ne
+                    // doit pas faire pousser des pics de terre)
+                    let cap = self.original[k] + rim.max(max_depth * 0.5);
+                    if self.heights[k] < cap {
+                        self.heights[k] = (self.heights[k] + rim * (t * PI).sin()).min(cap);
+                    }
                     self.wear[k] = (self.wear[k] + wear * 0.4 * (1.0 - t)).min(1.0);
                 }
                 // Ce point appartient à son morceau, et influe sur les normales
@@ -241,42 +273,72 @@ pub(crate) fn update_terrain_meshes(
     }
 }
 
-/// Mémorise la position précédente d'un véhicule, pour creuser des ornières
-/// le long de son trajet (voitures locale ET distantes : chaque client
-/// creuse sous toutes les voitures qu'il voit, sans rien envoyer au réseau).
+/// Mémorise la position précédente de chaque roue d'un véhicule, pour
+/// creuser des ornières le long de son trajet (voitures locale ET distantes :
+/// chaque client creuse sous toutes les voitures qu'il voit, sans rien
+/// envoyer au réseau)
 #[derive(Component)]
 pub(crate) struct RutTracker {
     pub(crate) last: Vec3,
+    pub(crate) wheels: Option<[Vec2; 4]>,
 }
 
-/// Creuse des ornières sous les 4 roues de chaque voiture posée au sol.
-/// Plus la voiture glisse de côté (dérapage), plus ça creuse et salit.
-pub(crate) fn carve_ruts(mut ground: ResMut<Ground>, mut cars: Query<(&Transform, &mut RutTracker)>) {
-    for (tf, mut tracker) in &mut cars {
+impl RutTracker {
+    pub(crate) fn new(at: Vec3) -> Self {
+        RutTracker { last: at, wheels: None }
+    }
+}
+
+/// Creuse des ornières sous les 4 roues de chaque voiture posée au sol,
+/// chacune selon le chemin qu'ELLE a parcouru : une roue qui glisse de côté
+/// (dérapage, donut : l'arrière tourne autour de l'avant) creuse et salit
+/// bien plus qu'une roue qui roule droit. La boue de la zone rouge garde
+/// tout, le béton de la zone grise rien (voir `Terrain::dig`).
+pub(crate) fn carve_ruts(
+    time: Res<Time>,
+    mut ground: ResMut<Ground>,
+    mut cars: Query<(&Transform, &mut RutTracker, Option<&RearWheelSpin>)>,
+) {
+    let dt = time.delta_secs().min(0.05);
+    for (tf, mut tracker, rear_spin) in &mut cars {
         let pos = tf.translation;
-        let delta = Vec2::new(pos.x - tracker.last.x, pos.z - tracker.last.z);
+        let jump = Vec2::new(pos.x - tracker.last.x, pos.z - tracker.last.z).length();
         tracker.last = pos;
-        let dist = delta.length();
-        if dist < 1e-4 || dist > 3.0 {
-            continue; // immobile, ou téléportée (replacement sur la grille)
+        let fwd3 = tf.rotation * Vec3::NEG_Z;
+        let fwd = Vec2::new(fwd3.x, fwd3.z).normalize_or_zero();
+        let right = Vec2::new(-fwd.y, fwd.x);
+        let now: [Vec2; 4] = CAR_WHEELS.map(|(wx, wz)| Vec2::new(pos.x, pos.z) + right * wx - fwd * wz);
+        let before = tracker.wheels.replace(now);
+        if jump > 3.0 {
+            continue; // téléportée (replacement sur la grille)
         }
+        let Some(before) = before else { continue };
         let terrain_h = ground.terrain.height(pos.x, pos.z);
         if pos.y - terrain_h > 0.3 {
             continue; // en l'air
         }
-
-        let fwd3 = tf.rotation * Vec3::NEG_Z;
-        let fwd = Vec2::new(fwd3.x, fwd3.z).normalize_or_zero();
-        let right = Vec2::new(-fwd.y, fwd.x);
-        let slip = 1.0 - (delta / dist).dot(fwd).abs();
-        let amount = dist * (RUT_PER_METER + RUT_SLIP_BONUS * slip);
-        for (wx, wz) in CAR_WHEELS {
-            // z local négatif = avant de la voiture
-            let p = Vec2::new(pos.x, pos.z) + right * wx - fwd * wz;
+        // donut : les roues arrière qui patinent creusent sur place
+        if let Some(spin) = rear_spin.filter(|r| r.1 && r.0 != 0.0) {
+            let rate = DONUT_DIG_PER_SEC * (spin.0.abs() / DONUT_WHEEL_SPIN).min(1.2);
+            for p in &now[2..] {
+                if ground_height_at(&ground, p.x, p.y) <= ground.terrain.height(p.x, p.y) + 0.05 {
+                    ground.terrain.dig(p.x, p.y, RUT_RADIUS, rate * dt, DONUT_DIG_MAX, rate * dt * RUT_WEAR, 0.0);
+                }
+            }
+        }
+        for k in 0..4 {
+            let (p, q) = (now[k], before[k]);
+            let step = p - q;
+            let dist = step.length();
+            if dist < 1e-4 {
+                continue;
+            }
             // Roue posée sur le camion (plateau, rampe) : on ne creuse pas dessous
             if ground_height_at(&ground, p.x, p.y) > ground.terrain.height(p.x, p.y) + 0.05 {
                 continue;
             }
+            let slip = 1.0 - (step / dist).dot(fwd).abs();
+            let amount = dist * (RUT_PER_METER + RUT_SLIP_BONUS * slip);
             ground.terrain.carve(p.x, p.y, amount);
         }
     }

@@ -143,8 +143,9 @@ pub(crate) fn car_dims(model: u8) -> CarDims {
 /// Scènes glTF chargées pour les voitures voxel (caisse et roue de chaque modèle)
 #[derive(Resource)]
 pub(crate) struct CarModels {
-    pub(crate) bodies: Vec<Handle<Scene>>,
     pub(crate) wheels: Vec<Handle<Scene>>,
+    /// Pièces détachables de chaque modèle voxel (dans l'ordre de `PartKind::ALL`)
+    pub(crate) parts: Vec<[Handle<Scene>; 8]>,
 }
 
 /// Modèle choisi au menu de départ (None tant que le joueur n'a pas choisi)

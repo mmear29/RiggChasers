@@ -6,6 +6,8 @@ use crate::*;
 #[derive(Component)]
 pub(crate) struct RemoteMotion {
     pub(crate) vel: Vec2,
+    /// Sous booster (un choc avec elle projette)
+    pub(crate) boosting: bool,
 }
 
 pub(crate) fn net_receive(mut net: ResMut<Net>) {
@@ -67,6 +69,9 @@ pub(crate) fn net_send(time: Res<Time>, mut net: ResMut<Net>) {
                 items_msg.extend_from_slice(&r.id.to_le_bytes());
                 items_msg.extend_from_slice(&r.pos.x.to_le_bytes());
                 items_msg.extend_from_slice(&r.pos.y.to_le_bytes());
+                items_msg.extend_from_slice(&r.dir.x.to_le_bytes());
+                items_msg.extend_from_slice(&r.dir.y.to_le_bytes());
+                items_msg.push(r.style);
             }
 
             for addr in net.peers.keys() {
@@ -113,7 +118,8 @@ pub(crate) fn sync_remote_cars(
             None => commands.entity(entity).despawn_recursive(),
             Some((s, _)) => {
                 // Ce joueur a changé de voiture : on la recrée avec le bon modèle
-                let model = (s[8].max(0.0) as u8).min(CAR_MODEL_COUNT - 1);
+                let (model, boosting) = model_and_boost(s);
+                motion.boosting = boosting;
                 if model != car.model {
                     commands.entity(entity).despawn_recursive();
                     continue;
@@ -132,7 +138,7 @@ pub(crate) fn sync_remote_cars(
                 // est garée sur le camion qui roule)
                 let (_, ground_vel, _) = ground_support_at(&ground, tf.translation.x, tf.translation.z);
                 spin_speed.0 = (motion.vel - ground_vel).dot(fwd);
-                status.0 = s[7];
+                status.0 = status_base(s[7]);
                 let q = Quat::from_xyzw(s[3], s[4], s[5], s[6]).normalize();
                 tf.rotation = tf.rotation.slerp(q, smooth);
 
@@ -159,7 +165,7 @@ pub(crate) fn sync_remote_cars(
         }
         let transform = Transform::from_xyz(s[0], s[1], s[2])
             .with_rotation(Quat::from_xyzw(s[3], s[4], s[5], s[6]).normalize());
-        let model = (s[8].max(0.0) as u8).min(CAR_MODEL_COUNT - 1);
+        let (model, _) = model_and_boost(s);
         let (entity, _) = spawn_car(
             &mut commands,
             &mut meshes,
@@ -170,6 +176,6 @@ pub(crate) fn sync_remote_cars(
             transform,
             false,
         );
-        commands.entity(entity).insert((RemoteCar { index, model }, RemoteMotion { vel: Vec2::ZERO }));
+        commands.entity(entity).insert((RemoteCar { index, model }, RemoteMotion { vel: Vec2::ZERO, boosting: false }));
     }
 }

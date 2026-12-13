@@ -38,12 +38,47 @@ pub(crate) const BOOST_ACCEL: f32 = 70.0;
 pub(crate) const OIL_RADIUS: f32 = 2.4;
 pub(crate) const OIL_MAX_SPEED: f32 = 9.0;
 pub(crate) const OIL_LIFETIME: Duration = Duration::from_secs(20);
+/// Après une flaque d'huile, toutes les voitures glissent encore ce temps-là
+/// (comme le camion, `TRUCK_OIL_TIME`), l'arrière chassant de gauche à
+/// droite de cet angle (rad, comme `TRUCK_OIL_WOBBLE`) à ce rythme (rad/s)
+pub(crate) const OIL_EFFECT_TIME: f32 = 2.5;
+pub(crate) const OIL_WOBBLE: f32 = 0.22;
+pub(crate) const OIL_WOBBLE_FREQ: f32 = 5.5;
 pub(crate) const ITEM_DROP_BEHIND: f32 = 3.0;
 
 // Roquette
 pub(crate) const ROCKET_SPEED: f32 = 85.0; // plus rapide qu'une voiture, même sous booster
 pub(crate) const ROCKET_LIFETIME: Duration = Duration::from_secs(4);
 pub(crate) const ROCKET_RADIUS: f32 = 2.0;
+/// Hauteur de vol des roquettes au-dessus de la piste (elles suivent le
+/// relief : bosse, creux)
+pub(crate) const ROCKET_HOVER: f32 = 0.6;
+/// Taille d'un voxel des roquettes (m) : 0,06 = taille des modèles Blender
+/// (toute la roquette grandit ou rapetisse avec)
+pub(crate) const ROCKET_VOXEL: f32 = 0.06;
+/// La roquette fait un tour sur elle-même tous les tant de mètres
+pub(crate) const ROCKET_ROLL_DISTANCE: f32 = 10.0;
+/// À l'explosion, ses voxels volent en éclats (au plus ce nombre), retombent
+/// sur la piste et disparaissent au bout de ce temps (s)
+pub(crate) const ROCKET_BURST_CHIPS: usize = 90;
+pub(crate) const ROCKET_CHIP_LIFETIME: f32 = 5.0;
+/// Taille des éclats par rapport à un voxel de la roquette, et puissance de
+/// leur projection (1 = souffle normal)
+pub(crate) const ROCKET_CHIP_SIZE: f32 = 2.2;
+pub(crate) const ROCKET_CHIP_POWER: f32 = 1.9;
+/// Fine fumée blanche du propulseur : une bouffée tous les tant de mètres,
+/// qui vit ce temps-là (s)
+pub(crate) const ROCKET_SMOKE_SPACING: f32 = 0.35;
+pub(crate) const ROCKET_SMOKE_LIFE: f32 = 0.9;
+/// Voxels arrachés par une roquette, par point de vie perdu (30 PV → 18)
+/// Atterrissage sur les roues ou le ventre (pas un tonneau) : la caisse qui
+/// tape le sol ne fait plus de dégâts, mais la voiture perd jusqu'à cette
+/// part de sa vitesse (choc très violent)
+pub(crate) const LANDING_SLOWDOWN: f32 = 0.25;
+/// ... tant qu'elle est à peu près à l'endroit au moment du choc
+/// (composante verticale de son toit) : c'est son ventre qui touche le sol,
+/// pas son flanc ni son toit
+pub(crate) const LANDING_UPRIGHT: f32 = 0.7;
 pub(crate) const ITEM_FIRE_AHEAD: f32 = 3.0;
 pub(crate) const STUN_DURATION: f32 = 1.3;
 /// Rayon de l'explosion : tout véhicule dedans prend les dégâts de la roquette
@@ -55,6 +90,20 @@ pub(crate) const CRATER_MAX_DEPTH: f32 = 0.8;
 // Points de vie, dégâts, mort et réapparition
 pub(crate) const MAX_HP: i32 = 100;
 pub(crate) const ROCKET_DAMAGE: i32 = 30;
+/// Option de test « Roquette test sur la bosse » : une roquette toutes les
+/// N secondes, tirée du bord extérieur (à gauche quand on roule) vers le bord
+/// intérieur, au sommet de la bosse
+pub(crate) const TEST_ROCKET_INTERVAL: f32 = 10.0;
+/// Sons des autres voitures : distance (m) à laquelle ils sont deux fois
+/// moins forts que tout près du joueur
+pub(crate) const VOICE_HALF_DIST: f32 = 14.0;
+/// Nombre de briques des murs de bordure (rouges aux numéros pairs)
+pub(crate) const WALL_SEGMENTS: usize = 96;
+/// Réapparition : la voiture ne réapparaît pas là où le camion passe (sur
+/// lui, ou dans les mètres qu'il va parcourir en ~3 s) ; sinon elle
+/// réapparaît derrière lui, à cette distance de ses rampes
+pub(crate) const RESPAWN_TRUCK_CLEAR: f32 = 45.0;
+pub(crate) const RESPAWN_BEHIND_TRUCK: f32 = 10.0;
 pub(crate) const BIG_IMPACT_DAMAGE: i32 = 10;
 pub(crate) const SMALL_IMPACT_DAMAGE: i32 = 5;
 /// Vitesse d'impact (perpendiculaire à l'obstacle, en m/s) d'un gros / petit choc
@@ -65,11 +114,13 @@ pub(crate) const SMALL_IMPACT_SPEED: f32 = 3.5;
 pub(crate) const COLLISION_COOLDOWN: f32 = 0.5;
 pub(crate) const RESPAWN_DELAY: f32 = 5.0; // temps immobilisé avant de réapparaître
 pub(crate) const START_LIVES: u8 = 3;
-pub(crate) const IMMUNITY_DURATION: f32 = 5.0;
+pub(crate) const IMMUNITY_DURATION: f32 = 3.0;
 /// État d'une voiture, transmis sur le réseau (4e valeur de `CarState`)
 pub(crate) const STATUS_OK: f32 = 0.0;
 pub(crate) const STATUS_IMMUNE: f32 = 1.0;
 pub(crate) const STATUS_DEAD: f32 = 2.0;
+/// Plus aucune vie : éliminé de la partie
+pub(crate) const STATUS_OUT: f32 = 4.0;
 
 // Relief de la piste : une bosse à la fin de la zone verte, un creux au
 // milieu de la zone rouge. Les deux prennent toute la largeur de la piste
@@ -296,6 +347,19 @@ pub(crate) const DONUT_YAW_GAIN: f32 = 3.0;
 pub(crate) const DONUT_REAR_GRIP: f32 = 0.12;
 /// Vitesse de rotation affichée des roues arrière qui patinent (m/s)
 pub(crate) const DONUT_WHEEL_SPIN: f32 = 28.0;
+/// Sillon creusé sur place par les roues arrière qui patinent pendant le
+/// donut : vitesse (m/s, avant mollesse du sol) et profondeur max (m)
+pub(crate) const DONUT_DIG_PER_SEC: f32 = 0.06;
+pub(crate) const DONUT_DIG_MAX: f32 = 0.16;
+/// Fin de donut en gardant l'accélérateur : petit boost de cette durée (s)
+/// au moment où l'on relâche le frein à main (le donut doit dater de moins
+/// de `DONUT_EXIT_WINDOW` s). Sa puissance, entre l'accélération normale (0)
+/// et celle du booster (1) ; les roues arrière patinent (adhérence en avant
+/// multipliée par `DONUT_EXIT_GRIP`), fument et marquent le sol
+pub(crate) const DONUT_EXIT_BOOST: f32 = 1.0;
+pub(crate) const DONUT_EXIT_WINDOW: f32 = 0.3;
+pub(crate) const DONUT_EXIT_POWER: f32 = 0.35;
+pub(crate) const DONUT_EXIT_GRIP: f32 = 0.55;
 /// Temps entre deux bouffées de fumée de pneus
 pub(crate) const TIRE_SMOKE_INTERVAL: f32 = 0.07;
 
@@ -337,3 +401,210 @@ pub(crate) const WALL_OUTER: f32 = OUTER_R - 0.05;
 /// Hauteur de marche qu'une roue franchit d'elle-même (fraction de son rayon) ;
 /// au-delà, c'est un mur pour elle
 pub(crate) const WHEEL_STEP: f32 = 0.5;
+
+// ───────────────────── Dégâts visibles et débris ─────────────────────
+
+/// Profondeur d'une bosse pour un choc moyen (m), rayon de la zone cabossée
+pub(crate) const DENT_DEPTH: f32 = 0.22;
+pub(crate) const DENT_RADIUS: f32 = 0.7;
+/// Enfoncement maximal de la carrosserie à un endroit (m)
+pub(crate) const DENT_MAX: f32 = 0.5;
+/// Les débris restent sur la route ce temps-là (s) — sauf les voxels qu'on
+/// peut ramasser, qui restent jusqu'à la remise à neuf de leur voiture...
+pub(crate) const DEBRIS_LIFETIME: f32 = 120.0;
+/// ... et au plus ce nombre-là (les plus vieux disparaissent d'abord)
+pub(crate) const DEBRIS_MAX: usize = 700;
+/// Zone de jeu des voxels et débris : entre les murs (à cette marge près) et
+/// jamais sous le sol ; celui qui en sort est ramené au point le plus proche
+pub(crate) const PLAY_AREA_MARGIN: f32 = 0.2;
+/// Un débris plus bas que ça au-dessus de la caisse du camion (m) est chassé
+/// hors de son emprise (il ne se loge jamais sur le camion)
+pub(crate) const TRUCK_DEBRIS_CLEAR_HEIGHT: f32 = 4.0;
+/// Conduite d'une voiture très abîmée : perte d'accélération et de vitesse
+/// de pointe (fraction, à 0 PV), adhérence perdue, et direction faussée
+pub(crate) const WEAR_ACCEL_LOSS: f32 = 0.35;
+pub(crate) const WEAR_SPEED_LOSS: f32 = 0.3;
+pub(crate) const WEAR_GRIP_LOSS: f32 = 0.15;
+pub(crate) const WEAR_PULL: f32 = 0.18;
+
+/// Caméra : rotation (rad) par pixel de souris, clic droit maintenu
+pub(crate) const CAMERA_ORBIT_SENSITIVITY: f32 = 0.006;
+
+/// Taille d'un voxel des modèles (m)
+pub(crate) const VOXEL_SIZE: f32 = 0.15;
+/// Sous ces PV (strictement), le capot et les deux portes se détachent
+pub(crate) const CAR_PANELS_HP: i32 = 40;
+/// Capot et portes sur charnières : entrebâillement au repos d'une porte
+/// très abîmée (radians ; un peu moins pour le capot), torsion maximale,
+/// et coups directs (distance du choc à la pièce, dégâts ajoutés par coup)
+pub(crate) const PANEL_REST_OPEN: f32 = 0.3;
+pub(crate) const PANEL_TWIST: f32 = 0.1;
+pub(crate) const PANEL_HIT_RADIUS: f32 = 1.4;
+pub(crate) const PANEL_KNOCK_PER_HIT: f32 = 0.35;
+/// Sous `CAR_PANELS_HP`, vitesse de choc minimale pour arracher la pièce du
+/// côté touché (frontal : capot, côté gauche / droit : la porte)
+pub(crate) const PANEL_DETACH_SPEED: f32 = 4.0;
+/// Les bosses des chocs sont plus profondes sur le capot et les portes
+pub(crate) const PANEL_DENT_GAIN: f32 = 1.6;
+/// Tôle froissée : un pli ou une bosse de plus sur le capot et les portes
+/// chaque fois que les dégâts (0..1) augmentent de ce pas...
+pub(crate) const PANEL_CRUMPLE_STEP: f32 = 0.08;
+/// ... de cette profondeur (m, grandit avec les dégâts)
+pub(crate) const PANEL_CRUMPLE_DEPTH: f32 = 0.085;
+/// Voxels arrachés à la carrosserie (un par PV perdu) : projetés d'autant
+/// plus fort que le choc dépasse cette vitesse (m/s)...
+pub(crate) const VOXEL_LOSS_SPEED: f32 = 7.0;
+/// ... pris d'abord dans ce rayon autour du coup (m, grandit avec la
+/// violence du choc, puis tant qu'il en manque)
+pub(crate) const VOXEL_LOSS_RADIUS: f32 = 0.3;
+
+/// Réparation sur le plateau : durée du vol d'un voxel jusqu'à sa place (s)...
+pub(crate) const REPAIR_FLIGHT: f32 = 0.32;
+/// ... et vitesse à laquelle les bosses se résorbent (par seconde)
+pub(crate) const REPAIR_DENT_RATE: f32 = 0.5;
+
+/// Points de vie récupérés par seconde avec les 4 roues sur le plateau du camion
+pub(crate) const TRUCK_HEAL_PER_SEC: f32 = 10.0;
+/// Durée du vol d'une pièce réparée (pare-brise, pare-chocs...) jusqu'à sa place (s)
+pub(crate) const REPAIR_PART_FLIGHT: f32 = 0.45;
+/// Soins : une roue qui quitte le plateau moins longtemps que ça (s) ne les interrompt pas
+pub(crate) const HEAL_GRACE: f32 = 0.5;
+
+// ───────────────────── Ramassage des voxels perdus ─────────────────────
+
+/// Distance à laquelle notre voiture aspire ses voxels tombés sur la piste (m)
+pub(crate) const VOXEL_PICKUP_RADIUS: f32 = 4.0;
+/// Règle des voxels : chaque PV perdu fait tomber un voxel au sol, et chaque
+/// voxel rapporté au camion rend ce nombre de PV. Le sac d'une voiture en
+/// contient au plus `VOXEL_BAG_MAX` (au-delà, elle serait à 0 PV)
+pub(crate) const HP_PER_VOXEL: f32 = 1.0;
+pub(crate) const VOXEL_BAG_MAX: usize = 99;
+/// Les voxels ramassés s'agglutinent en grappe derrière la voiture : raideur
+/// et amortissement du « ressort » qui les traîne
+pub(crate) const VOXEL_TRAIL_STIFFNESS: f32 = 40.0;
+pub(crate) const VOXEL_TRAIL_DAMPING: f32 = 7.0;
+/// Sur le plateau, un voxel traîné est consommé toutes les ... (s)
+pub(crate) const VOXEL_CONSUME_INTERVAL: f32 = 0.08;
+
+/// Voiture remise à neuf (100 PV, réapparition) : durée de l'éclat vert (s)
+pub(crate) const RESTORE_GLOW_TIME: f32 = 1.0;
+/// Sac de voxels : espacement entre les voxels de la grappe (1 = collés, plus
+/// grand = grappe plus lâche) et distance derrière le pare-chocs (m)
+pub(crate) const VOXEL_BAG_SPACING: f32 = 1.05;
+pub(crate) const VOXEL_BAG_GAP: f32 = 0.35;
+/// Sac éclaté par une roquette : délai avant de pouvoir ramasser les voxels dispersés (s)
+pub(crate) const BAG_SCATTER_PICKUP_DELAY: f32 = 1.5;
+
+// ───────────── Sol des trois zones ─────────────
+/// Largeur (m) du fondu entre deux zones : le sol passe en douceur de l'une
+/// à l'autre (couleur, dureté), sans marche ni trou
+pub(crate) const ZONE_BLEND: f32 = 4.0;
+/// Mollesse du sol (1 = terre ordinaire) : ornières, cratères, traces de
+/// chocs et salissure y sont multipliés par ce facteur. La zone grise est en
+/// béton : rien ne la marque.
+pub(crate) const SOIL_GREEN: f32 = 1.0;
+pub(crate) const SOIL_GREY: f32 = 0.0;
+pub(crate) const SOIL_RED: f32 = 1.8;
+/// Zone verte : touffes d'herbe éparses (nombre), qui se couchent quand une
+/// voiture roule dessus (à cette distance, m) puis se redressent
+pub(crate) const GRASS_TUFTS: usize = 380;
+pub(crate) const GRASS_PUSH_RADIUS: f32 = 1.5;
+/// Zone verte : demi-largeur du chemin de terre là où passe le camion (m)
+pub(crate) const DIRT_PATH_HALF: f32 = 2.1;
+/// Zone grise : un « $ » vert peint au sol tous les tant de mètres
+pub(crate) const DOLLAR_SPACING: f32 = 10.0;
+/// Voiture qui retombe violemment : au-delà de cette vitesse de choc (m/s),
+/// elle marque le sol (creux d'autant plus gros que le choc est fort)
+pub(crate) const SLAM_MARK_SPEED: f32 = 6.0;
+/// Bouts des rampes du camion qui traînent dans la boue : sillon creusé par
+/// mètre parcouru
+pub(crate) const RAMP_GROOVE_PER_METER: f32 = 0.05;
+/// Traces de pneus dans la boue (zone rouge) : plus larges, plus sombres, et
+/// elles restent plus longtemps (s)
+pub(crate) const MUD_SKID_LIFETIME: f32 = 30.0;
+
+// ───────────── Choc au booster ─────────────
+/// Une voiture sous booster qui en percute une autre la projette : dégâts
+/// pour la percutée (coup franc = droit dessus, sinon de biais), et pour celle
+/// qui percute
+pub(crate) const BOOST_RAM_DAMAGE_FRANC: i32 = 30;
+pub(crate) const BOOST_RAM_DAMAGE: i32 = 15;
+pub(crate) const BOOST_RAM_SELF_DAMAGE: i32 = 5;
+/// Coup franc : le cap de celle qui percute vise l'autre à ce point près
+/// (1 = pile dessus, 0,85 ≈ 30°)
+pub(crate) const BOOST_RAM_FRANC_AIM: f32 = 0.85;
+/// Vitesse de rapprochement minimale pour que le choc compte (m/s)
+pub(crate) const BOOST_RAM_MIN_SPEED: f32 = 5.0;
+/// Projection de la percutée : poussée (m/s), envol (m/s), vrille (rad/s)
+pub(crate) const BOOST_RAM_PUSH: f32 = 16.0;
+pub(crate) const BOOST_RAM_LIFT: f32 = 11.0;
+pub(crate) const BOOST_RAM_SPIN: f32 = 5.0;
+/// Délai entre deux chocs au boost comptés pour une même voiture (s)
+pub(crate) const BOOST_RAM_COOLDOWN: f32 = 1.0;
+/// Le booster est transmis aux autres joueurs dans la valeur du modèle
+pub(crate) const STATE_BOOST_FLAG: f32 = 16.0;
+
+/// Effet de vitesse du booster : champ de vision (rad) normal et en plus
+/// sous boost, et traits de vitesse par seconde
+pub(crate) const BOOST_FOV_BASE: f32 = std::f32::consts::FRAC_PI_4;
+pub(crate) const BOOST_FOV_EXTRA: f32 = 0.22;
+pub(crate) const BOOST_STREAKS_PER_SEC: f32 = 70.0;
+
+// ───────────── Projections de boue (ébauche) ─────────────
+/// Taille d'une motte (m), nombre max à l'écran, mottes par seconde et par
+/// voiture qui patine à fond (×mollesse du sol), vitesse de choc au sol à
+/// partir de laquelle une gerbe part
+pub(crate) const MUD_SIZE: f32 = 0.04;
+pub(crate) const MUD_MAX: usize = 450;
+pub(crate) const MUD_PER_SEC: f32 = 70.0;
+pub(crate) const MUD_SLAM_SPEED: f32 = 6.0;
+/// Collée sur une voiture : reste ce temps-là (s), puis coule à cette
+/// vitesse (m/s) avant de tomber ; au sol, s'efface en ce temps (s)
+pub(crate) const MUD_STICK_TIME: f32 = 3.0;
+pub(crate) const MUD_DRIP_SPEED: f32 = 0.25;
+pub(crate) const MUD_SPLAT_TIME: f32 = 1.5;
+/// Quantité de boue projetée selon la zone (verte, grise, rouge), en plus de
+/// la mollesse du sol : peu dans l'herbe, rien sur le béton, plein dans la boue
+pub(crate) const MUD_ZONE_AMOUNT: [f32; 3] = [0.25, 0.0, 1.0];
+/// Ouverture du jet : dispersion sur le côté (m/s) et vers le haut (min, max)
+pub(crate) const MUD_SPREAD_SIDE: f32 = 1.4;
+pub(crate) const MUD_SPREAD_UP: (f32, f32) = (1.5, 3.5);
+
+// ───────────── Événements camion ─────────────
+/// Un événement toutes les tant de secondes (et avec l'option de test), qui
+/// dure tant de secondes
+pub(crate) const TRUCK_EVENT_INTERVAL: f32 = 120.0;
+pub(crate) const TRUCK_EVENT_TEST_INTERVAL: f32 = 40.0;
+pub(crate) const TRUCK_EVENT_DURATION: f32 = 30.0;
+/// Pendant l'événement : vitesse du camion et soins du plateau multipliés
+pub(crate) const TRUCK_EVENT_SPEED_MULT: f32 = 1.2;
+pub(crate) const TRUCK_EVENT_HEAL_MULT: f32 = 1.5;
+/// Événements possibles au tirage au sort
+pub(crate) const TRUCK_EVENT_CRATE_ON: bool = true;
+pub(crate) const TRUCK_EVENT_SMOKE_ON: bool = true;
+pub(crate) const TRUCK_EVENT_OIL_ON: bool = true;
+/// Caisse tractée : côté (m), longueur du câble (m), masse par rapport à une
+/// voiture, frottement au sol (×mollesse du sol), sillon creusé par mètre
+pub(crate) const CRATE_SIZE: f32 = 1.0;
+pub(crate) const CRATE_CABLE_LEN: f32 = 7.0;
+/// Rotation libre de la caisse : basculement dû au frottement du sol, force
+/// qui la remet à plat sur une face une fois posée, amortissement au sol
+pub(crate) const CRATE_TUMBLE: f32 = 0.05;
+pub(crate) const CRATE_SETTLE: f32 = 40.0;
+pub(crate) const CRATE_SPIN_DAMP_GROUND: f32 = 3.0;
+pub(crate) const CRATE_MASS: f32 = 0.8;
+pub(crate) const CRATE_GROUND_DRAG: f32 = 2.5;
+pub(crate) const CRATE_GROOVE_PER_METER: f32 = 0.04;
+/// Coup franc de caisse : à partir de cette vitesse de choc (m/s), la
+/// voiture perd ces PV (puis pas avant ce délai, s)
+pub(crate) const CRATE_HIT_SPEED: f32 = 7.0;
+pub(crate) const CRATE_HIT_DAMAGE: i32 = 20;
+pub(crate) const CRATE_HIT_COOLDOWN: f32 = 1.0;
+/// Fumée lourde : une bouffée tous les tant de secondes, taille (m), durée
+/// de vie (s : elle se dissipe vite)
+pub(crate) const TRUCK_SMOKE_EVERY: f32 = 0.05;
+pub(crate) const TRUCK_SMOKE_SIZE: f32 = 5.5;
+pub(crate) const TRUCK_SMOKE_LIFE: f32 = 1.6;
+/// Huile : une flaque toutes les tant de secondes, qui sèche en tant de secondes
+pub(crate) const TRUCK_EVENT_OIL_EVERY: f32 = 3.0;
+pub(crate) const TRUCK_EVENT_OIL_LIFE: f32 = 5.0;

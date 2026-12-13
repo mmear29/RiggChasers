@@ -20,12 +20,17 @@ pub(crate) struct CarAudioState {
     pub(crate) deck_hit: f32,
     /// Plus fort petit choc de la caisse dans la boue pendant cette image (m/s)
     pub(crate) mud_hit: f32,
+    /// Le booster vient d'être déclenché
+    pub(crate) boost_start: bool,
 }
 
-// ───────────────────────── Sons de la voiture ─────────────────────────
-// Sons générés par programme (assets/sounds) : moteur, crissement et
-// frottement en boucle (volume et hauteur réglés en continu), chocs et
-// atterrissage joués une fois.
+// ───────────────────────── Sons des voitures ─────────────────────────
+// Sons générés par programme (assets/sounds) : moteur, crissement,
+// frottement, roulage sur le plateau et dans la boue en boucle (volume et
+// hauteur réglés en continu), chocs et atterrissage joués une fois.
+// Chaque voiture simulée ici (joueur ou PNJ) a ses propres boucles
+// (`CarVoice`) ; celles des autres voitures s'entendent moins fort avec la
+// distance qui les sépare du joueur (`Listener`).
 
 #[derive(Resource)]
 pub(crate) struct CarSounds {
@@ -36,38 +41,110 @@ pub(crate) struct CarSounds {
     pub(crate) deck_hit: Handle<AudioSource>,
     /// Petit choc mouillé dans la boue
     pub(crate) mud_hit: Handle<AudioSource>,
+    /// Voxel remis en place sur le plateau du camion
+    pub(crate) repair: Handle<AudioSource>,
+    // boucles
+    pub(crate) engine: Handle<AudioSource>,
+    pub(crate) skid: Handle<AudioSource>,
+    pub(crate) scrape: Handle<AudioSource>,
+    pub(crate) deck: Handle<AudioSource>,
+    pub(crate) mud: Handle<AudioSource>,
 }
 
-/// Boucle : roulement des pneus sur la tôle du plateau
-#[derive(Component)]
-pub(crate) struct DeckSound;
-
-#[derive(Component)]
-pub(crate) struct EngineSound;
-#[derive(Component)]
-pub(crate) struct SkidSound;
-#[derive(Component)]
-pub(crate) struct ScrapeSound;
-
-pub(crate) fn setup_car_sounds(commands: &mut Commands, asset_server: &AssetServer) {
-    // Les boucles démarrent muettes ; `car_audio` règle leur volume
-    let looped = |path: &'static str| {
-        (
-            AudioPlayer::new(asset_server.load(path)),
-            PlaybackSettings::LOOP.with_volume(Volume::new(0.0)),
-        )
-    };
-    commands.spawn((looped("sounds/moteur.ogg"), EngineSound));
-    commands.spawn((looped("sounds/crissement.ogg"), SkidSound));
-    commands.spawn((looped("sounds/frottement.ogg"), ScrapeSound));
-    commands.spawn((looped("sounds/plateau.ogg"), DeckSound));
-    commands.insert_resource(CarSounds {
+pub(crate) fn load_car_sounds(asset_server: &AssetServer) -> CarSounds {
+    CarSounds {
         impact_small: asset_server.load("sounds/choc_petit.ogg"),
         impact_big: asset_server.load("sounds/choc_gros.ogg"),
         landing: asset_server.load("sounds/atterrissage.ogg"),
         deck_hit: asset_server.load("sounds/plateau_choc.ogg"),
         mud_hit: asset_server.load("sounds/boue_choc.ogg"),
-    });
+        repair: asset_server.load("sounds/reparation.ogg"),
+        engine: asset_server.load("sounds/moteur.ogg"),
+        skid: asset_server.load("sounds/crissement.ogg"),
+        scrape: asset_server.load("sounds/frottement.ogg"),
+        deck: asset_server.load("sounds/plateau.ogg"),
+        mud: asset_server.load("sounds/boue.ogg"),
+    }
+}
+
+/// Position du joueur local : les sons des autres voitures baissent avec la
+/// distance qui les en sépare
+#[derive(Resource, Default)]
+pub(crate) struct Listener(pub(crate) Option<Vec3>, pub(crate) Option<Entity>);
+
+impl Listener {
+    /// Les sons des soins (réparation, voxels ramassés ou rapportés) ne
+    /// s'entendent que pour sa propre voiture : gain 0 pour les autres
+    pub(crate) fn heal_gain(&self, car: Entity) -> f32 {
+        if self.1 == Some(car) { 1.0 } else { 0.0 }
+    }
+
+    /// Gain d'un son joué en `pos` (1 tout près du joueur, moitié à
+    /// `VOICE_HALF_DIST` mètres, de plus en plus faible au-delà)
+    pub(crate) fn gain_at(&self, pos: Vec3) -> f32 {
+        match self.0 {
+            None => 1.0,
+            Some(l) => {
+                let d = (l.distance(pos) - 2.0).max(0.0) / VOICE_HALF_DIST;
+                1.0 / (1.0 + d * d)
+            }
+        }
+    }
+}
+
+pub(crate) fn update_listener(mut listener: ResMut<Listener>, car: Query<(Entity, &Transform), With<LocalCar>>) {
+    let me = car.get_single().ok();
+    listener.0 = me.map(|(_, t)| t.translation);
+    listener.1 = me.map(|(e, _)| e);
+}
+
+/// Les boucles sonores d'une voiture (entités à part : la voiture peut
+/// reconstruire ses pièces à tout moment), et leurs réglages lissés
+#[derive(Component)]
+pub(crate) struct CarVoice {
+    pub(crate) engine: Entity,
+    pub(crate) skid: Entity,
+    pub(crate) scrape: Entity,
+    pub(crate) deck: Entity,
+    pub(crate) mud: Entity,
+    /// [moteur vol, moteur hauteur, crissement, frottement, plateau, boue]
+    smooth: [f32; 6],
+    cooldown: f32,
+}
+
+impl CarVoice {
+    /// Crée les boucles (muettes au départ) d'une nouvelle voiture
+    pub(crate) fn spawn(commands: &mut Commands, sounds: &CarSounds) -> Self {
+        Self::spawn_under(commands, sounds, None)
+    }
+
+    /// Même chose, boucles rangées sous `parent` (elles disparaissent avec lui)
+    pub(crate) fn spawn_under(commands: &mut Commands, sounds: &CarSounds, parent: Option<Entity>) -> Self {
+        let mut looped = |h: &Handle<AudioSource>| {
+            let e = commands.spawn((AudioPlayer::new(h.clone()), PlaybackSettings::LOOP.with_volume(Volume::new(0.0)))).id();
+            if let Some(p) = parent {
+                commands.entity(p).add_child(e);
+            }
+            e
+        };
+        CarVoice {
+            engine: looped(&sounds.engine),
+            skid: looped(&sounds.skid),
+            scrape: looped(&sounds.scrape),
+            deck: looped(&sounds.deck),
+            mud: looped(&sounds.mud),
+            smooth: [0.0, 0.65, 0.0, 0.0, 0.0, 0.0],
+            cooldown: 0.0,
+        }
+    }
+
+    pub(crate) fn despawn(&self, commands: &mut Commands) {
+        for e in [self.engine, self.skid, self.scrape, self.deck, self.mud] {
+            if let Some(mut ec) = commands.get_entity(e) {
+                ec.despawn();
+            }
+        }
+    }
 }
 
 pub(crate) fn car_audio(
@@ -76,107 +153,120 @@ pub(crate) fn car_audio(
     time: Res<Time<Real>>,
     sounds: Res<CarSounds>,
     settings: Res<Settings>,
+    listener: Res<Listener>,
     screen: Res<State<AppState>>,
-    mut car_q: Query<(&mut CarAudioState, &Health, &SpinSpeed), With<LocalCar>>,
-    engine: Query<&AudioSink, With<EngineSound>>,
-    skid: Query<&AudioSink, With<SkidSound>>,
-    scrape: Query<&AudioSink, With<ScrapeSound>>,
-    deck: Query<&AudioSink, With<DeckSound>>,
-    // volumes et hauteurs lissés : [moteur vol, moteur hauteur, crissement, frottement, plateau]
-    mut smooth: Local<[f32; 5]>,
-    mut cooldown: Local<f32>,
+    items: Res<ItemSounds>,
+    mut cars: Query<(&mut CarVoice, &mut CarAudioState, Option<&Health>, &SpinSpeed, &Transform, Option<&DrivenCar>, Option<&CarStatus>)>,
+    sinks: Query<&AudioSink>,
 ) {
-    let Ok((mut snd, health, spin)) = car_q.get_single_mut() else { return };
     let dt = time.delta_secs().min(0.05);
     let playing = *screen.get() == AppState::Playing;
-    *cooldown -= dt;
+    for (mut voice, mut snd, health, spin, tf, driven, status) in &mut cars {
+        // (les autres voitures : moins fort avec la distance)
+        let sfx = settings.sfx_gain() * listener.gain_at(tf.translation);
+        let voice = &mut *voice;
+        voice.cooldown -= dt;
+        let smooth = &mut voice.smooth;
+        // (voitures des autres joueurs : on ne connaît que leur statut réseau)
+        let out = driven.is_some_and(|d| d.out) || status.is_some_and(|s| s.0 == STATUS_OUT);
+        let dead = health.map_or(status.is_some_and(|s| s.0 == STATUS_DEAD), |h| h.dead);
+        let alive = playing && !out;
 
-    // Moteur : sa hauteur suit la vitesse (par rapport au sol), plus haute
-    // quand on accélère ; coupé hors partie et quand la voiture est hors service
-    let ratio = (spin.0.abs() / MAX_SPEED).clamp(0.0, 1.5);
-    let throttle = if snd.throttle { 1.0 } else { 0.0 };
-    let engine_on = playing && !health.dead;
-    let target_vol = if engine_on { 0.25 + 0.15 * throttle + 0.15 * ratio.min(1.0) } else { 0.0 };
-    let target_pitch = 0.65 + 1.25 * ratio + 0.08 * throttle;
-    let k_vol = 1.0 - (-6.0 * dt).exp();
-    let k_pitch = 1.0 - (-4.0 * dt).exp();
-    if smooth[1] == 0.0 {
-        smooth[1] = 0.65;
-    }
-    smooth[0] += (target_vol - smooth[0]) * k_vol;
-    smooth[1] += (target_pitch - smooth[1]) * k_pitch;
-    // crissement et frottement réagissent vite
-    let k_fast = 1.0 - (-14.0 * dt).exp();
-    let skid_target = if playing { snd.skid * 0.45 } else { 0.0 };
-    let scrape_target = if playing { snd.scrape * 0.5 } else { 0.0 };
-    smooth[2] += (skid_target - smooth[2]) * k_fast;
-    smooth[3] += (scrape_target - smooth[3]) * k_fast;
+        // Moteur : sa hauteur suit la vitesse (par rapport au sol), plus haute
+        // quand on accélère ; coupé hors partie et quand la voiture est hors service
+        let ratio = (spin.0.abs() / MAX_SPEED).clamp(0.0, 1.5);
+        let throttle = if snd.throttle { 1.0 } else { 0.0 };
+        let engine_on = alive && !dead;
+        let target_vol = if engine_on { 0.25 + 0.15 * throttle + 0.15 * ratio.min(1.0) } else { 0.0 };
+        let target_pitch = 0.65 + 1.25 * ratio + 0.08 * throttle;
+        let k_vol = 1.0 - (-6.0 * dt).exp();
+        let k_pitch = 1.0 - (-4.0 * dt).exp();
+        smooth[0] += (target_vol - smooth[0]) * k_vol;
+        smooth[1] += (target_pitch - smooth[1]) * k_pitch;
+        // crissement et frottement réagissent vite
+        let k_fast = 1.0 - (-14.0 * dt).exp();
+        let skid_target = if alive { snd.skid * 0.45 } else { 0.0 };
+        let scrape_target = if alive { snd.scrape * 0.4 } else { 0.0 };
+        smooth[2] += (skid_target - smooth[2]) * k_fast;
+        smooth[3] += (scrape_target - smooth[3]) * k_fast;
+        // roulement sur le plateau : discret, fondu un peu plus lent
+        let deck_target = if alive { snd.deck * 0.35 } else { 0.0 };
+        smooth[4] += (deck_target - smooth[4]) * (1.0 - (-8.0 * dt).exp());
+        // roulage dans la boue
+        let mud_target = if alive { snd.mud * 0.5 } else { 0.0 };
+        smooth[5] += (mud_target - smooth[5]) * (1.0 - (-10.0 * dt).exp());
 
-    let sfx = settings.sfx_gain();
-    if let Ok(sink) = engine.get_single() {
-        sink.set_volume(smooth[0] * sfx);
-        sink.set_speed(smooth[1].max(0.3));
-    }
-    if let Ok(sink) = skid.get_single() {
-        sink.set_volume(smooth[2] * sfx);
-        sink.set_speed(0.9 + 0.25 * snd.skid);
-    }
-    // roulement sur le plateau : discret, fondu un peu plus lent
-    let deck_target = if playing { snd.deck * 0.35 } else { 0.0 };
-    smooth[4] += (deck_target - smooth[4]) * (1.0 - (-8.0 * dt).exp());
-    if let Ok(sink) = deck.get_single() {
-        sink.set_volume(smooth[4] * sfx);
-        sink.set_speed(0.8 + 0.4 * snd.deck);
-    }
-    if let Ok(sink) = scrape.get_single() {
-        sink.set_volume(smooth[3] * sfx);
-        sink.set_speed(0.75 + 0.5 * snd.scrape);
-    }
-
-    // Sons joués une fois : chocs (petit / gros, comme les dégâts) et atterrissage
-    if playing && *cooldown <= 0.0 {
-        let hit = snd.impact;
-        if hit >= SMALL_IMPACT_SPEED * 0.8 {
-            let (handle, vol) = if hit >= BIG_IMPACT_SPEED {
-                (sounds.impact_big.clone(), 0.9)
-            } else {
-                (sounds.impact_small.clone(), 0.35 + 0.4 * (hit / BIG_IMPACT_SPEED))
-            };
-            commands.spawn((
-                AudioPlayer::new(handle),
-                PlaybackSettings::DESPAWN
-                    .with_volume(Volume::new(vol * sfx))
-                    .with_speed(0.9 + 0.2 * (time.elapsed_secs() * 7.3).sin().abs()),
-            ));
-            *cooldown = 0.15;
-        } else if snd.deck_hit >= SMALL_IMPACT_SPEED * 0.8 {
-            let vol = (0.2 + 0.35 * (snd.deck_hit / BIG_IMPACT_SPEED)).min(0.55);
-            commands.spawn((
-                AudioPlayer::new(sounds.deck_hit.clone()),
-                PlaybackSettings::DESPAWN
-                    .with_volume(Volume::new(vol * sfx))
-                    .with_speed(0.9 + 0.2 * (time.elapsed_secs() * 5.1).sin().abs()),
-            ));
-            *cooldown = 0.2;
-        } else if snd.mud_hit >= SMALL_IMPACT_SPEED * 0.8 {
-            let vol = (0.25 + 0.4 * (snd.mud_hit / BIG_IMPACT_SPEED)).min(0.6);
-            commands.spawn((
-                AudioPlayer::new(sounds.mud_hit.clone()),
-                PlaybackSettings::DESPAWN
-                    .with_volume(Volume::new(vol * sfx))
-                    .with_speed(0.85 + 0.25 * (time.elapsed_secs() * 6.7).sin().abs()),
-            ));
-            *cooldown = 0.2;
-        } else if snd.land > 3.0 {
-            commands.spawn((
-                AudioPlayer::new(sounds.landing.clone()),
-                PlaybackSettings::DESPAWN.with_volume(Volume::new((snd.land / 14.0).clamp(0.25, 1.0) * sfx)),
-            ));
-            *cooldown = 0.15;
+        if let Ok(sink) = sinks.get(voice.engine) {
+            sink.set_volume(smooth[0] * sfx);
+            sink.set_speed(smooth[1].max(0.3));
         }
+        if let Ok(sink) = sinks.get(voice.skid) {
+            sink.set_volume(smooth[2] * sfx);
+            sink.set_speed(0.9 + 0.25 * snd.skid);
+        }
+        if let Ok(sink) = sinks.get(voice.deck) {
+            sink.set_volume(smooth[4] * sfx);
+            sink.set_speed(0.8 + 0.4 * snd.deck);
+        }
+        if let Ok(sink) = sinks.get(voice.scrape) {
+            sink.set_volume(smooth[3] * sfx);
+            sink.set_speed(0.75 + 0.5 * snd.scrape);
+        }
+        if let Ok(sink) = sinks.get(voice.mud) {
+            sink.set_volume(smooth[5] * sfx);
+            sink.set_speed(0.8 + 0.5 * snd.mud);
+        }
+
+        // Sons joués une fois : chocs (petit / gros, comme les dégâts) et atterrissage
+        if playing && voice.cooldown <= 0.0 && sfx > 0.001 {
+            let hit = snd.impact;
+            if hit >= SMALL_IMPACT_SPEED * 0.8 {
+                let (handle, vol) = if hit >= BIG_IMPACT_SPEED {
+                    (sounds.impact_big.clone(), 0.9)
+                } else {
+                    (sounds.impact_small.clone(), 0.35 + 0.4 * (hit / BIG_IMPACT_SPEED))
+                };
+                commands.spawn((
+                    AudioPlayer::new(handle),
+                    PlaybackSettings::DESPAWN
+                        .with_volume(Volume::new(vol * sfx))
+                        .with_speed(0.9 + 0.2 * (time.elapsed_secs() * 7.3).sin().abs()),
+                ));
+                voice.cooldown = 0.15;
+            } else if snd.deck_hit >= SMALL_IMPACT_SPEED * 0.8 {
+                let vol = (0.2 + 0.35 * (snd.deck_hit / BIG_IMPACT_SPEED)).min(0.55);
+                commands.spawn((
+                    AudioPlayer::new(sounds.deck_hit.clone()),
+                    PlaybackSettings::DESPAWN
+                        .with_volume(Volume::new(vol * sfx))
+                        .with_speed(0.9 + 0.2 * (time.elapsed_secs() * 5.1).sin().abs()),
+                ));
+                voice.cooldown = 0.2;
+            } else if snd.mud_hit >= SMALL_IMPACT_SPEED * 0.8 {
+                let vol = (0.25 + 0.4 * (snd.mud_hit / BIG_IMPACT_SPEED)).min(0.6);
+                commands.spawn((
+                    AudioPlayer::new(sounds.mud_hit.clone()),
+                    PlaybackSettings::DESPAWN
+                        .with_volume(Volume::new(vol * sfx))
+                        .with_speed(0.85 + 0.25 * (time.elapsed_secs() * 6.7).sin().abs()),
+                ));
+                voice.cooldown = 0.2;
+            } else if snd.land > 3.0 {
+                commands.spawn((
+                    AudioPlayer::new(sounds.landing.clone()),
+                    PlaybackSettings::DESPAWN.with_volume(Volume::new((snd.land / 14.0).clamp(0.25, 1.0) * sfx)),
+                ));
+                voice.cooldown = 0.15;
+            }
+        }
+        // Booster déclenché : turbo + souffle de flamme
+        if playing && snd.boost_start && sfx > 0.001 {
+            commands.spawn((AudioPlayer::new(items.booster.clone()), PlaybackSettings::DESPAWN.with_volume(Volume::new(0.8 * sfx))));
+        }
+        snd.boost_start = false;
+        snd.impact = 0.0;
+        snd.deck_hit = 0.0;
+        snd.mud_hit = 0.0;
+        snd.land = 0.0;
     }
-    snd.impact = 0.0;
-    snd.deck_hit = 0.0;
-    snd.mud_hit = 0.0;
-    snd.land = 0.0;
 }

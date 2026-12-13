@@ -187,7 +187,9 @@ pub(crate) fn update_truck(
     time: Res<Time>,
     mut ground: ResMut<Ground>,
     net: Res<Net>,
+    settings: Res<Settings>,
     fx: Res<FxAssets>,
+    event: Res<TruckEvent>,
     mut commands: Commands,
     mut smoke_timer: Local<f32>,
     mut q: Query<(&mut Transform, &mut Truck, &mut SpinSpeed)>,
@@ -220,7 +222,9 @@ pub(crate) fn update_truck(
     }
     truck.oil_time = (truck.oil_time - dt).max(0.0);
     let oily = truck.oil_time > 0.0;
-    let target_speed = if oily { TRUCK_SPEED * TRUCK_OIL_SPEED_FACTOR } else { TRUCK_SPEED };
+    // (il accélère un peu pendant un événement)
+    let cruise = TRUCK_SPEED * event.mult(TRUCK_EVENT_SPEED_MULT);
+    let target_speed = if oily { cruise * TRUCK_OIL_SPEED_FACTOR } else { cruise };
     // perd vite sa vitesse sur l'huile, la reprend doucement ensuite
     let rate = if oily { 3.0 } else { 0.8 };
     truck.speed += (target_speed - truck.speed) * (1.0 - (-rate * dt).exp());
@@ -229,6 +233,13 @@ pub(crate) fn update_truck(
     let wobble = TRUCK_OIL_WOBBLE * (truck.oil_time / TRUCK_OIL_TIME) * truck.wobble_phase.sin();
     // les roues patinent : elles tournent plus vite que le camion n'avance
     spin.0 = if oily { TRUCK_SPEED * 1.6 } else { truck.speed };
+    // Option de test « figer les PNJ » : camion figé sur place (il repart en
+    // douceur ensuite)
+    if settings.freeze_npcs {
+        truck.speed = 0.0;
+        truck.oil_time = 0.0;
+        spin.0 = 0.0;
+    }
     truck.angle = normalize_angle(truck.angle + (truck.speed / TRUCK_RADIUS) * dt);
 
     // Le camion repose sur ses roues. On cherche la ligne de caisse

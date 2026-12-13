@@ -54,11 +54,24 @@ pub(crate) fn car_visuals(
         // La caisse (0.6 de haut) est posée à CAR_CLEARANCE au-dessus de la route ;
         // cabine et phares sont placés par rapport à elle.
         let body_y = CAR_CLEARANCE + 0.3;
+        // Carrosserie découpée en petits carreaux : elle peut se cabosser
+        let body_mesh = subdivided_box(Vec3::new(1.8, 0.6, 3.6), 8);
+        let original = match body_mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(bevy::render::mesh::VertexAttributeValues::Float32x3(p)) => p.clone(),
+            _ => Vec::new(),
+        };
         p.spawn((
-            Mesh3d(meshes.add(Cuboid::new(1.8, 0.6, 3.6))),
-            MeshMaterial3d(body_mat.clone()),
+            CarPart { kind: PartKind::Carrosserie, half: Vec3::new(0.9, 0.3, 1.8) },
             Transform::from_xyz(0.0, body_y, 0.0),
-        ));
+            Visibility::default(),
+        ))
+        .with_children(|b| {
+            b.spawn((Mesh3d(meshes.add(body_mesh)), MeshMaterial3d(body_mat.clone()), Transform::default(), DentOriginal(original)));
+        });
+        // Pare-brise, vitres latérales et pare-chocs : pièces qui peuvent casser ou tomber
+        for kind in [PartKind::PareBrise, PartKind::Vitres, PartKind::PareChocAvant, PartKind::PareChocArriere] {
+            spawn_car_part(p, meshes, materials, models, model, kind);
+        }
         p.spawn((
             Mesh3d(meshes.add(Cuboid::new(1.4, 0.5, 1.6))),
             MeshMaterial3d(dark.clone()),
@@ -91,7 +104,12 @@ pub(crate) fn car_visuals(
     } else {
         let k = (model - 1) as usize;
         let def = &VOXEL_CARS[k];
-        p.spawn((SceneRoot(models.bodies[k].clone()), Transform::default()));
+        // La caisse en pièces détachables : chaque pièce est posée à son
+        // centre (son modèle décalé d'autant), pour pouvoir tomber et tourner
+        // sur elle-même une fois arrachée
+        for kind in PartKind::ALL {
+            spawn_car_part(p, meshes, materials, models, model, kind);
+        }
         for (sx, z) in [(-1.0, def.front_z), (1.0, def.front_z), (-1.0, def.rear_z), (1.0, def.rear_z)] {
             let x = sx * def.wheel_x;
             let front = z < 0.0;
@@ -126,14 +144,97 @@ pub(crate) fn spawn_car(
             transform,
             Visibility::default(),
             CarSteer { angle: 0.0, last_yaw: transform.rotation.to_euler(EulerRot::YXZ).0 },
-            RutTracker { last: transform.translation },
+            RutTracker::new(transform.translation),
             CarStatus(STATUS_OK),
             CarModel(model),
             SpinSpeed(0.0),
+            CarDamage::default(),
         ))
         .with_children(|p| {
             body_mat = car_visuals(p, meshes, materials, models, model, color, is_local);
         })
         .id();
     (entity, body_mat)
+}
+
+/// Crée une pièce détachable de voiture (enfant de la voiture), posée à son
+/// centre. Sert à la construction de la voiture et à sa réparation sur le
+/// camion. (La carrosserie de la voiture d'origine est faite à part.)
+pub(crate) fn spawn_car_part(
+    p: &mut ChildBuilder,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    models: &CarModels,
+    model: u8,
+    kind: PartKind,
+) -> Entity {
+    if model == 0 || model >= CAR_MODEL_COUNT {
+        let body_y = CAR_CLEARANCE + 0.3;
+        let glass = || StandardMaterial {
+            base_color: Color::srgba(0.55, 0.75, 0.9, 0.55),
+            alpha_mode: AlphaMode::Blend,
+            perceptual_roughness: 0.1,
+            ..default()
+        };
+        let bumper = || StandardMaterial::from(Color::srgb(0.15, 0.15, 0.17));
+        let (center, size, mat) = match kind {
+            PartKind::PareBrise => (Vec3::new(0.0, body_y + 0.5, -0.62), Vec3::new(1.3, 0.42, 0.04), glass()),
+            PartKind::PareChocAvant => (Vec3::new(0.0, body_y - 0.15, -1.88), Vec3::new(1.7, 0.22, 0.18), bumper()),
+            PartKind::PareChocArriere => (Vec3::new(0.0, body_y - 0.15, 1.88), Vec3::new(1.7, 0.22, 0.18), bumper()),
+            PartKind::Vitres => {
+                let mat = materials.add(glass());
+                return p
+                    .spawn((CarPart { kind, half: Vec3::new(0.72, 0.18, 0.65) }, Transform::from_xyz(0.0, body_y + 0.5, 0.2), Visibility::default()))
+                    .with_children(|b| {
+                        for sx in [-1.0_f32, 1.0] {
+                            b.spawn((
+                                Mesh3d(meshes.add(Cuboid::new(0.03, 0.34, 1.3))),
+                                MeshMaterial3d(mat.clone()),
+                                Transform::from_xyz(sx * 0.71, 0.0, 0.0),
+                            ));
+                        }
+                    })
+                    .id();
+            }
+            // (pas de capot ni de portes à part sur la voiture d'origine)
+            PartKind::Carrosserie | PartKind::Capot | PartKind::PorteGauche | PartKind::PorteDroite => {
+                return p.spawn((Transform::default(), Visibility::default())).id()
+            }
+        };
+        let mat = materials.add(mat);
+        return p
+            .spawn((CarPart { kind, half: size / 2.0 }, Transform::from_translation(center), Visibility::default()))
+            .with_children(|b| {
+                b.spawn((Mesh3d(meshes.add(Cuboid::from_size(size))), MeshMaterial3d(mat), Transform::default()));
+            })
+            .id();
+    }
+    let k = (model - 1) as usize;
+    let i = PartKind::ALL.iter().position(|x| *x == kind).unwrap_or(0);
+    let (center, half) = VOXEL_PARTS[k].parts[i];
+    let mut e = p.spawn((CarPart { kind, half }, Transform::from_translation(center), Visibility::default()));
+    e.with_children(|b| {
+        b.spawn((SceneRoot(models.parts[k][i].clone()), Transform::from_translation(-center)));
+    });
+    // capot et portes : montés sur charnières
+    if let Some(hinge) = PanelHinge::for_part(kind, center, half) {
+        e.insert(hinge);
+    }
+    e.id()
+}
+
+/// Centre d'une pièce dans le repère de la voiture (là où `spawn_car_part` la pose)
+pub(crate) fn part_center(model: u8, kind: PartKind) -> Vec3 {
+    if model == 0 || model >= CAR_MODEL_COUNT {
+        let body_y = CAR_CLEARANCE + 0.3;
+        return match kind {
+            PartKind::PareBrise => Vec3::new(0.0, body_y + 0.5, -0.62),
+            PartKind::Vitres => Vec3::new(0.0, body_y + 0.5, 0.2),
+            PartKind::PareChocAvant => Vec3::new(0.0, body_y - 0.15, -1.88),
+            PartKind::PareChocArriere => Vec3::new(0.0, body_y - 0.15, 1.88),
+            _ => Vec3::new(0.0, body_y, 0.0),
+        };
+    }
+    let i = PartKind::ALL.iter().position(|x| *x == kind).unwrap_or(0);
+    VOXEL_PARTS[(model - 1) as usize].parts[i].0
 }

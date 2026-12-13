@@ -10,7 +10,7 @@ pub(crate) struct CarMenu;
 #[derive(Component)]
 pub(crate) struct CarButton(pub(crate) u8);
 
-pub(crate) fn spawn_car_menu(commands: &mut Commands, asset_server: &AssetServer, fonts: &HudFonts) {
+pub(crate) fn spawn_car_menu(commands: &mut Commands, asset_server: &AssetServer, fonts: &HudFonts, setup: &MatchSetup, online: bool) {
     commands
         .spawn((
             Node {
@@ -69,6 +69,21 @@ pub(crate) fn spawn_car_menu(commands: &mut Commands, asset_server: &AssetServer
                     });
                 }
             });
+            // Solo : affronter un PNJ, qui part à côté de nous sur la ligne
+            if !online {
+                root.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(16.0), ..default() }).with_children(|row| {
+                    let mark = if setup.npc { "☑" } else { "☐" };
+                    menu_button(row, fonts, &format!("{mark}  Affronter un PNJ"), MenuAction::ToggleNpc);
+                    if setup.npc {
+                        let level = match setup.difficulty {
+                            Difficulty::Easy => "facile",
+                            Difficulty::Average => "moyen",
+                            Difficulty::Hard => "expert",
+                        };
+                        menu_button(row, fonts, &format!("Niveau : {level}"), MenuAction::CycleDifficulty);
+                    }
+                });
+            }
             root.spawn((
                 Text::new("Clique sur une voiture pour lancer la partie"),
                 TextFont { font: fonts.regular.clone(), font_size: 20.0, ..default() },
@@ -84,6 +99,7 @@ pub(crate) fn car_menu_buttons(
     mut commands: Commands,
     ui: Res<UiSounds>,
     mut choice: ResMut<CarChoice>,
+    mut setup: ResMut<MatchSetup>,
     screen: Res<State<AppState>>,
     mut next_screen: ResMut<NextState<AppState>>,
     settings: Res<Settings>,
@@ -92,7 +108,7 @@ pub(crate) fn car_menu_buttons(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut buttons: Query<(&Interaction, &CarButton, &mut BackgroundColor, &mut BorderColor), Changed<Interaction>>,
-    mut local: Query<(Entity, &mut LocalCar, &mut CarModel)>,
+    mut local: Query<(Entity, &mut DrivenCar, &mut CarModel, &mut CarDamage), With<LocalCar>>,
 ) {
     for (interaction, button, mut bg, mut border) in &mut buttons {
         match *interaction {
@@ -111,10 +127,14 @@ pub(crate) fn car_menu_buttons(
                 }
                 play_ui(&mut commands, &settings, &ui.click, 0.6);
                 choice.0 = Some(button.0);
+                setup.start_match(); // les PNJ éventuels prennent place sur la grille
                 // Le menu disparaît avec le changement d'écran ; la partie démarre
                 next_screen.set(AppState::Playing);
-                if let Ok((entity, mut car, mut car_model)) = local.get_single_mut() {
+                if let Ok((entity, mut car, mut car_model, mut damage)) = local.get_single_mut() {
+                    // voiture neuve (son apparence est reconstruite juste après)
+                    *damage = CarDamage::default();
                     car.placed_as = None; // partie neuve : retour sur la grille, 3 vies
+                    car.out = false;
                     car_model.0 = button.0;
                     let color = color_for(net.my_index.unwrap_or(0));
                     let mut body = Handle::default();

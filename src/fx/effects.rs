@@ -27,6 +27,18 @@ pub(crate) struct FxAssets {
     /// Étincelles des chocs violents
     pub(crate) spark_mesh: Handle<Mesh>,
     pub(crate) spark_mat: Handle<StandardMaterial>,
+    /// Pare-brise fêlé, éclats de verre et de carrosserie
+    pub(crate) cracked_glass_mat: Handle<StandardMaterial>,
+    pub(crate) glass_mat: Handle<StandardMaterial>,
+    pub(crate) shard_mesh: Handle<Mesh>,
+    pub(crate) chip_mesh: Handle<Mesh>,
+    /// Voxel arraché à une carrosserie
+    pub(crate) voxel_mesh: Handle<Mesh>,
+    /// Réparation : éclair et étincelles quand un voxel se remet en place
+    pub(crate) regen_flash_mat: Handle<StandardMaterial>,
+    pub(crate) regen_spark_mat: Handle<StandardMaterial>,
+    /// Peinture de chaque modèle (0 = voiture d'origine, puis voxel)
+    pub(crate) chip_mats: Vec<Handle<StandardMaterial>>,
 }
 
 /// Une étincelle : petit éclat lumineux projeté, qui retombe et s'éteint
@@ -210,7 +222,7 @@ pub(crate) fn car_fx(
         if *vis != want {
             *vis = want;
         }
-        let dead = status.0 == STATUS_DEAD;
+        let dead = status.0 == STATUS_DEAD || status.0 == STATUS_OUT;
         if (dead && puff) || (status.0 == STATUS_SMOKING && light_puff) {
             // Le moteur est à l'avant (z local négatif), sous le capot
             let engine = tf.transform_point(Vec3::new(0.0, 1.05, -1.4));

@@ -1,0 +1,231 @@
+//! Sons des objets (roquette, huile, booster), du camion, et des voitures
+//! des autres joueurs (qui font les mêmes bruits que la nôtre).
+
+use crate::*;
+
+/// Sons des objets
+#[derive(Resource)]
+pub(crate) struct ItemSounds {
+    pub(crate) rocket_launch: Handle<AudioSource>,
+    /// Sifflement/grondement de la roquette en vol (boucle)
+    pub(crate) rocket_loop: Handle<AudioSource>,
+    pub(crate) rocket_bang: Handle<AudioSource>,
+    pub(crate) oil: Handle<AudioSource>,
+    pub(crate) booster: Handle<AudioSource>,
+}
+
+/// Sons du camion et de ses événements
+#[derive(Resource)]
+pub(crate) struct TruckSounds {
+    pub(crate) engine: Handle<AudioSource>,
+    pub(crate) ramps: Handle<AudioSource>,
+    pub(crate) horn: Handle<AudioSource>,
+    pub(crate) smoke: Handle<AudioSource>,
+    pub(crate) crate_drag: Handle<AudioSource>,
+    pub(crate) crate_hit: Handle<AudioSource>,
+}
+
+pub(crate) fn load_sfx(mut commands: Commands, asset_server: Res<AssetServer>) {
+    commands.insert_resource(ItemSounds {
+        rocket_launch: asset_server.load("sounds/roquette_tir.ogg"),
+        rocket_loop: asset_server.load("sounds/roquette_vol.ogg"),
+        rocket_bang: asset_server.load("sounds/roquette_bang.ogg"),
+        oil: asset_server.load("sounds/huile.ogg"),
+        booster: asset_server.load("sounds/booster.ogg"),
+    });
+    commands.insert_resource(TruckSounds {
+        engine: asset_server.load("sounds/camion_moteur.ogg"),
+        ramps: asset_server.load("sounds/camion_rampes.ogg"),
+        horn: asset_server.load("sounds/camion_klaxon.ogg"),
+        smoke: asset_server.load("sounds/fumee.ogg"),
+        crate_drag: asset_server.load("sounds/caisse_trainee.ogg"),
+        crate_hit: asset_server.load("sounds/caisse_choc.ogg"),
+    });
+}
+
+/// Joue un son une fois, à un endroit (moins fort de loin)
+pub(crate) fn play_at(commands: &mut Commands, handle: &Handle<AudioSource>, volume: f32, speed: f32) {
+    if volume > 0.002 {
+        commands.spawn((
+            AudioPlayer::new(handle.clone()),
+            PlaybackSettings::DESPAWN.with_volume(Volume::new(volume)).with_speed(speed),
+        ));
+    }
+}
+
+/// Boucle sonore rangée sous une entité (roquette, caisse...) : son volume
+/// suit la distance au joueur
+#[derive(Component)]
+pub(crate) struct LoopVoice {
+    pub(crate) base: f32,
+}
+
+/// Roquettes : départ, sifflement en vol, et « bang » à l'explosion ;
+/// flaques d'huile : « bloup » quand elles sont lâchées
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn item_audio(
+    mut commands: Commands,
+    sounds: Res<ItemSounds>,
+    settings: Res<Settings>,
+    listener: Res<Listener>,
+    screen: Res<State<AppState>>,
+    new_rockets: Query<(Entity, &Transform), Added<RocketVisual>>,
+    new_oil: Query<&Transform, Added<OilVisual>>,
+    mut explosions: EventReader<BoomSound>,
+    loops: Query<(&LoopVoice, &AudioSink, &Parent)>,
+    owners: Query<&GlobalTransform>,
+) {
+    let sfx = settings.sfx_gain();
+    let playing = *screen.get() == AppState::Playing;
+    for (e, tf) in &new_rockets {
+        let g = sfx * listener.gain_at(tf.translation);
+        play_at(&mut commands, &sounds.rocket_launch, 0.9 * g, 1.0);
+        let voice = commands
+            .spawn((
+                AudioPlayer::new(sounds.rocket_loop.clone()),
+                PlaybackSettings::LOOP.with_volume(Volume::new(0.0)),
+                LoopVoice { base: 0.55 },
+            ))
+            .id();
+        commands.entity(e).add_child(voice);
+    }
+    for tf in &new_oil {
+        play_at(&mut commands, &sounds.oil, 0.8 * sfx * listener.gain_at(tf.translation), 1.0);
+    }
+    for BoomSound(p) in explosions.read() {
+        // une explosion s'entend de plus loin
+        let g = sfx * listener.gain_at(*p).sqrt();
+        play_at(&mut commands, &sounds.rocket_bang, g, 0.95);
+    }
+    // les boucles (roquettes, caisse...) : moins fort de loin, muettes hors partie
+    for (lv, sink, parent) in &loops {
+        let pos = owners.get(parent.get()).map(|g| g.translation()).unwrap_or(Vec3::ZERO);
+        let v = if playing { lv.base * sfx * listener.gain_at(pos) } else { 0.0 };
+        sink.set_volume(v);
+    }
+}
+
+/// Le camion : gros diesel grave (plus aigu quand il accélère) et rampes qui
+/// raclent le sol
+#[derive(Default)]
+pub(crate) struct TruckVoice {
+    engine: Option<Entity>,
+    ramps: Option<Entity>,
+    smooth: [f32; 2],
+}
+
+pub(crate) fn truck_audio(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    sounds: Res<TruckSounds>,
+    settings: Res<Settings>,
+    listener: Res<Listener>,
+    screen: Res<State<AppState>>,
+    ground: Res<Ground>,
+    truck: Query<(&Transform, &Truck)>,
+    sinks: Query<&AudioSink>,
+    mut voice: Local<TruckVoice>,
+) {
+    let Ok((tf, truck)) = truck.get_single() else { return };
+    if voice.engine.is_none() {
+        let mut looped = |h: &Handle<AudioSource>| {
+            commands.spawn((AudioPlayer::new(h.clone()), PlaybackSettings::LOOP.with_volume(Volume::new(0.0)))).id()
+        };
+        voice.engine = Some(looped(&sounds.engine));
+        voice.ramps = Some(looped(&sounds.ramps));
+    }
+    let dt = time.delta_secs().min(0.05);
+    let playing = *screen.get() == AppState::Playing;
+    let g = if playing { settings.sfx_gain() * listener.gain_at(tf.translation) } else { 0.0 };
+    let ratio = (truck.speed / TRUCK_SPEED).clamp(0.0, 1.6);
+    // rampes : seulement quand leur bout traîne par terre
+    let dragging = ground.obstacles.first().is_some_and(|obs| {
+        obs.segments.iter().take(2).any(|s| {
+            let p = obs.anchor + obs.forward() * s.u_start + obs.right() * ((s.v_min + s.v_max) * 0.5);
+            obs.base_y + obs.slope * s.u_start + s.h_start - ground.terrain.height(p.x, p.y) < 0.2
+        })
+    });
+    let k = 1.0 - (-5.0 * dt).exp();
+    let eng = 0.45 * (0.6 + 0.4 * ratio.min(1.0));
+    let ramp = if dragging { 0.22 * ratio.min(1.0) } else { 0.0 };
+    voice.smooth[0] += (eng - voice.smooth[0]) * k;
+    voice.smooth[1] += (ramp - voice.smooth[1]) * k;
+    if let Some(s) = voice.engine.and_then(|e| sinks.get(e).ok()) {
+        s.set_volume(voice.smooth[0] * g);
+        s.set_speed(0.8 + 0.35 * ratio);
+    }
+    if let Some(s) = voice.ramps.and_then(|e| sinks.get(e).ok()) {
+        s.set_volume(voice.smooth[1] * g);
+        s.set_speed(0.85 + 0.3 * ratio);
+    }
+}
+
+/// Ce qu'on devine du mouvement d'une voiture d'un autre joueur, pour ses sons
+#[derive(Component, Default)]
+pub(crate) struct RemoteSoundTrack {
+    last_pos: Option<Vec3>,
+    vel: Vec3,
+    was_boosting: bool,
+}
+
+/// Les voitures des autres joueurs font les mêmes sons que la nôtre (moteur,
+/// crissements, chocs, atterrissages, boue, plateau, booster), devinés à
+/// partir de leurs mouvements — sauf les sons des soins
+pub(crate) fn remote_car_audio(
+    mut commands: Commands,
+    time: Res<Time>,
+    sounds: Res<CarSounds>,
+    ground: Res<Ground>,
+    mut cars: Query<
+        (Entity, &Transform, &RemoteMotion, Option<&mut CarAudioState>, Option<&mut RemoteSoundTrack>),
+        With<RemoteCar>,
+    >,
+) {
+    let dt = time.delta_secs();
+    if dt <= 0.0 {
+        return;
+    }
+    for (e, tf, motion, snd, track) in &mut cars {
+        let (Some(mut snd), Some(mut track)) = (snd, track) else {
+            // nouvelle voiture : ses boucles (rangées sous elle : elles
+            // disparaissent avec elle)
+            let voice = CarVoice::spawn_under(&mut commands, &sounds, Some(e));
+            commands.entity(e).insert((voice, CarAudioState::default(), RemoteSoundTrack::default()));
+            continue;
+        };
+        let p = tf.translation;
+        let Some(last) = track.last_pos.replace(p) else { continue };
+        if p.distance(last) > 6.0 {
+            track.vel = Vec3::ZERO; // réapparition : pas un choc
+            continue;
+        }
+        let v = (p - last) / dt;
+        let before = track.vel;
+        track.vel = track.vel.lerp(v, 0.35);
+        let fwd = (tf.rotation * Vec3::NEG_Z).xz().normalize_or_zero();
+        let flat = track.vel.xz();
+        let lat = flat.dot(Vec2::new(-fwd.y, fwd.x)).abs();
+        let speed = flat.length();
+        let terrain = ground.terrain.height(p.x, p.z);
+        let support = ground_height_at(&ground, p.x, p.z);
+        let on_ground = p.y - support < 0.6;
+        let on_truck = support > terrain + 0.05 && on_ground;
+        snd.throttle = flat.dot(fwd) > 2.0 && (flat - before.xz()).dot(fwd) >= 0.0;
+        snd.skid = if on_ground { ((lat - 2.5) / 8.0).clamp(0.0, 1.0) } else { 0.0 };
+        snd.mud = if on_ground && !on_truck { (speed / 25.0).clamp(0.0, 1.0) * soil_softness(p.z.atan2(p.x), p.xz().length()).min(1.0) } else { 0.0 };
+        snd.deck = if on_truck { (speed / 12.0).clamp(0.0, 1.0) } else { 0.0 };
+        // brusque changement de vitesse à l'horizontale : un choc
+        let jolt = (track.vel.xz() - before.xz()).length();
+        if jolt > SMALL_IMPACT_SPEED * 0.8 {
+            snd.impact = snd.impact.max(jolt);
+        }
+        // fin d'une chute rapide : atterrissage
+        if before.y < -4.0 && track.vel.y > -1.0 && on_ground {
+            snd.land = snd.land.max(-before.y);
+        }
+        if motion.boosting && !track.was_boosting {
+            snd.boost_start = true;
+        }
+        track.was_boosting = motion.boosting;
+    }
+}

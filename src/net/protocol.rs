@@ -136,7 +136,8 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
             let f = |i: usize| f32::from_le_bytes(body[i..i + 4].try_into().unwrap());
             let pos = Vec2::new(f(1), f(5));
             let dir = Vec2::new(f(9), f(13));
-            spawn_item(net, subtype, pos, dir);
+            let style = body.get(17).copied().unwrap_or(0);
+            spawn_item(net, subtype, pos, dir, style);
         }
         // ── Hôte : un joueur signale qu'il vient d'être touché par une roquette ──
         (true, TAG_HIT) if body.len() >= 4 => {
@@ -162,7 +163,7 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
                 }
                 let id = u32::from_le_bytes(body[i..i + 4].try_into().unwrap());
                 let pos = Vec2::new(f(body, i + 4), f(body, i + 8));
-                oil.push(OilSlick { id, pos, spawned: Instant::now() });
+                oil.push(OilSlick { id, pos, spawned: Instant::now(), life: OIL_LIFETIME });
                 i += 12;
             }
             net.oil = oil;
@@ -171,13 +172,15 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
             i += 1;
             let mut rockets = Vec::new();
             for _ in 0..rocket_count {
-                if body.len() < i + 12 {
+                if body.len() < i + 21 {
                     break;
                 }
                 let id = u32::from_le_bytes(body[i..i + 4].try_into().unwrap());
                 let pos = Vec2::new(f(body, i + 4), f(body, i + 8));
-                rockets.push(RocketObj { id, pos, dir: Vec2::ZERO, spawned: Instant::now() });
-                i += 12;
+                let dir = Vec2::new(f(body, i + 12), f(body, i + 16));
+                let style = body[i + 20];
+                rockets.push(RocketObj { id, pos, dir, spawned: Instant::now(), style });
+                i += 21;
             }
             net.rockets = rockets;
         }
@@ -187,7 +190,34 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
 
 /// État réseau d'une voiture : position, rotation complète, état
 pub(crate) fn make_state(tf: &Transform, status: f32, model: u8) -> CarState {
+    make_state_boost(tf, status, model, false)
+}
+
+/// Même chose, en disant si la voiture est sous booster (les autres doivent
+/// le savoir : un choc au boost projette la voiture percutée). Codé dans la
+/// valeur du modèle : modèle + `STATE_BOOST_FLAG`.
+pub(crate) fn make_state_boost(tf: &Transform, status: f32, model: u8, boosting: bool) -> CarState {
     let p = tf.translation;
     let q = tf.rotation;
-    [p.x, p.y, p.z, q.x, q.y, q.z, q.w, status, model as f32]
+    let m = model as f32 + if boosting { STATE_BOOST_FLAG } else { 0.0 };
+    [p.x, p.y, p.z, q.x, q.y, q.z, q.w, status, m]
+}
+
+/// Modèle de voiture et booster, d'après l'état réseau
+pub(crate) fn model_and_boost(s: &CarState) -> (u8, bool) {
+    let v = s[8].max(0.0);
+    let boosting = v >= STATE_BOOST_FLAG;
+    let m = if boosting { v - STATE_BOOST_FLAG } else { v };
+    ((m as u8).min(CAR_MODEL_COUNT - 1), boosting)
+}
+
+/// L'état réseau d'une voiture code aussi l'état de ses pièces :
+/// statut + 10 × pièces (voir `CarDamage`). Statut seul :
+pub(crate) fn status_base(s: f32) -> f32 {
+    s.rem_euclid(10.0)
+}
+
+/// État des pièces codé dans le statut réseau d'une voiture
+pub(crate) fn damage_mask_of(s: f32) -> u8 {
+    ((s / 10.0).floor().max(0.0) as u8) & DMG_ALL
 }

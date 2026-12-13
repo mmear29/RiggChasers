@@ -25,6 +25,36 @@ pub(crate) fn menu_root<'a>(commands: &'a mut Commands) -> EntityCommands<'a> {
     ))
 }
 
+/// Rangée de colonnes côte à côte (menus chargés comme les paramètres)
+pub(crate) fn menu_columns(p: &mut ChildBuilder, build: impl FnOnce(&mut ChildBuilder)) {
+    p.spawn(Node {
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::FlexStart,
+        column_gap: Val::Px(28.0),
+        margin: UiRect::bottom(Val::Px(6.0)),
+        ..default()
+    })
+    .with_children(build);
+}
+
+/// Une colonne de boutons, avec un petit intitulé en haut
+pub(crate) fn menu_column(p: &mut ChildBuilder, fonts: &HudFonts, heading: &str, build: impl FnOnce(&mut ChildBuilder)) {
+    p.spawn(Node {
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Center,
+        row_gap: Val::Px(10.0),
+        ..default()
+    })
+    .with_children(|c| {
+        c.spawn((
+            Text::new(heading),
+            TextFont { font: fonts.bold.clone(), font_size: 20.0, ..default() },
+            TextColor(Color::srgba(1.0, 1.0, 1.0, 0.8)),
+        ));
+        build(c);
+    });
+}
+
 pub(crate) fn menu_title(p: &mut ChildBuilder, fonts: &HudFonts, text: &str, size: f32) {
     p.spawn((
         Text::new(text),

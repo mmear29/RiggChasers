@@ -13,7 +13,8 @@ pub(crate) struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, keyboard_controls.in_set(GameSet::Input))
+        app.init_resource::<HealSlot>()
+            .add_systems(Update, keyboard_controls.in_set(GameSet::Input))
             .add_systems(Update, drive.in_set(GameSet::Physics))
             .add_systems(Update, emit_vehicle_events.after(GameSet::Physics));
     }

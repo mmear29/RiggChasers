@@ -65,15 +65,12 @@ pub(crate) struct Wheel {
 /// de l'avant, légèrement compensé à l'arrière.
 pub(crate) fn update_wheel_suspension(
     time: Res<Time>,
-    car_q: Query<(Entity, &VehicleBody), (With<LocalCar>, Without<Wheel>)>,
+    car_q: Query<&VehicleBody, (With<DrivenCar>, Without<Wheel>)>,
     mut wheel_q: Query<(&Parent, &mut Transform, &mut Wheel)>,
 ) {
-    let Ok((car_entity, body)) = car_q.get_single() else { return };
     let dt = time.delta_secs().min(0.05);
     for (parent, mut tf, mut wheel) in &mut wheel_q {
-        if parent.get() != car_entity {
-            continue;
-        }
+        let Ok(body) = car_q.get(parent.get()) else { continue };
         // Débattement calculé par la physique pour cette roue (ordre de
         // CAR_WHEELS : avant-gauche, avant-droite, arrière-gauche, arrière-droite),
         // suivi par un petit ressort purement visuel pour l'adoucir.
@@ -91,9 +88,10 @@ pub(crate) fn update_wheel_suspension(
 /// égal à la distance parcourue divisée par le rayon de la roue. À l'arrêt,
 /// la vitesse est nulle : les roues ne tournent pas.
 /// Vitesse de rotation imposée aux roues arrière quand elles patinent
-/// (donut) ; 0 = elles tournent comme les autres
+/// (donut) ; 0 = elles tournent comme les autres. Le second champ bloque les
+/// roues avant (donut : frein à main serré)
 #[derive(Component, Default)]
-pub(crate) struct RearWheelSpin(pub(crate) f32);
+pub(crate) struct RearWheelSpin(pub(crate) f32, pub(crate) bool);
 
 pub(crate) fn update_wheel_rotation(
     time: Res<Time>,
@@ -105,7 +103,14 @@ pub(crate) fn update_wheel_rotation(
         let Ok((speed, steer, rear_spin)) = vehicles.get(parent.get()) else { continue };
         // roues arrière (celles qui ne braquent pas) d'une voiture qui patine
         let rear_override = rear_spin.map_or(0.0, |r| r.0);
-        let speed = if !wheel.steers && steer.is_some() && rear_override != 0.0 { rear_override } else { speed.0 };
+        let front_locked = rear_spin.is_some_and(|r| r.1);
+        let speed = if !wheel.steers && steer.is_some() && rear_override != 0.0 {
+            rear_override
+        } else if wheel.steers && front_locked {
+            0.0
+        } else {
+            speed.0
+        };
         // En avançant (vers -z), le haut de la roue part vers l'avant :
         // rotation négative autour de +x
         wheel.spin = (wheel.spin - speed / wheel.radius.max(0.05) * dt).rem_euclid(TAU);

@@ -25,4 +25,20 @@ pub(crate) struct ActiveEffects {
     pub(crate) boost: Option<Timer>,
     /// Décompte de l'étourdissement après avoir pris une roquette
     pub(crate) stun: Option<Timer>,
+    /// Huile : temps qu'il reste à glisser après être passé dans une
+    /// flaque, et phase de la chasse de l'arrière (comme le camion)
+    pub(crate) oil_time: f32,
+    pub(crate) oil_phase: f32,
+    /// Angle de chasse appliqué à l'image précédente
+    pub(crate) oil_wobble: f32,
+    /// Donut : temps depuis le dernier donut (fenêtre pour le petit boost de
+    /// sortie), et frein à main à l'image précédente
+    pub(crate) donut_recent: f32,
+    pub(crate) handbrake_was: bool,
+    /// Petit boost de sortie de donut : temps qu'il reste (s)
+    pub(crate) donut_kick: f32,
+    /// Délai avant de pouvoir compter un nouveau choc au boost (s)
+    pub(crate) ram_cooldown: f32,
+    /// Donut : horloge qui fait varier la vitesse de patinage des roues arrière
+    pub(crate) burn_phase: f32,
 }

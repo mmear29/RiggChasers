@@ -11,12 +11,19 @@ pub(crate) struct Settings {
     pub(crate) sfx_volume: f32,
     /// Tout le son coupé
     pub(crate) muted: bool,
+    /// Test : les PNJ (le camion et les voitures des PNJ) restent immobiles
+    pub(crate) freeze_npcs: bool,
+    /// Test : une roquette traverse le haut de la bosse toutes les
+    /// `TEST_ROCKET_INTERVAL` secondes, de gauche à droite
+    pub(crate) test_rockets: bool,
+    /// Test : un événement camion toutes les `TRUCK_EVENT_TEST_INTERVAL` s
+    pub(crate) fast_truck_events: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         // Le HUD blanc est masqué par défaut à chaque lancement
-        Settings { hide_hud: true, music_volume: 0.8, sfx_volume: 0.8, muted: false }
+        Settings { hide_hud: true, music_volume: 0.8, sfx_volume: 0.8, muted: false, freeze_npcs: false, test_rockets: false, fast_truck_events: false }
     }
 }
 

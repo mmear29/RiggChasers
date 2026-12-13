@@ -30,17 +30,24 @@ pub(crate) struct HpPip(pub(crate) i32);
 pub(crate) struct LivesText;
 
 pub(crate) fn update_hp_bar(
-    car: Query<(&Health, &Lives), With<LocalCar>>,
+    car: Query<(Entity, &Health, &Lives), With<LocalCar>>,
+    carried: Query<&LooseVoxel, With<Trailing>>,
     mut pips: Query<(&HpPip, &mut BackgroundColor)>,
     mut lives_text: Query<&mut Text, With<LivesText>>,
 ) {
-    let Ok((health, lives)) = car.get_single() else { return };
+    let Ok((me, health, lives)) = car.get_single() else { return };
     if let Ok(mut t) = lives_text.get_single_mut() {
         let hearts: String = (0..START_LIVES)
             .map(|i| if i < lives.0 { "♥" } else { "♡" })
             .collect::<Vec<_>>()
             .join(" ");
-        let want = format!("Vies  {hearts}");
+        // voxels ramassés qu'on traîne (à rapporter au camion)
+        let n = carried.iter().filter(|lv| lv.owner == me).count();
+        let mut want = if n > 0 { format!("Vies  {hearts}     Voxels  {n}") } else { format!("Vies  {hearts}") };
+        // garé sur le plateau, mais quelqu'un y était avant nous
+        if health.heal_blocked {
+            want.push_str("     Plateau occupé !");
+        }
         if t.0 != want {
             t.0 = want;
         }
@@ -61,7 +68,20 @@ pub(crate) fn update_hud(
     mut hud_vis: Query<&mut Visibility, With<Hud>>,
     settings: Res<Settings>,
     fonts: Res<HudFonts>,
+    real: Res<Time<Real>>,
+    mut fps_acc: Local<(f32, u32, f32)>,
 ) {
+    // images par seconde : on compte les images pendant une seconde,
+    // et le chiffre affiché n'est mis à jour qu'une fois par seconde
+    let (ref mut elapsed, ref mut frames, ref mut shown) = *fps_acc;
+    *elapsed += real.delta_secs();
+    *frames += 1;
+    if *elapsed >= 1.0 {
+        *shown = *frames as f32 / *elapsed;
+        *elapsed = 0.0;
+        *frames = 0;
+    }
+    let fps = *shown;
     // Paramètre "masquer le HUD" : seul le texte blanc en haut à gauche est
     // concerné (la barre de vie et les objets restent affichés)
     if let Ok(mut vis) = hud_vis.get_single_mut() {
@@ -82,7 +102,7 @@ pub(crate) fn update_hud(
     let zone_label = match race.zone {
         Zone::Pickup => "ZONE VERTE : Booster, Huile et Roquette recharges",
         Zone::Neutral => "Zone neutre",
-        Zone::Use if race.use_armed => "ZONE ROUGE : molette (ou 1/2/3) pour choisir, clic gauche pour utiliser",
+        Zone::Use if race.use_armed => "ZONE ROUGE : clic gauche pour utiliser l'objet choisi (molette ou 1/2/3)",
         Zone::Use => "ZONE ROUGE : objets bloques (il faut y entrer depuis la zone grise)",
     };
     let health_label = if body.flipped && !health.dead {
@@ -98,7 +118,8 @@ pub(crate) fn update_hud(
         format!("{} PV", health.hp)
     };
     text.0 = format!(
-        "{status}\n{health_label}\nTour {}   Chrono {:.1}s\nDernier {}   Meilleur {}\n{} km/h\n{zone_label}\n\nFleches ou WASD/ZQSD pour conduire - Espace = frein a main",
+        "{status}   {:.0} FPS\n{health_label}\nTour {}   Chrono {:.1}s\nDernier {}   Meilleur {}\n{} km/h\n{zone_label}\n\nFleches ou WASD/ZQSD pour conduire - Espace = frein a main - touche sous Echap = afficher/masquer ce texte",
+        fps,
         race.laps + 1,
         race.lap_time,
         fmt_time(race.last),
@@ -122,5 +143,13 @@ pub(crate) fn update_hud(
             cfont.font = fonts.regular.clone();
             cfont.font_size = 20.0;
         }
+    }
+}
+
+/// Touche « ² » (sous Échap, à gauche du 1) : affiche ou masque le texte
+/// blanc du HUD (même réglage que « Masquer le HUD » dans les paramètres)
+pub(crate) fn toggle_hud_key(keys: Res<ButtonInput<KeyCode>>, mut settings: ResMut<Settings>) {
+    if keys.just_pressed(KeyCode::Backquote) {
+        settings.hide_hud = !settings.hide_hud;
     }
 }

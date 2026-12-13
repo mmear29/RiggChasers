@@ -2,6 +2,7 @@
 
 pub(crate) mod items;
 pub(crate) mod visuals;
+pub(crate) mod rocket_models;
 
 use crate::*;
 
@@ -9,7 +10,13 @@ pub(crate) struct ItemsPlugin;
 
 impl Plugin for ItemsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (host_simulate_items, apply_booms).chain().in_set(GameSet::Items))
-            .add_systems(Update, sync_item_visuals.in_set(GameSet::ItemVisuals));
+        app.init_resource::<RecentBooms>()
+            .init_resource::<VanishedRockets>()
+            .add_systems(Startup, setup_rocket_models)
+            .add_systems(Update, (test_rocket_launcher, host_simulate_items, apply_booms).chain().in_set(GameSet::Items))
+            .add_systems(
+                Update,
+                (sync_item_visuals, rocket_bursts, animate_rocket_trails).chain().in_set(GameSet::ItemVisuals),
+            );
     }
 }

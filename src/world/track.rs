@@ -82,3 +82,37 @@ pub(crate) fn zone_at(angle: f32) -> Zone {
         Zone::Use
     }
 }
+
+/// Part de chaque zone (verte, grise, rouge) en un point de la piste : 1 au
+/// cœur d'une zone, et un fondu sur `ZONE_BLEND` mètres à chaque frontière
+/// (les trois parts font toujours 1)
+pub(crate) fn zone_mix(angle: f32, r: f32) -> [f32; 3] {
+    let a = normalize_angle(angle);
+    let zones = [
+        (ZONE_PICKUP_START, ZONE_PICKUP_END),
+        (ZONE_PICKUP_END, ZONE_USE_START),
+        (ZONE_USE_START, ZONE_USE_END),
+    ];
+    let mut w = [0.0_f32; 3];
+    for (k, (s, e)) in zones.into_iter().enumerate() {
+        let len = e - s;
+        let x = normalize_angle(a - s);
+        // distance (angle) au bord le plus proche : positive dedans, négative dehors
+        let d = if x <= len { x.min(len - x) } else { -(x - len).min(TAU - x) };
+        let t = (0.5 + d * r.max(1.0) / ZONE_BLEND).clamp(0.0, 1.0);
+        w[k] = t * t * (3.0 - 2.0 * t);
+    }
+    let sum = w[0] + w[1] + w[2];
+    if sum > 1e-6 {
+        for v in &mut w {
+            *v /= sum;
+        }
+    }
+    w
+}
+
+/// Mollesse du sol en un point (0 = béton, 1 = terre, plus = boue)
+pub(crate) fn soil_softness(angle: f32, r: f32) -> f32 {
+    let w = zone_mix(angle, r);
+    w[0] * SOIL_GREEN + w[1] * SOIL_GREY + w[2] * SOIL_RED
+}

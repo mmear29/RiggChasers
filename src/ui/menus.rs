@@ -23,6 +23,14 @@ pub(crate) enum MenuAction {
     SfxDown,
     SfxUp,
     ToggleMute,
+    ToggleFreezeNpcs,
+    OpenLeaderboard,
+    ToggleTestRockets,
+    ToggleFastTruckEvents,
+    /// Choix de la voiture : affronter un PNJ (solo)
+    ToggleNpc,
+    /// Choix de la voiture : niveau du PNJ
+    CycleDifficulty,
 }
 
 /// Reconstruit l'interface quand l'écran change
@@ -32,11 +40,13 @@ pub(crate) fn rebuild_screen_ui(
     settings: Res<Settings>,
     settings_return: Res<SettingsReturn>,
     net: Res<Net>,
+    setup: Res<MatchSetup>,
     fonts: Res<HudFonts>,
     asset_server: Res<AssetServer>,
+    outcome: Res<MatchOutcome>,
     old: Query<Entity, With<ScreenUi>>,
 ) {
-    if !screen.is_changed() && !settings.is_changed() {
+    if !screen.is_changed() && !settings.is_changed() && !setup.is_changed() {
         return;
     }
     for e in &old {
@@ -49,6 +59,7 @@ pub(crate) fn rebuild_screen_ui(
                 menu_title(p, f, "Ring Racers", 64.0);
                 menu_button(p, f, "Jouer", MenuAction::Play);
                 menu_button(p, f, "Paramètres", MenuAction::OpenSettings);
+                menu_button(p, f, "Classement", MenuAction::OpenLeaderboard);
                 menu_button(p, f, "Quitter", MenuAction::Quit);
             });
         }
@@ -56,11 +67,22 @@ pub(crate) fn rebuild_screen_ui(
             menu_root(&mut commands).with_children(|p| {
                 menu_title(p, f, "Paramètres", 48.0);
                 let mark = |on: bool| if on { "☑" } else { "☐" };
-                menu_button(p, f, &format!("{}  Masquer le HUD", mark(settings.hide_hud)), MenuAction::ToggleHud);
-                menu_note(p, f, "La barre de vie et les objets restent affichés");
-                menu_volume_row(p, f, "Musique", settings.music_volume, MenuAction::MusicDown, MenuAction::MusicUp);
-                menu_volume_row(p, f, "Effets", settings.sfx_volume, MenuAction::SfxDown, MenuAction::SfxUp);
-                menu_button(p, f, &format!("{}  Couper le son", mark(settings.muted)), MenuAction::ToggleMute);
+                menu_columns(p, |row| {
+                    menu_column(row, f, "Affichage et son", |c| {
+                        menu_button(c, f, &format!("{}  Masquer le HUD", mark(settings.hide_hud)), MenuAction::ToggleHud);
+                        menu_note(c, f, "La barre de vie et les objets restent affichés");
+                        menu_volume_row(c, f, "Musique", settings.music_volume, MenuAction::MusicDown, MenuAction::MusicUp);
+                        menu_volume_row(c, f, "Effets", settings.sfx_volume, MenuAction::SfxDown, MenuAction::SfxUp);
+                        menu_button(c, f, &format!("{}  Couper le son", mark(settings.muted)), MenuAction::ToggleMute);
+                    });
+                    menu_column(row, f, "Tests", |c| {
+                        menu_button(c, f, &format!("{}  Figer les PNJ", mark(settings.freeze_npcs)), MenuAction::ToggleFreezeNpcs);
+                        menu_button(c, f, &format!("{}  Roquettes test", mark(settings.test_rockets)), MenuAction::ToggleTestRockets);
+                        menu_note(c, f, &format!("Une toutes les {} s, en travers de la bosse", TEST_ROCKET_INTERVAL as i32));
+                        menu_button(c, f, &format!("{}  Événements camion rapides", mark(settings.fast_truck_events)), MenuAction::ToggleFastTruckEvents);
+                        menu_note(c, f, &format!("Un toutes les {} s au lieu de {} s", TRUCK_EVENT_TEST_INTERVAL as i32, TRUCK_EVENT_INTERVAL as i32));
+                    });
+                });
                 if settings_return.0 == AppState::Playing {
                     menu_button(p, f, "Reprendre", MenuAction::CloseSettings);
                     menu_button(p, f, "Quitter la partie", MenuAction::BackToMain);
@@ -87,12 +109,19 @@ pub(crate) fn rebuild_screen_ui(
                 menu_button(p, f, "Retour", MenuAction::BackToMain);
             });
         }
-        AppState::CarSelect => spawn_car_menu(&mut commands, &asset_server, f),
+        AppState::CarSelect => spawn_car_menu(&mut commands, &asset_server, f, &setup, net.enabled),
         AppState::GameOver => {
             menu_root(&mut commands).with_children(|p| {
-                menu_title(p, f, "Plus de vies !", 56.0);
+                menu_title(p, f, if outcome.won { "Vous avez gagné !" } else { "Vous avez perdu !" }, 56.0);
                 menu_button(p, f, "Rejouer", MenuAction::Replay);
                 menu_button(p, f, "Menu principal", MenuAction::BackToMain);
+            });
+        }
+        AppState::Leaderboard => {
+            menu_root(&mut commands).with_children(|p| {
+                menu_title(p, f, "Classement", 48.0);
+                menu_note(p, f, "Aucun score pour l'instant");
+                menu_button(p, f, "Retour", MenuAction::BackToMain);
             });
         }
         AppState::Playing => {}
@@ -108,9 +137,10 @@ pub(crate) fn menu_actions(
     mut settings_return: ResMut<SettingsReturn>,
     mut net: ResMut<Net>,
     mut choice: ResMut<CarChoice>,
+    mut setup: ResMut<MatchSetup>,
     mut exit: EventWriter<AppExit>,
     mut buttons: Query<(&Interaction, &MenuAction, &mut BackgroundColor, &mut BorderColor), Changed<Interaction>>,
-    mut local: Query<&mut LocalCar>,
+    mut local: Query<&mut DrivenCar, With<LocalCar>>,
 ) {
     for (interaction, action, mut bg, mut border) in &mut buttons {
         match *interaction {
@@ -125,7 +155,7 @@ pub(crate) fn menu_actions(
             }
             Interaction::Pressed => {
                 // son de clic (ou de case à cocher) pour tous les boutons
-                let snd = if matches!(*action, MenuAction::ToggleHud | MenuAction::ToggleMute) {
+                let snd = if matches!(*action, MenuAction::ToggleHud | MenuAction::ToggleMute | MenuAction::ToggleFreezeNpcs | MenuAction::ToggleTestRockets | MenuAction::ToggleFastTruckEvents | MenuAction::ToggleNpc) {
                     &ui.toggle
                 } else {
                     &ui.click
@@ -134,6 +164,7 @@ pub(crate) fn menu_actions(
                 play_ui(&mut commands, &settings, snd, 0.6);
                 match *action {
                 MenuAction::Play => next_screen.set(AppState::ModeSelect),
+                MenuAction::OpenLeaderboard => next_screen.set(AppState::Leaderboard),
                 MenuAction::OpenSettings => {
                     settings_return.0 = AppState::MainMenu;
                     next_screen.set(AppState::Settings);
@@ -145,6 +176,17 @@ pub(crate) fn menu_actions(
                 MenuAction::SfxUp => settings.sfx_volume = step_volume(settings.sfx_volume, 0.1),
                 MenuAction::ToggleMute => settings.muted = !settings.muted,
                 MenuAction::ToggleHud => settings.hide_hud = !settings.hide_hud,
+                MenuAction::ToggleFreezeNpcs => settings.freeze_npcs = !settings.freeze_npcs,
+                MenuAction::ToggleTestRockets => settings.test_rockets = !settings.test_rockets,
+                MenuAction::ToggleFastTruckEvents => settings.fast_truck_events = !settings.fast_truck_events,
+                MenuAction::ToggleNpc => setup.npc = !setup.npc,
+                MenuAction::CycleDifficulty => {
+                    setup.difficulty = match setup.difficulty {
+                        Difficulty::Easy => Difficulty::Average,
+                        Difficulty::Average => Difficulty::Hard,
+                        Difficulty::Hard => Difficulty::Easy,
+                    }
+                }
                 MenuAction::Quit => {
                     exit.send(AppExit::Success);
                 }
@@ -172,13 +214,16 @@ pub(crate) fn menu_actions(
                     net.oil.clear();
                     net.rockets.clear();
                     choice.0 = None;
+                    setup.end_match();
                     settings_return.0 = AppState::MainMenu;
                     next_screen.set(AppState::MainMenu);
                 }
                 MenuAction::Replay => {
                     if let Ok(mut car) = local.get_single_mut() {
                         car.placed_as = None; // retour sur la grille, 3 vies, chrono à zéro
+                        car.out = false;
                     }
+                    setup.start_match(); // PNJ recréés à neuf
                     next_screen.set(AppState::Playing);
                 }
                 }

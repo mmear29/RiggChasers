@@ -2,8 +2,12 @@
 
 pub(crate) mod visuals;
 pub(crate) mod controls;
+pub(crate) mod damage;
+pub(crate) mod repair;
+pub(crate) mod scavenge;
 pub(crate) mod models;
 pub(crate) mod spawn;
+pub(crate) mod panels;
 
 use crate::*;
 
@@ -11,9 +15,29 @@ pub(crate) struct VehiclePlugin;
 
 impl Plugin for VehiclePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CarChoice>().add_systems(
+        app.init_resource::<CarChoice>()
+            .init_resource::<VoxelChipMaterials>().add_systems(
             Update,
             (update_wheel_suspension, update_wheel_rotation).chain().in_set(GameSet::VehicleVisuals),
+        )
+        // Capot et portes sur charnières (voir `panels.rs`)
+        .add_systems(Update, animate_panels.after(GameSet::Physics).before(apply_damage_mask))
+        .add_systems(Update, crumple_panels.after(apply_dents).before(apply_damage_mask))
+        // Dégâts visibles : bosses, vitres, pare-chocs (voir `damage.rs`)
+        .add_systems(
+            Update,
+            (
+                (local_damage_rules.after(emit_vehicle_events), apply_dents, impact_chips),
+                full_restore,
+                encode_damage_status,
+                sync_remote_damage.after(GameSet::NetReceive),
+                apply_damage_mask,
+                (consume_carried_voxels, animate_voxel_repairs, relax_dents_while_healing, repair_parts, animate_part_repairs),
+                (collect_voxels, trail_voxels, animate_restore_glow),
+            )
+                .chain()
+                .after(GameSet::Physics)
+                .before(GameSet::NetSend),
         );
     }
 }

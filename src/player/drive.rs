@@ -18,6 +18,32 @@ pub(crate) fn place_car(
     race.last_angle = pos.z.atan2(pos.x);
 }
 
+/// Tout ce qu'il faut pour faire rouler un véhicule simulé sur cette machine
+#[derive(bevy::ecs::query::QueryData)]
+#[query_data(mutable)]
+pub(crate) struct DriveItem {
+    entity: Entity,
+    tf: &'static mut Transform,
+    car: &'static mut DrivenCar,
+    local: Option<&'static LocalCar>,
+    model: &'static CarModel,
+    body: &'static mut VehicleBody,
+    controls: &'static VehicleControls,
+    car_steer: &'static mut CarSteer,
+    car_status: &'static mut CarStatus,
+    spin_speed: &'static mut SpinSpeed,
+    health: &'static mut Health,
+    lives: &'static mut Lives,
+    inv: &'static mut Inventory,
+    effects: &'static mut ActiveEffects,
+    race: &'static mut RaceProgress,
+    trail: &'static mut SkidTrail,
+    snd: &'static mut CarAudioState,
+    rear_spin: &'static mut RearWheelSpin,
+}
+
+/// Fait rouler tous les véhicules simulés sur cette machine (le joueur local
+/// et les PNJ), avec exactement les mêmes règles pour tous
 pub(crate) fn drive(
     time: Res<Time>,
     mut net: ResMut<Net>,
@@ -28,68 +54,115 @@ pub(crate) fn drive(
     choice: Res<CarChoice>,
     screen: Res<State<AppState>>,
     mut out_of_lives: EventWriter<OutOfLives>,
-    mut q: Query<(
-        &mut Transform,
-        &mut LocalCar,
-        &mut VehicleBody,
-        &VehicleControls,
-        &mut CarSteer,
-        &mut CarStatus,
-        &mut SpinSpeed,
-        &mut Health,
-        &mut Lives,
-        &mut Inventory,
-        &mut ActiveEffects,
-        &mut RaceProgress,
-        &mut SkidTrail,
-        &mut CarAudioState,
-        &mut RearWheelSpin,
-    )>,
-    others: Query<(&Transform, &CarStatus, &RemoteMotion, &RemoteCar), Without<LocalCar>>,
-    settings_return: Res<SettingsReturn>,
+    mut heal_slot: ResMut<HealSlot>,
+    mut q: Query<DriveItem>,
+    remote: Query<(&Transform, &CarStatus, &RemoteMotion, &RemoteCar), Without<DrivenCar>>,
+    (settings_return, settings, mut rams): (Res<SettingsReturn>, Res<Settings>, Local<Vec<Ram>>),
     fx: Res<FxAssets>,
     mut impact_events: EventWriter<VehicleImpact>,
     mut scrape_events: EventWriter<VehicleScrape>,
-    mut tire_smoke_timer: Local<f32>,
 ) {
-    let Ok((
-        mut tf,
-        mut car,
-        mut body,
-        controls,
-        mut car_steer,
-        mut car_status,
-        mut spin_speed,
-        mut health,
-        mut lives,
-        mut inv,
-        mut effects,
-        mut race,
-        mut trail,
-        mut snd,
-        mut rear_spin,
-    )) = q.get_single_mut()
-    else {
-        return;
-    };
-    let Some(index) = net.my_index else { return };
     // Rien ne bouge en dehors d'une partie (menus, écran de fin) ; avec les
-    // paramètres ouverts en pleine partie, la voiture continue (en
+    // paramètres ouverts en pleine partie, les voitures continuent (en
     // multijoueur) ou tout est en pause (en solo : le temps ne s'écoule plus)
     if *screen.get() != AppState::Playing && !settings_return.in_game(&screen) {
         return;
     }
-    let Some(model) = choice.0 else { return };
     let dt = time.delta_secs().min(0.05);
     if dt <= 0.0 {
         return; // partie en pause
     }
+    // Les autres véhicules pour les collisions : joueurs distants et
+    // véhicules simulés ici (chacun voit les autres, pas lui-même)
+    let mut all: Vec<(Option<Entity>, OtherCar)> = remote
+        .iter()
+        .filter(|(_, status, _, _)| status.0 != STATUS_IMMUNE)
+        .map(|(otf, _, motion, remote)| (None, OtherCar { pos: otf.translation, rot: otf.rotation, vel: motion.vel, model: remote.model, boosting: motion.boosting, entity: None }))
+        .collect();
+    for c in q.iter() {
+        if c.health.immune <= 0.0 && !c.car.out && c.car.placed_as.is_some() {
+            all.push((Some(c.entity), OtherCar {
+                pos: c.tf.translation,
+                rot: c.tf.rotation,
+                vel: c.body.vel.xz(),
+                model: c.model.0,
+                boosting: c.effects.boost.is_some() && !c.health.dead,
+                entity: Some(c.entity),
+            }));
+        }
+    }
+    // la voiture prioritaire sur le plateau a disparu (PNJ retiré, éliminé...)
+    if let Some(h) = heal_slot.0 {
+        if q.get(h).map_or(true, |c| c.car.out || c.health.dead) {
+            heal_slot.0 = None;
+        }
+    }
+    for mut c in q.iter_mut() {
+        // Le joueur local roule une fois sa voiture choisie et son numéro
+        // de joueur connu ; un PNJ a sa place dès sa création
+        if c.local.is_some() {
+            let Some(index) = net.my_index else { continue };
+            if choice.0.is_none() {
+                continue;
+            }
+            c.car.slot = index;
+        }
+        if c.car.out {
+            continue;
+        }
+        let others: Vec<OtherCar> = all.iter().filter(|(e, _)| *e != Some(c.entity)).map(|(_, o)| *o).collect();
+        // Option de test « figer les PNJ » : les voitures des PNJ restent sur place
+        let frozen = c.local.is_none() && settings.freeze_npcs;
+        drive_one(&mut c, dt, &mut net, &mut materials, &mut commands, &skid, &ground, &fx, &others, &mut out_of_lives, &mut impact_events, &mut scrape_events, &mut heal_slot, frozen, &mut rams);
+    }
+    // (chocs au boost visant une voiture qui n'existe plus : oubliés)
+    rams.retain(|r| q.get(r.victim).is_ok());
+    rams.truncate(16);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drive_one(
+    c: &mut DriveItemItem,
+    dt: f32,
+    net: &mut Net,
+    materials: &mut Assets<StandardMaterial>,
+    commands: &mut Commands,
+    skid: &SkidAssets,
+    ground: &Ground,
+    fx: &FxAssets,
+    others: &[OtherCar],
+    out_of_lives: &mut EventWriter<OutOfLives>,
+    impact_events: &mut EventWriter<VehicleImpact>,
+    scrape_events: &mut EventWriter<VehicleScrape>,
+    heal_slot: &mut HealSlot,
+    frozen: bool,
+    rams: &mut Vec<Ram>,
+) {
+    let entity = c.entity;
+    let is_local = c.local.is_some();
+    let model = c.model.0;
+    let index = c.car.slot;
+    let tf = &mut *c.tf;
+    let car = &mut *c.car;
+    let body = &mut *c.body;
+    let controls = c.controls;
+    let car_steer = &mut *c.car_steer;
+    let car_status = &mut *c.car_status;
+    let spin_speed = &mut *c.spin_speed;
+    let health = &mut *c.health;
+    let lives = &mut *c.lives;
+    let inv = &mut *c.inv;
+    let effects = &mut *c.effects;
+    let race = &mut *c.race;
+    let trail = &mut *c.trail;
+    let snd = &mut *c.snd;
+    let rear_spin = &mut *c.rear_spin;
 
     // (Re)placement sur la grille quand on connait notre numéro de joueur
     if car.placed_as != Some(index) {
         let (pos, yaw) = start_slot(index);
-        let h = ground_height_at(&ground, pos.x, pos.z);
-        place_car(&mut tf, &mut body, &mut trail, &mut race, Vec3::new(pos.x, h, pos.z), yaw);
+        let h = ground_height_at(ground, pos.x, pos.z);
+        place_car(tf, body, trail, race, Vec3::new(pos.x, h, pos.z), yaw);
         race.progress = 0.0;
         race.laps = 0;
         race.lap_time = 0.0;
@@ -100,17 +173,12 @@ pub(crate) fn drive(
         inv.oil = 0;
         inv.rocket = 0;
         inv.selected = ItemKind::Booster;
-        effects.boost = None;
-        effects.stun = None;
+        *effects = ActiveEffects::default();
         race.zone = Zone::Pickup;
         race.use_armed = false;
         trail.timer = 0.0;
-        health.hp = MAX_HP;
-        health.immune = 0.0;
-        health.dead = false;
-        health.dead_wait = 0.0;
-        health.hit_cooldown = 0.0;
-        lives.0 = START_LIVES;
+        *health = Health::default();
+        *lives = Lives::default();
         if let Some(m) = materials.get_mut(&car.body) {
             m.base_color = color_for(index);
         }
@@ -126,38 +194,53 @@ pub(crate) fn drive(
         }
         // Espace : on passe la "cinématique" de la voiture qui fume
         if (health.dead_wait >= RESPAWN_DELAY || controls.action) && lives.0 == 0 {
-            // Plus aucune vie : fin de partie (voir `game_flow`)
-            out_of_lives.send(OutOfLives);
+            // Plus aucune vie : fin de partie pour le joueur (voir
+            // `game_flow`), élimination pour un PNJ
+            car.out = true;
+            if is_local {
+                out_of_lives.send(OutOfLives);
+                // les autres joueurs savent qu'on est éliminé
+                car_status.0 = STATUS_OUT;
+                net.my_state = make_state(tf, STATUS_OUT, model);
+            }
             return;
         }
         if health.dead_wait >= RESPAWN_DELAY || controls.action {
-            // Réapparition au milieu de la ligne d'arrivée, dans le sens de la course
-            let (x, z) = ((INNER_R + OUTER_R) / 2.0, 0.0);
-            let h = ground_height_at(&ground, x, z);
-            place_car(&mut tf, &mut body, &mut trail, &mut race, Vec3::new(x, h, z), PI);
+            // Réapparition au milieu de la ligne d'arrivée, dans le sens de la
+            // course, sauf si le camion y passe : alors juste derrière lui
+            let a = safe_respawn_angle(ground, 0.0);
+            let r = (INNER_R + OUTER_R) / 2.0;
+            let (x, z) = (r * a.cos(), r * a.sin());
+            let h = ground_height_at(ground, x, z);
+            place_car(tf, body, trail, race, Vec3::new(x, h, z), PI - a);
             race.progress = 0.0; // le tour en cours repart de la ligne
-            effects.stun = None;
-            effects.boost = None;
+            *effects = ActiveEffects::default();
             health.hp = MAX_HP;
             health.dead = false;
             health.dead_wait = 0.0;
             health.immune = IMMUNITY_DURATION;
             car_status.0 = health.status();
-            net.my_state = make_state(&tf, car_status.0, model);
+            if is_local {
+                net.my_state = make_state(tf, car_status.0, model);
+            }
             return;
         }
     }
 
-    // ── Voiture retournée : Espace la remet sur ses roues au centre de la piste ──
+    // ── Voiture retournée : Espace la remet sur ses roues au centre de la
+    // piste (ou, si le camion est à cet endroit, une dizaine de mètres
+    // derrière lui) ──
     if body.flipped && controls.action {
-        let a = tf.translation.z.atan2(tf.translation.x);
+        let a = truck_free_angle(ground, tf.translation.z.atan2(tf.translation.x));
         let r = (INNER_R + OUTER_R) / 2.0;
         let (x, z) = (r * a.cos(), r * a.sin());
-        let h = ground_height_at(&ground, x, z);
-        place_car(&mut tf, &mut body, &mut trail, &mut race, Vec3::new(x, h + 0.3, z), PI - a);
+        let h = ground_height_at(ground, x, z);
+        place_car(tf, body, trail, race, Vec3::new(x, h + 0.3, z), PI - a);
         health.immune = health.immune.max(FLIP_IMMUNITY);
         car_status.0 = health.status();
-        net.my_state = make_state(&tf, car_status.0, model);
+        if is_local {
+            net.my_state = make_state(tf, car_status.0, model);
+        }
         return;
     }
 
@@ -178,6 +261,20 @@ pub(crate) fn drive(
         race.use_armed = false;
     }
 
+    // Sélection de l'objet, n'importe où sur la piste : molette (haut =
+    // précédent, bas = suivant) ou 1/2/3
+    {
+        const ORDER: [ItemKind; 3] = [ItemKind::Booster, ItemKind::Oil, ItemKind::Rocket];
+        let cur = ORDER.iter().position(|k| *k == inv.selected).unwrap_or(0);
+        if controls.select_step > 0 {
+            inv.selected = ORDER[(cur + 1) % 3];
+        } else if controls.select_step < 0 {
+            inv.selected = ORDER[(cur + 2) % 3];
+        }
+        if let Some(kind) = controls.select {
+            inv.selected = kind;
+        }
+    }
     match race.zone {
         Zone::Pickup => {
             // Dans la zone verte, on reçoit automatiquement un exemplaire de
@@ -187,34 +284,24 @@ pub(crate) fn drive(
             inv.rocket = 1;
         }
         Zone::Use => {
-            // Sélection : molette (haut = précédent, bas = suivant) ou 1/2/3.
-            const ORDER: [ItemKind; 3] = [ItemKind::Booster, ItemKind::Oil, ItemKind::Rocket];
-            let cur = ORDER.iter().position(|k| *k == inv.selected).unwrap_or(0);
-            if controls.select_step > 0 {
-                inv.selected = ORDER[(cur + 1) % 3];
-            } else if controls.select_step < 0 {
-                inv.selected = ORDER[(cur + 2) % 3];
-            }
-            if let Some(kind) = controls.select {
-                inv.selected = kind;
-            }
-
             // Utilisation : clic gauche sur l'objet sélectionné
-            if race.use_armed && !health.dead && controls.use_item {
+            if race.use_armed && !health.dead && !frozen && controls.use_item {
                 match inv.selected {
                     ItemKind::Booster if inv.booster > 0 => {
                         inv.booster -= 1;
                         effects.boost = Some(Timer::from_seconds(BOOST_DURATION, TimerMode::Once));
+                        snd.boost_start = true;
                     }
                     ItemKind::Oil if inv.oil > 0 => {
                         inv.oil -= 1;
                         let drop_pos = pos2 - Vec2::new(forward.x, forward.z) * ITEM_DROP_BEHIND;
-                        request_item_use(&mut net, 1, drop_pos, Vec2::ZERO);
+                        request_item_use(net, 1, drop_pos, Vec2::ZERO, 0);
                     }
                     ItemKind::Rocket if inv.rocket > 0 => {
                         inv.rocket -= 1;
                         let fire_pos = pos2 + Vec2::new(forward.x, forward.z) * ITEM_FIRE_AHEAD;
-                        request_item_use(&mut net, 2, fire_pos, Vec2::new(forward.x, forward.z));
+                        // chaque voiture tire la roquette de sa couleur
+                        request_item_use(net, 2, fire_pos, Vec2::new(forward.x, forward.z), rocket_style_for_model(model));
                     }
                     _ => {} // rien en stock pour cet objet
                 }
@@ -223,8 +310,40 @@ pub(crate) fn drive(
         Zone::Neutral => {}
     }
 
-    // ── Effet "flaque d'huile" : on glisse et on ralentit tant qu'on est dedans ──
+    // ── Effet "flaque d'huile" : on glisse et on ralentit tant qu'on est
+    // dedans, et encore un moment après (comme le camion) : l'arrière chasse
+    // de gauche à droite, les roues arrière patinent et fument ──
     let in_oil = net.oil.iter().any(|o| o.pos.distance(pos2) < OIL_RADIUS);
+    if in_oil {
+        effects.oil_time = OIL_EFFECT_TIME;
+    }
+    effects.oil_time = (effects.oil_time - dt).max(0.0);
+    let oil = effects.oil_time / OIL_EFFECT_TIME;
+    if oil > 0.0 {
+        effects.oil_phase += dt * OIL_WOBBLE_FREQ;
+    } else {
+        effects.oil_phase = 0.0;
+    }
+    // Chasse : la voiture pivote autour de son essieu avant (c'est l'arrière
+    // qui part), sans changer de trajectoire, à plat sur ses roues
+    {
+        let target = if body.no_wheel_time == 0.0 && !body.flipped {
+            OIL_WOBBLE * oil * effects.oil_phase.sin() * (body.speed.abs() / 8.0).min(1.0)
+        } else {
+            effects.oil_wobble // en l'air : on n'y touche pas
+        };
+        let d = target - effects.oil_wobble;
+        effects.oil_wobble = target;
+        if d.abs() > 1e-5 {
+            let front_z = car_dims(model).wheels.iter().map(|w| w.1).fold(0.0_f32, f32::min);
+            let pivot = tf.transform_point(Vec3::new(0.0, 0.0, front_z));
+            let q = Quat::from_rotation_y(d);
+            tf.translation = pivot + q * (tf.translation - pivot);
+            body.rot = (q * body.rot).normalize();
+            tf.rotation = body.rot;
+            body.yaw += d;
+        }
+    }
 
     // (Roquettes : c'est l'hôte qui décide des explosions, voir
     // `host_simulate_items` ; les dégâts sont appliqués dans `apply_booms`.)
@@ -241,11 +360,40 @@ pub(crate) fn drive(
     // Hors service : plus d'accélérateur ni de marche arrière, la voiture
     // roule sur son élan puis s'immobilise.
     let dead = health.dead;
-    let throttle = !dead && !stunned && controls.throttle;
-    let brake = !dead && !stunned && controls.brake;
-    let handbrake = controls.handbrake && !body.flipped;
-    // Donut : frein à main + accélérateur + direction, presque à l'arrêt
-    let donut = handbrake && throttle && controls.steer != 0.0 && body.speed.abs() < DONUT_MAX_SPEED;
+    let throttle = !dead && !stunned && !frozen && controls.throttle;
+    let brake = !dead && !stunned && !frozen && controls.brake;
+    let handbrake = (controls.handbrake || frozen) && !body.flipped;
+    if frozen {
+        // figée sur place (elle peut encore tomber, et être poussée)
+        body.vel.x *= (-12.0 * dt).exp();
+        body.vel.z *= (-12.0 * dt).exp();
+        let wy = body.ang_vel.y * (-12.0 * dt).exp();
+        body.ang_vel.y = wy;
+    }
+    // Frein à main + accélérateur, presque à l'arrêt : roues avant bloquées,
+    // roues arrière qui patinent sur place (en tournant ou non) ; avec la
+    // direction en plus, la voiture pivote : c'est le donut
+    let burnout = handbrake && throttle && body.speed.abs() < DONUT_MAX_SPEED;
+    let donut = burnout && controls.steer != 0.0;
+    // Fin de donut en gardant l'accélérateur : petit boost au moment où l'on
+    // relâche le frein à main
+    if burnout {
+        effects.donut_recent = DONUT_EXIT_WINDOW;
+    } else {
+        effects.donut_recent = (effects.donut_recent - dt).max(0.0);
+    }
+    let released = effects.handbrake_was && !controls.handbrake;
+    effects.handbrake_was = controls.handbrake;
+    if released && throttle && effects.donut_recent > 0.0 {
+        effects.donut_recent = 0.0;
+        effects.donut_kick = DONUT_EXIT_BOOST;
+    }
+    // (lâcher l'accélérateur ou freiner y met fin)
+    if !throttle || handbrake || brake {
+        effects.donut_kick = 0.0;
+    }
+    effects.donut_kick = (effects.donut_kick - dt).max(0.0);
+    let kick = effects.donut_kick > 0.0;
 
     let boosting = !dead
         && effects
@@ -258,30 +406,149 @@ pub(crate) fn drive(
     }
 
     // ───────────── Physique ─────────────
-    let others: Vec<OtherCar> = others
-        .iter()
-        .filter(|(_, status, _, _)| status.0 != STATUS_IMMUNE)
-        .map(|(otf, _, motion, remote)| OtherCar { pos: otf.translation, rot: otf.rotation, vel: motion.vel, model: remote.model })
-        .collect();
     let input = DriveInput {
         throttle,
         brake,
         handbrake,
         steer: controls.steer,
         boosting,
+        kick,
         stunned,
         dead,
         in_oil,
+        oil,
         collide_with_cars: health.immune <= 0.0,
         donut,
+        // plus elle est abîmée, moins elle roule bien (et elle tire d'un côté)
+        wear: if dead { 0.0 } else { 1.0 - health.hp as f32 / MAX_HP as f32 },
+        pull: {
+            let wear = (1.0 - health.hp as f32 / MAX_HP as f32).max(0.0);
+            let side = if index % 2 == 0 { 1.0 } else { -1.0 };
+            side * WEAR_PULL * wear.powf(1.5)
+        },
     };
-    let report = step_vehicle(&mut tf, &mut body, &mut car_steer.angle, &car_dims(model), &input, &ground, &others, dt);
+    let report = step_vehicle(tf, body, &mut car_steer.angle, &car_dims(model), &input, ground, others, dt);
     // Dégâts des chocs, dans l'ordre où ils sont arrivés
     // Sur le plateau du camion, les petits chocs (roues sur les jointures,
     // bas de caisse qui touche) font un "bonk" sourd au lieu d'un bruit de tôle
     let on_truck = report.wheel_on_platform.iter().any(|p| *p);
+    // Invulnérable (juste après une réapparition) : la voiture ne prend pas
+    // les chocs, et on ne les entend pas non plus (ni chocs, ni frottements)
+    let immune = health.immune > 0.0;
+    effects.ram_cooldown = (effects.ram_cooldown - dt).max(0.0);
+    body.launched = (body.launched - dt).max(0.0);
+    // ── Choc au booster entre deux voitures ──
+    // Celle qui fonce au boost projette celle qu'elle percute : -30 PV si le
+    // coup est franc (droit dessus), -15 sinon ; elle-même ne perd que 5 PV.
+    // Chaque machine s'occupe de ses propres voitures : la percutée se fait
+    // projeter chez elle, celle qui percute encaisse ses 5 PV chez elle.
+    let mut rammed = false; // ce choc a déjà été compté (pas de dégâts de choc en plus)
+    let launch = |tf: &mut Transform, body: &mut VehicleBody, health: &mut Health, lives: &mut Lives, effects: &mut ActiveEffects, push: Vec2, franc: bool| {
+        let dmg = if franc { BOOST_RAM_DAMAGE_FRANC } else { BOOST_RAM_DAMAGE };
+        // projetée dans le sens où fonçait l'autre, en l'air, en vrille
+        let k = if franc { 1.0 } else { 0.6 };
+        let fwd = body.forward().xz().normalize_or_zero();
+        body.vel += Vec3::new(push.x, 0.0, push.y) * BOOST_RAM_PUSH * k + Vec3::Y * BOOST_RAM_LIFT * k;
+        // (décollée tout de suite : sinon ses suspensions encore au sol
+        // amortissent l'envol)
+        tf.translation.y += 0.3 * k;
+        body.launched = 0.4;
+        let roll = if push.dot(Vec2::new(-fwd.y, fwd.x)) > 0.0 { -1.0 } else { 1.0 };
+        body.ang_vel += body.rot * Vec3::NEG_Z * (roll * BOOST_RAM_SPIN * k) + Vec3::Y * (roll * 2.0 * k);
+        if health.damage(dmg) {
+            knock_out(lives, effects);
+        }
+        effects.ram_cooldown = BOOST_RAM_COOLDOWN;
+    };
+    // Percutée par une voiture simulée ici (le joueur ou un PNJ, qui a
+    // détecté le choc de son côté)
+    if let Some(k) = rams.iter().position(|r| r.victim == entity) {
+        let r = rams.swap_remove(k);
+        if !immune && effects.ram_cooldown <= 0.0 {
+            launch(tf, body, health, lives, effects, r.push, r.franc);
+            snd.impact = snd.impact.max(BIG_IMPACT_SPEED);
+            impact_events.send(VehicleImpact { entity, position: tf.translation + Vec3::Y * 0.6, normal: Vec3::new(r.push.x, 0.0, r.push.y), speed: BIG_IMPACT_SPEED * 2.0, kind: ImpactKind::Car });
+            rammed = true;
+        }
+    }
+    for hit in report.impacts.iter().filter(|h| h.kind == ImpactKind::Car) {
+        if immune || effects.ram_cooldown > 0.0 || rammed {
+            break;
+        }
+        let me = tf.translation.xz();
+        let Some(other) = others
+            .iter()
+            .min_by(|a, b| a.pos.xz().distance(hit.point.xz()).total_cmp(&b.pos.xz().distance(hit.point.xz())))
+        else {
+            break;
+        };
+        let to_other = (other.pos.xz() - me).normalize_or_zero();
+        let my_fwd = body.forward().xz().normalize_or_zero();
+        let other_fwd = (other.rot * Vec3::NEG_Z).xz().normalize_or_zero();
+        // l'un fonce-t-il sur l'autre ? (cap vers l'autre, 1 = droit dessus)
+        let my_aim = my_fwd.dot(to_other);
+        let other_aim = other_fwd.dot(-to_other);
+        // (vitesses d'avant le choc : celle de l'autre n'a pas encore bougé)
+        let closing = (body.vel.xz() - other.vel).dot(to_other).max(hit.speed);
+        if closing < BOOST_RAM_MIN_SPEED {
+            continue;
+        }
+        // un joueur distant qui fonce sur nous au boost (chez lui, il ne
+        // sait pas qu'il nous projette : c'est à nous de le faire)
+        let hit_by_remote = other.entity.is_none() && other.boosting && (!boosting || other_aim > my_aim) && other_aim > 0.3;
+        if hit_by_remote {
+            let push = if other.vel.length() > 1.0 { other.vel.normalize() } else { other_fwd };
+            launch(tf, body, health, lives, effects, push, other_aim >= BOOST_RAM_FRANC_AIM);
+            snd.impact = snd.impact.max(BIG_IMPACT_SPEED);
+            impact_events.send(VehicleImpact { entity, position: hit.point, normal: hit.normal, speed: BIG_IMPACT_SPEED * 2.0, kind: ImpactKind::Car });
+            rammed = true;
+        } else if boosting && my_aim > 0.3 && (!other.boosting || my_aim >= other_aim) {
+            // c'est nous qui fonçons : 5 PV seulement
+            if health.damage(BOOST_RAM_SELF_DAMAGE) {
+                knock_out(lives, effects);
+            }
+            effects.ram_cooldown = BOOST_RAM_COOLDOWN;
+            snd.impact = snd.impact.max(BIG_IMPACT_SPEED);
+            impact_events.send(VehicleImpact { entity, position: hit.point, normal: hit.normal, speed: hit.speed, kind: ImpactKind::Car });
+            // la voiture percutée, si elle est simulée ici, sera projetée
+            if let Some(victim) = other.entity {
+                let push = if body.vel.xz().length() > 1.0 { body.vel.xz().normalize() } else { my_fwd };
+                rams.push(Ram { victim, push, franc: my_aim >= BOOST_RAM_FRANC_AIM });
+            }
+            rammed = true;
+        }
+        break;
+    }
+    if rammed {
+        health.hit_cooldown = health.hit_cooldown.max(COLLISION_COOLDOWN);
+    }
     for hit in &report.impacts {
-        // le son du choc, lui, se joue même sans dégâts (invulnérable, délai)
+        if rammed && hit.kind == ImpactKind::Car {
+            continue; // déjà compté au titre du choc au boost
+        }
+        if immune {
+            if hit.speed > 0.0 {
+                impact_events.send(VehicleImpact { entity, position: hit.point, normal: hit.normal, speed: hit.speed, kind: hit.kind });
+            }
+            continue;
+        }
+        // Garée sur le plateau, la voiture qui bute doucement contre la
+        // cabine ou les ridelles (le camion tangue sur les bosses) ne
+        // s'abîme pas : seul un vrai choc compte
+        // Atterrissage à l'endroit : juste un "floc" ou un "bonk", pas de dégâts
+        if hit.kind == ImpactKind::Landing {
+            if on_truck {
+                snd.deck_hit = snd.deck_hit.max(hit.speed.min(BIG_IMPACT_SPEED * 0.9));
+            } else {
+                snd.mud_hit = snd.mud_hit.max(hit.speed.min(BIG_IMPACT_SPEED * 0.9));
+            }
+            continue;
+        }
+        if on_truck && hit.kind == ImpactKind::Truck && hit.speed < BIG_IMPACT_SPEED {
+            snd.deck_hit = snd.deck_hit.max(hit.speed);
+            continue;
+        }
+        // le son du choc, lui, se joue même sans dégâts (délai entre deux chocs)
         if on_truck && hit.speed < BIG_IMPACT_SPEED {
             snd.deck_hit = snd.deck_hit.max(hit.speed);
         } else if hit.kind == ImpactKind::Ground && hit.speed < BIG_IMPACT_SPEED {
@@ -291,14 +558,14 @@ pub(crate) fn drive(
             snd.impact = snd.impact.max(hit.speed);
         }
         if health.impact(hit.speed) {
-            knock_out(&mut lives, &mut effects);
+            knock_out(lives, effects);
         }
         if hit.speed > 0.0 {
-            impact_events.send(VehicleImpact { position: hit.point, speed: hit.speed, kind: hit.kind });
+            impact_events.send(VehicleImpact { entity, position: hit.point, normal: hit.normal, speed: hit.speed, kind: hit.kind });
         }
     }
     for s in &report.scrapes {
-        scrape_events.send(VehicleScrape { position: s.point, speed: s.speed, dir: s.dir, normal: s.normal });
+        scrape_events.send(VehicleScrape { entity, position: s.point, speed: s.speed, dir: s.dir, normal: s.normal });
     }
     spin_speed.0 = report.spin_speed;
     let StepReport { wheel_contact, wheel_on_platform, body_contact, airborne, just_landed, ground_vel, .. } = report;
@@ -316,7 +583,7 @@ pub(crate) fn drive(
         let on_wheels = wheel_contact.iter().any(|c| *c);
         let slide = ((rel.dot(side).abs() - 2.5) / 8.0).clamp(0.0, 1.0);
         let fwd_speed = rel.dot(forward);
-        let braking = if donut {
+        let braking = if burnout {
             0.9
         } else if handbrake && fwd_speed.abs() > 4.0 {
             (fwd_speed.abs() / 20.0).clamp(0.4, 1.0)
@@ -335,7 +602,7 @@ pub(crate) fn drive(
             snd.scrape = 0.0;
         } else {
             snd.deck = 0.0;
-            snd.scrape = rubbing;
+            snd.scrape = if immune { 0.0 } else { rubbing };
         }
         snd.throttle = throttle || boosting;
         // Boue : les roues roulent sur la piste (pas sur le camion), plus fort
@@ -351,11 +618,58 @@ pub(crate) fn drive(
 
     // Les 4 roues sur le camion : on récupère 1 point de vie par seconde
     let on_platform = wheel_on_platform.iter().all(|p| *p);
-    if on_platform && !health.dead && health.hp < MAX_HP {
-        health.heal_acc += dt;
-        while health.heal_acc >= 1.0 {
-            health.heal_acc -= 1.0;
-            health.hp = (health.hp + 1).min(MAX_HP);
+    // Sur le camion qui roule, une roue décolle souvent une fraction de
+    // seconde : on reste en soins tant que ça ne dure pas
+    if on_platform {
+        health.platform_off = 0.0;
+    } else {
+        health.platform_off += dt;
+    }
+    // ... et les 4 roues au-dessus du plateau lui-même (pas des rampes)
+    let bed = ground.obstacles.first().is_some_and(|o| {
+        car_dims(model).wheels.iter().all(|&(wx, wz)| {
+            let w = tf.transform_point(Vec3::new(wx, 0.0, wz));
+            let (u, v) = o.local(w.x, w.z);
+            u >= TRUCK_RAMP_LEN && u <= TRUCK_RAMP_LEN + TRUCK_BED_LEN && v.abs() <= o.half_width
+        })
+    });
+    let eligible = !health.dead && bed && health.platform_off < HEAL_GRACE;
+    // Une seule voiture soignée à la fois : la première arrivée garde la
+    // priorité jusqu'à ce qu'une de ses roues sorte du plateau
+    if eligible {
+        if heal_slot.0.is_none() {
+            heal_slot.0 = Some(entity);
+        }
+    } else if heal_slot.0 == Some(entity) {
+        heal_slot.0 = None;
+    }
+    health.healing = eligible && heal_slot.0 == Some(entity);
+    health.heal_blocked = eligible && !health.healing;
+    if health.healing {
+        if health.hp < MAX_HP {
+            // Voxels perdus : on ne se soigne qu'avec ceux qu'on a ramassés
+            // et rapportés (chacun vaut sa part de la vie totale)
+            // (soins renforcés pendant un événement camion)
+            let mut amount = dt * TRUCK_HEAL_PER_SEC * heal_slot.1;
+            if health.voxels_lost > 0 {
+                amount = amount.min(health.heal_credit);
+                health.heal_credit -= amount;
+            }
+            health.heal_acc += amount;
+            // (petite marge : la somme des fractions de crédit peut tomber
+            // à 0,9999 au lieu de 1, et le dernier PV ne venait jamais)
+            while health.heal_acc >= 1.0 - 1e-3 {
+                health.heal_acc -= 1.0;
+                health.hp = (health.hp + 1).min(MAX_HP);
+            }
+            if health.hp >= MAX_HP {
+                health.just_restored = true; // voiture remise à neuf
+            }
+        }
+        if health.hp >= MAX_HP {
+            // remise à neuf : on repart de zéro
+            health.voxels_lost = 0;
+            health.heal_credit = 0.0;
         }
     } else {
         health.heal_acc = 0.0;
@@ -367,7 +681,7 @@ pub(crate) fn drive(
     let right = Vec3::new(-forward.z, 0.0, forward.x);
     let mark_rot = Quat::from_rotation_y(body.yaw);
     if just_landed && !rear_on_platform {
-        spawn_skid_pair(&mut commands, &skid, &ground, pos, right, mark_rot);
+        spawn_skid_pair(commands, skid, ground, pos, right, mark_rot);
         trail.timer = SKID_INTERVAL;
     }
     // Frein à main, ou frein normal appuyé alors qu'on roule encore vite en
@@ -378,19 +692,35 @@ pub(crate) fn drive(
         && ((handbrake && body.speed.abs() > SKID_HANDBRAKE_SPEED)
             || (brake && body.speed > SKID_BRAKE_SPEED)
             || lateral_slip > SKID_SLIP_SPEED
-            || donut);
+            || burnout
+            || kick);
 
-    // Donut : les roues arrière patinent (affichage) et fument
-    let spinning = donut && !airborne;
-    rear_spin.0 = if spinning { DONUT_WHEEL_SPIN } else { 0.0 };
-    *tire_smoke_timer -= dt;
-    if spinning && *tire_smoke_timer <= 0.0 {
-        *tire_smoke_timer = TIRE_SMOKE_INTERVAL;
+    // Donut, ou huile : les roues arrière patinent (affichage) et fument
+    // (sortie de donut : elles patinent sur place, et marquent le sol)
+    let spinning = (burnout || kick) && !airborne;
+    let oil_slip = oil > 0.0 && !airborne && !rear_on_platform;
+    // roues avant bloquées pendant le donut (frein à main serré)
+    rear_spin.1 = burnout && !airborne;
+    // les roues arrière patinent plus ou moins vite (le moteur « cherche » l'adhérence)
+    effects.burn_phase = (effects.burn_phase + dt) % 1000.0;
+    let t = effects.burn_phase;
+    let surge = 0.72 + 0.2 * (t * 2.3).sin() + 0.08 * (t * 7.7 + 1.3).sin();
+    rear_spin.0 = if spinning {
+        DONUT_WHEEL_SPIN * if kick { 1.0 } else { surge }
+    } else if oil_slip {
+        // elles tournent plus vite que la voiture n'avance
+        (body.speed.abs() * 1.6).max(8.0) * body.speed.signum()
+    } else {
+        0.0
+    };
+    trail.smoke_timer -= dt;
+    if (spinning || oil_slip) && trail.smoke_timer <= 0.0 {
+        trail.smoke_timer = if spinning { TIRE_SMOKE_INTERVAL } else { TIRE_SMOKE_INTERVAL * 1.5 };
         let rear = pos - forward * 1.2;
         for side in [-1.0_f32, 1.0] {
             let wheel = rear + right * (0.95 * side) + Vec3::Y * 0.3;
             let drift = right * (side * 0.6) - forward * 0.8 + Vec3::Y * 0.4;
-            spawn_tire_smoke(&mut commands, &fx, wheel, drift);
+            spawn_tire_smoke(commands, fx, wheel, drift);
         }
     }
     trail.timer -= dt;
@@ -406,7 +736,7 @@ pub(crate) fn drive(
                 let moved = Vec2::new(cur[0].x - prev[0].x, cur[0].z - prev[0].z).length();
                 if moved > 0.25 {
                     for k in 0..2 {
-                        spawn_skid_strip(&mut commands, &skid, &ground, prev[k], cur[k]);
+                        spawn_skid_strip(commands, skid, ground, prev[k], cur[k]);
                     }
                     trail.prev = Some(cur);
                 }
@@ -439,5 +769,58 @@ pub(crate) fn drive(
 
 
     car_status.0 = health.status();
-    net.my_state = make_state(&tf, car_status.0, model);
+    if is_local {
+        net.my_state = make_state_boost(tf, car_status.0, model, boosting);
+    }
+}
+
+/// Angle de réapparition : `wanted`, sauf si le camion est dessus ou y arrive
+/// dans les secondes qui suivent. La voiture réapparaît alors juste derrière
+/// lui (il s'en éloigne : aucun risque d'être percutée)
+/// Angle de remise en piste au centre de la piste : si le camion occupe cet
+/// endroit (à une largeur de voiture près), juste derrière lui
+pub(crate) fn truck_free_angle(ground: &Ground, wanted: f32) -> f32 {
+    let Some(obs) = ground.obstacles.first() else { return wanted };
+    let r = (INNER_R + OUTER_R) / 2.0;
+    let spot = Vec2::new(r * wanted.cos(), r * wanted.sin());
+    let (u, v) = obs.local(spot.x, spot.y);
+    let u_min = obs.segments.iter().map(|s| s.u_start).fold(0.0_f32, f32::min);
+    let u_max = obs.segments.iter().map(|s| s.u_end).fold(0.0_f32, f32::max);
+    let margin = 3.0; // une voiture : on ne réapparaît ni dans le camion ni collé à lui
+    if u > u_min - margin && u < u_max + margin && v.abs() < obs.half_width + margin {
+        let rear = obs.anchor + obs.forward() * u_min;
+        rear.y.atan2(rear.x) - RESPAWN_BEHIND_TRUCK / r
+    } else {
+        wanted
+    }
+}
+
+pub(crate) fn safe_respawn_angle(ground: &Ground, wanted: f32) -> f32 {
+    let Some(obs) = ground.obstacles.first() else { return wanted };
+    let wrap = |x: f32| (x + PI).rem_euclid(TAU) - PI;
+    let r = (INNER_R + OUTER_R) / 2.0;
+    // arrière (bout des rampes) et avant (cabine) du camion
+    let u_min = obs.segments.iter().map(|s| s.u_start).fold(0.0_f32, f32::min);
+    let u_max = obs.segments.iter().map(|s| s.u_end).fold(0.0_f32, f32::max);
+    let rear = obs.anchor + obs.forward() * u_min;
+    let front = obs.anchor + obs.forward() * u_max;
+    let a_rear = rear.y.atan2(rear.x);
+    let length = wrap(front.y.atan2(front.x) - a_rear).abs();
+    // position de la réapparition par rapport à l'arrière du camion
+    // (positive : devant lui, dans le sens de la course)
+    let s = wrap(wanted - a_rear);
+    let gap = RESPAWN_BEHIND_TRUCK / r;
+    if s > -gap && s < length + RESPAWN_TRUCK_CLEAR / r {
+        a_rear - gap
+    } else {
+        wanted
+    }
+}
+
+/// Un choc au boost entre deux voitures simulées ici : la percutée sera
+/// projetée (dès qu'elle passe dans `drive_one`)
+pub(crate) struct Ram {
+    victim: Entity,
+    push: Vec2,
+    franc: bool,
 }

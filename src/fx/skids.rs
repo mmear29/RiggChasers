@@ -6,6 +6,8 @@ use crate::*;
 #[derive(Component)]
 pub(crate) struct SkidMark {
     pub(crate) spawned: Instant,
+    /// Durée de vie (plus longue dans la boue)
+    pub(crate) life: Duration,
 }
 
 /// Maillage et matériau des traces de pneus, créés une seule fois.
@@ -13,6 +15,20 @@ pub(crate) struct SkidMark {
 pub(crate) struct SkidAssets {
     pub(crate) mesh: Handle<Mesh>,
     pub(crate) mat: Handle<StandardMaterial>,
+    /// Traces creusées dans la boue (zone rouge) : terre noire mouillée
+    pub(crate) mud_mat: Handle<StandardMaterial>,
+}
+
+/// Trace dans la boue ? (zone rouge, ou presque) : matériau, largeur et
+/// durée de vie de la trace en ce point
+fn skid_style(skid: &SkidAssets, p: Vec3) -> (Handle<StandardMaterial>, f32, Duration) {
+    let a = p.z.atan2(p.x);
+    let r = Vec2::new(p.x, p.z).length();
+    if zone_mix(a, r)[2] > 0.5 {
+        (skid.mud_mat.clone(), 1.35, Duration::from_secs_f32(MUD_SKID_LIFETIME))
+    } else {
+        (skid.mat.clone(), 1.0, SKID_LIFETIME)
+    }
 }
 
 /// Pose une paire de traces de pneus (gauche/droite) autour d'un point.
@@ -31,13 +47,14 @@ pub(crate) fn spawn_skid_pair(
     for side in [-1.0_f32, 1.0] {
         let mut p = center + right * 0.85 * side;
         p.y = ground_height_at(ground, p.x, p.z) + 0.03;
+        let (mat, wide, life) = skid_style(skid, p);
         commands.spawn((
             Mesh3d(skid.mesh.clone()),
-            MeshMaterial3d(skid.mat.clone()),
+            MeshMaterial3d(mat),
             Transform::from_translation(p)
                 .with_rotation(rotation)
-                .with_scale(Vec3::new(0.32, 1.0, 0.32)),
-            SkidMark { spawned: Instant::now() },
+                .with_scale(Vec3::new(0.32 * wide, 1.0, 0.32 * wide)),
+            SkidMark { spawned: Instant::now(), life },
         ));
     }
 }
@@ -59,14 +76,15 @@ pub(crate) fn spawn_skid_strip(commands: &mut Commands, skid: &SkidAssets, groun
     let yaw = dx.atan2(dz);
     let pitch = ((hb - ha) / len).atan();
     let center = Vec3::new((a.x + b.x) / 2.0, (ha + hb) / 2.0 + 0.03, (a.z + b.z) / 2.0);
+    let (mat, wide, life) = skid_style(skid, center);
     commands.spawn((
         Mesh3d(skid.mesh.clone()),
-        MeshMaterial3d(skid.mat.clone()),
+        MeshMaterial3d(mat),
         Transform::from_translation(center)
             .with_rotation(Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch))
             // un léger recouvrement (+0.06) évite les jours entre deux bandes
-            .with_scale(Vec3::new(0.3, 1.0, len + 0.06)),
-        SkidMark { spawned: Instant::now() },
+            .with_scale(Vec3::new(0.3 * wide, 1.0, len + 0.06)),
+        SkidMark { spawned: Instant::now(), life },
     ));
 }
 
@@ -79,7 +97,7 @@ pub(crate) fn despawn_old_skids(
 ) {
     let now = Instant::now();
     for (entity, mark, mut tf) in &mut q {
-        if now.duration_since(mark.spawned) > SKID_LIFETIME {
+        if now.duration_since(mark.spawned) > mark.life {
             commands.entity(entity).despawn();
         } else {
             let p = tf.translation;
@@ -95,4 +113,6 @@ pub(crate) struct SkidTrail {
     pub(crate) timer: f32,
     /// Dernier point posé, roue gauche et droite
     pub(crate) prev: Option<[Vec3; 2]>,
+    /// Décompte avant la prochaine bouffée de fumée des pneus (donut)
+    pub(crate) smoke_timer: f32,
 }

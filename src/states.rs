@@ -17,4 +17,6 @@ pub(crate) enum AppState {
     CarSelect,
     Playing,
     GameOver,
+    /// Classement (vide pour l'instant)
+    Leaderboard,
 }

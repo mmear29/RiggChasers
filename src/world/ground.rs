@@ -12,6 +12,7 @@ use crate::*;
 // `physics/colliders.rs`). C'est volontairement générique
 // pour accueillir d'autres obstacles plus tard sans retoucher cette logique.
 
+#[derive(Clone)]
 pub(crate) struct ObstacleSegment {
     pub(crate) u_start: f32,
     pub(crate) u_end: f32,
@@ -26,6 +27,7 @@ pub(crate) struct ObstacleSegment {
     pub(crate) thickness: f32,
 }
 
+#[derive(Clone)]
 pub(crate) struct Obstacle {
     pub(crate) anchor: Vec2,
     pub(crate) yaw: f32,
@@ -134,10 +136,11 @@ pub(crate) fn ground_support_at(ground: &Ground, x: f32, z: f32) -> (f32, Vec2, 
 /// Comme `ground_support_at`, pour un point à la hauteur `y` : un obstacle
 /// ne compte que si le point n'est pas passé SOUS lui (sous une planche
 /// soulevée, le sol est la piste, pas le dessus de la planche).
-pub(crate) fn ground_support_at_y(ground: &Ground, x: f32, z: f32, y: f32) -> (f32, Vec2, f32) {
+/// Le 3e élément dit si ce sol est un obstacle (le camion), même immobile.
+pub(crate) fn ground_support_at_y(ground: &Ground, x: f32, z: f32, y: f32) -> (f32, Vec2, bool) {
     let mut best_h = ground.terrain.height(x, z);
     let mut best_vel = Vec2::ZERO;
-    let mut best_ang = 0.0_f32;
+    let mut on_obstacle = false;
     for obs in &ground.obstacles {
         let (u, v) = obs.local(x, z);
         if v.abs() > obs.half_width {
@@ -156,11 +159,11 @@ pub(crate) fn ground_support_at_y(ground: &Ground, x: f32, z: f32, y: f32) -> (f
             if top > best_h {
                 best_h = top;
                 best_vel = Vec2::new(-z, x) * obs.angular_velocity;
-                best_ang = obs.angular_velocity;
+                on_obstacle = true;
             }
         }
     }
-    (best_h, best_vel, best_ang)
+    (best_h, best_vel, on_obstacle)
 }
 
 /// Vitesse verticale du sol en (x, z) : celle du dessus de l'obstacle qui

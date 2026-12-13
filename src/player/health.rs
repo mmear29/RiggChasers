@@ -16,11 +16,40 @@ pub(crate) struct Health {
     pub(crate) hit_cooldown: f32,
     /// Fraction de point de vie accumulée en stationnant sur le plateau
     pub(crate) heal_acc: f32,
+    /// En soins : les 4 roues sur le plateau du camion (la voiture se répare)
+    pub(crate) healing: bool,
+    /// Temps depuis que les 4 roues ne sont plus toutes sur le plateau (les
+    /// petits rebonds du camion ne doivent pas interrompre les soins)
+    pub(crate) platform_off: f32,
+    /// Voxels de carrosserie perdus depuis la dernière remise à neuf
+    pub(crate) voxels_lost: u32,
+    /// PV que les voxels rapportés au camion permettent encore de soigner
+    /// (quand des voxels ont été perdus, on ne se soigne qu'avec eux)
+    pub(crate) heal_credit: f32,
+    /// Voxels qui doivent encore tomber au sol : un par PV perdu
+    pub(crate) drop_pending: u32,
+    /// Les soins viennent de ramener la voiture à 100 PV (voir `full_restore`)
+    pub(crate) just_restored: bool,
+    /// Garée sur le plateau, mais une autre voiture y était avant elle : pas de soins
+    pub(crate) heal_blocked: bool,
+}
+
+/// Le plateau ne soigne qu'une voiture à la fois : la première arrivée avec
+/// ses 4 roues sur le plateau (les rampes ne comptent pas). Elle garde la
+/// priorité tant qu'aucune de ses roues n'en sort.
+/// (2e valeur : multiplicateur des soins, plus fort pendant un événement camion)
+#[derive(Resource)]
+pub(crate) struct HealSlot(pub(crate) Option<Entity>, pub(crate) f32);
+
+impl Default for HealSlot {
+    fn default() -> Self {
+        HealSlot(None, 1.0)
+    }
 }
 
 impl Default for Health {
     fn default() -> Self {
-        Health { hp: MAX_HP, immune: 0.0, dead: false, dead_wait: 0.0, hit_cooldown: 0.0, heal_acc: 0.0 }
+        Health { hp: MAX_HP, immune: 0.0, dead: false, dead_wait: 0.0, hit_cooldown: 0.0, heal_acc: 0.0, healing: false, platform_off: 0.0, voxels_lost: 0, heal_credit: 0.0, drop_pending: 0, just_restored: false, heal_blocked: false }
     }
 }
 
@@ -35,7 +64,10 @@ impl Health {
         if !self.can_take_damage() {
             return false;
         }
+        let before = self.hp;
         self.hp = (self.hp - amount).max(0);
+        // règle : chaque PV perdu fait tomber un voxel de la voiture au sol
+        self.drop_pending += (before - self.hp).max(0) as u32;
         if self.hp == 0 {
             self.dead = true;
             self.dead_wait = 0.0;
