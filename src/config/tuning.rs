@@ -1,267 +1,51 @@
-//! Tous les réglages du jeu (physique, piste, camion, objets, réseau...).
+//! Tous les réglages du jeu.
+//!
+//! - En haut : les valeurs FIXES (réseau, codes internes, géométrie liée aux
+//!   modèles 3D...). Ce sont des constantes ordinaires.
+//! - En bas : les RÉGLAGES modifiables en direct (macro `knobs!`), rangés par
+//!   famille et par groupe : ce sont eux que montre le menu de debug (F1, en
+//!   mode test) et qu'enregistrent les fichiers de config (`assets/configs`).
+//!   On lit leur valeur avec `.get()` (couleur : `.col()`, vecteur : `.v3()`).
+//!
+//! Règle : toute nouvelle variable qui a un effet ressenti sur la conduite,
+//! le gameplay ou les graphismes se déclare dans `knobs!`, avec son info-bulle.
+//! Elle apparaît alors toute seule dans le menu de debug et dans les configs.
 
 use crate::*;
+use crate::config::knobs::{KB, KC, KD, KF, KI, KU, KV3, KP2, KA3};
 
-// ───────────────────────────── Réglages ─────────────────────────────
+// ───────────────────────────── Valeurs fixes ─────────────────────────────
 
 pub(crate) const PORT: u16 = 34254;
-// Anneau du circuit de base (les autres circuits ont leur propre forme et
-// largeur : voir `world/layout.rs` ; partout ailleurs, utiliser inner_r(),
-// outer_r(), mid_r())
 pub(crate) const INNER_R: f32 = 30.0; // rayon intérieur de l'anneau de base
 pub(crate) const OUTER_R: f32 = 50.0; // rayon extérieur de l'anneau de base
-
-pub(crate) const MAX_SPEED: f32 = 38.0; // m/s (~137 km/h)
-pub(crate) const ACCEL: f32 = 22.0;
-pub(crate) const BRAKE: f32 = 40.0;
-pub(crate) const DRAG: f32 = 6.0;
-
 pub(crate) const SEND_HZ: f32 = 30.0;
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(4);
-
-// Frein à main : les roues arrière se bloquent et perdent beaucoup
-// d'adhérence latérale, d'où le dérapage
-pub(crate) const HANDBRAKE_REAR_GRIP: f32 = 0.35;
-
-// (Les zones de la piste sont définies par chaque circuit : voir `world/layout.rs`)
-
-// Booster (champignon)
-pub(crate) const BOOST_DURATION: f32 = 2.0;
-pub(crate) const BOOST_SPEED: f32 = 54.0;
-pub(crate) const BOOST_ACCEL: f32 = 70.0;
-
-// Flaque d'huile
-pub(crate) const OIL_RADIUS: f32 = 2.4;
-pub(crate) const OIL_MAX_SPEED: f32 = 9.0;
-pub(crate) const OIL_LIFETIME: Duration = Duration::from_secs(20);
-/// Après une flaque d'huile, toutes les voitures glissent encore ce temps-là
-/// (comme le camion, `TRUCK_OIL_TIME`), l'arrière chassant de gauche à
-/// droite de cet angle (rad, comme `TRUCK_OIL_WOBBLE`) à ce rythme (rad/s)
-pub(crate) const OIL_EFFECT_TIME: f32 = 2.5;
-pub(crate) const OIL_WOBBLE: f32 = 0.22;
-pub(crate) const OIL_WOBBLE_FREQ: f32 = 5.5;
-pub(crate) const ITEM_DROP_BEHIND: f32 = 3.0;
-
-// Roquette
-pub(crate) const ROCKET_SPEED: f32 = 85.0; // plus rapide qu'une voiture, même sous booster
-pub(crate) const ROCKET_LIFETIME: Duration = Duration::from_secs(4);
-pub(crate) const ROCKET_RADIUS: f32 = 2.0;
-/// Hauteur de vol des roquettes au-dessus de la piste (elles suivent le
-/// relief : bosse, creux)
-pub(crate) const ROCKET_HOVER: f32 = 0.6;
-/// Taille d'un voxel des roquettes (m) : 0,06 = taille des modèles Blender
-/// (toute la roquette grandit ou rapetisse avec)
-pub(crate) const ROCKET_VOXEL: f32 = 0.06;
-/// La roquette fait un tour sur elle-même tous les tant de mètres
-pub(crate) const ROCKET_ROLL_DISTANCE: f32 = 10.0;
-/// À l'explosion, ses voxels volent en éclats (au plus ce nombre), retombent
-/// sur la piste et disparaissent au bout de ce temps (s)
-pub(crate) const ROCKET_BURST_CHIPS: usize = 90;
-pub(crate) const ROCKET_CHIP_LIFETIME: f32 = 5.0;
-/// Taille des éclats par rapport à un voxel de la roquette, et puissance de
-/// leur projection (1 = souffle normal)
-pub(crate) const ROCKET_CHIP_SIZE: f32 = 2.2;
-pub(crate) const ROCKET_CHIP_POWER: f32 = 1.9;
-/// Fine fumée blanche du propulseur : une bouffée tous les tant de mètres,
-/// qui vit ce temps-là (s)
-pub(crate) const ROCKET_SMOKE_SPACING: f32 = 0.35;
-pub(crate) const ROCKET_SMOKE_LIFE: f32 = 0.9;
-/// Voxels arrachés par une roquette, par point de vie perdu (30 PV → 18)
-/// Atterrissage sur les roues ou le ventre (pas un tonneau) : la caisse qui
-/// tape le sol ne fait plus de dégâts, mais la voiture perd jusqu'à cette
-/// part de sa vitesse (choc très violent)
-pub(crate) const LANDING_SLOWDOWN: f32 = 0.25;
-/// ... tant qu'elle est à peu près à l'endroit au moment du choc
-/// (composante verticale de son toit) : c'est son ventre qui touche le sol,
-/// pas son flanc ni son toit
-pub(crate) const LANDING_UPRIGHT: f32 = 0.7;
-pub(crate) const ITEM_FIRE_AHEAD: f32 = 3.0;
-pub(crate) const STUN_DURATION: f32 = 1.3;
-/// Rayon de l'explosion : tout véhicule dedans prend les dégâts de la roquette
-pub(crate) const BLAST_RADIUS: f32 = 3.0;
-pub(crate) const CRATER_RADIUS: f32 = 1.8;
-pub(crate) const CRATER_DEPTH: f32 = 0.5;
-pub(crate) const CRATER_MAX_DEPTH: f32 = 0.8;
-
-// Points de vie, dégâts, mort et réapparition
-pub(crate) const MAX_HP: i32 = 100;
 pub(crate) const ROCKET_DAMAGE: i32 = 30;
-/// Option de test « Roquette test sur la bosse » : une roquette toutes les
-/// N secondes, tirée du bord extérieur (à gauche quand on roule) vers le bord
-/// intérieur, au sommet de la bosse
-pub(crate) const TEST_ROCKET_INTERVAL: f32 = 10.0;
 /// Sons des autres voitures : distance (m) à laquelle ils sont deux fois
 /// moins forts que tout près du joueur
 pub(crate) const VOICE_HALF_DIST: f32 = 14.0;
-/// Réapparition : la voiture ne réapparaît pas là où le camion passe (sur
-/// lui, ou dans les mètres qu'il va parcourir en ~3 s) ; sinon elle
-/// réapparaît derrière lui, à cette distance de ses rampes
-pub(crate) const RESPAWN_TRUCK_CLEAR: f32 = 45.0;
-pub(crate) const RESPAWN_BEHIND_TRUCK: f32 = 10.0;
-pub(crate) const BIG_IMPACT_DAMAGE: i32 = 10;
-pub(crate) const SMALL_IMPACT_DAMAGE: i32 = 5;
-/// Vitesse d'impact (perpendiculaire à l'obstacle, en m/s) d'un gros / petit choc
-pub(crate) const BIG_IMPACT_SPEED: f32 = 12.0;
-pub(crate) const SMALL_IMPACT_SPEED: f32 = 3.5;
-/// Délai minimal entre deux dégâts de collision (sinon un frottement contre
-/// un mur retirerait des points à chaque image)
-pub(crate) const COLLISION_COOLDOWN: f32 = 0.5;
-pub(crate) const RESPAWN_DELAY: f32 = 5.0; // temps immobilisé avant de réapparaître
 pub(crate) const START_LIVES: u8 = 3;
-pub(crate) const IMMUNITY_DURATION: f32 = 3.0;
 /// État d'une voiture, transmis sur le réseau (4e valeur de `CarState`)
 pub(crate) const STATUS_OK: f32 = 0.0;
 pub(crate) const STATUS_IMMUNE: f32 = 1.0;
 pub(crate) const STATUS_DEAD: f32 = 2.0;
 /// Plus aucune vie : éliminé de la partie
 pub(crate) const STATUS_OUT: f32 = 4.0;
-
-// Relief de la piste : une bosse à la fin de la zone verte, un creux au
-// milieu de la zone rouge. Les deux prennent toute la largeur de la piste
-// (la hauteur ne dépend que de l'angle, pas du rayon).
 pub(crate) const BUMP_CENTER: f32 = FRAC_PI_2; // fin de la zone verte
 pub(crate) const BUMP_WIDTH: f32 = 0.30; // ~17° d'arc : un peu plus raide
 pub(crate) const BUMP_HEIGHT: f32 = 2.3;
 pub(crate) const DIP_CENTER: f32 = 1.5 * PI; // milieu de la zone rouge ([PI, TAU))
 pub(crate) const DIP_WIDTH: f32 = 0.55; // ~31° d'arc
 pub(crate) const DIP_DEPTH: f32 = 1.9;
-
-// ── Physique 3D de la voiture : un corps rigide (masse 1) ──
-// Il a une position, une rotation complète (quaternion), une vitesse et une
-// vitesse de rotation. Les forces viennent de la gravité, des 4 roues
-// (ressort de suspension + adhérence des pneus) et de la caisse elle-même
-// quand elle touche le sol (sur le toit, sur le flanc...). Rien n'est
-// "scripté" : sauts, tonneaux et retournements en découlent.
-/// Gravité forte (≈ 2,6 fois la vraie) : les véhicules paraissent plus
-/// lourds, décollent moins haut et retombent plus vite
-pub(crate) const GRAVITY: f32 = 26.0;
-/// Appui vers le sol proportionnel au carré de la vitesse, tant que la
-/// voiture est sur ses roues (comme l'aileron d'une voiture de course) :
-/// elle colle mieux à la route sur les bosses et dans les creux
-pub(crate) const DOWNFORCE: f32 = 0.02;
-/// Gravité supplémentaire tant qu'aucune roue ne touche le sol : la
-/// voiture retombe nettement plus vite après un saut
-pub(crate) const AIR_EXTRA_GRAVITY: f32 = 20.0;
-/// Vitesse verticale maximale (m/s) au moment où la voiture quitte le sol :
-/// en montant la bosse à pleine vitesse, la voiture prend sinon une vitesse
-/// verticale énorme (≈ 20 m/s) et s'envole à une dizaine de mètres
-pub(crate) const MAX_TAKEOFF_VY: f32 = 6.0;
-/// Vitesse de bascule avant/arrière (tangage, rad/s) maximale au décollage :
-/// sur le sommet de la bosse, les roues avant quittent le sol avant les
-/// roues arrière, qui poussent encore et font plonger le nez
-pub(crate) const MAX_TAKEOFF_PITCH_RATE: f32 = 0.8;
-/// En l'air, rappel du tangage vers l'horizontale et amortissement : la
-/// voiture arrive à plat au lieu de piquer du nez et de passer par-dessus
-/// son avant. Le roulis reste libre (les tonneaux restent possibles).
-pub(crate) const AIR_PITCH_LEVEL: f32 = 5.0;
-pub(crate) const AIR_PITCH_DAMP: f32 = 1.5;
-pub(crate) const PHYS_SUBSTEPS: usize = 12; // petits pas de calcul par image (stabilité, et rien ne passe à travers à haute vitesse)
 /// Hauteur du centre de gravité au-dessus du bas des roues (bas : plus stable)
 pub(crate) const COM_Y: f32 = 0.55;
-/// Inertie (masse 1) autour des axes x (tangage), y (lacet), z (roulis)
-pub(crate) const INERTIA: Vec3 = Vec3::new(1.4, 1.6, 0.45);
-pub(crate) const ANG_DAMP: f32 = 0.4; // léger frein sur les rotations
-// Suspension, par roue
-// (raideur augmentée avec la gravité, pour garder le même affaissement au repos)
-pub(crate) const WHEEL_K: f32 = 87.0;
-pub(crate) const WHEEL_C: f32 = 7.5;
-pub(crate) const WHEEL_BUMP_STOP: f32 = 0.4; // compression au-delà de laquelle la butée durcit tout
-// Pneus : adhérence latérale (volontairement "arcade", bien plus forte que
-// la réalité, pour tourner aussi vivement qu'avant), adhérence longitudinale,
-// raideur latérale
-pub(crate) const MU_LAT_BASE: f32 = 2.4;
-pub(crate) const MU_LAT_PER_SPEED: f32 = 0.0;
-pub(crate) const MU_LONG: f32 = 1.7;
-pub(crate) const TIRE_LAT_STIFF: f32 = 20.0;
-/// Les forces latérales des pneus sont appliquées plus haut que le sol, vers
-/// le centre de gravité (0 = au sol, 1 = au centre de gravité). Plus c'est
-/// haut, moins les virages font basculer la voiture.
-pub(crate) const LAT_FORCE_RAISE: f32 = 0.7;
-/// Aide au braquage : vitesse de rotation visée (rad/s) à pleine direction,
-/// et force avec laquelle on la rejoint quand les roues touchent le sol
-pub(crate) const STEER_RATE: f32 = 2.2;
-pub(crate) const YAW_ASSIST: f32 = 5.0;
-/// Rappel vers l'horizontale (et amortissement du roulis/tangage) tant que
-/// la voiture est sur ses roues : évite qu'elle se couche dans les virages.
-/// Une fois en l'air ou sur le flanc, plus aucune aide : elle peut rouler.
-pub(crate) const UPRIGHT_K: f32 = 6.0;
-pub(crate) const UPRIGHT_DAMP: f32 = 2.0;
-/// Choc violent contre un mur, une voiture, le camion : au-delà de cette
-/// vitesse d'impact, la voiture est déséquilibrée et peut partir en tonneau.
-pub(crate) const TRIP_SPEED: f32 = 16.0;
-// Caisse au contact du sol
-pub(crate) const BODY_K: f32 = 450.0;
-pub(crate) const BODY_C: f32 = 16.0;
-pub(crate) const BODY_MU: f32 = 0.4; // moins d'accroche du pare-chocs : moins de "soleils" à l'atterrissage
-/// Temps sans aucune roue au sol (en touchant le sol avec la caisse) au-delà
-/// duquel la voiture est considérée comme retournée
-pub(crate) const FLIP_DELAY: f32 = 0.6;
-pub(crate) const FLIP_IMMUNITY: f32 = 3.0;
-
-// Suspension visuelle par roue : chaque roue de la voiture du joueur local
-// échantillonne le relief à SA propre position (et pas seulement au centre
-// de la voiture) et la suit avec son propre petit ressort amorti - c'est
-// purement visuel, la physique de la voiture reste gérée par le ressort
-// unique du châssis vu plus haut.
 pub(crate) const WHEEL_RADIUS: f32 = 0.55; // la voiture est plus haute sur roues qu'avant (0.4 -> 0.55)
-pub(crate) const WHEEL_SPRING_K: f32 = 520.0; // plus raide : roues plus "fermes"
-pub(crate) const WHEEL_SPRING_DAMP: f32 = 32.0;
-/// Garde au sol voulue entre le bas de caisse et la route, voiture à l'arrêt.
-pub(crate) const CAR_CLEARANCE: f32 = 0.4; // environ le double d'avant
-// Camion : grosses roues avec leur propre suspension
-pub(crate) const TRUCK_WHEEL_R: f32 = 0.6; // rayon des roues du modèle voxel
-pub(crate) const TRUCK_WHEEL_K: f32 = 300.0;
-pub(crate) const TRUCK_WHEEL_DAMP: f32 = 26.0;
-pub(crate) const TRUCK_WHEEL_TRAVEL: f32 = 0.4;
-pub(crate) const WHEEL_TRAVEL_MIN: f32 = -0.45;
-pub(crate) const WHEEL_TRAVEL_MAX: f32 = 0.2;
-
-// Traces de pneus : à l'atterrissage d'un saut, et en continu pendant un dérapage
-pub(crate) const SKID_INTERVAL: f32 = 0.06; // temps entre deux traces pendant un dérapage prolongé
-pub(crate) const SKID_LIFETIME: Duration = Duration::from_secs(10);
-/// Vitesses (m/s) au-delà desquelles les pneus laissent des traces : frein à
-/// main, frein normal, et glissade latérale (dérapage)
-pub(crate) const SKID_HANDBRAKE_SPEED: f32 = 9.0;
-pub(crate) const SKID_BRAKE_SPEED: f32 = 16.0;
-pub(crate) const SKID_SLIP_SPEED: f32 = 8.0;
-
-// ───────────────────────── Terrain déformable (grille de hauteurs) ─────────────────────────
-//
-// La piste est un vrai maillage continu : une grille de points en coordonnées
-// polaires (NA colonnes autour de l'anneau × NR rangées du bord intérieur au
-// bord extérieur), avec une hauteur par point. On y range la bosse, le
-// creux, de petites irrégularités, et les ornières creusées par les roues.
-// La physique lit exactement ces mêmes hauteurs (interpolation bilinéaire),
-// donc ce qu'on voit est ce que les roues sentent.
-//
-// Le maillage est découpé en morceaux (chunks) le long de l'anneau : quand
-// on creuse quelque part, seuls les morceaux touchés sont reconstruits.
-
-// (le nombre de points dépend de la longueur et de la largeur du circuit :
-// ≈ 26 cm le long de la piste, 25 cm en travers ; voir `TrackLayout`)
 pub(crate) const TERRAIN_CHUNK: usize = 40; // colonnes par morceau de maillage
-// Ornières : profondeur creusée par mètre parcouru, bonus quand ça glisse
-// (dérapage), rayon d'action d'un pneu, profondeur max sous le sol d'origine.
-pub(crate) const RUT_PER_METER: f32 = 0.045;
-pub(crate) const RUT_SLIP_BONUS: f32 = 0.12;
-pub(crate) const RUT_RADIUS: f32 = 0.32;
-pub(crate) const RUT_MAX_DEPTH: f32 = 0.09;
-pub(crate) const RUT_WEAR: f32 = 8.0; // vitesse à laquelle le sol "salit" (couleur boue)
-
 /// Positions (x, z locaux) des 4 roues d'une voiture : avant-gauche,
 /// avant-droite, arrière-gauche, arrière-droite (z local négatif = avant).
 pub(crate) const CAR_WHEELS: [(f32, f32); 4] = [(-0.95, -1.2), (0.95, -1.2), (-0.95, 1.2), (0.95, 1.2)];
-
-
-// ───────────────────────── Camion-PNJ avec rampe ─────────────────────────
-// Il suit en continu le centre de la piste (rayon moyen), à vitesse
-// constante : sa position tourne donc avec le temps, d'où le composant
-// `Truck` (son angle courant) et le système `update_truck` plus bas, qui
-// avancent cet angle et replacent à la fois le maillage ET l'entrée
-// correspondante dans `Obstacles` (utilisée pour la physique).
-// (il suit le centre de la piste : truck_r())
 pub(crate) const TRUCK_START_ANGLE: f32 = 1.9; // départ sur l'anneau de base
-pub(crate) const TRUCK_SPEED: f32 = 15.0; // m/s, vitesse de croisière du PNJ
 pub(crate) const TRUCK_RAMP_LEN: f32 = 4.0;
 pub(crate) const TRUCK_BED_LEN: f32 = 5.0;
 pub(crate) const TRUCK_CAB_LEN: f32 = 2.4;
@@ -269,9 +53,6 @@ pub(crate) const TRUCK_HALF_WIDTH: f32 = 1.5; // deux fois moins large qu'avant
 pub(crate) const TRUCK_CAB_HEIGHT: f32 = 1.8;
 pub(crate) const TRUCK_BED_HEIGHT: f32 = TRUCK_CAB_HEIGHT / 2.0; // le haut du plateau monte jusqu'à mi-hauteur de la cabine
 pub(crate) const TRUCK_BED_BOTTOM: f32 = 0.24; // la base du plateau reste proche du sol, comme avant
-// Les deux rampes : de simples planches, chacune articulée à l'arrière du
-// plateau autour d'un axe horizontal (x local), libres de pivoter.
-// Même longueur que l'ancienne rampe, et assez larges pour les pneus.
 pub(crate) const RAMP_STRIP_LEN: f32 = 4.05; // longueur des planches du modèle voxel
 /// Largeur des planches : celle du modèle voxel (0,75 m) + 15 %
 pub(crate) const RAMP_STRIP_W: f32 = 0.75 * RAMP_WIDTH_SCALE;
@@ -280,22 +61,23 @@ pub(crate) const RAMP_WIDTH_SCALE: f32 = 1.15;
 /// pour qu'aucun point de voiture ne passe au travers entre deux calculs)
 pub(crate) const RAMP_PHYS_THICK: f32 = 0.25;
 pub(crate) const RAMP_STRIP_X: f32 = 0.95; // centrées sous les roues des voitures
-/// Angle de repos initial (vers le bas, par rapport au plateau)
-pub(crate) const RAMP_REST_ANGLE: f32 = 0.22;
-pub(crate) const RAMP_DAMP: f32 = 1.2;
-
-pub(crate) const TAG_HELLO: u8 = 0; // client -> hôte : "je veux jouer"
-pub(crate) const TAG_WELCOME: u8 = 1; // hôte -> client : "tu es le joueur n°X"
 pub(crate) const TAG_STATE: u8 = 2; // client -> hôte : mon état
 pub(crate) const TAG_SNAPSHOT: u8 = 3; // hôte -> clients : l'état de tous les joueurs
 pub(crate) const TAG_USE_ITEM: u8 = 4; // client -> hôte : "j'utilise mon objet"
 pub(crate) const TAG_ITEMS: u8 = 5; // hôte -> clients : flaques d'huile + roquettes en jeu
 pub(crate) const TAG_HIT: u8 = 6; // client -> hôte : "je viens d'être touché par cette roquette"
+pub(crate) const TAG_MINE: u8 = 8; // client -> hôte : "ma roue vient de toucher cette mine"
 pub(crate) const TAG_BOOM: u8 = 7; // hôte -> clients : "une roquette vient d'exploser ici"
-
-/// Angle de braquage maximal affiché pour les roues avant (≈ 26°)
-pub(crate) const STEER_VIS_MAX: f32 = 0.45;
-
+pub(crate) const TAG_JOIN: u8 = 10; // client -> hôte : "je veux rejoindre" (version, pseudo)
+pub(crate) const TAG_JOIN_OK: u8 = 11; // hôte -> client : "c'est bon, tu es le joueur n°X"
+pub(crate) const TAG_REFUSE: u8 = 12; // hôte -> client : refus, avec la raison
+pub(crate) const TAG_LOBBY: u8 = 13; // hôte -> clients : état du salon (joueurs, circuit, mode...)
+pub(crate) const TAG_ME: u8 = 14; // client -> hôte : ma voiture, prêt ou non
+pub(crate) const TAG_BLOB_REQ: u8 = 15; // client -> hôte : "envoie-moi ce contenu"
+pub(crate) const TAG_BLOB: u8 = 16; // hôte -> client : un morceau de contenu
+pub(crate) const TAG_LEAVE: u8 = 17; // l'un ou l'autre : "je quitte"
+pub(crate) const TAG_SCORES: u8 = 18; // hôte -> joueurs : tableau des scores et dernières éliminations
+pub(crate) const TAG_CHATLOG: u8 = 19; // hôte -> joueurs : dernières lignes du chat
 pub(crate) const BODY_POINT_COUNT: usize = 18;
 /// Mode de contact d'un point de la voiture avec un obstacle (camion),
 /// décidé au moment où il y entre puis conservé tant qu'il y reste :
@@ -306,289 +88,1107 @@ pub(crate) const CONTACT_SIDE: u8 = 2;
 /// entré par-dessous (une planche qui retombe sur la voiture) : c'est la
 /// planche qui doit se soulever, pas la voiture qui doit être poussée
 pub(crate) const CONTACT_BELOW: u8 = 3;
-
-// (les voitures, leurs noms et icônes viennent de leurs fichiers : content/car.rs)
-
 pub(crate) const MENU_BUTTON_BG: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);
 pub(crate) const MENU_BUTTON_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.25);
-
 pub(crate) const HP_GREEN: Color = Color::srgb(0.2, 0.85, 0.25);
 pub(crate) const HP_RED: Color = Color::srgb(0.75, 0.1, 0.1);
-
-// ───────────────────── Ajouts : donuts, étincelles, camion huilé ─────────────────────
-
-/// Donuts (frein à main + accélérateur + direction, à basse vitesse) :
-/// la voiture pivote autour de ses roues avant, les roues arrière patinent
-pub(crate) const DONUT_MAX_SPEED: f32 = 9.0;
-/// Vitesse de rotation visée pendant un donut (rad/s)
-pub(crate) const DONUT_YAW_RATE: f32 = 3.2;
-/// Force avec laquelle la voiture est amenée à cette rotation (× l'aide au braquage)
-pub(crate) const DONUT_YAW_GAIN: f32 = 3.0;
-/// Adhérence latérale restante des roues arrière pendant un donut
-pub(crate) const DONUT_REAR_GRIP: f32 = 0.12;
-/// Vitesse de rotation affichée des roues arrière qui patinent (m/s)
-pub(crate) const DONUT_WHEEL_SPIN: f32 = 28.0;
-/// Sillon creusé sur place par les roues arrière qui patinent pendant le
-/// donut : vitesse (m/s, avant mollesse du sol) et profondeur max (m)
-pub(crate) const DONUT_DIG_PER_SEC: f32 = 0.06;
-pub(crate) const DONUT_DIG_MAX: f32 = 0.16;
-/// Fin de donut en gardant l'accélérateur : petit boost de cette durée (s)
-/// au moment où l'on relâche le frein à main (le donut doit dater de moins
-/// de `DONUT_EXIT_WINDOW` s). Sa puissance, entre l'accélération normale (0)
-/// et celle du booster (1) ; les roues arrière patinent (adhérence en avant
-/// multipliée par `DONUT_EXIT_GRIP`), fument et marquent le sol
-pub(crate) const DONUT_EXIT_BOOST: f32 = 1.0;
-pub(crate) const DONUT_EXIT_WINDOW: f32 = 0.3;
-pub(crate) const DONUT_EXIT_POWER: f32 = 0.35;
-pub(crate) const DONUT_EXIT_GRIP: f32 = 0.55;
-/// Temps entre deux bouffées de fumée de pneus
-pub(crate) const TIRE_SMOKE_INTERVAL: f32 = 0.07;
-
-/// Une voiture commence à fumer sous ce nombre de points de vie (10 %)
-pub(crate) const SMOKE_HP: i32 = MAX_HP / 10;
 /// Moteur qui fume (peu de PV) : transmis aux autres joueurs comme un état
 pub(crate) const STATUS_SMOKING: f32 = 3.0;
-
-/// Étincelles : chocs contre le camion ou une autre voiture plus rapides que ça (m/s)
-pub(crate) const SPARK_SPEED: f32 = 8.0;
-
-/// Le camion qui roule sur une flaque d'huile patine pendant ce temps (s)...
-pub(crate) const TRUCK_OIL_TIME: f32 = 2.5;
-/// ... ralentit à cette fraction de sa vitesse...
-pub(crate) const TRUCK_OIL_SPEED_FACTOR: f32 = 0.45;
-/// ... et chasse de l'arrière de cet angle au plus (rad)
-pub(crate) const TRUCK_OIL_WOBBLE: f32 = 0.22;
-
-/// Frottement flanc contre flanc (voiture/voiture ou voiture/camion) : des
-/// étincelles jaillissent au-delà de cette vitesse de glissement (m/s)
-pub(crate) const SCRAPE_SPARK_SPEED: f32 = 2.5;
-
-// ───────────────────── Collisions entre boîtes (voitures, camion, murs) ─────────────────────
-
-/// Rebond d'un choc (0 = la voiture s'arrête net contre l'obstacle)
-pub(crate) const CONTACT_RESTITUTION: f32 = 0.15;
-/// Frottement au contact (carrosserie contre camion, mur, autre voiture)
-pub(crate) const CONTACT_FRICTION: f32 = 0.35;
-/// Frottement du bas de caisse qui frôle une rampe ou le plateau (très faible :
-/// la voiture glisse dessus au lieu de buter comme contre une marche)
-pub(crate) const CONTACT_GLIDE_FRICTION: f32 = 0.03;
-/// Enfoncement toléré avant de ressortir la voiture (m)
-pub(crate) const CONTACT_SLOP: f32 = 0.005;
-/// Part de l'enfoncement corrigée à chaque pas de physique
-pub(crate) const CONTACT_PUSH: f32 = 0.6;
-/// Les murs de bordure : la carrosserie ne peut pas aller au-delà
-/// (inner_r() + WALL_MARGIN, outer_r() - WALL_MARGIN)
-pub(crate) const WALL_MARGIN: f32 = 0.05;
-/// Hauteur de marche qu'une roue franchit d'elle-même (fraction de son rayon) ;
-/// au-delà, c'est un mur pour elle
-pub(crate) const WHEEL_STEP: f32 = 0.5;
-
-// ───────────────────── Dégâts visibles et débris ─────────────────────
-
-/// Profondeur d'une bosse pour un choc moyen (m), rayon de la zone cabossée
-pub(crate) const DENT_DEPTH: f32 = 0.22;
-pub(crate) const DENT_RADIUS: f32 = 0.7;
-/// Enfoncement maximal de la carrosserie à un endroit (m)
-pub(crate) const DENT_MAX: f32 = 0.5;
-/// Les débris restent sur la route ce temps-là (s) — sauf les voxels qu'on
-/// peut ramasser, qui restent jusqu'à la remise à neuf de leur voiture...
-pub(crate) const DEBRIS_LIFETIME: f32 = 120.0;
-/// ... et au plus ce nombre-là (les plus vieux disparaissent d'abord)
-pub(crate) const DEBRIS_MAX: usize = 700;
-/// Zone de jeu des voxels et débris : entre les murs (à cette marge près) et
-/// jamais sous le sol ; celui qui en sort est ramené au point le plus proche
-pub(crate) const PLAY_AREA_MARGIN: f32 = 0.2;
-/// Un débris plus bas que ça au-dessus de la caisse du camion (m) est chassé
-/// hors de son emprise (il ne se loge jamais sur le camion)
-pub(crate) const TRUCK_DEBRIS_CLEAR_HEIGHT: f32 = 4.0;
-/// Conduite d'une voiture très abîmée : perte d'accélération et de vitesse
-/// de pointe (fraction, à 0 PV), adhérence perdue, et direction faussée
-pub(crate) const WEAR_ACCEL_LOSS: f32 = 0.35;
-pub(crate) const WEAR_SPEED_LOSS: f32 = 0.3;
-pub(crate) const WEAR_GRIP_LOSS: f32 = 0.15;
-pub(crate) const WEAR_PULL: f32 = 0.18;
-
-/// Caméra : rotation (rad) par pixel de souris, clic droit maintenu
-pub(crate) const CAMERA_ORBIT_SENSITIVITY: f32 = 0.006;
-
 /// Taille d'un voxel des modèles (m)
 pub(crate) const VOXEL_SIZE: f32 = 0.15;
-/// Sous ces PV (strictement), le capot et les deux portes se détachent
-pub(crate) const CAR_PANELS_HP: i32 = 40;
-/// Capot et portes sur charnières : entrebâillement au repos d'une porte
-/// très abîmée (radians ; un peu moins pour le capot), torsion maximale,
-/// et coups directs (distance du choc à la pièce, dégâts ajoutés par coup)
-pub(crate) const PANEL_REST_OPEN: f32 = 0.3;
-pub(crate) const PANEL_TWIST: f32 = 0.1;
-pub(crate) const PANEL_HIT_RADIUS: f32 = 1.4;
-pub(crate) const PANEL_KNOCK_PER_HIT: f32 = 0.35;
-/// Sous `CAR_PANELS_HP`, vitesse de choc minimale pour arracher la pièce du
-/// côté touché (frontal : capot, côté gauche / droit : la porte)
-pub(crate) const PANEL_DETACH_SPEED: f32 = 4.0;
-/// Les bosses des chocs sont plus profondes sur le capot et les portes
-pub(crate) const PANEL_DENT_GAIN: f32 = 1.6;
-/// Tôle froissée : un pli ou une bosse de plus sur le capot et les portes
-/// chaque fois que les dégâts (0..1) augmentent de ce pas...
-pub(crate) const PANEL_CRUMPLE_STEP: f32 = 0.08;
-/// ... de cette profondeur (m, grandit avec les dégâts)
-pub(crate) const PANEL_CRUMPLE_DEPTH: f32 = 0.085;
-/// Voxels arrachés à la carrosserie (un par PV perdu) : projetés d'autant
-/// plus fort que le choc dépasse cette vitesse (m/s)...
-pub(crate) const VOXEL_LOSS_SPEED: f32 = 7.0;
-/// ... pris d'abord dans ce rayon autour du coup (m, grandit avec la
-/// violence du choc, puis tant qu'il en manque)
-pub(crate) const VOXEL_LOSS_RADIUS: f32 = 0.3;
-
-/// Réparation sur le plateau : durée du vol d'un voxel jusqu'à sa place (s)...
-pub(crate) const REPAIR_FLIGHT: f32 = 0.32;
-/// ... et vitesse à laquelle les bosses se résorbent (par seconde)
-pub(crate) const REPAIR_DENT_RATE: f32 = 0.5;
-
 /// Points de vie récupérés par seconde avec les 4 roues sur le plateau du camion
 pub(crate) const TRUCK_HEAL_PER_SEC: f32 = 10.0;
-/// Durée du vol d'une pièce réparée (pare-brise, pare-chocs...) jusqu'à sa place (s)
-pub(crate) const REPAIR_PART_FLIGHT: f32 = 0.45;
-/// Soins : une roue qui quitte le plateau moins longtemps que ça (s) ne les interrompt pas
-pub(crate) const HEAL_GRACE: f32 = 0.5;
-
-// ───────────────────── Ramassage des voxels perdus ─────────────────────
-
-/// Distance à laquelle notre voiture aspire ses voxels tombés sur la piste (m)
-pub(crate) const VOXEL_PICKUP_RADIUS: f32 = 4.0;
-/// Règle des voxels : chaque PV perdu fait tomber un voxel au sol, et chaque
-/// voxel rapporté au camion rend ce nombre de PV. Le sac d'une voiture en
-/// contient au plus `VOXEL_BAG_MAX` (au-delà, elle serait à 0 PV)
-pub(crate) const HP_PER_VOXEL: f32 = 1.0;
-pub(crate) const VOXEL_BAG_MAX: usize = 99;
-/// Les voxels ramassés s'agglutinent en grappe derrière la voiture : raideur
-/// et amortissement du « ressort » qui les traîne
-pub(crate) const VOXEL_TRAIL_STIFFNESS: f32 = 40.0;
-pub(crate) const VOXEL_TRAIL_DAMPING: f32 = 7.0;
-/// Sur le plateau, un voxel traîné est consommé toutes les ... (s)
-pub(crate) const VOXEL_CONSUME_INTERVAL: f32 = 0.08;
-
-/// Voiture remise à neuf (100 PV, réapparition) : durée de l'éclat vert (s)
-pub(crate) const RESTORE_GLOW_TIME: f32 = 1.0;
-/// Sac de voxels : espacement entre les voxels de la grappe (1 = collés, plus
-/// grand = grappe plus lâche) et distance derrière le pare-chocs (m)
-pub(crate) const VOXEL_BAG_SPACING: f32 = 1.05;
-pub(crate) const VOXEL_BAG_GAP: f32 = 0.35;
-/// Sac éclaté par une roquette : délai avant de pouvoir ramasser les voxels dispersés (s)
-pub(crate) const BAG_SCATTER_PICKUP_DELAY: f32 = 1.5;
-
-// ───────────── Sol des trois zones ─────────────
-/// Largeur (m) du fondu entre deux zones : le sol passe en douceur de l'une
-/// à l'autre (couleur, dureté), sans marche ni trou
-pub(crate) const ZONE_BLEND: f32 = 4.0;
-/// Mollesse du sol (1 = terre ordinaire) : ornières, cratères, traces de
-/// chocs et salissure y sont multipliés par ce facteur. La zone grise est en
-/// béton : rien ne la marque.
-pub(crate) const SOIL_GREEN: f32 = 1.0;
-pub(crate) const SOIL_GREY: f32 = 0.0;
-pub(crate) const SOIL_RED: f32 = 1.8;
-/// Zone verte : touffes d'herbe éparses (nombre), qui se couchent quand une
-/// voiture roule dessus (à cette distance, m) puis se redressent
-pub(crate) const GRASS_TUFTS: usize = 380;
-pub(crate) const GRASS_PUSH_RADIUS: f32 = 1.5;
-/// Zone verte : demi-largeur du chemin de terre là où passe le camion (m)
-pub(crate) const DIRT_PATH_HALF: f32 = 2.1;
-/// Zone grise : un « $ » vert peint au sol tous les tant de mètres
-pub(crate) const DOLLAR_SPACING: f32 = 10.0;
-/// Voiture qui retombe violemment : au-delà de cette vitesse de choc (m/s),
-/// elle marque le sol (creux d'autant plus gros que le choc est fort)
-pub(crate) const SLAM_MARK_SPEED: f32 = 6.0;
-/// Bouts des rampes du camion qui traînent dans la boue : sillon creusé par
-/// mètre parcouru
-pub(crate) const RAMP_GROOVE_PER_METER: f32 = 0.05;
-/// Traces de pneus dans la boue (zone rouge) : plus larges, plus sombres, et
-/// elles restent plus longtemps (s)
-pub(crate) const MUD_SKID_LIFETIME: f32 = 30.0;
-
-// ───────────── Choc au booster ─────────────
-/// Une voiture sous booster qui en percute une autre la projette : dégâts
-/// pour la percutée (coup franc = droit dessus, sinon de biais), et pour celle
-/// qui percute
-pub(crate) const BOOST_RAM_DAMAGE_FRANC: i32 = 30;
-pub(crate) const BOOST_RAM_DAMAGE: i32 = 15;
-pub(crate) const BOOST_RAM_SELF_DAMAGE: i32 = 5;
-/// Coup franc : le cap de celle qui percute vise l'autre à ce point près
-/// (1 = pile dessus, 0,85 ≈ 30°)
-pub(crate) const BOOST_RAM_FRANC_AIM: f32 = 0.85;
-/// Vitesse de rapprochement minimale pour que le choc compte (m/s)
-pub(crate) const BOOST_RAM_MIN_SPEED: f32 = 5.0;
-/// Projection de la percutée : poussée (m/s), envol (m/s), vrille (rad/s)
-pub(crate) const BOOST_RAM_PUSH: f32 = 16.0;
-pub(crate) const BOOST_RAM_LIFT: f32 = 11.0;
-pub(crate) const BOOST_RAM_SPIN: f32 = 5.0;
-/// Délai entre deux chocs au boost comptés pour une même voiture (s)
-pub(crate) const BOOST_RAM_COOLDOWN: f32 = 1.0;
+/// Auteurs d'une élimination qui ne sont pas des voitures
+pub(crate) const KILLER_SELF: u8 = 254;
+pub(crate) const KILLER_TRUCK: u8 = 253;
+/// Pas d'auteur (roquette de test tirée depuis la bosse...)
+pub(crate) const KILLER_NONE: u8 = 255;
 /// Le booster est transmis aux autres joueurs dans la valeur du modèle
 pub(crate) const STATE_BOOST_FLAG: f32 = 16.0;
+/// Ajouté aussi à la valeur du modèle quand la voiture est sous bouclier
+pub(crate) const STATE_SHIELD_FLAG: f32 = 32.0;
 
-/// Effet de vitesse du booster : champ de vision (rad) normal et en plus
-/// sous boost, et traits de vitesse par seconde
-pub(crate) const BOOST_FOV_BASE: f32 = std::f32::consts::FRAC_PI_4;
-pub(crate) const BOOST_FOV_EXTRA: f32 = 0.22;
-pub(crate) const BOOST_STREAKS_PER_SEC: f32 = 70.0;
+// ───────────────────────── Réglages modifiables ─────────────────────────
 
-// ───────────── Projections de boue (ébauche) ─────────────
-/// Taille d'une motte (m), nombre max à l'écran, mottes par seconde et par
-/// voiture qui patine à fond (×mollesse du sol), vitesse de choc au sol à
-/// partir de laquelle une gerbe part
-pub(crate) const MUD_SIZE: f32 = 0.04;
-pub(crate) const MUD_MAX: usize = 450;
-pub(crate) const MUD_PER_SEC: f32 = 70.0;
-pub(crate) const MUD_SLAM_SPEED: f32 = 6.0;
-/// Collée sur une voiture : reste ce temps-là (s), puis coule à cette
-/// vitesse (m/s) avant de tomber ; au sol, s'efface en ce temps (s)
-pub(crate) const MUD_STICK_TIME: f32 = 3.0;
-pub(crate) const MUD_DRIP_SPEED: f32 = 0.25;
-pub(crate) const MUD_SPLAT_TIME: f32 = 1.5;
-/// Quantité de boue projetée selon la zone (verte, grise, rouge), en plus de
-/// la mollesse du sol : peu dans l'herbe, rien sur le béton, plein dans la boue
-pub(crate) const MUD_ZONE_AMOUNT: [f32; 3] = [0.25, 0.0, 1.0];
-/// Ouverture du jet : dispersion sur le côté (m/s) et vers le haut (min, max)
-pub(crate) const MUD_SPREAD_SIDE: f32 = 1.4;
-pub(crate) const MUD_SPREAD_UP: (f32, f32) = (1.5, 3.5);
+crate::knobs! {
+    // ═══════════════ CONDUITE ET VOITURES ═══════════════
 
-// ───────────── Événements camion ─────────────
-/// Un événement toutes les tant de secondes (et avec l'option de test), qui
-/// dure tant de secondes
-pub(crate) const TRUCK_EVENT_INTERVAL: f32 = 120.0;
-pub(crate) const TRUCK_EVENT_TEST_INTERVAL: f32 = 40.0;
-pub(crate) const TRUCK_EVENT_DURATION: f32 = 30.0;
-/// Pendant l'événement : vitesse du camion et soins du plateau multipliés
-pub(crate) const TRUCK_EVENT_SPEED_MULT: f32 = 1.2;
-pub(crate) const TRUCK_EVENT_HEAL_MULT: f32 = 1.5;
-/// Événements possibles au tirage au sort
-pub(crate) const TRUCK_EVENT_CRATE_ON: bool = true;
-pub(crate) const TRUCK_EVENT_SMOKE_ON: bool = true;
-pub(crate) const TRUCK_EVENT_OIL_ON: bool = true;
-/// Caisse tractée : côté (m), longueur du câble (m), masse par rapport à une
-/// voiture, frottement au sol (×mollesse du sol), sillon creusé par mètre
-pub(crate) const CRATE_SIZE: f32 = 1.0;
-pub(crate) const CRATE_CABLE_LEN: f32 = 7.0;
-/// Le câble : nombre de morceaux (plus = plus souple) et rayon (m)
-pub(crate) const CRATE_CABLE_SEGMENTS: usize = 4;
-pub(crate) const CRATE_CABLE_RADIUS: f32 = 0.035;
-/// Rotation libre de la caisse : basculement dû au frottement du sol, force
-/// qui la remet à plat sur une face une fois posée, amortissement au sol
-pub(crate) const CRATE_TUMBLE: f32 = 0.05;
-pub(crate) const CRATE_SETTLE: f32 = 40.0;
-pub(crate) const CRATE_SPIN_DAMP_GROUND: f32 = 3.0;
-pub(crate) const CRATE_MASS: f32 = 0.8;
-pub(crate) const CRATE_GROUND_DRAG: f32 = 2.5;
-pub(crate) const CRATE_GROOVE_PER_METER: f32 = 0.04;
-/// Coup franc de caisse : à partir de cette vitesse de choc (m/s), la
-/// voiture perd ces PV (puis pas avant ce délai, s)
-pub(crate) const CRATE_HIT_SPEED: f32 = 7.0;
-pub(crate) const CRATE_HIT_DAMAGE: i32 = 20;
-pub(crate) const CRATE_HIT_COOLDOWN: f32 = 1.0;
-/// Fumée lourde : une bouffée tous les tant de secondes, taille (m), durée
-/// de vie (s : elle se dissipe vite)
-pub(crate) const TRUCK_SMOKE_EVERY: f32 = 0.05;
-pub(crate) const TRUCK_SMOKE_SIZE: f32 = 5.5;
-pub(crate) const TRUCK_SMOKE_LIFE: f32 = 1.6;
-/// Huile : une flaque toutes les tant de secondes, qui sèche en tant de secondes
-pub(crate) const TRUCK_EVENT_OIL_EVERY: f32 = 3.0;
-pub(crate) const TRUCK_EVENT_OIL_LIFE: f32 = 5.0;
+    [Driving, "Moteur et freins"]
+    MAX_SPEED: KF = KF::new(38.0), [10.0, 80.0], Live,
+        "Vitesse de pointe",
+        "Vitesse maximale d'une voiture en ligne droite, sans booster (m/s ; 38 m/s ≈ 137 km/h). Plus haut : tout va plus vite, les virages et les rampes deviennent plus durs à négocier. Les PNJ visent une fraction de cette vitesse.";
+    ACCEL: KF = KF::new(22.0), [2.0, 80.0], Live,
+        "Accélération",
+        "Force du moteur (m/s gagnés par seconde). Plus haut : la voiture atteint sa vitesse de pointe plus vite, en sortie de virage et après un choc.";
+    BRAKE: KF = KF::new(40.0), [5.0, 120.0], Live,
+        "Freinage",
+        "Puissance du frein (m/s perdus par seconde quand on freine). Sert aussi de marche arrière une fois arrêté.";
+    DRAG: KF = KF::new(6.0), [0.0, 30.0], Live,
+        "Frein moteur (lâcher l'accélérateur)",
+        "Ralentissement quand on ne touche ni à l'accélérateur ni au frein (m/s perdus par seconde). À 0, la voiture roule en roue libre très longtemps.";
+
+    [Driving, "Pneus et direction"]
+    MU_LAT_BASE: KF = KF::new(2.4), [0.3, 6.0], Live,
+        "Adhérence latérale des pneus",
+        "Accroche des pneus en virage (volontairement « arcade », bien au-dessus de la réalité). Plus haut : la voiture colle à la route et tourne sec ; plus bas : elle glisse et part en dérapage facilement.";
+    MU_LAT_PER_SPEED: KF = KF::new(0.0), [-0.05, 0.05], Live,
+        "Adhérence latérale selon la vitesse",
+        "Adhérence latérale ajoutée (ou retirée si négatif) par m/s de vitesse. Négatif : la voiture glisse davantage à haute vitesse. 0 = même accroche à toute vitesse.";
+    MU_LONG: KF = KF::new(1.7), [0.2, 5.0], Live,
+        "Adhérence en avant / en arrière",
+        "Accroche des pneus pour accélérer et freiner. Plus bas : les roues patinent au démarrage et bloquent au freinage.";
+    TIRE_LAT_STIFF: KF = KF::new(20.0), [2.0, 80.0], Live,
+        "Raideur des pneus",
+        "Vitesse à laquelle le pneu « mord » quand il commence à glisser de côté. Plus haut : réactions sèches et précises ; plus bas : voiture plus molle, qui flotte en virage.";
+    LAT_FORCE_RAISE: KF = KF::new(0.7), [0.0, 1.0], Live,
+        "Hauteur d'application des forces de virage",
+        "Où s'appliquent les forces latérales des pneus : 0 = au ras du sol (la voiture se couche et peut se retourner en virage), 1 = au centre de gravité (elle reste à plat).";
+    STEER_RATE: KF = KF::new(2.2), [0.5, 6.0], Live,
+        "Vitesse de rotation à pleine direction",
+        "Vitesse à laquelle la voiture pivote (rad/s) quand on braque à fond. Plus haut : virages plus serrés. Les PNJ s'en servent aussi pour anticiper.";
+    YAW_ASSIST: KF = KF::new(5.0), [0.0, 20.0], Live,
+        "Aide au braquage",
+        "Force avec laquelle le jeu amène la voiture à la vitesse de rotation voulue quand les roues touchent le sol. 0 = seuls les pneus font tourner (conduite plus réaliste, plus difficile).";
+    STEER_VIS_MAX: KF = KF::new(0.45), [0.1, 1.0], Live,
+        "Braquage maximal des roues",
+        "Angle maximal des roues avant (rad ; 0,45 ≈ 26°), réduit automatiquement à haute vitesse. Agit sur la conduite et sur les roues qu'on voit tourner.";
+    HANDBRAKE_REAR_GRIP: KF = KF::new(0.35), [0.0, 1.0], Live,
+        "Adhérence arrière au frein à main",
+        "Part d'adhérence latérale gardée par les roues arrière au frein à main (1 = aucune perte). Plus bas : l'arrière décroche plus facilement, d'où les dérapages.";
+
+    [Driving, "Châssis et suspension"]
+    INERTIA: KV3 = KV3::vec3(1.4, 1.6, 0.45), [0.05, 5.0], Live,
+        "Inertie (tangage, lacet, roulis)",
+        "Résistance de la caisse aux rotations, autour de x (tangage : piquer du nez), y (lacet : tourner) et z (roulis : se coucher sur le côté). Plus haut : rotations plus lentes et plus lourdes. Sert aussi aux chocs entre voitures.";
+    ANG_DAMP: KF = KF::new(0.4), [0.0, 5.0], Live,
+        "Frein des rotations",
+        "Léger frein sur toutes les rotations de la caisse. Plus haut : la voiture tourne moins longtemps sur elle-même après un choc ou en l'air.";
+    WHEEL_K: KF = KF::new(87.0), [10.0, 400.0], Live,
+        "Raideur de la suspension",
+        "Raideur du ressort de chaque roue. Plus haut : voiture plus ferme, qui rebondit plus ; plus bas : elle s'affaisse et touche le sol avec la caisse dans les creux.";
+    WHEEL_C: KF = KF::new(7.5), [0.0, 40.0], Live,
+        "Amortisseurs",
+        "Amortissement de la suspension. Plus bas : la voiture rebondit plusieurs fois après une bosse ; plus haut : elle se stabilise tout de suite.";
+    WHEEL_BUMP_STOP: KF = KF::new(0.4), [0.05, 1.0], Live,
+        "Butée de suspension",
+        "Compression (m) au-delà de laquelle la suspension tape en butée et devient beaucoup plus dure.";
+    WHEEL_TRAVEL_MIN: KF = KF::new(-0.45), [-1.0, 0.0], Live,
+        "Débattement : roue enfoncée",
+        "Jusqu'où une roue peut remonter dans la caisse (m, négatif). Sert aussi pour les roues qu'on voit.";
+    WHEEL_TRAVEL_MAX: KF = KF::new(0.2), [0.0, 1.0], Live,
+        "Débattement : roue pendante",
+        "Jusqu'où une roue peut descendre sous la caisse (m).";
+    WHEEL_STEP: KF = KF::new(0.5), [0.0, 1.5], Live,
+        "Marche franchie par une roue",
+        "Hauteur de marche qu'une roue monte d'elle-même, en fraction de son rayon. Au-delà, c'est un mur pour elle.";
+    UPRIGHT_K: KF = KF::new(6.0), [0.0, 30.0], Live,
+        "Maintien à plat",
+        "Rappel vers l'horizontale tant que la voiture est sur ses roues : l'empêche de se coucher en virage. Plus de rappel une fois en l'air ou sur le flanc (les tonneaux restent possibles).";
+    UPRIGHT_DAMP: KF = KF::new(2.0), [0.0, 15.0], Live,
+        "Amortissement du roulis",
+        "Amortit le balancement gauche-droite et avant-arrière quand la voiture est sur ses roues.";
+    PHYS_SUBSTEPS: KU = KU::new(12), [2.0, 40.0], Live,
+        "Pas de calcul par image",
+        "Nombre de petits pas de physique par image. Plus haut : plus stable et rien ne traverse les murs à haute vitesse, mais coûte plus de calcul. Plus bas : risque de voitures qui tremblent ou passent à travers.";
+
+    [Driving, "Gravité, sauts et vol"]
+    GRAVITY: KF = KF::new(26.0), [5.0, 60.0], Live,
+        "Gravité",
+        "Pesanteur (m/s² ; ≈ 2,6 fois la vraie). Plus haut : voitures plus lourdes, sauts plus courts. Agit aussi sur les débris et les rampes du camion.";
+    DOWNFORCE: KF = KF::new(0.02), [0.0, 0.1], Live,
+        "Appui aérodynamique",
+        "Plaque la voiture au sol proportionnellement au carré de la vitesse (comme un aileron), tant qu'elle est sur ses roues : elle colle mieux sur les bosses à haute vitesse.";
+    AIR_EXTRA_GRAVITY: KF = KF::new(20.0), [0.0, 60.0], Live,
+        "Gravité en plus en l'air",
+        "Pesanteur ajoutée tant qu'aucune roue ne touche le sol : la voiture retombe nettement plus vite après un saut. 0 = sauts longs et flottants.";
+    MAX_TAKEOFF_VY: KF = KF::new(6.0), [1.0, 25.0], Live,
+        "Vitesse verticale max au décollage",
+        "Limite de la vitesse vers le haut (m/s) quand la voiture quitte le sol. Sans elle, la bosse à pleine vitesse envoie la voiture à une dizaine de mètres de haut.";
+    MAX_TAKEOFF_PITCH_RATE: KF = KF::new(0.8), [0.0, 5.0], Live,
+        "Bascule max au décollage",
+        "Limite de la vitesse de bascule avant/arrière (rad/s) au décollage : évite que la voiture plonge du nez en passant le sommet de la bosse.";
+    AIR_PITCH_LEVEL: KF = KF::new(5.0), [0.0, 20.0], Live,
+        "Remise à plat en l'air",
+        "En l'air, rappel du nez vers l'horizontale : la voiture arrive à plat au lieu de piquer. Le roulis reste libre.";
+    AIR_PITCH_DAMP: KF = KF::new(1.5), [0.0, 10.0], Live,
+        "Amortissement du tangage en l'air",
+        "En l'air, freine les rotations avant/arrière.";
+    LANDING_SLOWDOWN: KF = KF::new(0.25), [0.0, 1.0], Live,
+        "Perte de vitesse à l'atterrissage",
+        "Part de sa vitesse que perd une voiture qui retombe sur ses roues ou son ventre lors d'un choc très violent (0 = aucune, 1 = arrêt net). La caisse ne prend alors pas de dégâts.";
+    LANDING_UPRIGHT: KF = KF::new(0.7), [0.0, 1.0], Live,
+        "Seuil « retombée à l'endroit »",
+        "À quel point la voiture doit être droite (composante verticale du toit) pour que la retombée compte comme un atterrissage sur le ventre, et non sur le flanc ou le toit.";
+
+    [Driving, "Caisse, chocs et tonneaux"]
+    BODY_K: KF = KF::new(450.0), [50.0, 2000.0], Live,
+        "Dureté de la caisse au sol",
+        "Raideur de la carrosserie quand elle touche le sol (sur le toit, sur le flanc...). Plus bas : elle s'enfonce dans le sol avant de rebondir.";
+    BODY_C: KF = KF::new(16.0), [0.0, 80.0], Live,
+        "Amortissement de la caisse au sol",
+        "Amortit les rebonds de la carrosserie qui frappe le sol.";
+    BODY_MU: KF = KF::new(0.4), [0.0, 2.0], Live,
+        "Frottement de la caisse au sol",
+        "Accroche de la carrosserie qui frotte le sol. Plus haut : une voiture sur le toit s'arrête vite, mais l'avant qui accroche peut la faire basculer (« soleil »).";
+    TRIP_SPEED: KF = KF::new(16.0), [3.0, 60.0], Live,
+        "Choc qui déséquilibre",
+        "Vitesse d'impact (m/s) contre un mur, une voiture ou le camion au-delà de laquelle la voiture est déséquilibrée et peut partir en tonneau.";
+    FLIP_DELAY: KF = KF::new(0.6), [0.1, 5.0], Live,
+        "Délai avant « retournée »",
+        "Temps (s) sans aucune roue au sol, la caisse posée, avant que la voiture soit considérée comme retournée (elle est alors remise sur ses roues).";
+    CONTACT_RESTITUTION: KF = KF::new(0.15), [0.0, 1.0], Live,
+        "Rebond des chocs",
+        "Rebond après un choc contre un mur, le camion ou une voiture (0 = la voiture s'arrête net contre l'obstacle, 1 = rebond parfait).";
+    CONTACT_FRICTION: KF = KF::new(0.35), [0.0, 2.0], Live,
+        "Frottement des chocs",
+        "Frottement de la carrosserie contre le camion, un mur ou une autre voiture : plus haut, on « accroche » en frottant.";
+    CONTACT_GLIDE_FRICTION: KF = KF::new(0.03), [0.0, 1.0], Live,
+        "Glisse sur les rampes",
+        "Frottement du bas de caisse qui frôle une rampe ou le plateau du camion (très faible : la voiture glisse dessus au lieu de buter comme contre une marche).";
+    CONTACT_SLOP: KF = KF::new(0.005), [0.0, 0.1], Live,
+        "Enfoncement toléré",
+        "Enfoncement (m) toléré dans un obstacle avant de ressortir la voiture. Un peu de marge évite les tremblements.";
+    CONTACT_PUSH: KF = KF::new(0.6), [0.05, 1.0], Live,
+        "Correction de l'enfoncement",
+        "Part de l'enfoncement corrigée à chaque pas de physique. Plus haut : la voiture ressort plus vite d'un obstacle, mais peut être éjectée sèchement.";
+    WALL_MARGIN: KF = KF::new(0.05), [0.0, 1.0], Live,
+        "Marge des murs de bordure",
+        "Distance (m) que garde la carrosserie avec les murs de bordure du circuit.";
+
+    [Driving, "Dérapages et donuts"]
+    DONUT_MAX_SPEED: KF = KF::new(9.0), [1.0, 30.0], Live,
+        "Vitesse max pour un donut",
+        "Sous cette vitesse (m/s), frein à main + accélérateur + direction font un donut : la voiture pivote autour de ses roues avant, les roues arrière patinent.";
+    DONUT_YAW_RATE: KF = KF::new(3.2), [0.5, 10.0], Live,
+        "Rotation pendant un donut",
+        "Vitesse de rotation visée pendant un donut (rad/s).";
+    DONUT_YAW_GAIN: KF = KF::new(3.0), [0.0, 10.0], Live,
+        "Force du donut",
+        "Force avec laquelle la voiture est amenée à cette rotation (multiplie l'aide au braquage).";
+    DONUT_REAR_GRIP: KF = KF::new(0.12), [0.0, 1.0], Live,
+        "Adhérence arrière pendant un donut",
+        "Adhérence latérale restante des roues arrière pendant un donut (0 = elles glissent complètement).";
+    DONUT_WHEEL_SPIN: KF = KF::new(28.0), [0.0, 80.0], Live,
+        "Patinage des roues arrière",
+        "Vitesse de rotation des roues arrière qui patinent (m/s) : se voit sur les roues, et règle la boue projetée et le sillon creusé.";
+    DONUT_DIG_PER_SEC: KF = KF::new(0.06), [0.0, 0.5], Live,
+        "Sillon creusé par seconde",
+        "Profondeur creusée sur place (m/s) par les roues arrière qui patinent pendant un donut (avant mollesse du sol).";
+    DONUT_DIG_MAX: KF = KF::new(0.16), [0.0, 0.6], Live,
+        "Profondeur max du sillon",
+        "Profondeur maximale (m) creusée par un donut.";
+    DONUT_EXIT_BOOST: KF = KF::new(1.0), [0.0, 3.0], Live,
+        "Durée du boost de sortie",
+        "Fin de donut en gardant l'accélérateur : petit boost de cette durée (s) au moment où l'on relâche le frein à main. 0 = pas de boost.";
+    DONUT_EXIT_WINDOW: KF = KF::new(0.3), [0.0, 2.0], Live,
+        "Fenêtre du boost de sortie",
+        "Le donut doit dater de moins de tant de secondes pour donner droit au boost de sortie.";
+    DONUT_EXIT_POWER: KF = KF::new(0.35), [0.0, 1.0], Live,
+        "Puissance du boost de sortie",
+        "Puissance du boost de sortie, entre l'accélération normale (0) et celle du booster (1).";
+    DONUT_EXIT_GRIP: KF = KF::new(0.55), [0.0, 1.0], Live,
+        "Patinage au boost de sortie",
+        "Adhérence vers l'avant des roues arrière pendant le boost de sortie (plus bas : elles patinent, fument et marquent le sol).";
+
+    [Driving, "Voiture abîmée"]
+    WEAR_ACCEL_LOSS: KF = KF::new(0.35), [0.0, 1.0], Live,
+        "Perte d'accélération",
+        "Accélération perdue par une voiture à 0 PV (fraction ; proportionnelle aux dégâts). 0 = une voiture abîmée accélère comme une neuve.";
+    WEAR_SPEED_LOSS: KF = KF::new(0.3), [0.0, 1.0], Live,
+        "Perte de vitesse de pointe",
+        "Vitesse de pointe perdue à 0 PV (fraction).";
+    WEAR_GRIP_LOSS: KF = KF::new(0.15), [0.0, 1.0], Live,
+        "Perte d'adhérence",
+        "Adhérence perdue à 0 PV (fraction).";
+    WEAR_PULL: KF = KF::new(0.18), [0.0, 1.0], Live,
+        "Direction faussée",
+        "La voiture très abîmée tire d'un côté : part de direction ajoutée à 0 PV.";
+
+    [Driving, "Carrosserie et dégâts visibles"]
+    DENT_DEPTH: KF = KF::new(0.22), [0.0, 1.0], Live,
+        "Profondeur des bosses",
+        "Profondeur (m) de la bosse laissée par un choc moyen sur la carrosserie.";
+    DENT_RADIUS: KF = KF::new(0.7), [0.1, 3.0], Live,
+        "Taille des bosses",
+        "Rayon (m) de la zone cabossée autour d'un choc.";
+    DENT_MAX: KF = KF::new(0.5), [0.0, 1.5], Live,
+        "Enfoncement max",
+        "Enfoncement maximal (m) de la carrosserie à un même endroit.";
+    CAR_PANELS_HP: KI = KI::new(40), [0.0, 100.0], Live,
+        "PV sous lesquels capot et portes se détachent",
+        "Sous ces points de vie (strictement), un choc assez fort arrache le capot ou une porte.";
+    PANEL_DETACH_SPEED: KF = KF::new(4.0), [0.0, 30.0], Live,
+        "Choc qui arrache une pièce",
+        "Vitesse de choc minimale (m/s) pour arracher la pièce du côté touché (capot devant, porte sur le côté), une fois sous le seuil de PV.";
+    PANEL_REST_OPEN: KF = KF::new(0.3), [0.0, 1.5], Live,
+        "Entrebâillement des portes abîmées",
+        "Ouverture au repos (rad) d'une porte très abîmée (un peu moins pour le capot).";
+    PANEL_TWIST: KF = KF::new(0.1), [0.0, 1.0], Live,
+        "Torsion des portes",
+        "Torsion maximale (rad) d'une porte ou du capot abîmés.";
+    PANEL_HIT_RADIUS: KF = KF::new(1.4), [0.0, 4.0], Live,
+        "Portée des coups sur une pièce",
+        "Distance (m) du choc à la pièce pour qu'il l'abîme directement.";
+    PANEL_KNOCK_PER_HIT: KF = KF::new(0.35), [0.0, 1.0], Live,
+        "Dégât par coup direct",
+        "Dégâts ajoutés à une pièce (0..1) par coup direct.";
+    PANEL_DENT_GAIN: KF = KF::new(1.6), [0.0, 5.0], Live,
+        "Bosses sur capot et portes",
+        "Les bosses sont plus profondes sur le capot et les portes (multiplicateur).";
+    PANEL_CRUMPLE_STEP: KF = KF::new(0.08), [0.01, 1.0], Live,
+        "Tôle froissée : fréquence",
+        "Un pli de plus sur le capot et les portes chaque fois que leurs dégâts (0..1) augmentent de ce pas.";
+    PANEL_CRUMPLE_DEPTH: KF = KF::new(0.085), [0.0, 0.4], Live,
+        "Tôle froissée : profondeur",
+        "Profondeur (m) de chaque pli (grandit avec les dégâts).";
+    VOXEL_LOSS_SPEED: KF = KF::new(7.0), [0.0, 40.0], Live,
+        "Projection des voxels arrachés",
+        "Les voxels arrachés (un par PV perdu) sont projetés d'autant plus fort que le choc dépasse cette vitesse (m/s).";
+    VOXEL_LOSS_RADIUS: KF = KF::new(0.3), [0.0, 2.0], Live,
+        "Zone d'arrachage des voxels",
+        "Rayon (m) autour du coup où les voxels sont arrachés en premier (grandit avec la violence du choc).";
+    CAR_CLEARANCE: KF = KF::new(0.4), [0.0, 1.0], Next,
+        "Hauteur de la caisse affichée",
+        "Garde au sol visible entre le bas de caisse et la route, voiture à l'arrêt (m). Purement visuel : la physique utilise le gabarit de la voiture.";
+    WHEEL_SPRING_K: KF = KF::new(520.0), [50.0, 2000.0], Live,
+        "Ressort des roues affichées",
+        "Raideur du petit ressort qui fait suivre le relief à chaque roue affichée (visuel seulement).";
+    WHEEL_SPRING_DAMP: KF = KF::new(32.0), [0.0, 120.0], Live,
+        "Amortisseur des roues affichées",
+        "Amortissement de ce ressort visuel.";
+
+    // ═══════════════ GAMEPLAY, RÈGLES, MODES, ÉVÉNEMENTS ═══════════════
+
+    [Gameplay, "Vie, dégâts et réapparition"]
+    MAX_HP: KI = KI::new(100), [10.0, 500.0], Next,
+        "Points de vie",
+        "Points de vie d'une voiture neuve. Attention : chaque PV perdu fait tomber un voxel, et le sac de voxels est limité (voir « Voxels, ramassage et soins »).";
+    BIG_IMPACT_SPEED: KF = KF::new(12.0), [2.0, 60.0], Live,
+        "Vitesse d'un gros choc",
+        "Vitesse d'impact (m/s, perpendiculaire à l'obstacle) au-delà de laquelle un choc contre le décor est un gros choc. Règle aussi les bosses, les sons et les éclats.";
+    BIG_IMPACT_DAMAGE: KI = KI::new(10), [0.0, 100.0], Live,
+        "Dégâts d'un gros choc",
+        "PV perdus par un gros choc contre un mur, le camion...";
+    SMALL_IMPACT_SPEED: KF = KF::new(3.5), [0.5, 30.0], Live,
+        "Vitesse d'un petit choc",
+        "Vitesse d'impact (m/s) au-delà de laquelle un choc fait des dégâts (en dessous : simple frottement).";
+    SMALL_IMPACT_DAMAGE: KI = KI::new(5), [0.0, 100.0], Live,
+        "Dégâts d'un petit choc",
+        "PV perdus par un petit choc.";
+    COLLISION_COOLDOWN: KF = KF::new(0.5), [0.0, 5.0], Live,
+        "Délai entre deux dégâts de choc",
+        "Délai minimal (s) entre deux dégâts de collision : évite qu'un frottement contre un mur retire des points à chaque image.";
+    SMOKE_HP: KI = KI::new(10), [0.0, 100.0], Live,
+        "PV sous lesquels le moteur fume",
+        "Sous ces PV, le moteur de la voiture fume (et les autres joueurs le voient).";
+    RESPAWN_DELAY: KF = KF::new(5.0), [0.0, 30.0], Live,
+        "Temps avant réapparition",
+        "Temps (s) passé immobilisé après une panne (0 PV) avant de réapparaître.";
+    IMMUNITY_DURATION: KF = KF::new(3.0), [0.0, 15.0], Live,
+        "Immunité après réapparition",
+        "Temps (s) d'invincibilité après une réapparition (voiture clignotante).";
+    FLIP_IMMUNITY: KF = KF::new(3.0), [0.0, 15.0], Live,
+        "Immunité après remise sur roues",
+        "Temps (s) d'invincibilité après qu'une voiture retournée a été remise sur ses roues.";
+    RESPAWN_TRUCK_CLEAR: KF = KF::new(45.0), [0.0, 150.0], Live,
+        "Réapparition : distance du camion",
+        "La voiture ne réapparaît pas sur le camion ni sur les mètres qu'il va parcourir (≈ 3 s) : longueur de piste évitée devant lui (m).";
+    RESPAWN_BEHIND_TRUCK: KF = KF::new(10.0), [0.0, 60.0], Live,
+        "Réapparition derrière le camion",
+        "Sinon, elle réapparaît derrière le camion, à cette distance (m) de ses rampes.";
+    KILL_CREDIT_TIME: KF = KF::new(5.0), [0.0, 30.0], Live,
+        "Délai d'attribution d'une élimination",
+        "Une voiture touchée (par une autre, le camion, une roquette) qui tombe en panne dans ce délai (s) est éliminée par elle ; au-delà, elle meurt seule.";
+
+    [Gameplay, "Chocs entre voitures"]
+    CAR_HIT_MIN_SPEED: KF = KF::new(3.5), [0.0, 20.0], Live,
+        "Vitesse minimale d'un choc",
+        "Vitesse de rapprochement (m/s) en dessous de laquelle deux voitures qui se touchent ne prennent aucun dégât.";
+    CAR_HIT_CLEAR_MARGIN: KF = KF::new(2.5), [0.0, 20.0], Live,
+        "Écart pour savoir qui attaque",
+        "Si l'une fonce vers l'autre plus vite que l'autre vers elle d'au moins tant de m/s, c'est l'attaquante. Sinon, on ne sait pas : les deux prennent les dégâts « choc indécis ».";
+    CAR_HIT_ATTACKER_DAMAGE: KI = KI::new(5), [0.0, 100.0], Live,
+        "Dégâts de l'attaquante",
+        "PV perdus par la voiture qui rentre dans l'autre.";
+    CAR_HIT_VICTIM_DAMAGE: KI = KI::new(10), [0.0, 100.0], Live,
+        "Dégâts de l'attaquée",
+        "PV perdus par la voiture percutée.";
+    CAR_HIT_UNCLEAR_DAMAGE: KI = KI::new(10), [0.0, 100.0], Live,
+        "Dégâts d'un choc indécis",
+        "PV perdus par chacune quand on ne peut pas dire laquelle attaque.";
+    BOOST_CLASH_DAMAGE: KI = KI::new(20), [0.0, 100.0], Live,
+        "Deux boosts qui se percutent",
+        "PV perdus par chacune quand deux voitures en plein boost se rentrent franchement dedans.";
+    BOOST_RAM_DAMAGE_FRANC: KI = KI::new(30), [0.0, 100.0], Live,
+        "Coup de boost franc : percutée",
+        "PV perdus par la voiture percutée de plein fouet par une voiture sous booster.";
+    BOOST_RAM_DAMAGE: KI = KI::new(15), [0.0, 100.0], Live,
+        "Coup de boost de biais : percutée",
+        "PV perdus par la voiture percutée de biais par une voiture sous booster.";
+    BOOST_RAM_SELF_DAMAGE: KI = KI::new(5), [0.0, 100.0], Live,
+        "Coup de boost : percutante",
+        "PV perdus par la voiture sous booster qui percute.";
+    BOOST_RAM_FRANC_AIM: KF = KF::new(0.85), [0.0, 1.0], Live,
+        "Précision d'un coup franc",
+        "Le cap de la voiture qui percute doit viser l'autre à ce point près pour un coup franc (1 = pile dessus, 0,85 ≈ 30°).";
+    BOOST_RAM_MIN_SPEED: KF = KF::new(5.0), [0.0, 30.0], Live,
+        "Vitesse minimale d'un coup de boost",
+        "Vitesse de rapprochement minimale (m/s) pour qu'un coup de boost compte.";
+    BOOST_RAM_PUSH: KF = KF::new(16.0), [0.0, 60.0], Live,
+        "Coup de boost : poussée",
+        "Vitesse (m/s) donnée à la voiture percutée dans le sens du coup.";
+    BOOST_RAM_LIFT: KF = KF::new(11.0), [0.0, 40.0], Live,
+        "Coup de boost : envol",
+        "Vitesse vers le haut (m/s) donnée à la voiture percutée.";
+    BOOST_RAM_SPIN: KF = KF::new(5.0), [0.0, 30.0], Live,
+        "Coup de boost : vrille",
+        "Rotation (rad/s) donnée à la voiture percutée.";
+    BOOST_RAM_COOLDOWN: KF = KF::new(1.0), [0.0, 5.0], Live,
+        "Délai entre deux coups de boost",
+        "Délai (s) entre deux coups de boost comptés pour une même voiture.";
+
+    [Gameplay, "Objet : booster"]
+    BOOST_DURATION: KF = KF::new(2.0), [0.2, 10.0], Live,
+        "Durée du booster",
+        "Durée (s) du champignon.";
+    BOOST_SPEED: KF = KF::new(54.0), [10.0, 120.0], Live,
+        "Vitesse sous booster",
+        "Vitesse de pointe (m/s) pendant le booster.";
+    BOOST_ACCEL: KF = KF::new(70.0), [5.0, 200.0], Live,
+        "Accélération sous booster",
+        "Accélération (m/s gagnés par seconde) pendant le booster.";
+
+    [Gameplay, "Objet : flaque d'huile"]
+    OIL_RADIUS: KF = KF::new(2.4), [0.5, 8.0], Live,
+        "Taille de la flaque",
+        "Rayon (m) de la flaque d'huile.";
+    OIL_MAX_SPEED: KF = KF::new(9.0), [0.0, 40.0], Live,
+        "Vitesse dans l'huile",
+        "Vitesse maximale (m/s) d'une voiture qui roule dans la flaque.";
+    OIL_LIFETIME: KD = KD::new(20.0), [1.0, 120.0], Live,
+        "Durée de la flaque",
+        "Temps (s) avant que la flaque posée disparaisse.";
+    OIL_EFFECT_TIME: KF = KF::new(2.5), [0.0, 10.0], Live,
+        "Glissade après la flaque",
+        "Temps (s) pendant lequel la voiture glisse encore après être sortie de la flaque.";
+    OIL_WOBBLE: KF = KF::new(0.22), [0.0, 1.0], Live,
+        "Chasse de l'arrière",
+        "Angle (rad) dont l'arrière chasse de gauche à droite pendant la glissade.";
+    OIL_WOBBLE_FREQ: KF = KF::new(5.5), [0.5, 20.0], Live,
+        "Rythme de la chasse",
+        "Rythme (rad/s) de ce balancement.";
+    ITEM_DROP_BEHIND: KF = KF::new(3.0), [0.0, 10.0], Live,
+        "Distance de pose derrière",
+        "Distance (m) derrière la voiture où la flaque est posée.";
+
+    [Gameplay, "Objet : roquette"]
+    ROCKET_SPEED: KF = KF::new(85.0), [10.0, 200.0], Live,
+        "Vitesse de la roquette",
+        "Vitesse (m/s) : plus rapide qu'une voiture, même sous booster.";
+    ROCKET_LIFETIME: KD = KD::new(4.0), [0.5, 20.0], Live,
+        "Portée (durée de vol)",
+        "Temps (s) avant que la roquette explose d'elle-même.";
+    ROCKET_RADIUS: KF = KF::new(2.0), [0.2, 6.0], Live,
+        "Rayon de touche",
+        "Distance (m) à laquelle la roquette touche une voiture ou le camion.";
+    ROCKET_HOVER: KF = KF::new(0.6), [0.0, 4.0], Live,
+        "Hauteur de vol",
+        "Hauteur (m) de la roquette au-dessus de la piste (elle suit le relief).";
+    ITEM_FIRE_AHEAD: KF = KF::new(3.0), [0.0, 10.0], Live,
+        "Départ devant la voiture",
+        "Distance (m) devant la voiture où la roquette apparaît.";
+    BLAST_RADIUS: KF = KF::new(3.0), [0.0, 15.0], Live,
+        "Rayon de l'explosion",
+        "Tout véhicule dans ce rayon (m) prend les dégâts de la roquette.";
+    STUN_DURATION: KF = KF::new(1.3), [0.0, 10.0], Live,
+        "Étourdissement",
+        "Temps (s) pendant lequel une voiture touchée ne répond plus.";
+    CRATER_RADIUS: KF = KF::new(1.8), [0.0, 6.0], Live,
+        "Taille du cratère",
+        "Rayon (m) du cratère creusé dans le sol mou.";
+    CRATER_DEPTH: KF = KF::new(0.5), [0.0, 2.0], Live,
+        "Profondeur du cratère",
+        "Profondeur (m) d'un cratère (×mollesse du sol).";
+    CRATER_MAX_DEPTH: KF = KF::new(0.8), [0.0, 3.0], Live,
+        "Profondeur max des cratères",
+        "Profondeur maximale (m) sous le sol d'origine, cratères cumulés.";
+    TEST_ROCKET_INTERVAL: KF = KF::new(10.0), [1.0, 60.0], Live,
+        "Roquettes test : intervalle",
+        "Option de test « Roquettes test » : une roquette toutes les tant de secondes, en travers du haut de la bosse.";
+
+    [Gameplay, "Objet : mine"]
+    MINE_TRIGGER_DAMAGE: KI = KI::new(20), [0.0, 100.0], Live,
+        "Dégâts pour qui déclenche",
+        "PV perdus par la voiture dont une roue appuie sur le bouton rouge de la mine.";
+    MINE_BLAST_DAMAGE: KI = KI::new(10), [0.0, 100.0], Live,
+        "Dégâts autour",
+        "PV perdus par les autres voitures prises dans l'explosion de la mine.";
+    MINE_BLAST_RADIUS: KF = KF::new(2.8), [0.0, 15.0], Live,
+        "Rayon de l'explosion",
+        "Les autres voitures à moins de cette distance (m) de la mine prennent les dégâts « autour ». 2,8 m : la taille de la boule de feu de la mine (20 % plus petite que celle d'une roquette, 3,5 m).";
+    MINE_BLAST_POWER: KF = KF::new(0.8), [0.1, 2.0], Live,
+        "Puissance de l'explosion",
+        "Puissance de l'explosion de la mine par rapport à celle d'une roquette (1 = pareil) : taille de la boule de feu, fumée, force qui soulève les voitures, volume du bruit. Les dégâts se règlent à part.";
+    MINE_BLINK_PERIOD: KF = KF::new(1.0), [0.2, 5.0], Live,
+        "Clignotement du bouton",
+        "Le bouton rouge de la mine s'allume et bipe toutes les tant de secondes.";
+    MINE_BEEP_RANGE: KF = KF::new(6.0), [0.5, 40.0], Live,
+        "Portée du bip",
+        "On entend le bip de la mine seulement à moins de cette distance (m) : de plus en plus fort en s'approchant.";
+    MINE_BEEP_VOLUME: KF = KF::new(0.5), [0.0, 1.5], Live,
+        "Volume du bip",
+        "Volume du bip de la mine, tout près d'elle.";
+    MINE_TRIGGER_RADIUS: KF = KF::new(0.45), [0.05, 2.0], Live,
+        "Contact roue / bouton",
+        "Distance (m) entre le bas d'une roue et le centre du bouton rouge en dessous de laquelle la mine saute. Plus grand : plus facile à déclencher (et à ne pas éviter).";
+    MINE_BODY_RADIUS: KF = KF::new(0.35), [0.1, 1.5], Next,
+        "Taille de la mine",
+        "Rayon (m) du cylindre noir de la mine (visuel, pour les mines posées ensuite).";
+    MINE_BUTTON_RADIUS: KF = KF::new(0.12), [0.03, 0.6], Next,
+        "Taille du bouton",
+        "Rayon (m) du bouton rouge sur la mine (visuel, pour les mines posées ensuite).";
+
+    [Gameplay, "Objet : bouclier"]
+    SHIELD_DURATION: KF = KF::new(6.0), [0.5, 30.0], Live,
+        "Durée du bouclier",
+        "Temps (s) pendant lequel la voiture ne prend aucun dégât après avoir utilisé le bouclier : ni chocs, ni roquettes, ni mines, ni caisse du camion. Elle est quand même poussée (les chocs restent des chocs).";
+
+    [Gameplay, "Voxels, ramassage et soins"]
+    VOXEL_PICKUP_RADIUS: KF = KF::new(4.0), [0.0, 15.0], Live,
+        "Rayon de ramassage",
+        "Distance (m) à laquelle une voiture aspire ses voxels tombés sur la piste.";
+    HP_PER_VOXEL: KF = KF::new(1.0), [0.0, 10.0], Live,
+        "PV rendus par voxel",
+        "PV rendus par chaque voxel rapporté au camion (chaque PV perdu fait tomber un voxel).";
+    VOXEL_BAG_MAX: KU = KU::new(99), [0.0, 500.0], Live,
+        "Taille du sac de voxels",
+        "Nombre maximal de voxels qu'une voiture peut traîner (au-delà, elle serait à 0 PV).";
+    VOXEL_CONSUME_INTERVAL: KF = KF::new(0.08), [0.01, 1.0], Live,
+        "Vitesse de consommation",
+        "Sur le plateau du camion, un voxel traîné est consommé toutes les tant de secondes.";
+    BAG_SCATTER_PICKUP_DELAY: KF = KF::new(1.5), [0.0, 10.0], Live,
+        "Sac éclaté : délai",
+        "Sac éclaté par une roquette : délai (s) avant de pouvoir ramasser les voxels dispersés.";
+    HEAL_GRACE: KF = KF::new(0.5), [0.0, 3.0], Live,
+        "Tolérance en quittant le plateau",
+        "Une roue qui quitte le plateau moins longtemps que ça (s) n'interrompt pas les soins.";
+    REPAIR_FLIGHT: KF = KF::new(0.32), [0.05, 3.0], Live,
+        "Réparation : vol d'un voxel",
+        "Durée (s) du vol d'un voxel jusqu'à sa place sur la carrosserie.";
+    REPAIR_PART_FLIGHT: KF = KF::new(0.45), [0.05, 3.0], Live,
+        "Réparation : vol d'une pièce",
+        "Durée (s) du vol d'une pièce réparée (pare-brise, pare-chocs...) jusqu'à sa place.";
+    REPAIR_DENT_RATE: KF = KF::new(0.5), [0.0, 5.0], Live,
+        "Réparation des bosses",
+        "Vitesse à laquelle les bosses se résorbent pendant les soins (par seconde).";
+    VOXEL_TRAIL_STIFFNESS: KF = KF::new(40.0), [1.0, 200.0], Live,
+        "Grappe : raideur",
+        "Les voxels ramassés suivent la voiture en grappe, tenus par un ressort : sa raideur.";
+    VOXEL_TRAIL_DAMPING: KF = KF::new(7.0), [0.0, 50.0], Live,
+        "Grappe : amortissement",
+        "Amortissement de ce ressort.";
+    VOXEL_BAG_SPACING: KF = KF::new(1.05), [0.5, 3.0], Live,
+        "Grappe : espacement",
+        "Espacement entre les voxels de la grappe (1 = collés).";
+    VOXEL_BAG_GAP: KF = KF::new(0.35), [0.0, 3.0], Live,
+        "Grappe : distance au pare-chocs",
+        "Distance (m) entre la grappe et le pare-chocs arrière.";
+    DEBRIS_LIFETIME: KF = KF::new(120.0), [1.0, 600.0], Live,
+        "Durée de vie des débris",
+        "Temps (s) avant que les débris disparaissent (sauf les voxels ramassables, qui restent jusqu'à la remise à neuf de leur voiture).";
+    DEBRIS_MAX: KU = KU::new(700), [0.0, 3000.0], Live,
+        "Nombre max de débris",
+        "Au-delà, les plus vieux disparaissent d'abord. Plus haut : plus joli, mais plus coûteux.";
+    PLAY_AREA_MARGIN: KF = KF::new(0.2), [0.0, 3.0], Live,
+        "Zone de jeu des voxels",
+        "Les voxels et débris restent entre les murs (à cette marge près, m) et jamais sous le sol.";
+    TRUCK_DEBRIS_CLEAR_HEIGHT: KF = KF::new(4.0), [0.0, 10.0], Live,
+        "Pas de débris sur le camion",
+        "Un débris plus bas que ça (m) au-dessus du camion est chassé hors de son emprise.";
+
+    [Gameplay, "Camion"]
+    TRUCK_SPEED: KF = KF::new(15.0), [0.0, 40.0], Live,
+        "Vitesse du camion",
+        "Vitesse de croisière (m/s) du camion qui fait le tour du circuit.";
+    RAMP_REST_ANGLE: KF = KF::new(0.22), [0.0, 1.2], Next,
+        "Angle de repos des rampes",
+        "Angle de départ des rampes (rad, vers le bas par rapport au plateau).";
+    RAMP_DAMP: KF = KF::new(1.2), [0.0, 10.0], Live,
+        "Amortissement des rampes",
+        "Freine le balancement des rampes articulées.";
+    TRUCK_OIL_TIME: KF = KF::new(2.5), [0.0, 10.0], Live,
+        "Camion dans l'huile : durée",
+        "Le camion qui roule sur une flaque patine pendant ce temps (s)...";
+    TRUCK_OIL_SPEED_FACTOR: KF = KF::new(0.45), [0.0, 1.0], Live,
+        "Camion dans l'huile : vitesse",
+        "... ralentit à cette fraction de sa vitesse...";
+    TRUCK_OIL_WOBBLE: KF = KF::new(0.22), [0.0, 1.0], Live,
+        "Camion dans l'huile : chasse",
+        "... et chasse de l'arrière de cet angle au plus (rad).";
+    TRUCK_WHEEL_R: KF = KF::new(0.6), [0.2, 1.5], Next,
+        "Rayon des roues du camion",
+        "Rayon (m) des roues affichées du camion (visuel).";
+    TRUCK_WHEEL_K: KF = KF::new(300.0), [20.0, 2000.0], Live,
+        "Suspension des roues du camion",
+        "Raideur du ressort des roues affichées du camion (visuel).";
+    TRUCK_WHEEL_DAMP: KF = KF::new(26.0), [0.0, 120.0], Live,
+        "Amortisseurs du camion",
+        "Amortissement des roues affichées du camion (visuel).";
+    TRUCK_WHEEL_TRAVEL: KF = KF::new(0.4), [0.0, 1.5], Live,
+        "Débattement des roues du camion",
+        "Débattement (m) des roues affichées du camion (visuel).";
+
+    [Gameplay, "Événements du camion"]
+    TRUCK_EVENT_INTERVAL: KF = KF::new(120.0), [5.0, 600.0], Live,
+        "Intervalle entre événements",
+        "Un événement du camion toutes les tant de secondes.";
+    TRUCK_EVENT_TEST_INTERVAL: KF = KF::new(40.0), [2.0, 600.0], Live,
+        "Intervalle (option de test)",
+        "Intervalle avec l'option de test « Événements camion rapides ».";
+    TRUCK_EVENT_DURATION: KF = KF::new(30.0), [2.0, 300.0], Live,
+        "Durée d'un événement",
+        "Durée (s) d'un événement.";
+    TRUCK_EVENT_SPEED_MULT: KF = KF::new(1.2), [0.2, 3.0], Live,
+        "Vitesse du camion pendant l'événement",
+        "Multiplie la vitesse du camion pendant un événement.";
+    TRUCK_EVENT_HEAL_MULT: KF = KF::new(1.5), [0.0, 5.0], Live,
+        "Soins pendant l'événement",
+        "Multiplie les soins du plateau pendant un événement.";
+    TRUCK_EVENT_CRATE_ON: KB = KB::new(true), [0.0, 1.0], Live,
+        "Événement : caisse tractée",
+        "La caisse tractée par un câble peut être tirée au sort.";
+    TRUCK_EVENT_SMOKE_ON: KB = KB::new(true), [0.0, 1.0], Live,
+        "Événement : fumée lourde",
+        "La fumée lourde peut être tirée au sort.";
+    TRUCK_EVENT_OIL_ON: KB = KB::new(true), [0.0, 1.0], Live,
+        "Événement : traînée d'huile",
+        "La traînée d'huile peut être tirée au sort.";
+    CRATE_SIZE: KF = KF::new(1.0), [0.3, 3.0], Next,
+        "Caisse : taille",
+        "Côté (m) de la caisse tractée.";
+    CRATE_CABLE_LEN: KF = KF::new(7.0), [2.0, 20.0], Live,
+        "Caisse : longueur du câble",
+        "Longueur (m) du câble entre le camion et la caisse.";
+    CRATE_CABLE_SEGMENTS: KU = KU::new(4), [1.0, 12.0], Next,
+        "Caisse : morceaux de câble",
+        "Nombre de morceaux du câble (plus = plus souple).";
+    CRATE_CABLE_RADIUS: KF = KF::new(0.035), [0.01, 0.2], Next,
+        "Caisse : épaisseur du câble",
+        "Rayon (m) du câble.";
+    CRATE_MASS: KF = KF::new(0.8), [0.1, 5.0], Live,
+        "Caisse : masse",
+        "Masse de la caisse par rapport à une voiture (1 = même masse).";
+    CRATE_GROUND_DRAG: KF = KF::new(2.5), [0.0, 10.0], Live,
+        "Caisse : frottement au sol",
+        "Frottement de la caisse sur le sol (×mollesse du sol).";
+    CRATE_GROOVE_PER_METER: KF = KF::new(0.04), [0.0, 0.3], Live,
+        "Caisse : sillon",
+        "Sillon creusé (m) par mètre traîné.";
+    CRATE_TUMBLE: KF = KF::new(0.05), [0.0, 1.0], Live,
+        "Caisse : basculement",
+        "Basculement de la caisse dû au frottement du sol.";
+    CRATE_SETTLE: KF = KF::new(40.0), [0.0, 200.0], Live,
+        "Caisse : remise à plat",
+        "Force qui remet la caisse à plat sur une face une fois posée.";
+    CRATE_SPIN_DAMP_GROUND: KF = KF::new(3.0), [0.0, 20.0], Live,
+        "Caisse : amortissement au sol",
+        "Freine les rotations de la caisse au sol.";
+    CRATE_HIT_SPEED: KF = KF::new(7.0), [0.0, 30.0], Live,
+        "Caisse : choc qui blesse",
+        "Vitesse de choc (m/s) à partir de laquelle la caisse fait perdre des PV à une voiture.";
+    CRATE_HIT_DAMAGE: KI = KI::new(20), [0.0, 100.0], Live,
+        "Caisse : dégâts",
+        "PV perdus par une voiture frappée par la caisse.";
+    CRATE_HIT_COOLDOWN: KF = KF::new(1.0), [0.0, 10.0], Live,
+        "Caisse : délai entre deux coups",
+        "Délai (s) avant que la caisse puisse frapper de nouveau la même voiture.";
+    TRUCK_SMOKE_EVERY: KF = KF::new(0.05), [0.01, 1.0], Live,
+        "Fumée : fréquence",
+        "Une bouffée de fumée lourde toutes les tant de secondes.";
+    TRUCK_SMOKE_SIZE: KF = KF::new(5.5), [0.5, 20.0], Live,
+        "Fumée : taille",
+        "Taille (m) d'une bouffée.";
+    TRUCK_SMOKE_LIFE: KF = KF::new(1.6), [0.2, 10.0], Live,
+        "Fumée : durée de vie",
+        "Durée de vie (s) d'une bouffée (elle se dissipe vite).";
+    TRUCK_EVENT_OIL_EVERY: KF = KF::new(3.0), [0.2, 20.0], Live,
+        "Huile : fréquence",
+        "Une flaque posée toutes les tant de secondes pendant l'événement huile.";
+    TRUCK_EVENT_OIL_LIFE: KF = KF::new(5.0), [0.5, 60.0], Live,
+        "Huile : durée des flaques",
+        "Les flaques de l'événement sèchent en tant de secondes.";
+
+    [Gameplay, "Sol et terrain"]
+    SOIL_GREEN: KF = KF::new(1.0), [0.0, 4.0], Live,
+        "Mollesse : zone verte",
+        "Mollesse du sol de la zone verte (1 = terre ordinaire) : ornières, cratères, traces de chocs et salissure multipliés par ce facteur.";
+    SOIL_GREY: KF = KF::new(0.0), [0.0, 4.0], Live,
+        "Mollesse : zone grise",
+        "Mollesse de la zone grise (béton : 0 = rien ne la marque).";
+    SOIL_RED: KF = KF::new(1.8), [0.0, 4.0], Live,
+        "Mollesse : zone rouge",
+        "Mollesse de la zone rouge (boue).";
+    ZONE_BLEND: KF = KF::new(4.0), [0.5, 20.0], Next,
+        "Fondu entre zones",
+        "Largeur (m) du passage en douceur d'une zone à l'autre (couleur, dureté).";
+    RUT_PER_METER: KF = KF::new(0.045), [0.0, 0.3], Live,
+        "Ornières : creusage",
+        "Profondeur creusée par mètre parcouru par chaque roue (×mollesse).";
+    RUT_SLIP_BONUS: KF = KF::new(0.12), [0.0, 1.0], Live,
+        "Ornières : bonus en dérapage",
+        "Creusage en plus quand la roue glisse.";
+    RUT_RADIUS: KF = KF::new(0.32), [0.05, 1.5], Live,
+        "Ornières : largeur",
+        "Rayon d'action (m) d'un pneu sur le sol.";
+    RUT_MAX_DEPTH: KF = KF::new(0.09), [0.0, 0.5], Live,
+        "Ornières : profondeur max",
+        "Profondeur maximale (m) sous le sol d'origine.";
+    RUT_WEAR: KF = KF::new(8.0), [0.0, 40.0], Live,
+        "Salissure du sol",
+        "Vitesse à laquelle le sol prend la couleur de la boue sous les roues.";
+    SLAM_MARK_SPEED: KF = KF::new(6.0), [0.0, 40.0], Live,
+        "Marque d'une retombée violente",
+        "Au-delà de cette vitesse de choc (m/s), une voiture qui retombe creuse le sol.";
+    RAMP_GROOVE_PER_METER: KF = KF::new(0.05), [0.0, 0.3], Live,
+        "Sillon des rampes",
+        "Les bouts des rampes du camion qui traînent dans la boue creusent ce sillon par mètre.";
+    GRASS_PUSH_RADIUS: KF = KF::new(1.5), [0.0, 5.0], Live,
+        "Herbe couchée",
+        "Distance (m) à laquelle une voiture couche les touffes d'herbe.";
+    DIRT_PATH_HALF: KF = KF::new(2.1), [0.0, 8.0], Next,
+        "Chemin de terre du camion",
+        "Demi-largeur (m) du chemin de terre de la zone verte, là où passe le camion.";
+
+    [Gameplay, "PNJ facile"]
+    BOT_EASY_REACTION: KF = KF::new(0.45), [0.0, 2.0], Live,
+        "Temps de réaction",
+        "Délai (s) entre ce qui arrive et sa réaction (voiture retournée, roquette qui arrive, adversaire sur le camion...).";
+    BOT_EASY_THINK: KF = KF::new(0.3), [0.02, 2.0], Live,
+        "Rythme des décisions",
+        "Intervalle (s) entre deux décisions « stratégiques ».";
+    BOT_EASY_CRUISE: KF = KF::new(0.62), [0.2, 1.0], Live,
+        "Vitesse de croisière",
+        "Vitesse visée, en fraction de la vitesse de pointe.";
+    BOT_EASY_STEER_NOISE: KF = KF::new(0.14), [0.0, 1.0], Live,
+        "Main hésitante",
+        "Amplitude du flottement du volant (0 = parfaitement sûr).";
+    BOT_EASY_AIM_ERROR: KF = KF::new(0.09), [0.0, 0.5], Live,
+        "Erreur de visée",
+        "Erreur de visée des roquettes (rad).";
+    BOT_EASY_FIRE_TOLERANCE: KF = KF::new(1.0), [0.0, 5.0], Live,
+        "Tolérance de tir",
+        "Écart de visée accepté pour tirer (m, au niveau de la cible).";
+    BOT_EASY_HEAL_BELOW: KI = KI::new(40), [0.0, 100.0], Live,
+        "Va se soigner sous",
+        "Part se soigner au camion sous ces PV...";
+    BOT_EASY_HEAL_UNTIL: KI = KI::new(80), [0.0, 100.0], Live,
+        "Se soigne jusqu'à",
+        "... et y reste jusqu'à ces PV (s'il peut encore se soigner).";
+    BOT_EASY_AGGRESSION: KF = KF::new(0.3), [0.0, 1.0], Live,
+        "Agressivité",
+        "Envie d'attaquer et de chasser les squatteurs du camion (0..1).";
+    BOT_EASY_DODGE: KF = KF::new(0.1), [0.0, 1.0], Live,
+        "Esquive",
+        "Chance d'esquiver une roquette vue à temps (0..1).";
+    BOT_EASY_RAMP_TOLERANCE: KF = KF::new(0.25), [0.0, 2.0], Live,
+        "Précision sur les rampes",
+        "Décalage latéral (m) accepté en arrivant sur les rampes du camion.";
+    BOT_EASY_SCAVENGE_RANGE: KF = KF::new(60.0), [0.0, 600.0], Live,
+        "Distance de récupération",
+        "Distance (m, le long de la piste) jusqu'à laquelle il va rechercher ses voxels perdus.";
+    BOT_EASY_RAM_MIN_HP: KI = KI::new(60), [0.0, 100.0], Live,
+        "PV min pour foncer",
+        "Ne fonce pas dans un adversaire (booster) sous ces PV.";
+    BOT_EASY_BUMP_SPEED: KF = KF::new(18.0), [5.0, 60.0], Live,
+        "Vitesse sur la bosse",
+        "Vitesse (m/s) à laquelle il aborde la bosse.";
+
+    [Gameplay, "PNJ moyen"]
+    BOT_AVG_REACTION: KF = KF::new(0.28), [0.0, 2.0], Live,
+        "Temps de réaction",
+        "Délai (s) entre ce qui arrive et sa réaction (voiture retournée, roquette qui arrive, adversaire sur le camion...).";
+    BOT_AVG_THINK: KF = KF::new(0.2), [0.02, 2.0], Live,
+        "Rythme des décisions",
+        "Intervalle (s) entre deux décisions « stratégiques ».";
+    BOT_AVG_CRUISE: KF = KF::new(0.76), [0.2, 1.0], Live,
+        "Vitesse de croisière",
+        "Vitesse visée, en fraction de la vitesse de pointe.";
+    BOT_AVG_STEER_NOISE: KF = KF::new(0.08), [0.0, 1.0], Live,
+        "Main hésitante",
+        "Amplitude du flottement du volant (0 = parfaitement sûr).";
+    BOT_AVG_AIM_ERROR: KF = KF::new(0.045), [0.0, 0.5], Live,
+        "Erreur de visée",
+        "Erreur de visée des roquettes (rad).";
+    BOT_AVG_FIRE_TOLERANCE: KF = KF::new(1.4), [0.0, 5.0], Live,
+        "Tolérance de tir",
+        "Écart de visée accepté pour tirer (m, au niveau de la cible).";
+    BOT_AVG_HEAL_BELOW: KI = KI::new(55), [0.0, 100.0], Live,
+        "Va se soigner sous",
+        "Part se soigner au camion sous ces PV...";
+    BOT_AVG_HEAL_UNTIL: KI = KI::new(95), [0.0, 100.0], Live,
+        "Se soigne jusqu'à",
+        "... et y reste jusqu'à ces PV (s'il peut encore se soigner).";
+    BOT_AVG_AGGRESSION: KF = KF::new(0.6), [0.0, 1.0], Live,
+        "Agressivité",
+        "Envie d'attaquer et de chasser les squatteurs du camion (0..1).";
+    BOT_AVG_DODGE: KF = KF::new(0.35), [0.0, 1.0], Live,
+        "Esquive",
+        "Chance d'esquiver une roquette vue à temps (0..1).";
+    BOT_AVG_RAMP_TOLERANCE: KF = KF::new(0.32), [0.0, 2.0], Live,
+        "Précision sur les rampes",
+        "Décalage latéral (m) accepté en arrivant sur les rampes du camion.";
+    BOT_AVG_SCAVENGE_RANGE: KF = KF::new(120.0), [0.0, 600.0], Live,
+        "Distance de récupération",
+        "Distance (m, le long de la piste) jusqu'à laquelle il va rechercher ses voxels perdus.";
+    BOT_AVG_RAM_MIN_HP: KI = KI::new(40), [0.0, 100.0], Live,
+        "PV min pour foncer",
+        "Ne fonce pas dans un adversaire (booster) sous ces PV.";
+    BOT_AVG_BUMP_SPEED: KF = KF::new(22.0), [5.0, 60.0], Live,
+        "Vitesse sur la bosse",
+        "Vitesse (m/s) à laquelle il aborde la bosse.";
+
+    [Gameplay, "PNJ expert"]
+    BOT_HARD_REACTION: KF = KF::new(0.16), [0.0, 2.0], Live,
+        "Temps de réaction",
+        "Délai (s) entre ce qui arrive et sa réaction (voiture retournée, roquette qui arrive, adversaire sur le camion...).";
+    BOT_HARD_THINK: KF = KF::new(0.12), [0.02, 2.0], Live,
+        "Rythme des décisions",
+        "Intervalle (s) entre deux décisions « stratégiques ».";
+    BOT_HARD_CRUISE: KF = KF::new(0.88), [0.2, 1.0], Live,
+        "Vitesse de croisière",
+        "Vitesse visée, en fraction de la vitesse de pointe.";
+    BOT_HARD_STEER_NOISE: KF = KF::new(0.03), [0.0, 1.0], Live,
+        "Main hésitante",
+        "Amplitude du flottement du volant (0 = parfaitement sûr).";
+    BOT_HARD_AIM_ERROR: KF = KF::new(0.02), [0.0, 0.5], Live,
+        "Erreur de visée",
+        "Erreur de visée des roquettes (rad).";
+    BOT_HARD_FIRE_TOLERANCE: KF = KF::new(1.8), [0.0, 5.0], Live,
+        "Tolérance de tir",
+        "Écart de visée accepté pour tirer (m, au niveau de la cible).";
+    BOT_HARD_HEAL_BELOW: KI = KI::new(65), [0.0, 100.0], Live,
+        "Va se soigner sous",
+        "Part se soigner au camion sous ces PV...";
+    BOT_HARD_HEAL_UNTIL: KI = KI::new(100), [0.0, 100.0], Live,
+        "Se soigne jusqu'à",
+        "... et y reste jusqu'à ces PV (s'il peut encore se soigner).";
+    BOT_HARD_AGGRESSION: KF = KF::new(0.85), [0.0, 1.0], Live,
+        "Agressivité",
+        "Envie d'attaquer et de chasser les squatteurs du camion (0..1).";
+    BOT_HARD_DODGE: KF = KF::new(0.65), [0.0, 1.0], Live,
+        "Esquive",
+        "Chance d'esquiver une roquette vue à temps (0..1).";
+    BOT_HARD_RAMP_TOLERANCE: KF = KF::new(0.38), [0.0, 2.0], Live,
+        "Précision sur les rampes",
+        "Décalage latéral (m) accepté en arrivant sur les rampes du camion.";
+    BOT_HARD_SCAVENGE_RANGE: KF = KF::new(250.0), [0.0, 600.0], Live,
+        "Distance de récupération",
+        "Distance (m, le long de la piste) jusqu'à laquelle il va rechercher ses voxels perdus.";
+    BOT_HARD_RAM_MIN_HP: KI = KI::new(30), [0.0, 100.0], Live,
+        "PV min pour foncer",
+        "Ne fonce pas dans un adversaire (booster) sous ces PV.";
+    BOT_HARD_BUMP_SPEED: KF = KF::new(25.0), [5.0, 60.0], Live,
+        "Vitesse sur la bosse",
+        "Vitesse (m/s) à laquelle il aborde la bosse.";
+
+    // ═══════════════ GRAPHISMES ET ÉCLAIRAGE ═══════════════
+
+    [Graphics, "Soleil, ciel et lumière"]
+    SUN_ILLUMINANCE: KF = KF::new(12000.0), [0.0, 60000.0], Live,
+        "Force du soleil",
+        "Éclairement du soleil (lux). Plus haut : scène plus lumineuse et ombres plus marquées.";
+    SUN_COLOR: KC = KC::color(1.0, 1.0, 1.0), [0.0, 1.0], Live,
+        "Couleur du soleil",
+        "Teinte de la lumière du soleil (orangé pour un coucher de soleil...).";
+    SUN_ELEVATION: KF = KF::new(58.9973), [1.0, 90.0], Live,
+        "Hauteur du soleil",
+        "Hauteur du soleil au-dessus de l'horizon (degrés) : bas = ombres longues, 90 = soleil au zénith.";
+    SUN_AZIMUTH: KF = KF::new(56.3099), [-180.0, 180.0], Live,
+        "Direction du soleil",
+        "Direction d'où vient le soleil, autour du circuit (degrés).";
+    AMBIENT_BRIGHTNESS: KF = KF::new(400.0), [0.0, 3000.0], Live,
+        "Lumière ambiante",
+        "Lumière venant de partout (éclaire les zones à l'ombre). Plus bas : ombres plus sombres et plus contrastées.";
+    AMBIENT_COLOR: KC = KC::color(1.0, 1.0, 1.0), [0.0, 1.0], Live,
+        "Couleur de la lumière ambiante",
+        "Teinte de la lumière ambiante (bleutée pour imiter le ciel...).";
+    SKY_COLOR: KC = KC::color(0.53, 0.75, 0.95), [0.0, 1.0], Live,
+        "Couleur du ciel",
+        "Couleur du fond (le ciel) derrière le circuit.";
+
+    [Graphics, "Ombres et distances d'affichage"]
+    SHADOW_CASCADES: KU = KU::new(2), [1.0, 4.0], Live,
+        "Ombres allégées : couches",
+        "Avec l'option « Ombres allégées » : nombre de couches d'ombre (plus = ombres nettes plus loin, mais plus coûteux).";
+    SHADOW_DISTANCE: KF = KF::new(90.0), [10.0, 1000.0], Live,
+        "Ombres allégées : distance",
+        "Avec l'option « Ombres allégées » : distance (m) jusqu'à laquelle les ombres sont dessinées.";
+    SHADOW_FIRST_CASCADE: KF = KF::new(20.0), [2.0, 200.0], Live,
+        "Ombres allégées : première couche",
+        "Distance (m) couverte par la couche d'ombre la plus précise (autour de la caméra).";
+    VIEW_DIST_TREE: KF = KF::new(160.0), [20.0, 1000.0], Live,
+        "Distance d'affichage : arbres",
+        "Avec l'option « Distance d'affichage » : les arbres disparaissent au-delà (m).";
+    VIEW_DIST_GRASS: KF = KF::new(45.0), [5.0, 500.0], Live,
+        "Distance d'affichage : herbe",
+        "Avec l'option « Distance d'affichage » : l'herbe disparaît au-delà (m).";
+    VIEW_DIST_SMALL: KF = KF::new(70.0), [5.0, 500.0], Live,
+        "Distance d'affichage : petit décor",
+        "Avec l'option « Distance d'affichage » : traces de pneus et petit décor disparaissent au-delà (m).";
+    VIEW_FADE: KF = KF::new(12.0), [0.0, 60.0], Live,
+        "Fondu en bord de distance",
+        "Largeur (m) du fondu d'apparition / disparition en bord de distance d'affichage.";
+
+    [Graphics, "Caméra"]
+    CAM_FOV: KF = KF::new(45.0), [20.0, 110.0], Live,
+        "Champ de vision",
+        "Angle de vue de la caméra (degrés). Plus large : plus de sensation de vitesse, mais les objets paraissent plus loin.";
+    BOOST_FOV_EXTRA: KF = KF::new(12.6051), [0.0, 45.0], Live,
+        "Champ de vision en plus sous booster",
+        "Élargissement (degrés) du champ de vision pendant le booster (un peu moins pendant le boost de sortie de donut).";
+    CAM_FOV_SMOOTH: KF = KF::new(6.0), [0.5, 30.0], Live,
+        "Douceur du changement de champ",
+        "Vitesse à laquelle le champ de vision s'élargit ou revient (plus haut = plus sec).";
+    CAM_HEIGHT: KF = KF::new(4.5), [0.0, 20.0], Live,
+        "Hauteur de la caméra",
+        "Hauteur (m) de la caméra au-dessus de la voiture, en vue normale (touche C).";
+    CAM_BACK: KF = KF::new(10.0), [2.0, 40.0], Live,
+        "Recul de la caméra",
+        "Distance (m) de la caméra derrière la voiture, en vue normale.";
+    CAM_LOOK_HEIGHT: KF = KF::new(1.2), [0.0, 5.0], Live,
+        "Point visé",
+        "Hauteur (m) au-dessus de la voiture du point que regarde la caméra.";
+    CAM_FOLLOW: KF = KF::new(10.0), [1.0, 40.0], Live,
+        "Réactivité de la caméra",
+        "Vitesse à laquelle la caméra rattrape la voiture (plus bas : caméra plus souple qui traîne derrière).";
+    CAM_FLOOR: KF = KF::new(0.5), [0.0, 3.0], Live,
+        "Hauteur min au-dessus du sol",
+        "La caméra reste au moins à cette hauteur (m) au-dessus du sol.";
+    CAMERA_ORBIT_SENSITIVITY: KF = KF::new(0.006), [0.001, 0.03], Live,
+        "Sensibilité de la souris",
+        "Rotation de la caméra (rad) par pixel de souris, clic droit maintenu.";
+    BOOST_STREAKS_PER_SEC: KF = KF::new(70.0), [0.0, 400.0], Live,
+        "Traits de vitesse",
+        "Traits blancs de vitesse par seconde pendant le booster.";
+
+    [Graphics, "Couleurs du sol et du décor"]
+    GROUND_GRASS: KC = KC::color(0.17, 0.62, 0.22), [0.0, 1.0], Live,
+        "Herbe (zone verte)",
+        "Couleur de l'herbe de la piste.";
+    GROUND_DIRT: KC = KC::color(0.42, 0.29, 0.16), [0.0, 1.0], Live,
+        "Chemin de terre",
+        "Couleur du chemin de terre où passe le camion.";
+    GROUND_CONCRETE: KC = KC::color(0.6, 0.6, 0.58), [0.0, 1.0], Live,
+        "Béton (zone grise)",
+        "Couleur du béton.";
+    GROUND_RED: KC = KC::color(0.5, 0.15, 0.11), [0.0, 1.0], Live,
+        "Terre rouge (zone rouge)",
+        "Couleur de la terre rouge boueuse.";
+    GROUND_START: KC = KC::color(0.92, 0.92, 0.92), [0.0, 1.0], Live,
+        "Ligne de départ",
+        "Couleur de la ligne de départ peinte au sol.";
+    GROUND_PLOWED: KC = KC::color(0.2, 0.13, 0.07), [0.0, 1.0], Live,
+        "Sol labouré",
+        "Couleur du sol labouré par les roues.";
+    GROUND_PLOWED_WET: KC = KC::color(0.13, 0.07, 0.04), [0.0, 1.0], Live,
+        "Sol labouré mouillé",
+        "Couleur du sol labouré dans la zone rouge (plus sombre).";
+    OUTER_GRASS_COLOR: KC = KC::color(0.25, 0.55, 0.25), [0.0, 1.0], Next,
+        "Herbe autour du circuit",
+        "Couleur du terrain autour de la piste.";
+    WALL_RED_COLOR: KC = KC::color(0.85, 0.1, 0.1), [0.0, 1.0], Next,
+        "Bordures : rouge",
+        "Couleur des segments rouges des murs de bordure.";
+    WALL_WHITE_COLOR: KC = KC::color(0.9, 0.9, 0.9), [0.0, 1.0], Next,
+        "Bordures : blanc",
+        "Couleur des segments blancs des murs de bordure.";
+    TREE_TRUNK_COLOR: KC = KC::color(0.4, 0.25, 0.1), [0.0, 1.0], Next,
+        "Troncs",
+        "Couleur des troncs d'arbres.";
+    TREE_LEAVES_COLOR: KC = KC::color(0.1, 0.4, 0.15), [0.0, 1.0], Next,
+        "Feuillage",
+        "Couleur du feuillage des arbres.";
+    DOLLAR_COLOR: KC = KC::color(0.1, 0.75, 0.25), [0.0, 1.0], Next,
+        "« $ » peints",
+        "Couleur des « $ » peints sur le béton.";
+    GRASS_TUFTS: KU = KU::new(380), [0.0, 3000.0], Next,
+        "Touffes d'herbe",
+        "Nombre de touffes d'herbe de la zone verte (plus = plus joli, plus coûteux).";
+    DOLLAR_SPACING: KF = KF::new(10.0), [2.0, 100.0], Next,
+        "Espacement des « $ »",
+        "Un « $ » peint sur le béton tous les tant de mètres.";
+
+    [Graphics, "Traces de dérapage par zone"]
+    SKID_GREEN_ON: KB = KB::new(false), [0.0, 1.0], Live,
+        "Zone verte : traces",
+        "Les pneus laissent-ils des traces noires sur l'herbe de la zone verte ?";
+    SKID_GREEN_WIDTH: KF = KF::new(1.0), [0.2, 3.0], Live,
+        "Zone verte : largeur",
+        "Largeur des traces dans la zone verte (1 = normale).";
+    SKID_GREEN_LIFETIME: KF = KF::new(10.0), [0.5, 300.0], Live,
+        "Zone verte : durée",
+        "Temps (s) avant qu'une trace s'efface dans la zone verte.";
+    SKID_GREY_ON: KB = KB::new(true), [0.0, 1.0], Live,
+        "Zone grise : traces",
+        "Les pneus laissent-ils des traces noires sur le béton (zones sans peinture) ?";
+    SKID_GREY_WIDTH: KF = KF::new(1.0), [0.2, 3.0], Live,
+        "Zone grise : largeur",
+        "Largeur des traces sur le béton (1 = normale).";
+    SKID_LIFETIME: KD = KD::new(10.0), [0.5, 120.0], Live,
+        "Zone grise : durée",
+        "Temps (s) avant qu'une trace de pneu s'efface sur le béton.";
+    SKID_RED_ON: KB = KB::new(false), [0.0, 1.0], Live,
+        "Zone rouge : traces",
+        "Les pneus laissent-ils des traces (sombres, creusées) dans la boue de la zone rouge ? (les ornières du sol, elles, restent)";
+    SKID_RED_WIDTH: KF = KF::new(1.35), [0.2, 3.0], Live,
+        "Zone rouge : largeur",
+        "Largeur des traces dans la boue (1 = normale ; 1,35 : plus larges, la roue s'enfonce).";
+    MUD_SKID_LIFETIME: KF = KF::new(30.0), [0.5, 300.0], Live,
+        "Zone rouge : durée",
+        "Temps (s) avant qu'une trace s'efface dans la boue.";
+
+    [Graphics, "Traces, fumée et étincelles"]
+    SKID_INTERVAL: KF = KF::new(0.06), [0.01, 1.0], Live,
+        "Traces : fréquence",
+        "Temps (s) entre deux traces de pneus pendant un dérapage prolongé.";
+    SKID_HANDBRAKE_SPEED: KF = KF::new(9.0), [0.0, 40.0], Live,
+        "Traces : frein à main",
+        "Vitesse (m/s) au-delà de laquelle le frein à main laisse des traces.";
+    SKID_BRAKE_SPEED: KF = KF::new(16.0), [0.0, 60.0], Live,
+        "Traces : freinage",
+        "Vitesse (m/s) au-delà de laquelle un freinage laisse des traces.";
+    SKID_SLIP_SPEED: KF = KF::new(8.0), [0.0, 40.0], Live,
+        "Traces : glissade",
+        "Vitesse de glissade latérale (m/s) au-delà de laquelle un dérapage laisse des traces.";
+    TIRE_SMOKE_INTERVAL: KF = KF::new(0.07), [0.01, 1.0], Live,
+        "Fumée de pneus",
+        "Temps (s) entre deux bouffées de fumée de pneus (dérapage, donut, camion).";
+    SPARK_SPEED: KF = KF::new(8.0), [0.0, 40.0], Live,
+        "Étincelles de choc",
+        "Chocs contre le camion ou une voiture plus rapides que ça (m/s) : des étincelles jaillissent.";
+    SCRAPE_SPARK_SPEED: KF = KF::new(2.5), [0.0, 20.0], Live,
+        "Étincelles de frottement",
+        "Frottement flanc contre flanc : étincelles au-delà de cette vitesse de glissement (m/s).";
+    RESTORE_GLOW_TIME: KF = KF::new(1.0), [0.0, 5.0], Live,
+        "Éclat vert de remise à neuf",
+        "Durée (s) de l'éclat vert d'une voiture remise à neuf.";
+
+    [Graphics, "Projections de boue"]
+    MUD_SIZE: KF = KF::new(0.04), [0.01, 0.3], Live,
+        "Taille d'une motte",
+        "Taille (m) d'une motte de boue.";
+    MUD_MAX: KU = KU::new(450), [0.0, 3000.0], Live,
+        "Mottes à l'écran",
+        "Nombre maximal de mottes en même temps.";
+    MUD_PER_SEC: KF = KF::new(70.0), [0.0, 500.0], Live,
+        "Débit de boue",
+        "Mottes par seconde par voiture qui patine à fond (×mollesse du sol).";
+    MUD_SLAM_SPEED: KF = KF::new(6.0), [0.0, 40.0], Live,
+        "Gerbe à la retombée",
+        "Vitesse de choc au sol (m/s) à partir de laquelle une gerbe de boue part.";
+    MUD_ZONE_AMOUNT: KA3 = KA3::triple(0.25, 0.0, 1.0), [0.0, 3.0], Live,
+        "Boue selon la zone (verte, grise, rouge)",
+        "Quantité de boue projetée dans chaque zone : peu dans l'herbe, rien sur le béton, plein dans la boue.";
+    MUD_SPREAD_SIDE: KF = KF::new(1.4), [0.0, 10.0], Live,
+        "Dispersion sur le côté",
+        "Ouverture du jet de boue sur le côté (m/s).";
+    MUD_SPREAD_UP: KP2 = KP2::pair(1.5, 3.5), [0.0, 15.0], Live,
+        "Jet vers le haut (min, max)",
+        "Vitesse vers le haut des mottes (m/s), entre ces deux valeurs.";
+    MUD_STICK_TIME: KF = KF::new(3.0), [0.0, 30.0], Live,
+        "Collée sur une voiture",
+        "Temps (s) qu'une motte reste collée sur une voiture...";
+    MUD_DRIP_SPEED: KF = KF::new(0.25), [0.0, 3.0], Live,
+        "Coulure",
+        "... puis elle coule à cette vitesse (m/s) avant de tomber.";
+    MUD_SPLAT_TIME: KF = KF::new(1.5), [0.0, 20.0], Live,
+        "Au sol",
+        "Au sol, une motte s'efface en ce temps (s).";
+
+    [Graphics, "Bouclier et onde de choc"]
+    SHIELD_COLOR: KC = KC::color(0.3, 0.65, 1.0), [0.0, 1.0], Live,
+        "Couleur du bouclier",
+        "Teinte de la bulle d'hexagones autour de la voiture.";
+    SHIELD_OPACITY: KF = KF::new(0.55), [0.05, 1.0], Live,
+        "Opacité du bouclier",
+        "À quel point la bulle se voit (les bords des hexagones sont plus marqués que leur centre).";
+    SHIELD_SIZE: KF = KF::new(1.0), [0.3, 3.0], Live,
+        "Taille du bouclier",
+        "Taille de la bulle : 1 = juste autour de la voiture (rayon calculé pour chaque voiture), 1,5 = moitié plus grosse...";
+    SHIELD_MARGIN: KF = KF::new(0.3), [0.0, 2.0], Live,
+        "Marge autour de la voiture",
+        "Espace (m) entre la voiture et la bulle (le rayon suit la taille de chaque voiture).";
+    SHIELD_SPIN: KF = KF::new(0.35), [0.0, 5.0], Live,
+        "Rotation de la bulle",
+        "Vitesse (rad/s) à laquelle la bulle tourne lentement sur elle-même.";
+    SHIELD_WARN_TIME: KF = KF::new(1.5), [0.0, 5.0], Live,
+        "Clignotement de fin",
+        "La bulle clignote pendant ces dernières secondes, pour prévenir qu'elle va disparaître.";
+    SHIELD_POP_TIME: KF = KF::new(0.25), [0.05, 1.5], Live,
+        "Éclatement de la bulle",
+        "Durée (s) de l'animation de bulle qui éclate quand le bouclier disparaît.";
+    SHIELD_SOUND_VOLUME: KF = KF::new(0.8), [0.0, 1.5], Live,
+        "Bouclier : volume du son",
+        "Volume du son électronique joué à l'activation et à la fin du bouclier.";
+    SHIELD_HUM_VOLUME: KF = KF::new(0.35), [0.0, 1.5], Live,
+        "Bouclier : volume du bourdonnement",
+        "Volume du son continu pendant que le bouclier est actif (pris en compte aux prochaines bulles).";
+    SHOCKWAVE_DURATION: KF = KF::new(0.7), [0.5, 1.0], Live,
+        "Onde de choc : durée",
+        "Durée (s) de l'anneau de fumée blanche d'un coup de booster carrosserie contre carrosserie (entre 0,5 et 1 s).";
+    SHOCKWAVE_RADIUS: KF = KF::new(4.5), [0.5, 15.0], Live,
+        "Onde de choc : taille finale",
+        "Rayon (m) atteint par l'anneau de fumée : il part tout petit du point d'impact, grandit très vite puis ralentit.";
+    SHOCKWAVE_THICKNESS: KF = KF::new(0.45), [0.05, 2.0], Live,
+        "Onde de choc : épaisseur",
+        "Épaisseur (m) du boudin de fumée à sa taille finale.";
+    SHOCKWAVE_OPACITY: KF = KF::new(0.85), [0.05, 1.0], Live,
+        "Onde de choc : opacité",
+        "Opacité de la fumée au début (elle s'efface jusqu'à disparaître).";
+
+    [Graphics, "Roquettes (visuel)"]
+    ROCKET_VOXEL: KF = KF::new(0.06), [0.02, 0.2], Launch,
+        "Taille des voxels de la roquette",
+        "Taille d'un voxel des roquettes (m) : toute la roquette grandit ou rapetisse avec. Les modèles sont fabriqués au lancement du jeu.";
+    ROCKET_ROLL_DISTANCE: KF = KF::new(10.0), [0.0, 60.0], Live,
+        "Vrille",
+        "La roquette fait un tour sur elle-même tous les tant de mètres (0 = pas de vrille).";
+    ROCKET_BURST_CHIPS: KU = KU::new(90), [0.0, 600.0], Live,
+        "Éclats à l'explosion",
+        "Nombre maximal d'éclats de voxels projetés à l'explosion.";
+    ROCKET_CHIP_LIFETIME: KF = KF::new(5.0), [0.0, 60.0], Live,
+        "Durée des éclats",
+        "Temps (s) avant que les éclats retombés disparaissent.";
+    ROCKET_CHIP_SIZE: KF = KF::new(2.2), [0.2, 8.0], Live,
+        "Taille des éclats",
+        "Taille des éclats par rapport à un voxel de la roquette.";
+    ROCKET_CHIP_POWER: KF = KF::new(1.9), [0.0, 6.0], Live,
+        "Souffle des éclats",
+        "Puissance de la projection des éclats (1 = souffle normal).";
+    ROCKET_SMOKE_SPACING: KF = KF::new(0.35), [0.05, 5.0], Live,
+        "Fumée du propulseur : espacement",
+        "Une bouffée de fumée tous les tant de mètres.";
+    ROCKET_SMOKE_LIFE: KF = KF::new(0.9), [0.05, 10.0], Live,
+        "Fumée du propulseur : durée",
+        "Durée de vie (s) d'une bouffée.";
+}
+
+// Valeurs fixes montrées dans le menu de debug (grisées, avec la raison)
+crate::fixed_knobs! {
+    [Driving, "Carrosserie et dégâts visibles"]
+    VOXEL_SIZE, "Taille d'un voxel des voitures",
+        "Taille (m) d'un voxel des modèles 3D des voitures. Fixée : elle doit rester celle des fichiers .glb faits dans Blender, sinon les voxels arrachés ne correspondraient plus à la carrosserie.";
+
+    [Gameplay, "Camion"]
+    TRUCK_RAMP_LEN, "Longueur des rampes (physique)", "Fixée : correspond au modèle 3D du camion (models/camion_caisse.glb). La changer ferait rouler les voitures dans le vide ou à travers le camion.";
+    TRUCK_BED_LEN, "Longueur du plateau", "Fixée : correspond au modèle 3D du camion.";
+    TRUCK_CAB_LEN, "Longueur de la cabine", "Fixée : correspond au modèle 3D du camion.";
+    TRUCK_HALF_WIDTH, "Demi-largeur du camion", "Fixée : correspond au modèle 3D du camion.";
+    TRUCK_CAB_HEIGHT, "Hauteur de la cabine", "Fixée : correspond au modèle 3D du camion.";
+    TRUCK_BED_HEIGHT, "Hauteur du plateau", "Fixée : correspond au modèle 3D du camion (mi-hauteur de la cabine).";
+    TRUCK_BED_BOTTOM, "Bas du plateau", "Fixée : correspond au modèle 3D du camion.";
+    RAMP_STRIP_LEN, "Longueur des planches", "Fixée : correspond au modèle 3D des rampes.";
+    RAMP_STRIP_W, "Largeur des planches", "Fixée : correspond au modèle 3D des rampes (+15 %).";
+    RAMP_PHYS_THICK, "Épaisseur des planches (physique)", "Fixée : un peu plus que l'affichage, pour qu'aucun point de voiture ne passe au travers entre deux calculs.";
+    RAMP_STRIP_X, "Écart des planches", "Fixée : centrées sous les roues des voitures, comme sur le modèle 3D.";
+}

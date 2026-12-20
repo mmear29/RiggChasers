@@ -1,0 +1,260 @@
+//! Réglages graphiques (onglet « Graphismes » des paramètres), gardés sur le
+//! PC dans `saves/graphismes.json`. Aucun ne touche au jeu lui-même (conduite,
+//! collisions...) : seulement à ce qui est dessiné et à son coût.
+//!
+//! - A : synchro écran (sinon, images illimitées)
+//! - B : ombres, et ombres allégées (2 couches jusqu'à 90 m au lieu de 4
+//!   couches jusqu'à 1 km)
+//! - C : arbres simplifiés (un seul objet d'environ 100 triangles)
+//! - D : distance d'affichage limitée pour le petit décor (arbres, herbe,
+//!   traces de pneus)
+//! - E : décor fixe gardé seulement en mémoire graphique
+//! - F : qualité (Basse / Moyenne / Haute) qui règle tout d'un coup, et
+//!   anticrénelage
+
+use crate::*;
+use bevy::render::view::VisibilityRange;
+use bevy::window::{PresentMode, PrimaryWindow};
+use serde::{Deserialize, Serialize};
+
+pub(crate) const GRAPHICS_FILE: &str = "saves/graphismes.json";
+
+// (distances d'affichage et ombres allégées : réglages VIEW_DIST_*, SHADOW_*
+// dans config/tuning.rs, modifiables dans le menu de debug)
+
+#[derive(Resource, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(default)]
+pub(crate) struct Graphics {
+    /// A : images synchronisées sur l'écran (sinon illimitées)
+    pub(crate) vsync: bool,
+    /// B : ombres du soleil
+    pub(crate) shadows: bool,
+    /// B : ombres allégées
+    pub(crate) light_shadows: bool,
+    /// C : arbres simplifiés
+    pub(crate) simple_trees: bool,
+    /// D : distance d'affichage limitée pour le petit décor
+    pub(crate) view_distance: bool,
+    /// E : décor fixe seulement en mémoire graphique (au prochain lancement de partie)
+    pub(crate) gpu_only_meshes: bool,
+    /// F : anticrénelage (MSAA x4)
+    pub(crate) antialiasing: bool,
+}
+
+/// Niveaux de qualité : chacun règle toutes les options
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Quality {
+    Basse,
+    Moyenne,
+    Haute,
+}
+
+impl Quality {
+    pub(crate) const ALL: [Quality; 3] = [Quality::Basse, Quality::Moyenne, Quality::Haute];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Quality::Basse => "Basse",
+            Quality::Moyenne => "Moyenne",
+            Quality::Haute => "Haute",
+        }
+    }
+
+    pub(crate) fn preset(self) -> Graphics {
+        match self {
+            Quality::Basse => Graphics {
+                vsync: true,
+                shadows: false,
+                light_shadows: true,
+                simple_trees: true,
+                view_distance: true,
+                gpu_only_meshes: true,
+                antialiasing: false,
+            },
+            Quality::Moyenne => Graphics {
+                vsync: true,
+                shadows: true,
+                light_shadows: true,
+                simple_trees: true,
+                view_distance: true,
+                gpu_only_meshes: true,
+                antialiasing: true,
+            },
+            Quality::Haute => Graphics {
+                vsync: true,
+                shadows: true,
+                light_shadows: false,
+                simple_trees: false,
+                view_distance: false,
+                gpu_only_meshes: true,
+                antialiasing: true,
+            },
+        }
+    }
+}
+
+impl Default for Graphics {
+    fn default() -> Self {
+        Quality::Moyenne.preset()
+    }
+}
+
+impl Graphics {
+    /// Niveau de qualité correspondant aux options (None : réglage perso)
+    pub(crate) fn quality(&self) -> Option<Quality> {
+        Quality::ALL.into_iter().find(|q| {
+            let p = q.preset();
+            // (la synchro écran ne fait pas partie du niveau de qualité)
+            Graphics { vsync: self.vsync, ..p } == *self
+        })
+    }
+
+    /// Niveau suivant (en gardant la synchro écran choisie)
+    pub(crate) fn next_quality(&mut self) {
+        let next = match self.quality() {
+            Some(Quality::Basse) => Quality::Moyenne,
+            Some(Quality::Moyenne) => Quality::Haute,
+            Some(Quality::Haute) | None => Quality::Basse,
+        };
+        *self = Graphics { vsync: self.vsync, ..next.preset() };
+    }
+
+    pub(crate) fn load() -> Self {
+        std::fs::read_to_string(GRAPHICS_FILE).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    pub(crate) fn save(&self) {
+        let _ = std::fs::create_dir_all("saves");
+        if let Ok(t) = serde_json::to_string_pretty(self) {
+            if let Err(e) = std::fs::write(GRAPHICS_FILE, t) {
+                warn!("Réglages graphiques non enregistrés : {e}");
+            }
+        }
+    }
+
+    /// Maillage du décor fixe, avec l'usage mémoire choisi (option E)
+    pub(crate) fn static_mesh(&self, mut mesh: Mesh) -> Mesh {
+        mesh.asset_usage = self.static_usage();
+        mesh
+    }
+
+    /// Les maillages du décor fixe : gardés aussi en mémoire principale, ou
+    /// seulement en mémoire graphique (option E)
+    pub(crate) fn static_usage(&self) -> bevy::render::render_asset::RenderAssetUsages {
+        use bevy::render::render_asset::RenderAssetUsages;
+        if self.gpu_only_meshes {
+            RenderAssetUsages::RENDER_WORLD
+        } else {
+            RenderAssetUsages::default()
+        }
+    }
+}
+
+/// Petit décor qui disparaît au-delà de cette distance (m) de la caméra
+/// quand l'option D est cochée
+#[derive(Component, Clone, Copy)]
+pub(crate) struct FarCull(pub(crate) &'static crate::config::knobs::KF);
+
+/// Applique les réglages : fenêtre, soleil, caméra, distances d'affichage.
+/// (Arbres simplifiés : voir `rebuild_props` ; mémoire : au prochain circuit.)
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_graphics(
+    mut commands: Commands,
+    g: Res<Graphics>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    mut lights: Query<(Entity, &mut DirectionalLight)>,
+    cams: Query<Entity, With<Camera>>,
+    new_cams: Query<(), Added<Camera>>,
+    all_far: Query<(Entity, &FarCull)>,
+    new_far: Query<(Entity, &FarCull), Added<FarCull>>,
+    mut seen: Local<u64>,
+) {
+    // (soleil ou caméra qui viennent d'apparaître, ou réglage changé dans le
+    // menu de debug : on applique tout de nouveau)
+    let new_light = lights.iter_mut().any(|(_, l)| l.is_added());
+    let generation = knobs_generation();
+    let tuned = *seen != generation;
+    *seen = generation;
+    let all = g.is_changed() || !new_cams.is_empty() || new_light || tuned;
+    if all {
+        if g.is_changed() {
+            g.save();
+        }
+        for mut w in &mut windows {
+            let mode = if g.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };
+            if w.present_mode != mode {
+                w.present_mode = mode;
+            }
+        }
+        for (e, mut light) in &mut lights {
+            light.shadows_enabled = g.shadows;
+            let cfg = if g.light_shadows {
+                bevy::pbr::CascadeShadowConfigBuilder {
+                    num_cascades: SHADOW_CASCADES.get().clamp(1, 4),
+                    maximum_distance: SHADOW_DISTANCE.get(),
+                    first_cascade_far_bound: SHADOW_FIRST_CASCADE.get().min(SHADOW_DISTANCE.get() * 0.9),
+                    ..default()
+                }
+            } else {
+                bevy::pbr::CascadeShadowConfigBuilder::default()
+            };
+            commands.entity(e).try_insert(cfg.build());
+        }
+        // (toutes les caméras de la fenêtre : même anticrénelage pour la 3D et l'interface)
+        for e in &cams {
+            commands.entity(e).try_insert(if g.antialiasing { Msaa::Sample4 } else { Msaa::Off });
+        }
+    }
+    // distances d'affichage : tout le petit décor si l'option change, sinon
+    // seulement ce qui vient d'apparaître
+    let fade = VIEW_FADE.get();
+    let range = |d: f32| VisibilityRange { start_margin: 0.0..0.0, end_margin: (d - fade).max(0.0)..(d + fade), use_aabb: false };
+    let mut set = |e: Entity, far: &FarCull| {
+        if g.view_distance {
+            commands.entity(e).try_insert(range(far.0.get()));
+        } else {
+            commands.entity(e).remove::<VisibilityRange>();
+        }
+    };
+    if g.is_changed() || tuned {
+        for (e, far) in &all_far {
+            set(e, far);
+        }
+    } else {
+        for (e, far) in &new_far {
+            set(e, far);
+        }
+    }
+}
+
+/// Position du soleil (hauteur et direction en degrés : `SUN_ELEVATION`,
+/// `SUN_AZIMUTH`), tourné vers le centre du circuit
+pub(crate) fn sun_transform() -> Transform {
+    let (el, az) = (SUN_ELEVATION.get().to_radians(), SUN_AZIMUTH.get().to_radians());
+    let dir = Vec3::new(el.cos() * az.sin(), el.sin(), el.cos() * az.cos());
+    Transform::from_translation(dir * 144.0).looking_at(Vec3::ZERO, if el.cos().abs() < 1e-3 { Vec3::Z } else { Vec3::Y })
+}
+
+/// Soleil, lumière ambiante et ciel : suivent leurs réglages (menu de debug,
+/// config de la partie)
+pub(crate) fn apply_lighting(
+    mut seen: Local<Option<u64>>,
+    mut sun: Query<(&mut DirectionalLight, &mut Transform)>,
+    mut ambient: ResMut<AmbientLight>,
+    mut sky: ResMut<ClearColor>,
+) {
+    let generation = knobs_generation();
+    let new_sun = sun.iter_mut().any(|(l, _)| l.is_added());
+    if *seen == Some(generation) && !new_sun {
+        return;
+    }
+    *seen = Some(generation);
+    for (mut light, mut tf) in &mut sun {
+        light.illuminance = SUN_ILLUMINANCE.get();
+        light.color = SUN_COLOR.col();
+        *tf = sun_transform();
+    }
+    ambient.color = AMBIENT_COLOR.col();
+    ambient.brightness = AMBIENT_BRIGHTNESS.get();
+    sky.0 = SKY_COLOR.col();
+}

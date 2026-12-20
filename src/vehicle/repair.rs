@@ -61,7 +61,7 @@ pub(crate) fn animate_voxel_repairs(
 ) {
     let dt = time.delta_secs().min(0.05);
     for (e, mut v, mut tf, parent) in &mut voxels {
-        v.t += dt / REPAIR_FLIGHT;
+        v.t += dt / REPAIR_FLIGHT.get();
         let t = v.t.min(1.0);
         // trajectoire « ease-out-back » : il file vers sa place, la dépasse
         // un peu et revient s'y clipser
@@ -129,7 +129,7 @@ pub(crate) fn relax_dents_while_healing(
     if dt <= 0.0 {
         return;
     }
-    let k = 1.0 - (-REPAIR_DENT_RATE * dt).exp();
+    let k = 1.0 - (-REPAIR_DENT_RATE.get() * dt).exp();
     for (car, health) in &cars {
     if !health.healing {
         continue;
@@ -219,16 +219,16 @@ pub(crate) fn repair_parts(
         continue;
     }
     let hp = health.hp;
-    let above = |pct: i32| hp > MAX_HP * pct / 100;
+    let above = |pct: i32| hp > MAX_HP.get() * pct / 100;
     let mut todo: Option<PartKind> = None;
     for (kind, bit, pct) in [
         (PartKind::PareBrise, DMG_GLASS_GONE, 45),
         (PartKind::PareChocAvant, DMG_FRONT_GONE, 40),
         (PartKind::Vitres, DMG_WINDOWS_GONE, 30),
         (PartKind::PareChocArriere, DMG_REAR_GONE, 20),
-        (PartKind::Capot, DMG_HOOD_GONE, CAR_PANELS_HP - 1),
-        (PartKind::PorteGauche, DMG_DOOR_L_GONE, CAR_PANELS_HP - 1),
-        (PartKind::PorteDroite, DMG_DOOR_R_GONE, CAR_PANELS_HP - 1),
+        (PartKind::Capot, DMG_HOOD_GONE, CAR_PANELS_HP.get() - 1),
+        (PartKind::PorteGauche, DMG_DOOR_L_GONE, CAR_PANELS_HP.get() - 1),
+        (PartKind::PorteDroite, DMG_DOOR_R_GONE, CAR_PANELS_HP.get() - 1),
     ] {
         if dmg.applied & bit != 0 && above(pct) {
             dmg.mask &= !bit;
@@ -305,7 +305,7 @@ pub(crate) fn animate_part_repairs(
 ) {
     let dt = time.delta_secs().min(0.05);
     for (e, mut r, mut tf, parent, gt) in &mut q {
-        r.t += dt / REPAIR_PART_FLIGHT;
+        r.t += dt / REPAIR_PART_FLIGHT.get();
         let t = r.t.min(1.0);
         let c1 = 1.70158;
         let c3 = c1 + 1.0;

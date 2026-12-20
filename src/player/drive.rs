@@ -40,6 +40,7 @@ pub(crate) struct DriveItem {
     trail: &'static mut SkidTrail,
     snd: &'static mut CarAudioState,
     rear_spin: &'static mut RearWheelSpin,
+    profile: Option<&'static PlayerProfile>,
 }
 
 /// Fait rouler tous les véhicules simulés sur cette machine (le joueur local
@@ -77,7 +78,7 @@ pub(crate) fn drive(
     let mut all: Vec<(Option<Entity>, OtherCar)> = remote
         .iter()
         .filter(|(_, status, _, _)| status.0 != STATUS_IMMUNE)
-        .map(|(otf, _, motion, remote)| (None, OtherCar { pos: otf.translation, rot: otf.rotation, vel: motion.vel, model: remote.model, boosting: motion.boosting, entity: None }))
+        .map(|(otf, _, motion, remote)| (None, OtherCar { pos: otf.translation, rot: otf.rotation, vel: motion.vel, model: remote.model, boosting: motion.boosting, entity: None, key: remote.index }))
         .collect();
     for c in q.iter() {
         if c.health.immune <= 0.0 && !c.car.out && c.car.placed_as.is_some() {
@@ -88,6 +89,7 @@ pub(crate) fn drive(
                 model: c.model.0,
                 boosting: c.effects.boost.is_some() && !c.health.dead,
                 entity: Some(c.entity),
+                key: c.car.slot,
             }));
         }
     }
@@ -142,6 +144,8 @@ fn drive_one(
     let is_local = c.local.is_some();
     let model = c.model.0;
     let index = c.car.slot;
+    // pouvoirs du profil du joueur (jamais sur la conduite : seulement les objets)
+    let powers = c.profile.map(|p| p.powers()).unwrap_or_default();
     let tf = &mut *c.tf;
     let car = &mut *c.car;
     let body = &mut *c.body;
@@ -172,6 +176,8 @@ fn drive_one(
         inv.booster = 0;
         inv.oil = 0;
         inv.rocket = 0;
+        inv.mine = 0;
+        inv.shield = 0;
         inv.selected = ItemKind::Booster;
         *effects = ActiveEffects::default();
         race.zone = Zone::Pickup;
@@ -187,13 +193,14 @@ fn drive_one(
 
     // ── Points de vie : minuteries, et réapparition après une mise hors service ──
     health.immune = (health.immune - dt).max(0.0);
+    health.shield = (health.shield - dt).max(0.0);
     health.hit_cooldown = (health.hit_cooldown - dt).max(0.0);
     if health.dead {
         if body.vel.length() < 0.5 {
             health.dead_wait += dt;
         }
         // Espace : on passe la "cinématique" de la voiture qui fume
-        if (health.dead_wait >= RESPAWN_DELAY || controls.action) && lives.0 == 0 {
+        if (health.dead_wait >= RESPAWN_DELAY.get() || controls.action) && lives.0 == 0 {
             // Plus aucune vie : fin de partie pour le joueur (voir
             // `game_flow`), élimination pour un PNJ
             car.out = true;
@@ -205,7 +212,7 @@ fn drive_one(
             }
             return;
         }
-        if health.dead_wait >= RESPAWN_DELAY || controls.action {
+        if health.dead_wait >= RESPAWN_DELAY.get() || controls.action {
             // Réapparition au milieu de la ligne d'arrivée, dans le sens de la
             // course, sauf si le camion y passe : alors juste derrière lui
             let a = safe_respawn_angle(ground, layout().start_u);
@@ -215,14 +222,12 @@ fn drive_one(
             place_car(tf, body, trail, race, Vec3::new(x, h, z), track_yaw(a));
             race.progress = 0.0; // le tour en cours repart de la ligne
             *effects = ActiveEffects::default();
-            health.hp = MAX_HP;
+            health.hp = MAX_HP.get();
             health.dead = false;
             health.dead_wait = 0.0;
-            health.immune = IMMUNITY_DURATION;
+            health.immune = IMMUNITY_DURATION.get();
             car_status.0 = health.status();
-            if is_local {
-                net.my_state = make_state(tf, car_status.0, model);
-            }
+            publish_state(net, is_local, index, make_state(tf, car_status.0, model), race.laps);
             return;
         }
     }
@@ -236,11 +241,9 @@ fn drive_one(
         let (x, z) = (p.x, p.y);
         let h = ground_height_at(ground, x, z);
         place_car(tf, body, trail, race, Vec3::new(x, h + 0.3, z), track_yaw(a));
-        health.immune = health.immune.max(FLIP_IMMUNITY);
+        health.immune = health.immune.max(FLIP_IMMUNITY.get());
         car_status.0 = health.status();
-        if is_local {
-            net.my_state = make_state(tf, car_status.0, model);
-        }
+        publish_state(net, is_local, index, make_state(tf, car_status.0, model), race.laps);
         return;
     }
 
@@ -262,66 +265,84 @@ fn drive_one(
     }
 
     // Sélection de l'objet, n'importe où sur la piste : molette (haut =
-    // précédent, bas = suivant) ou 1/2/3
+    // précédent, bas = suivant)
     {
-        const ORDER: [ItemKind; 3] = [ItemKind::Booster, ItemKind::Oil, ItemKind::Rocket];
-        let cur = ORDER.iter().position(|k| *k == inv.selected).unwrap_or(0);
+        let n = ITEM_ORDER.len();
+        let cur = ITEM_ORDER.iter().position(|k| *k == inv.selected).unwrap_or(0);
         if controls.select_step > 0 {
-            inv.selected = ORDER[(cur + 1) % 3];
+            inv.selected = ITEM_ORDER[(cur + 1) % n];
         } else if controls.select_step < 0 {
-            inv.selected = ORDER[(cur + 2) % 3];
+            inv.selected = ITEM_ORDER[(cur + n - 1) % n];
         }
         if let Some(kind) = controls.select {
             inv.selected = kind;
         }
     }
-    match race.zone {
-        Zone::Pickup => {
-            // Dans la zone verte, on reçoit automatiquement un exemplaire de
-            // chacun des objets que le mode permet (au plus un de chaque type).
-            let allowed = active_mode().rules.items;
-            inv.booster = allowed.booster as u8;
-            inv.oil = allowed.oil as u8;
-            inv.rocket = allowed.rocket as u8;
-        }
-        Zone::Use => {
-            // Utilisation : clic gauche sur l'objet sélectionné
-            if race.use_armed && !health.dead && !frozen && controls.use_item {
-                match inv.selected {
-                    ItemKind::Booster if inv.booster > 0 => {
-                        inv.booster -= 1;
-                        effects.boost = Some(Timer::from_seconds(BOOST_DURATION, TimerMode::Once));
-                        snd.boost_start = true;
-                    }
-                    ItemKind::Oil if inv.oil > 0 => {
-                        inv.oil -= 1;
-                        let drop_pos = pos2 - Vec2::new(forward.x, forward.z) * ITEM_DROP_BEHIND;
-                        request_item_use(net, 1, drop_pos, Vec2::ZERO, 0);
-                    }
-                    ItemKind::Rocket if inv.rocket > 0 => {
-                        inv.rocket -= 1;
-                        let fire_pos = pos2 + Vec2::new(forward.x, forward.z) * ITEM_FIRE_AHEAD;
-                        // chaque voiture tire la roquette de sa couleur
-                        request_item_use(net, 2, fire_pos, Vec2::new(forward.x, forward.z), rocket_style_for_model(model));
-                    }
-                    _ => {} // rien en stock pour cet objet
-                }
+    if race.zone == Zone::Pickup {
+        // Dans la zone verte, on reçoit automatiquement un exemplaire de
+        // chacun des objets que le mode permet (au plus un de chaque type).
+        let allowed = active_mode().rules.items;
+        inv.booster = allowed.booster as u8;
+        inv.oil = allowed.oil as u8;
+        inv.rocket = allowed.rocket as u8;
+        inv.mine = allowed.mine as u8;
+        inv.shield = allowed.shield as u8;
+    }
+    // Profil « objets à volonté » : le stock se remplit aussitôt, avec tous
+    // les objets (même ceux que le mode interdit)
+    if powers.items_unlimited {
+        inv.booster = 1;
+        inv.oil = 1;
+        inv.rocket = 1;
+        inv.mine = 1;
+        inv.shield = 1;
+    }
+    // Utilisation : clic gauche sur l'objet sélectionné, dans la zone rouge
+    // (armée depuis la zone grise), ou n'importe où avec le profil qui le permet
+    let can_use = powers.items_anywhere || (race.zone == Zone::Use && race.use_armed);
+    if can_use && !health.dead && !frozen && controls.use_item {
+        match inv.selected {
+            ItemKind::Booster if inv.booster > 0 => {
+                inv.booster -= 1;
+                effects.boost = Some(Timer::from_seconds(BOOST_DURATION.get(), TimerMode::Once));
+                snd.boost_start = true;
             }
+            ItemKind::Oil if inv.oil > 0 => {
+                inv.oil -= 1;
+                let drop_pos = pos2 - Vec2::new(forward.x, forward.z) * ITEM_DROP_BEHIND.get();
+                request_item_use(net, 1, drop_pos, Vec2::ZERO, 0, index);
+            }
+            ItemKind::Rocket if inv.rocket > 0 => {
+                inv.rocket -= 1;
+                let fire_pos = pos2 + Vec2::new(forward.x, forward.z) * ITEM_FIRE_AHEAD.get();
+                // chaque voiture tire la roquette de sa couleur
+                request_item_use(net, 2, fire_pos, Vec2::new(forward.x, forward.z), rocket_style_for_model(model), index);
+            }
+            ItemKind::Mine if inv.mine > 0 => {
+                inv.mine -= 1;
+                // posée derrière la voiture, comme la flaque d'huile
+                let drop_pos = pos2 - Vec2::new(forward.x, forward.z) * ITEM_DROP_BEHIND.get();
+                request_item_use(net, 3, drop_pos, Vec2::ZERO, 0, index);
+            }
+            ItemKind::Shield if inv.shield > 0 => {
+                inv.shield -= 1;
+                health.shield = SHIELD_DURATION.get();
+            }
+            _ => {} // rien en stock pour cet objet
         }
-        Zone::Neutral => {}
     }
 
     // ── Effet "flaque d'huile" : on glisse et on ralentit tant qu'on est
     // dedans, et encore un moment après (comme le camion) : l'arrière chasse
     // de gauche à droite, les roues arrière patinent et fument ──
-    let in_oil = net.oil.iter().any(|o| o.pos.distance(pos2) < OIL_RADIUS);
+    let in_oil = net.oil.iter().any(|o| o.pos.distance(pos2) < OIL_RADIUS.get());
     if in_oil {
-        effects.oil_time = OIL_EFFECT_TIME;
+        effects.oil_time = OIL_EFFECT_TIME.get();
     }
     effects.oil_time = (effects.oil_time - dt).max(0.0);
-    let oil = effects.oil_time / OIL_EFFECT_TIME;
+    let oil = effects.oil_time / OIL_EFFECT_TIME.get();
     if oil > 0.0 {
-        effects.oil_phase += dt * OIL_WOBBLE_FREQ;
+        effects.oil_phase += dt * OIL_WOBBLE_FREQ.get();
     } else {
         effects.oil_phase = 0.0;
     }
@@ -329,7 +350,7 @@ fn drive_one(
     // qui part), sans changer de trajectoire, à plat sur ses roues
     {
         let target = if body.no_wheel_time == 0.0 && !body.flipped {
-            OIL_WOBBLE * oil * effects.oil_phase.sin() * (body.speed.abs() / 8.0).min(1.0)
+            OIL_WOBBLE.get() * oil * effects.oil_phase.sin() * (body.speed.abs() / 8.0).min(1.0)
         } else {
             effects.oil_wobble // en l'air : on n'y touche pas
         };
@@ -374,12 +395,12 @@ fn drive_one(
     // Frein à main + accélérateur, presque à l'arrêt : roues avant bloquées,
     // roues arrière qui patinent sur place (en tournant ou non) ; avec la
     // direction en plus, la voiture pivote : c'est le donut
-    let burnout = handbrake && throttle && body.speed.abs() < DONUT_MAX_SPEED;
+    let burnout = handbrake && throttle && body.speed.abs() < DONUT_MAX_SPEED.get();
     let donut = burnout && controls.steer != 0.0;
     // Fin de donut en gardant l'accélérateur : petit boost au moment où l'on
     // relâche le frein à main
     if burnout {
-        effects.donut_recent = DONUT_EXIT_WINDOW;
+        effects.donut_recent = DONUT_EXIT_WINDOW.get();
     } else {
         effects.donut_recent = (effects.donut_recent - dt).max(0.0);
     }
@@ -387,7 +408,7 @@ fn drive_one(
     effects.handbrake_was = controls.handbrake;
     if released && throttle && effects.donut_recent > 0.0 {
         effects.donut_recent = 0.0;
-        effects.donut_kick = DONUT_EXIT_BOOST;
+        effects.donut_kick = DONUT_EXIT_BOOST.get();
     }
     // (lâcher l'accélérateur ou freiner y met fin)
     if !throttle || handbrake || brake {
@@ -421,14 +442,20 @@ fn drive_one(
         collide_with_cars: health.immune <= 0.0,
         donut,
         // plus elle est abîmée, moins elle roule bien (et elle tire d'un côté)
-        wear: if dead { 0.0 } else { 1.0 - health.hp as f32 / MAX_HP as f32 },
+        wear: if dead { 0.0 } else { 1.0 - health.hp as f32 / MAX_HP.get() as f32 },
         pull: {
-            let wear = (1.0 - health.hp as f32 / MAX_HP as f32).max(0.0);
+            let wear = (1.0 - health.hp as f32 / MAX_HP.get() as f32).max(0.0);
             let side = if index % 2 == 0 { 1.0 } else { -1.0 };
-            side * WEAR_PULL * wear.powf(1.5)
+            side * WEAR_PULL.get() * wear.powf(1.5)
         },
     };
+    // (vitesse d'avant les chocs de cette image : qui fonçait sur qui)
+    let vel_before = body.vel.xz();
     let report = step_vehicle(tf, body, &mut car_steer.angle, &car_dims(model), &input, ground, others, dt);
+    // l'auteur du dernier coup reçu ne compte que quelques secondes
+    if let Some((_, age)) = &mut health.last_hit {
+        *age += dt;
+    }
     // Dégâts des chocs, dans l'ordre où ils sont arrivés
     // Sur le plateau du camion, les petits chocs (roues sur les jointures,
     // bas de caisse qui touche) font un "bonk" sourd au lieu d'un bruit de tôle
@@ -441,35 +468,65 @@ fn drive_one(
     // ── Choc au booster entre deux voitures ──
     // Celle qui fonce au boost projette celle qu'elle percute : -30 PV si le
     // coup est franc (droit dessus), -15 sinon ; elle-même ne perd que 5 PV.
+    // Les deux en plein boost qui se rentrent franchement dedans : -20 PV
+    // chacune (chaque machine compte pour sa voiture).
     // Chaque machine s'occupe de ses propres voitures : la percutée se fait
     // projeter chez elle, celle qui percute encaisse ses 5 PV chez elle.
     let mut rammed = false; // ce choc a déjà été compté (pas de dégâts de choc en plus)
-    let launch = |tf: &mut Transform, body: &mut VehicleBody, health: &mut Health, lives: &mut Lives, effects: &mut ActiveEffects, push: Vec2, franc: bool| {
-        let dmg = if franc { BOOST_RAM_DAMAGE_FRANC } else { BOOST_RAM_DAMAGE };
+    let launch = |tf: &mut Transform, body: &mut VehicleBody, health: &mut Health, lives: &mut Lives, effects: &mut ActiveEffects, push: Vec2, franc: bool, by: u8| {
+        health.hit_by(by);
+        let dmg = if franc { BOOST_RAM_DAMAGE_FRANC.get() } else { BOOST_RAM_DAMAGE.get() };
         // projetée dans le sens où fonçait l'autre, en l'air, en vrille
         let k = if franc { 1.0 } else { 0.6 };
         let fwd = body.forward().xz().normalize_or_zero();
-        body.vel += Vec3::new(push.x, 0.0, push.y) * BOOST_RAM_PUSH * k + Vec3::Y * BOOST_RAM_LIFT * k;
+        body.vel += Vec3::new(push.x, 0.0, push.y) * BOOST_RAM_PUSH.get() * k + Vec3::Y * BOOST_RAM_LIFT.get() * k;
         // (décollée tout de suite : sinon ses suspensions encore au sol
         // amortissent l'envol)
         tf.translation.y += 0.3 * k;
         body.launched = 0.4;
         let roll = if push.dot(Vec2::new(-fwd.y, fwd.x)) > 0.0 { -1.0 } else { 1.0 };
-        body.ang_vel += body.rot * Vec3::NEG_Z * (roll * BOOST_RAM_SPIN * k) + Vec3::Y * (roll * 2.0 * k);
+        body.ang_vel += body.rot * Vec3::NEG_Z * (roll * BOOST_RAM_SPIN.get() * k) + Vec3::Y * (roll * 2.0 * k);
         if health.damage(dmg) {
             knock_out(lives, effects);
         }
-        effects.ram_cooldown = BOOST_RAM_COOLDOWN;
+        effects.ram_cooldown = BOOST_RAM_COOLDOWN.get();
     };
     // Percutée par une voiture simulée ici (le joueur ou un PNJ, qui a
     // détecté le choc de son côté)
-    if let Some(k) = rams.iter().position(|r| r.victim == entity) {
+    // (les deux voitures étant simulées ici, celle qui détecte le choc le
+    // compte pour les deux : l'autre, déjà repoussée, ne le verrait plus)
+    while let Some(k) = rams.iter().position(|r| r.victim == entity) {
         let r = rams.swap_remove(k);
-        if !immune && effects.ram_cooldown <= 0.0 {
-            launch(tf, body, health, lives, effects, r.push, r.franc);
-            snd.impact = snd.impact.max(BIG_IMPACT_SPEED);
-            impact_events.send(VehicleImpact { entity, position: tf.translation + Vec3::Y * 0.6, normal: Vec3::new(r.push.x, 0.0, r.push.y), speed: BIG_IMPACT_SPEED * 2.0, kind: ImpactKind::Car });
-            rammed = true;
+        if immune {
+            continue;
+        }
+        match r.what {
+            RamKind::Launch if effects.ram_cooldown <= 0.0 => {
+                launch(tf, body, health, lives, effects, r.push, r.franc, r.by);
+                snd.impact = snd.impact.max(BIG_IMPACT_SPEED.get());
+                impact_events.send(VehicleImpact { entity, position: tf.translation + Vec3::Y * 0.6, normal: Vec3::new(r.push.x, 0.0, r.push.y), speed: BIG_IMPACT_SPEED.get() * 2.0, kind: ImpactKind::Car });
+                rammed = true;
+            }
+            RamKind::Clash if effects.ram_cooldown <= 0.0 => {
+                health.hit_by(r.by);
+                if health.damage(BOOST_CLASH_DAMAGE.get()) {
+                    knock_out(lives, effects);
+                }
+                effects.ram_cooldown = BOOST_RAM_COOLDOWN.get();
+                snd.impact = snd.impact.max(BIG_IMPACT_SPEED.get());
+                rammed = true;
+            }
+            RamKind::Hit(role) if health.hit_cooldown <= 0.0 => {
+                if role != CarHitRole::Attacker {
+                    health.hit_by(r.by);
+                }
+                if health.damage(role.damage()) {
+                    knock_out(lives, effects);
+                }
+                health.hit_cooldown = COLLISION_COOLDOWN.get();
+                snd.impact = snd.impact.max(SMALL_IMPACT_SPEED.get() * 2.0);
+            }
+            _ => {}
         }
     }
     for hit in report.impacts.iter().filter(|h| h.kind == ImpactKind::Car) {
@@ -491,37 +548,55 @@ fn drive_one(
         let other_aim = other_fwd.dot(-to_other);
         // (vitesses d'avant le choc : celle de l'autre n'a pas encore bougé)
         let closing = (body.vel.xz() - other.vel).dot(to_other).max(hit.speed);
-        if closing < BOOST_RAM_MIN_SPEED {
+        if closing < BOOST_RAM_MIN_SPEED.get() {
             continue;
+        }
+        // les deux en plein boost, droit l'un sur l'autre : -20 PV chacune
+        if boosting && other.boosting && my_aim >= BOOST_RAM_FRANC_AIM.get() && other_aim >= BOOST_RAM_FRANC_AIM.get() {
+            health.hit_by(other.key);
+            if health.damage(BOOST_CLASH_DAMAGE.get()) {
+                knock_out(lives, effects);
+            }
+            effects.ram_cooldown = BOOST_RAM_COOLDOWN.get();
+            snd.impact = snd.impact.max(BIG_IMPACT_SPEED.get());
+            impact_events.send(VehicleImpact { entity, position: hit.point, normal: hit.normal, speed: BIG_IMPACT_SPEED.get() * 2.0, kind: ImpactKind::Car });
+            commands.spawn(ShockwaveRequest { pos: hit.point, axis: Vec3::new(to_other.x, 0.0, to_other.y) });
+            if let Some(victim) = other.entity {
+                rams.push(Ram { victim, push: Vec2::ZERO, franc: true, by: index, what: RamKind::Clash });
+            }
+            rammed = true;
+            break;
         }
         // un joueur distant qui fonce sur nous au boost (chez lui, il ne
         // sait pas qu'il nous projette : c'est à nous de le faire)
         let hit_by_remote = other.entity.is_none() && other.boosting && (!boosting || other_aim > my_aim) && other_aim > 0.3;
         if hit_by_remote {
             let push = if other.vel.length() > 1.0 { other.vel.normalize() } else { other_fwd };
-            launch(tf, body, health, lives, effects, push, other_aim >= BOOST_RAM_FRANC_AIM);
-            snd.impact = snd.impact.max(BIG_IMPACT_SPEED);
-            impact_events.send(VehicleImpact { entity, position: hit.point, normal: hit.normal, speed: BIG_IMPACT_SPEED * 2.0, kind: ImpactKind::Car });
+            launch(tf, body, health, lives, effects, push, other_aim >= BOOST_RAM_FRANC_AIM.get(), other.key);
+            commands.spawn(ShockwaveRequest { pos: hit.point, axis: Vec3::new(to_other.x, 0.0, to_other.y) });
+            snd.impact = snd.impact.max(BIG_IMPACT_SPEED.get());
+            impact_events.send(VehicleImpact { entity, position: hit.point, normal: hit.normal, speed: BIG_IMPACT_SPEED.get() * 2.0, kind: ImpactKind::Car });
             rammed = true;
         } else if boosting && my_aim > 0.3 && (!other.boosting || my_aim >= other_aim) {
             // c'est nous qui fonçons : 5 PV seulement
-            if health.damage(BOOST_RAM_SELF_DAMAGE) {
+            commands.spawn(ShockwaveRequest { pos: hit.point, axis: Vec3::new(to_other.x, 0.0, to_other.y) });
+            if health.damage(BOOST_RAM_SELF_DAMAGE.get()) {
                 knock_out(lives, effects);
             }
-            effects.ram_cooldown = BOOST_RAM_COOLDOWN;
-            snd.impact = snd.impact.max(BIG_IMPACT_SPEED);
+            effects.ram_cooldown = BOOST_RAM_COOLDOWN.get();
+            snd.impact = snd.impact.max(BIG_IMPACT_SPEED.get());
             impact_events.send(VehicleImpact { entity, position: hit.point, normal: hit.normal, speed: hit.speed, kind: ImpactKind::Car });
             // la voiture percutée, si elle est simulée ici, sera projetée
             if let Some(victim) = other.entity {
                 let push = if body.vel.xz().length() > 1.0 { body.vel.xz().normalize() } else { my_fwd };
-                rams.push(Ram { victim, push, franc: my_aim >= BOOST_RAM_FRANC_AIM });
+                rams.push(Ram { victim, push, franc: my_aim >= BOOST_RAM_FRANC_AIM.get(), by: index, what: RamKind::Launch });
             }
             rammed = true;
         }
         break;
     }
     if rammed {
-        health.hit_cooldown = health.hit_cooldown.max(COLLISION_COOLDOWN);
+        health.hit_cooldown = health.hit_cooldown.max(COLLISION_COOLDOWN.get());
     }
     for hit in &report.impacts {
         if rammed && hit.kind == ImpactKind::Car {
@@ -539,27 +614,49 @@ fn drive_one(
         // Atterrissage à l'endroit : juste un "floc" ou un "bonk", pas de dégâts
         if hit.kind == ImpactKind::Landing {
             if on_truck {
-                snd.deck_hit = snd.deck_hit.max(hit.speed.min(BIG_IMPACT_SPEED * 0.9));
+                snd.deck_hit = snd.deck_hit.max(hit.speed.min(BIG_IMPACT_SPEED.get() * 0.9));
             } else {
-                snd.mud_hit = snd.mud_hit.max(hit.speed.min(BIG_IMPACT_SPEED * 0.9));
+                snd.mud_hit = snd.mud_hit.max(hit.speed.min(BIG_IMPACT_SPEED.get() * 0.9));
             }
             continue;
         }
-        if on_truck && hit.kind == ImpactKind::Truck && hit.speed < BIG_IMPACT_SPEED {
+        if on_truck && hit.kind == ImpactKind::Truck && hit.speed < BIG_IMPACT_SPEED.get() {
             snd.deck_hit = snd.deck_hit.max(hit.speed);
             continue;
         }
         // le son du choc, lui, se joue même sans dégâts (délai entre deux chocs)
-        if on_truck && hit.speed < BIG_IMPACT_SPEED {
+        if on_truck && hit.speed < BIG_IMPACT_SPEED.get() {
             snd.deck_hit = snd.deck_hit.max(hit.speed);
-        } else if hit.kind == ImpactKind::Ground && hit.speed < BIG_IMPACT_SPEED {
+        } else if hit.kind == ImpactKind::Ground && hit.speed < BIG_IMPACT_SPEED.get() {
             // la caisse qui tape dans la boue : un "floc" sourd, pas de la tôle
             snd.mud_hit = snd.mud_hit.max(hit.speed);
         } else {
             snd.impact = snd.impact.max(hit.speed);
         }
-        if health.impact(hit.speed) {
-            knock_out(lives, effects);
+        if hit.kind == ImpactKind::Car {
+            // Choc entre deux voitures (sans booster) : voir `car_hit_damage`
+            if health.hit_cooldown <= 0.0 {
+                if let Some((role, other)) = car_hit_role(tf.translation, vel_before, hit, others) {
+                    if role != CarHitRole::Attacker {
+                        health.hit_by(other.key);
+                    }
+                    if health.damage(role.damage()) {
+                        knock_out(lives, effects);
+                    }
+                    health.hit_cooldown = COLLISION_COOLDOWN.get();
+                    // l'autre voiture, si elle est simulée ici
+                    if let Some(victim) = other.entity {
+                        rams.push(Ram { victim, push: Vec2::ZERO, franc: false, by: index, what: RamKind::Hit(role.other()) });
+                    }
+                }
+            }
+        } else {
+            if hit.kind == ImpactKind::Truck && hit.speed >= SMALL_IMPACT_SPEED.get() {
+                health.hit_by(KILLER_TRUCK);
+            }
+            if health.impact(hit.speed) {
+                knock_out(lives, effects);
+            }
         }
         if hit.speed > 0.0 {
             impact_events.send(VehicleImpact { entity, position: hit.point, normal: hit.normal, speed: hit.speed, kind: hit.kind });
@@ -611,7 +708,7 @@ fn drive_one(
         let on_ground = wheel_contact.iter().zip(wheel_on_platform.iter()).any(|(c, p)| *c && !*p);
         snd.mud = if on_ground {
             let wear = ground.terrain.wear_at(pos.x, pos.z);
-            (rel.length() / MAX_SPEED).clamp(0.0, 1.0) * (0.35 + 0.65 * wear)
+            (rel.length() / MAX_SPEED.get()).clamp(0.0, 1.0) * (0.35 + 0.65 * wear)
         } else {
             0.0
         };
@@ -634,7 +731,7 @@ fn drive_one(
             u >= TRUCK_RAMP_LEN && u <= TRUCK_RAMP_LEN + TRUCK_BED_LEN && v.abs() <= o.half_width
         })
     });
-    let eligible = !health.dead && bed && health.platform_off < HEAL_GRACE;
+    let eligible = !health.dead && bed && health.platform_off < HEAL_GRACE.get();
     // Une seule voiture soignée à la fois : la première arrivée garde la
     // priorité jusqu'à ce qu'une de ses roues sorte du plateau
     if eligible {
@@ -647,7 +744,7 @@ fn drive_one(
     health.healing = eligible && heal_slot.0 == Some(entity);
     health.heal_blocked = eligible && !health.healing;
     if health.healing {
-        if health.hp < MAX_HP {
+        if health.hp < MAX_HP.get() {
             // Voxels perdus : on ne se soigne qu'avec ceux qu'on a ramassés
             // et rapportés (chacun vaut sa part de la vie totale)
             // (soins renforcés pendant un événement camion)
@@ -661,13 +758,13 @@ fn drive_one(
             // à 0,9999 au lieu de 1, et le dernier PV ne venait jamais)
             while health.heal_acc >= 1.0 - 1e-3 {
                 health.heal_acc -= 1.0;
-                health.hp = (health.hp + 1).min(MAX_HP);
+                health.hp = (health.hp + 1).min(MAX_HP.get());
             }
-            if health.hp >= MAX_HP {
+            if health.hp >= MAX_HP.get() {
                 health.just_restored = true; // voiture remise à neuf
             }
         }
-        if health.hp >= MAX_HP {
+        if health.hp >= MAX_HP.get() {
             // remise à neuf : on repart de zéro
             health.voxels_lost = 0;
             health.heal_credit = 0.0;
@@ -683,16 +780,16 @@ fn drive_one(
     let mark_rot = Quat::from_rotation_y(body.yaw);
     if just_landed && !rear_on_platform {
         spawn_skid_pair(commands, skid, ground, pos, right, mark_rot);
-        trail.timer = SKID_INTERVAL;
+        trail.timer = SKID_INTERVAL.get();
     }
     // Frein à main, ou frein normal appuyé alors qu'on roule encore vite en
     // avant ; ou pneus qui glissent franchement de côté (dérapage)
     let lateral_slip = (v.dot(right)).abs();
     let braking_hard = !airborne
         && !rear_on_platform
-        && ((handbrake && body.speed.abs() > SKID_HANDBRAKE_SPEED)
-            || (brake && body.speed > SKID_BRAKE_SPEED)
-            || lateral_slip > SKID_SLIP_SPEED
+        && ((handbrake && body.speed.abs() > SKID_HANDBRAKE_SPEED.get())
+            || (brake && body.speed > SKID_BRAKE_SPEED.get())
+            || lateral_slip > SKID_SLIP_SPEED.get()
             || burnout
             || kick);
 
@@ -707,7 +804,7 @@ fn drive_one(
     let t = effects.burn_phase;
     let surge = 0.72 + 0.2 * (t * 2.3).sin() + 0.08 * (t * 7.7 + 1.3).sin();
     rear_spin.0 = if spinning {
-        DONUT_WHEEL_SPIN * if kick { 1.0 } else { surge }
+        DONUT_WHEEL_SPIN.get() * if kick { 1.0 } else { surge }
     } else if oil_slip {
         // elles tournent plus vite que la voiture n'avance
         (body.speed.abs() * 1.6).max(8.0) * body.speed.signum()
@@ -716,7 +813,7 @@ fn drive_one(
     };
     trail.smoke_timer -= dt;
     if (spinning || oil_slip) && trail.smoke_timer <= 0.0 {
-        trail.smoke_timer = if spinning { TIRE_SMOKE_INTERVAL } else { TIRE_SMOKE_INTERVAL * 1.5 };
+        trail.smoke_timer = if spinning { TIRE_SMOKE_INTERVAL.get() } else { TIRE_SMOKE_INTERVAL.get() * 1.5 };
         let rear = pos - forward * 1.2;
         for side in [-1.0_f32, 1.0] {
             let wheel = rear + right * (0.95 * side) + Vec3::Y * 0.3;
@@ -770,8 +867,16 @@ fn drive_one(
 
 
     car_status.0 = health.status();
+    let mut state = make_state_boost(tf, car_status.0, model, boosting);
+    // (bouclier : les autres joueurs voient la bulle)
+    if health.shield > 0.0 {
+        state[8] += STATE_SHIELD_FLAG;
+    }
+    if !is_local {
+        publish_state(net, false, index, state, race.laps);
+    }
     if is_local {
-        net.my_state = make_state_boost(tf, car_status.0, model, boosting);
+        net.my_state = state;
     }
 }
 
@@ -790,7 +895,7 @@ pub(crate) fn truck_free_angle(ground: &Ground, wanted: f32) -> f32 {
     let margin = 3.0; // une voiture : on ne réapparaît ni dans le camion ni collé à lui
     if u > u_min - margin && u < u_max + margin && v.abs() < obs.half_width + margin {
         let rear = obs.anchor + obs.forward() * u_min;
-        track_angle(rear) - RESPAWN_BEHIND_TRUCK / r
+        track_angle(rear) - RESPAWN_BEHIND_TRUCK.get() / r
     } else {
         wanted
     }
@@ -810,8 +915,8 @@ pub(crate) fn safe_respawn_angle(ground: &Ground, wanted: f32) -> f32 {
     // position de la réapparition par rapport à l'arrière du camion
     // (positive : devant lui, dans le sens de la course)
     let s = wrap(wanted - a_rear);
-    let gap = RESPAWN_BEHIND_TRUCK / r;
-    if s > -gap && s < length + RESPAWN_TRUCK_CLEAR / r {
+    let gap = RESPAWN_BEHIND_TRUCK.get() / r;
+    if s > -gap && s < length + RESPAWN_TRUCK_CLEAR.get() / r {
         a_rear - gap
     } else {
         wanted
@@ -824,4 +929,85 @@ pub(crate) struct Ram {
     victim: Entity,
     push: Vec2,
     franc: bool,
+    /// Numéro de la voiture qui fonce
+    by: u8,
+    /// Ce que subit la voiture percutée : projetée par un boost, choc de
+    /// deux boosts face à face, ou simple choc (son rôle : attaquée...)
+    what: RamKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RamKind {
+    Launch,
+    Clash,
+    Hit(CarHitRole),
+}
+
+/// Rôle d'une voiture dans un choc entre deux voitures (sans booster)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum CarHitRole {
+    /// Elle rentre dans l'autre : -5 PV
+    Attacker,
+    /// L'autre lui rentre dedans : -10 PV
+    Victim,
+    /// On ne sait pas : -10 PV
+    Unclear,
+}
+
+impl CarHitRole {
+    fn damage(self) -> i32 {
+        match self {
+            CarHitRole::Attacker => CAR_HIT_ATTACKER_DAMAGE.get(),
+            CarHitRole::Victim => CAR_HIT_VICTIM_DAMAGE.get(),
+            CarHitRole::Unclear => CAR_HIT_UNCLEAR_DAMAGE.get(),
+        }
+    }
+
+    /// Le rôle de l'autre voiture
+    fn other(self) -> Self {
+        match self {
+            CarHitRole::Attacker => CarHitRole::Victim,
+            CarHitRole::Victim => CarHitRole::Attacker,
+            CarHitRole::Unclear => CarHitRole::Unclear,
+        }
+    }
+}
+
+/// Choc entre deux voitures sans booster : notre rôle, et l'autre voiture.
+/// Celle qui rentre dans l'autre (l'attaquante) perd 5 PV, l'attaquée 10 PV ;
+/// si on ne peut pas dire laquelle fonce sur l'autre, les deux perdent 10 PV.
+/// Chaque machine fait le calcul pour sa propre voiture, avec les vitesses
+/// d'avant le choc : les deux arrivent au même verdict.
+fn car_hit_role(me: Vec3, my_vel: Vec2, hit: &Impact, others: &[OtherCar]) -> Option<(CarHitRole, OtherCar)> {
+    let other = others.iter().min_by(|a, b| a.pos.xz().distance(hit.point.xz()).total_cmp(&b.pos.xz().distance(hit.point.xz())))?;
+    let to_other = (other.pos.xz() - me.xz()).normalize_or_zero();
+    // vitesse de chacune vers l'autre
+    let mine = my_vel.dot(to_other);
+    let theirs = other.vel.dot(-to_other);
+    // (vitesses d'avant le choc seulement : une voiture qui en pousse une
+    // autre à l'arrêt ne l'abîme pas)
+    if mine + theirs < CAR_HIT_MIN_SPEED.get() {
+        return None; // simple frottement
+    }
+    let role = if mine - theirs > CAR_HIT_CLEAR_MARGIN.get() {
+        CarHitRole::Attacker
+    } else if theirs - mine > CAR_HIT_CLEAR_MARGIN.get() {
+        CarHitRole::Victim
+    } else {
+        CarHitRole::Unclear
+    };
+    debug!("Choc entre voitures : moi {mine:.1} m/s vers l'autre, elle {theirs:.1} m/s vers moi : {role:?}");
+    Some((role, *other))
+}
+
+/// État d'une voiture simulée ici, pour les autres joueurs : le nôtre (envoyé
+/// par `net_send`), ou celui d'un PNJ chez l'hôte d'une partie en réseau
+/// (ajouté aux positions envoyées à tous)
+fn publish_state(net: &mut Net, is_local: bool, index: u8, mut state: CarState, laps: u32) {
+    if is_local {
+        net.my_state = state;
+    } else if net.enabled && matches!(net.role, Role::Host) {
+        state[9] = laps.min(255) as f32;
+        net.bot_states.insert(index, state);
+    }
 }

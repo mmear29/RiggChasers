@@ -80,7 +80,7 @@ pub(crate) fn zone_mix(angle: f32, r: f32) -> [f32; 3] {
 /// Mollesse du sol en un point (0 = béton, 1 = terre, plus = boue)
 pub(crate) fn soil_softness(angle: f32, r: f32) -> f32 {
     let w = zone_mix(angle, r);
-    w[0] * SOIL_GREEN + w[1] * SOIL_GREY + w[2] * SOIL_RED
+    w[0] * SOIL_GREEN.get() + w[1] * SOIL_GREY.get() + w[2] * SOIL_RED.get()
 }
 
 /// Mollesse du sol en un point du monde

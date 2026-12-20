@@ -10,7 +10,7 @@ pub(crate) struct CarMenu;
 #[derive(Component)]
 pub(crate) struct CarButton(pub(crate) u8);
 
-pub(crate) fn spawn_car_menu(commands: &mut Commands, asset_server: &AssetServer, fonts: &HudFonts, setup: &MatchSetup, online: bool) {
+pub(crate) fn spawn_car_menu(commands: &mut Commands, asset_server: &AssetServer, fonts: &HudFonts, setup: &MatchSetup, online: bool, npc_list_open: bool) {
     commands
         .spawn((
             Node {
@@ -89,11 +89,46 @@ pub(crate) fn spawn_car_menu(commands: &mut Commands, asset_server: &AssetServer
                     });
                 }
             });
-            // Solo : affronter un PNJ, qui part à côté de nous sur la ligne
+            // Solo : affronter des PNJ (liste déroulante, 0 à 5), qui partent à
+            // côté de nous sur la ligne
             if !online {
-                root.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(16.0), ..default() }).with_children(|row| {
-                    let mark = if setup.npc { "☑" } else { "☐" };
-                    menu_button(row, fonts, &format!("{mark}  Affronter un PNJ"), MenuAction::ToggleNpc);
+                root.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(16.0), align_items: AlignItems::FlexStart, ..default() }).with_children(|row| {
+                    let count = if setup.npc { setup.bots } else { 0 };
+                    let label = |n: u8| match n {
+                        0 => "aucun".to_string(),
+                        n => n.to_string(),
+                    };
+                    row.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|col| {
+                        let arrow = if npc_list_open { "▴" } else { "▾" };
+                        menu_button(col, fonts, &format!("PNJ : {}  {arrow}", label(count)), MenuAction::ToggleNpcList);
+                        // la liste s'ouvre vers le haut, par-dessus les voitures
+                        if npc_list_open {
+                            col.spawn((
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    bottom: Val::Percent(100.0),
+                                    left: Val::Px(0.0),
+                                    flex_direction: FlexDirection::Column,
+                                    padding: UiRect::all(Val::Px(4.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgba(0.05, 0.06, 0.1, 0.96)),
+                                BorderRadius::all(Val::Px(8.0)),
+                                GlobalZIndex(30),
+                            ))
+                            .with_children(|list| {
+                                for n in 0..=MAX_SOLO_BOTS {
+                                    let tick = if n == count { "●" } else { "○" };
+                                    let text = match n {
+                                        0 => "Aucun PNJ".to_string(),
+                                        1 => "1 PNJ".to_string(),
+                                        n => format!("{n} PNJ"),
+                                    };
+                                    menu_option(list, fonts, &format!("{tick}  {text}"), MenuAction::PickNpcCount(n));
+                                }
+                            });
+                        }
+                    });
                     if setup.npc {
                         let level = match setup.difficulty {
                             Difficulty::Easy => "facile",
@@ -128,7 +163,7 @@ pub(crate) fn car_menu_buttons(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut buttons: Query<(&Interaction, &CarButton, &mut BackgroundColor, &mut BorderColor), Changed<Interaction>>,
-    mut local: Query<(Entity, &mut DrivenCar, &mut CarModel, &mut CarDamage), With<LocalCar>>,
+    mut local: Query<(Entity, &mut DrivenCar, &mut CarModel, &mut CarDamage, &mut PlayerProfile), With<LocalCar>>,
     (selected, mut active, mut mode): (Res<crate::editor::SelectedCircuit>, ResMut<ActiveCircuit>, ResMut<ActiveModeId>),
 ) {
     for (interaction, button, mut bg, mut border) in &mut buttons {
@@ -155,23 +190,42 @@ pub(crate) fn car_menu_buttons(
                 }
                 // et le mode choisi (avant que les vies soient distribuées)
                 mode.set(&selected.mode);
+                set_testing(false);
                 setup.start_match(); // les PNJ éventuels prennent place sur la grille
                 // Le menu disparaît avec le changement d'écran ; la partie démarre
                 next_screen.set(AppState::Playing);
-                if let Ok((entity, mut car, mut car_model, mut damage)) = local.get_single_mut() {
-                    // voiture neuve (son apparence est reconstruite juste après)
-                    *damage = CarDamage::default();
-                    car.placed_as = None; // partie neuve : retour sur la grille, 3 vies
-                    car.out = false;
-                    car_model.0 = button.0;
+                if let Ok((entity, mut car, mut car_model, mut damage, mut profile)) = local.get_single_mut() {
                     let color = color_for(net.my_index.unwrap_or(0));
-                    let mut body = Handle::default();
-                    commands.entity(entity).despawn_descendants().with_children(|p| {
-                        body = car_visuals(p, &mut meshes, &mut materials, &models, button.0, color, true);
-                    });
-                    car.body = body;
+                    prepare_local_car(&mut commands, entity, (&mut car, &mut car_model, &mut damage, &mut profile), &models, &mut meshes, &mut materials, button.0, color);
                 }
             }
         }
     }
+}
+
+/// Voiture locale prête pour une nouvelle partie : profil Joueur, voiture
+/// neuve de ce modèle, retour sur la grille (solo, ou départ en réseau)
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_local_car(
+    commands: &mut Commands,
+    entity: Entity,
+    (car, car_model, damage, profile): (&mut DrivenCar, &mut CarModel, &mut CarDamage, &mut PlayerProfile),
+    models: &CarModels,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    model: u8,
+    color: Color,
+) {
+    // partie normale : profil Joueur
+    profile.0 = ProfileKind::Joueur;
+    // voiture neuve (son apparence est reconstruite juste après)
+    *damage = CarDamage::default();
+    car.placed_as = None; // partie neuve : retour sur la grille, 3 vies
+    car.out = false;
+    car_model.0 = model;
+    let mut body = Handle::default();
+    commands.entity(entity).despawn_descendants().with_children(|p| {
+        body = car_visuals(p, meshes, materials, models, model, color, true);
+    });
+    car.body = body;
 }

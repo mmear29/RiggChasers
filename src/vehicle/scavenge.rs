@@ -52,11 +52,11 @@ pub(crate) fn collect_voxels(
             continue;
         }
         let count = in_bag.entry(lv.owner).or_insert(0);
-        if *count >= VOXEL_BAG_MAX {
+        if *count >= VOXEL_BAG_MAX.get() {
             continue; // sac plein
         }
         let center = car_tf.translation + Vec3::Y * 0.6;
-        if lv.pickable_in > 0.0 || tf.translation.distance(center) > VOXEL_PICKUP_RADIUS {
+        if lv.pickable_in > 0.0 || tf.translation.distance(center) > VOXEL_PICKUP_RADIUS.get() {
             continue;
         }
         // (sa place dans la grappe est calculée par `trail_voxels`)
@@ -90,12 +90,12 @@ pub(crate) fn trail_voxels(
     let rear = dims.body.4.max(1.0);
     let yaw_rot = Quat::from_rotation_y(body.yaw);
     // le tas suit juste derrière le pare-chocs, au ras du sol
-    let anchor = car_tf.translation + yaw_rot * Vec3::new(0.0, VOXEL_SIZE * 0.6, rear + VOXEL_BAG_GAP);
+    let anchor = car_tf.translation + yaw_rot * Vec3::new(0.0, VOXEL_SIZE * 0.6, rear + VOXEL_BAG_GAP.get());
     let t = time.elapsed_secs();
     // Grappe serrée : les voxels se rangent en petit tas arrondi (points
     // répartis sur une demi-boule), d'autant plus gros qu'ils sont nombreux
     let n = q.iter().filter(|(_, _, lv)| lv.owner == car).count().max(1);
-    let radius = VOXEL_SIZE * VOXEL_BAG_SPACING * 0.62 * (n as f32).cbrt();
+    let radius = VOXEL_SIZE * VOXEL_BAG_SPACING.get() * 0.62 * (n as f32).cbrt();
     for (i, (mut tr, mut tf, _)) in q.iter_mut().filter(|(_, _, lv)| lv.owner == car).enumerate() {
         let k = (i as f32 + 0.5) / n as f32;
         let y = 1.0 - k; // du haut vers le bas de la demi-boule
@@ -105,7 +105,7 @@ pub(crate) fn trail_voxels(
         let pile = Vec3::new(ang.cos() * ring, y * 0.8, ang.sin() * ring) * radius * depth;
         tr.offset = pile;
         let target = anchor + yaw_rot * tr.offset + Vec3::Y * (0.03 * (t * 6.0 + i as f32).sin());
-        let acc = (target - tf.translation) * VOXEL_TRAIL_STIFFNESS - (tr.vel - body.vel) * VOXEL_TRAIL_DAMPING;
+        let acc = (target - tf.translation) * VOXEL_TRAIL_STIFFNESS.get() - (tr.vel - body.vel) * VOXEL_TRAIL_DAMPING.get();
         tr.vel += acc * dt;
         tf.translation += tr.vel * dt;
         let floor = ground_height_at(&ground, tf.translation.x, tf.translation.z) + VOXEL_SIZE * 0.5;
@@ -199,7 +199,7 @@ pub(crate) fn consume_carried_voxels(
         ));
     });
     // chaque voxel rapporté vaut un PV
-    health.heal_credit += HP_PER_VOXEL;
+    health.heal_credit += HP_PER_VOXEL.get();
     let gain = settings.sfx_gain() * listener.gain_at(car_tf.translation) * listener.heal_gain(car);
     if gain > 0.01 {
         commands.spawn((
@@ -210,7 +210,7 @@ pub(crate) fn consume_carried_voxels(
         ));
     }
     *streak += 1;
-    *timer = VOXEL_CONSUME_INTERVAL;
+    *timer = VOXEL_CONSUME_INTERVAL.get();
     }
 }
 
@@ -303,7 +303,7 @@ pub(crate) fn animate_restore_glow(
     let dt = time.delta_secs().min(0.05);
     for (e, mut g, mut tf) in &mut q {
         g.age += dt;
-        let t = g.age / RESTORE_GLOW_TIME;
+        let t = g.age / RESTORE_GLOW_TIME.get();
         if t >= 1.0 {
             materials.remove(&g.material);
             commands.entity(e).despawn_recursive();

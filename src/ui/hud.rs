@@ -59,7 +59,7 @@ pub(crate) fn update_hp_bar(
 
 pub(crate) fn update_hud(
     net: Res<Net>,
-    car: Query<(&VehicleBody, &Health, &Inventory, &RaceProgress), With<LocalCar>>,
+    car: Query<(&VehicleBody, &Health, &Inventory, &RaceProgress, Option<&PlayerProfile>), With<LocalCar>>,
     mut hud: Query<&mut Text, (With<Hud>, Without<InvCounter>)>,
     mut counters: Query<(&InvCounter, &mut Text, &mut TextFont), Without<Hud>>,
     mut hud_vis: Query<&mut Visibility, With<Hud>>,
@@ -87,7 +87,7 @@ pub(crate) fn update_hud(
             *vis = want;
         }
     }
-    let (Ok((body, health, inv, race)), Ok(mut text)) = (car.get_single(), hud.get_single_mut()) else {
+    let (Ok((body, health, inv, race, profile)), Ok(mut text)) = (car.get_single(), hud.get_single_mut()) else {
         return;
     };
     let players = net.remote.len() + 1;
@@ -96,10 +96,12 @@ pub(crate) fn update_hud(
         (Role::Client(_), None) => "Connexion a l'hote...".to_string(),
         (Role::Client(_), Some(_)) => format!("Connecte - {players} joueur(s)"),
     };
+    let powers = profile.map(|p| p.powers()).unwrap_or_default();
     let zone_label = match race.zone {
+        _ if powers.items_anywhere => "Objets utilisables partout : clic gauche (molette pour choisir)",
         Zone::Pickup => "ZONE VERTE : Booster, Huile et Roquette recharges",
         Zone::Neutral => "Zone neutre",
-        Zone::Use if race.use_armed => "ZONE ROUGE : clic gauche pour utiliser l'objet choisi (molette ou 1/2/3)",
+        Zone::Use if race.use_armed => "ZONE ROUGE : clic gauche pour utiliser l'objet choisi (molette pour choisir)",
         Zone::Use => "ZONE ROUGE : objets bloques (il faut y entrer depuis la zone grise)",
     };
     let health_label = if body.flipped && !health.dead {
@@ -107,7 +109,7 @@ pub(crate) fn update_hud(
     } else if health.dead {
         format!(
             "VOITURE HORS SERVICE - reapparition dans {:.0}s (ESPACE pour reapparaitre tout de suite)",
-            (RESPAWN_DELAY - health.dead_wait).max(0.0).ceil()
+            (RESPAWN_DELAY.get() - health.dead_wait).max(0.0).ceil()
         )
     } else if health.immune > 0.0 {
         format!("{} PV - invulnerable {:.1}s", health.hp, health.immune)
@@ -117,7 +119,14 @@ pub(crate) fn update_hud(
     // mode en cours (et nombre de tours à faire s'il se gagne aux tours)
     let mode = active_mode();
     let laps_goal = if mode.rules.win == WinRule::Laps { format!("/{}", mode.rules.laps) } else { String::new() };
-    let status = format!("{status}   [{}]", mode.name);
+    let mut status = format!("{status}   [{}]", mode.name);
+    // profil spécial du joueur (essai depuis l'éditeur...)
+    if let Some(p) = profile.filter(|p| p.0 != ProfileKind::Joueur) {
+        status.push_str(&format!("   PROFIL {}", p.0.name().to_uppercase()));
+        if p.powers().car_swap {
+            status.push_str(&format!(" (1-{} = changer de voiture)", car_count().min(9)));
+        }
+    }
     text.0 = format!(
         "{status}   {:.0} FPS\n{health_label}\nTour {}{laps_goal}   Chrono {:.1}s\nDernier {}   Meilleur {}\n{} km/h\n{zone_label}\n\nFleches ou WASD/ZQSD pour conduire - Espace = frein a main - touche sous Echap = afficher/masquer ce texte",
         fps,
@@ -129,10 +138,13 @@ pub(crate) fn update_hud(
     );
 
     for (counter, mut ctext, mut cfont) in &mut counters {
+        let count = |n: u8| if powers.items_unlimited { "∞".to_string() } else { n.to_string() };
         let label = match counter.0 {
-            ItemKind::Booster => format!("Booster x{}", inv.booster),
-            ItemKind::Oil => format!("Huile x{}", inv.oil),
-            ItemKind::Rocket => format!("Roquette x{}", inv.rocket),
+            ItemKind::Booster => format!("Booster x{}", count(inv.booster)),
+            ItemKind::Oil => format!("Huile x{}", count(inv.oil)),
+            ItemKind::Rocket => format!("Roquette x{}", count(inv.rocket)),
+            ItemKind::Mine => format!("Mine x{}", count(inv.mine)),
+            ItemKind::Shield => format!("Bouclier x{}", count(inv.shield)),
         };
         // L'objet sélectionné : curseur devant, police grasse, plus grand.
         if counter.0 == inv.selected {

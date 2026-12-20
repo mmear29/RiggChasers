@@ -43,10 +43,6 @@ struct WorldMats {
     terrain: Handle<StandardMaterial>,
     red: Handle<StandardMaterial>,
     white: Handle<StandardMaterial>,
-    trunk: Handle<StandardMaterial>,
-    leaves: Handle<StandardMaterial>,
-    trunk_mesh: Handle<Mesh>,
-    leaves_mesh: Handle<Mesh>,
 }
 
 /// Change de circuit : nouveau tracé, nouveau terrain, et toute la scène du
@@ -62,7 +58,20 @@ pub(crate) fn apply_circuit(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
+    (screen, ret, graphics): (Res<State<AppState>>, Res<SettingsReturn>, Res<Graphics>),
 ) {
+    // Le monde n'existe que pendant une partie : construit au lancement
+    // (partie, essai depuis l'éditeur), retiré en revenant aux menus
+    if !in_match(screen.get(), &ret) {
+        if *applied != 0 {
+            *applied = 0;
+            for e in &old {
+                commands.entity(e).despawn_recursive();
+            }
+            info!("Circuit retiré (retour aux menus)");
+        }
+        return;
+    }
     if *applied == active.version {
         return;
     }
@@ -74,9 +83,9 @@ pub(crate) fn apply_circuit(
     }
     ground.terrain = Terrain::new(lay.clone());
     if let Some(obs) = ground.obstacles.get_mut(0) {
-        *obs = build_truck_obstacle(lay.truck_u, track_height(lay.truck_u), 0.0, [RAMP_REST_ANGLE; 2]);
+        *obs = build_truck_obstacle(lay.truck_u, track_height(lay.truck_u), 0.0, [RAMP_REST_ANGLE.get(); 2]);
     }
-    spawn_circuit_world(&mut commands, &ground.terrain, &mut meshes, &mut materials, &asset_server);
+    spawn_circuit_world(&mut commands, &ground.terrain, &mut meshes, &mut materials, &asset_server, &graphics);
     info!("Circuit « {} » : {:.0} m, {:.0} m de large", active.data.name, lay.length, lay.half_w * 2.0);
 }
 
@@ -104,21 +113,18 @@ pub(crate) fn spawn_circuit_world(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     asset_server: &AssetServer,
+    g: &Graphics,
 ) {
     let lay = terrain.layout.clone();
     let mats = WorldMats {
-        grass: materials.add(Color::srgb(0.25, 0.55, 0.25)),
+        grass: materials.add(OUTER_GRASS_COLOR.col()),
         terrain: materials.add(StandardMaterial {
             base_color: Color::WHITE, // la couleur vient des sommets
             perceptual_roughness: 0.95,
             ..default()
         }),
-        red: materials.add(Color::srgb(0.85, 0.1, 0.1)),
-        white: materials.add(Color::srgb(0.9, 0.9, 0.9)),
-        trunk: materials.add(Color::srgb(0.4, 0.25, 0.1)),
-        leaves: materials.add(Color::srgb(0.1, 0.4, 0.15)),
-        trunk_mesh: meshes.add(Cylinder::new(0.4, 3.0)),
-        leaves_mesh: meshes.add(Sphere::new(2.0)),
+        red: materials.add(WALL_RED_COLOR.col()),
+        white: materials.add(WALL_WHITE_COLOR.col()),
     };
 
     // Piste : un vrai maillage continu, construit depuis la grille de hauteurs
@@ -135,64 +141,172 @@ pub(crate) fn spawn_circuit_world(
     }
 
     // Herbe autour de la piste (jamais par-dessus)
-    spawn_grass_around(commands, &lay, meshes, &mats);
+    spawn_grass_around(commands, &lay, meshes, &mats, g);
 
-    // Murs/vibreurs rouge et blanc des deux côtés, suivant eux aussi le relief
+    // Murs/vibreurs rouge et blanc des deux côtés, suivant eux aussi le relief.
+    // Là où la piste se chevauche (virage plus serré que la demi-largeur), le
+    // mur intérieur passerait en travers de l'autre partie de la piste : ces
+    // morceaux sont retirés (`edge_runs`).
+    let mesh = meshes.add(g.static_mesh(Cuboid::new(0.6, 0.8, 1.0).into()));
     for (side, offset) in [(-1.0_f32, -0.3_f32), (1.0, 0.3)] {
         let r = lay.mid_r + side * lay.half_w + offset;
-        // longueur de ce bord (plus court à l'intérieur des virages)
-        let probe = 400;
-        let mut edge_len = 0.0;
-        for k in 0..probe {
-            let a = k as f32 / probe as f32 * TAU;
-            let b = (k + 1) as f32 / probe as f32 * TAU;
-            edge_len += lay.point(a, r).distance(lay.point(b, r));
-        }
-        let segments = (((edge_len / 3.3) / 2.0).round() as usize * 2).max(16);
-        let mesh = meshes.add(Cuboid::new(0.6, 0.8, 1.0));
-        for i in 0..segments {
-            let a0 = TAU * i as f32 / segments as f32;
-            let a1 = TAU * (i + 1) as f32 / segments as f32;
-            let p0 = lay.point(a0, r);
-            let p1 = lay.point(a1, r);
-            let mid = (p0 + p1) * 0.5;
-            let dir = p1 - p0;
-            let len = dir.length() * 1.02 + 0.05;
-            let am = (a0 + a1) * 0.5;
-            let h = lay.base_height(am, lay.mid_r + side * lay.half_w);
-            let yaw = (-dir.x).atan2(-dir.y);
-            commands.spawn((
-                Mesh3d(mesh.clone()),
-                MeshMaterial3d(if i % 2 == 0 { mats.red.clone() } else { mats.white.clone() }),
-                Transform::from_xyz(mid.x, 0.4 + h, mid.y)
-                    .with_rotation(Quat::from_rotation_y(yaw))
-                    .with_scale(Vec3::new(1.0, 1.0, len)),
-                CircuitEntity,
-            ));
+        let steps = ((lay.length / 0.5) as usize).clamp(400, 20000);
+        let mut colour = 0usize;
+        for run in lay.edge_runs(0.0, TAU, r, steps) {
+            for (a, p0, p1) in split_run(&run, 3.3) {
+                let mid = (p0 + p1) * 0.5;
+                let dir = p1 - p0;
+                let len = dir.length() * 1.02 + 0.05;
+                let h = lay.base_height(a, lay.mid_r + side * lay.half_w);
+                let yaw = (-dir.x).atan2(-dir.y);
+                commands.spawn((
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(if colour % 2 == 0 { mats.red.clone() } else { mats.white.clone() }),
+                    Transform::from_xyz(mid.x, 0.4 + h, mid.y)
+                        .with_rotation(Quat::from_rotation_y(yaw))
+                        .with_scale(Vec3::new(1.0, 1.0, len)),
+                    CircuitEntity,
+                ));
+                colour += 1;
+            }
         }
     }
 
     // Décor posé sur la piste
-    spawn_decor(commands, terrain, meshes, materials);
+    spawn_decor(commands, terrain, meshes, materials, g);
 
     // Arbres et objets
+    spawn_props(commands, &lay, meshes, materials, asset_server, g);
+}
+
+/// Arbres et objets posés ou peints du circuit (reconstruits seuls quand
+/// l'option « arbres simplifiés » change en pleine partie)
+#[derive(Component)]
+pub(crate) struct PropEntity;
+
+/// Modèles d'arbre partagés par tous les arbres du circuit
+enum TreeAssets {
+    /// Arbre détaillé : tronc et feuillage séparés (2 objets, ~850 triangles)
+    Detailed { trunk: Handle<Mesh>, leaves: Handle<Mesh>, trunk_mat: Handle<StandardMaterial>, leaves_mat: Handle<StandardMaterial> },
+    /// Arbre simplifié : un seul objet d'environ 100 triangles
+    Simple { mesh: Handle<Mesh>, mat: Handle<StandardMaterial> },
+}
+
+
+/// Arbre simplifié : tronc (6 pans) et boule de feuillage à facettes, en un
+/// seul maillage, couleurs portées par les sommets
+fn simple_tree_mesh() -> Mesh {
+    let part = |mesh: Mesh, at: Vec3, color: Color| -> Mesh {
+        let mut m = mesh.with_duplicated_vertices();
+        m.compute_flat_normals();
+        let n = m.count_vertices();
+        m.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![color.to_linear().to_f32_array(); n]);
+        m.translated_by(at)
+    };
+    let mut tree = part(Cylinder::new(0.4, 3.0).mesh().resolution(6).build(), Vec3::new(0.0, 1.5, 0.0), TREE_TRUNK_COLOR.col());
+    let leaves = part(Sphere::new(2.0).mesh().ico(1).unwrap_or_else(|_| Sphere::new(2.0).mesh().build()), Vec3::new(0.0, 4.0, 0.0), TREE_LEAVES_COLOR.col());
+    tree.merge(&leaves);
+    // (pas de coordonnées de texture utiles ni de tangentes)
+    tree.remove_attribute(Mesh::ATTRIBUTE_UV_0);
+    tree
+}
+
+pub(crate) fn spawn_props(
+    commands: &mut Commands,
+    lay: &TrackLayout,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    asset_server: &AssetServer,
+    g: &Graphics,
+) {
+    let trees = if g.simple_trees {
+        TreeAssets::Simple {
+            mesh: meshes.add(g.static_mesh(simple_tree_mesh())),
+            mat: materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.9, ..default() }),
+        }
+    } else {
+        TreeAssets::Detailed {
+            trunk: meshes.add(g.static_mesh(Cylinder::new(0.4, 3.0).into())),
+            leaves: meshes.add(g.static_mesh(Sphere::new(2.0).into())),
+            trunk_mat: materials.add(TREE_TRUNK_COLOR.col()),
+            leaves_mat: materials.add(TREE_LEAVES_COLOR.col()),
+        }
+    };
     let data = &lay.data;
     for o in &data.props.objects {
         let p = Vec2::new(o.pos[0], o.pos[2]);
         // un arbre ne pousse jamais sur la piste (après un changement de forme...)
-        if o.model == PROP_TREE && tree_on_track(&lay, p) {
+        if o.model == PROP_TREE && tree_on_track(lay, p) {
             continue;
         }
-        let y = outside_height(&lay, p).max(prop_floor(&lay, p)) + o.pos[1];
+        let y = outside_height(lay, p).max(prop_floor(lay, p)) + o.pos[1];
         let rot = Quat::from_euler(EulerRot::YXZ, o.rot[1].to_radians(), o.rot[0].to_radians(), o.rot[2].to_radians());
-        spawn_prop(commands, asset_server, &mats, &o.model, Vec3::new(p.x, y, p.y), rot, o.scale);
+        spawn_prop(commands, asset_server, &trees, &o.model, Vec3::new(p.x, y, p.y), rot, o.scale);
     }
     for (k, stroke) in data.props.painted.iter().enumerate() {
-        for (p, yaw, scale) in scatter_points(&lay, stroke, k as u32) {
-            let y = outside_height(&lay, p).max(prop_floor(&lay, p));
-            spawn_prop(commands, asset_server, &mats, &stroke.prop, Vec3::new(p.x, y, p.y), Quat::from_rotation_y(yaw), scale);
+        for (p, yaw, scale) in scatter_points(lay, stroke, k as u32) {
+            let y = outside_height(lay, p).max(prop_floor(lay, p));
+            spawn_prop(commands, asset_server, &trees, &stroke.prop, Vec3::new(p.x, y, p.y), Quat::from_rotation_y(yaw), scale);
         }
     }
+}
+
+/// Option « arbres simplifiés » changée en pleine partie : seuls les arbres
+/// et objets sont reconstruits (la piste, ses ornières et le reste restent)
+pub(crate) fn rebuild_props(
+    mut commands: Commands,
+    g: Res<Graphics>,
+    mut last: Local<Option<bool>>,
+    props: Query<Entity, With<PropEntity>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
+) {
+    let was = last.replace(g.simple_trees);
+    if was.is_none() || was == Some(g.simple_trees) || props.is_empty() {
+        return;
+    }
+    for e in &props {
+        commands.entity(e).despawn_recursive();
+    }
+    spawn_props(&mut commands, &layout(), &mut meshes, &mut materials, &asset_server, &g);
+}
+
+/// Coupe un morceau de bord (u, point) en segments d'environ `seg` mètres,
+/// de même longueur : (u du milieu, début, fin)
+fn split_run(run: &[(f32, Vec2)], seg: f32) -> Vec<(f32, Vec2, Vec2)> {
+    let total: f32 = run.windows(2).map(|w| w[0].1.distance(w[1].1)).sum();
+    if total < 0.05 {
+        return Vec::new();
+    }
+    let mut count = ((total / seg).round() as usize).max(1);
+    // tour complet : un nombre pair de segments pour que rouge et blanc alternent partout
+    if count % 2 == 1 && run[0].1.distance(run[run.len() - 1].1) < 0.01 {
+        count += 1;
+    }
+    let step = total / count as f32;
+    // point (et u) à la distance `d` le long du morceau
+    let at = |d: f32| -> (f32, Vec2) {
+        let mut acc = 0.0;
+        for w in run.windows(2) {
+            let l = w[0].1.distance(w[1].1);
+            if acc + l >= d && l > 0.0 {
+                let t = (d - acc) / l;
+                return (w[0].0 + (w[1].0 - w[0].0) * t, w[0].1.lerp(w[1].1, t));
+            }
+            acc += l;
+        }
+        let last = run[run.len() - 1];
+        (last.0, last.1)
+    };
+    (0..count)
+        .map(|i| {
+            let (_, p0) = at(i as f32 * step);
+            let (_, p1) = at((i + 1) as f32 * step);
+            let (um, _) = at((i as f32 + 0.5) * step);
+            (um, p0, p1)
+        })
+        .collect()
 }
 
 /// Un arbre à cet endroit serait sur la piste (ou collé à un mur)
@@ -241,14 +355,20 @@ pub(crate) fn scatter_points(lay: &TrackLayout, stroke: &PaintStroke, salt: u32)
     out
 }
 
-fn spawn_prop(commands: &mut Commands, asset_server: &AssetServer, mats: &WorldMats, model: &str, at: Vec3, rot: Quat, scale: f32) {
+fn spawn_prop(commands: &mut Commands, asset_server: &AssetServer, trees: &TreeAssets, model: &str, at: Vec3, rot: Quat, scale: f32) {
+    let tf = Transform::from_translation(at).with_rotation(rot).with_scale(Vec3::splat(scale));
     if model == PROP_TREE {
-        commands
-            .spawn((Transform::from_translation(at).with_rotation(rot).with_scale(Vec3::splat(scale)), Visibility::default(), CircuitEntity))
-            .with_children(|p| {
-                p.spawn((Mesh3d(mats.trunk_mesh.clone()), MeshMaterial3d(mats.trunk.clone()), Transform::from_xyz(0.0, 1.5, 0.0)));
-                p.spawn((Mesh3d(mats.leaves_mesh.clone()), MeshMaterial3d(mats.leaves.clone()), Transform::from_xyz(0.0, 4.0, 0.0)));
-            });
+        match trees {
+            TreeAssets::Simple { mesh, mat } => {
+                commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mat.clone()), tf, FarCull(&VIEW_DIST_TREE), PropEntity, CircuitEntity));
+            }
+            TreeAssets::Detailed { trunk, leaves, trunk_mat, leaves_mat } => {
+                commands.spawn((tf, Visibility::default(), PropEntity, CircuitEntity)).with_children(|p| {
+                    p.spawn((Mesh3d(trunk.clone()), MeshMaterial3d(trunk_mat.clone()), Transform::from_xyz(0.0, 1.5, 0.0), FarCull(&VIEW_DIST_TREE)));
+                    p.spawn((Mesh3d(leaves.clone()), MeshMaterial3d(leaves_mat.clone()), Transform::from_xyz(0.0, 4.0, 0.0), FarCull(&VIEW_DIST_TREE)));
+                });
+            }
+        }
         return;
     }
     let scene: Handle<Scene> = if model.to_lowercase().ends_with(".obj") {
@@ -256,16 +376,12 @@ fn spawn_prop(commands: &mut Commands, asset_server: &AssetServer, mats: &WorldM
     } else {
         asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.to_string()))
     };
-    commands.spawn((
-        SceneRoot(scene),
-        Transform::from_translation(at).with_rotation(rot).with_scale(Vec3::splat(scale)),
-        CircuitEntity,
-    ));
+    commands.spawn((SceneRoot(scene), tf, PropEntity, CircuitEntity));
 }
 
 /// L'herbe autour de la piste : une grille fine autour du circuit (qui épouse
 /// le pied des murs et passe sous la piste), et un grand cadre plat au-delà
-fn spawn_grass_around(commands: &mut Commands, lay: &TrackLayout, meshes: &mut Assets<Mesh>, mats: &WorldMats) {
+fn spawn_grass_around(commands: &mut Commands, lay: &TrackLayout, meshes: &mut Assets<Mesh>, mats: &WorldMats, g: &Graphics) {
     const CELL: f32 = 2.0;
     const NEAR: f32 = 24.0;
     const FAR: f32 = 260.0;
@@ -297,7 +413,7 @@ fn spawn_grass_around(commands: &mut Commands, lay: &TrackLayout, meshes: &mut A
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
         .with_inserted_indices(Indices::U32(idx));
     mesh.compute_smooth_normals();
-    commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.grass.clone()), Transform::default(), CircuitEntity));
+    commands.spawn((Mesh3d(meshes.add(g.static_mesh(mesh))), MeshMaterial3d(mats.grass.clone()), Transform::default(), CircuitEntity));
     // grand cadre plat tout autour (4 bandes)
     let y = -0.1;
     let quads = [
@@ -310,7 +426,7 @@ fn spawn_grass_around(commands: &mut Commands, lay: &TrackLayout, meshes: &mut A
         let size = b - a;
         let c = (a + b) * 0.5;
         commands.spawn((
-            Mesh3d(meshes.add(Plane3d::default().mesh().size(size.x, size.y))),
+            Mesh3d(meshes.add(g.static_mesh(Plane3d::default().mesh().size(size.x, size.y).build()))),
             MeshMaterial3d(mats.grass.clone()),
             Transform::from_xyz(c.x, y, c.y),
             CircuitEntity,

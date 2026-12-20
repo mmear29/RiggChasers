@@ -60,7 +60,7 @@ pub(crate) fn update_truck_ramps(
         // Gravité : couple maximal quand la planche est horizontale dans le
         // monde, nul quand elle pend à la verticale (barre articulée à un bout).
         let world_angle = ramp.angle + pitch;
-        let alpha = 1.5 * GRAVITY / RAMP_STRIP_LEN * world_angle.cos() - RAMP_DAMP * ramp.ang_vel;
+        let alpha = 1.5 * GRAVITY.get() / RAMP_STRIP_LEN * world_angle.cos() - RAMP_DAMP.get() * ramp.ang_vel;
         ramp.ang_vel += alpha * dt;
         ramp.angle = (ramp.angle + ramp.ang_vel * dt).clamp(-0.4, 1.45);
 

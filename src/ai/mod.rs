@@ -26,7 +26,14 @@ use crate::*;
 pub(crate) struct Bot {
     pub(crate) profile: BotProfile,
     pub(crate) brain: BotBrain,
+    /// « Bot » + un prénom de la liste `BOT_NAMES`
+    pub(crate) name: String,
 }
+
+/// Prénoms des PNJ (« Bot Maëlo », « Bot Rozenn »...)
+pub(crate) const BOT_NAMES: [&str; 14] = [
+    "Maëlo", "Malo", "Erwan", "Gwendal", "Morvan", "Eliaz", "Nolwenn", "Rozenn", "Bleuenn", "Izold", "Sterenn", "Azenor", "Gwenn", "Aelig",
+];
 
 /// Réglages de la partie qui concernent les PNJ
 #[derive(Resource)]
@@ -55,6 +62,8 @@ impl Default for MatchSetup {
 impl MatchSetup {
     /// Une nouvelle partie commence (ou recommence)
     pub(crate) fn start_match(&mut self) {
+        // les lois de la partie : config choisie, de l'hôte, ou brouillon d'essai
+        on_match_start();
         self.in_match = true;
         self.eliminated = 0;
         self.epoch = self.epoch.wrapping_add(1);
@@ -92,7 +101,7 @@ fn seed_from_clock() -> u32 {
 pub(crate) fn manage_bots(
     mut commands: Commands,
     mut setup: ResMut<MatchSetup>,
-    net: Res<Net>,
+    mut net: ResMut<Net>,
     models: Res<CarModels>,
     sounds: Res<CarSounds>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -115,20 +124,25 @@ pub(crate) fn manage_bots(
                 }
             }
             commands.entity(e).despawn_recursive();
+            net.bot_states.remove(&driven.slot);
         }
     }
     if !new_match {
         return;
     }
     *last_epoch = setup.epoch;
-    // PNJ en solo seulement (en réseau, leur voiture n'est pas partagée)
-    if !(setup.in_match && setup.npc) || net.enabled {
+    // PNJ en solo, ou chez l'hôte d'une partie en réseau (il les simule et
+    // envoie leurs positions à tous, comme pour un joueur)
+    if !(setup.in_match && setup.npc) || (net.enabled && !matches!(net.role, Role::Host)) {
         return;
     }
     // (graine brassée : de petites graines donneraient toujours la même voiture)
     let mut seed = (setup.seed.unwrap_or_else(seed_from_clock) | 1).wrapping_mul(2_654_435_761) | 1;
     bot_rand(&mut seed);
-    let first_slot = net.my_index.unwrap_or(0) + 1;
+    // (en réseau, après les places des joueurs)
+    let first_slot = if net.enabled { MAX_PLAYERS as u8 } else { net.my_index.unwrap_or(0) + 1 };
+    // prénoms tirés au sort, tous différents
+    let mut names: Vec<&str> = BOT_NAMES.to_vec();
     for k in 0..setup.bots {
         let slot = first_slot + k;
         // voiture tirée au sort
@@ -162,6 +176,7 @@ pub(crate) fn manage_bots(
         commands.entity(entity).insert(Bot {
             profile: BotProfile::new(setup.difficulty),
             brain: BotBrain::new(seed.wrapping_add(k as u32 * 7919)),
+            name: format!("Bot {}", names.swap_remove((bot_rand(&mut seed) * names.len() as f32) as usize % names.len().max(1))),
         });
     }
 }
@@ -175,7 +190,7 @@ pub(crate) fn bot_think(
     net: Res<Net>,
     screen: Res<State<AppState>>,
     settings_return: Res<SettingsReturn>,
-    cars: Query<(Entity, &Transform, &VehicleBody, &Health, &DrivenCar)>,
+    cars: Query<(Entity, &Transform, &VehicleBody, &Health, &DrivenCar, Option<&ActiveEffects>)>,
     remote: Query<(Entity, &Transform, &RemoteMotion, &CarStatus), With<RemoteCar>>,
     loose: Query<(&Transform, &LooseVoxel), Without<Trailing>>,
     trailing: Query<&LooseVoxel, With<Trailing>>,
@@ -193,7 +208,7 @@ pub(crate) fn bot_think(
     // ── La photo du monde ──
     let truck = ground.obstacles.first().map(TruckView::from_obstacle);
     let mut world = Perception { truck, ..default() };
-    for (entity, tf, body, health, driven) in &cars {
+    for (entity, tf, body, health, driven, effects) in &cars {
         if driven.out || driven.placed_as.is_none() {
             continue;
         }
@@ -206,6 +221,8 @@ pub(crate) fn bot_think(
             hp: health.hp,
             dead: health.dead,
             immune: health.immune > 0.0,
+            shielded: health.shield > 0.0,
+            boosting: effects.is_some_and(|e| e.boost.is_some()),
             flipped: body.flipped,
             on_truck,
             on_bed,
@@ -219,9 +236,11 @@ pub(crate) fn bot_think(
             pos2: tf.translation.xz(),
             vel2: motion.vel,
             fwd,
-            hp: MAX_HP,
+            hp: MAX_HP.get(),
             dead: status.0 == STATUS_DEAD || status.0 == STATUS_OUT,
             immune: status.0 == STATUS_IMMUNE,
+            shielded: motion.shielded,
+            boosting: motion.boosting,
             flipped: false,
             on_truck,
             on_bed,
@@ -229,6 +248,7 @@ pub(crate) fn bot_think(
     }
     world.rockets = net.rockets.iter().filter(|r| r.dir != Vec2::ZERO).map(|r| (r.id, r.pos, r.dir)).collect();
     world.oil = net.oil.iter().map(|o| o.pos).collect();
+    world.mines = net.mines.iter().map(|m| m.pos).collect();
 
     // ── Chaque PNJ décide ──
     for (entity, mut bot, mut controls, inv, race, effects) in &mut bots {
@@ -241,7 +261,7 @@ pub(crate) fn bot_think(
             *controls = VehicleControls::default();
             continue;
         };
-        let Ok((_, _, body, health, _)) = cars.get(entity) else { continue };
+        let Ok((_, _, body, health, _, _)) = cars.get(entity) else { continue };
         let my_loose: Vec<Vec2> = loose
             .iter()
             .filter(|(_, lv)| lv.owner == entity && lv.pickable_in <= 0.3)
@@ -260,6 +280,11 @@ pub(crate) fn bot_think(
             loose: &my_loose,
         };
         let bot = &mut *bot;
+        // (profil réglé dans le menu de debug : pris en compte tout de suite)
+        let fresh = BotProfile::new(bot.profile.difficulty);
+        if fresh != bot.profile {
+            bot.profile = fresh;
+        }
         *controls = bot.brain.update(&bot.profile, &me, &world, dt);
     }
 }
@@ -297,7 +322,7 @@ pub(crate) fn update_bot_hud(
         } else {
             format!("PV {}", health.hp)
         };
-        lines.push(format!("{} · {}   {}   {}", bot.profile.label(), car_def(model.0).name, hearts, state));
+        lines.push(format!("{} ({}) · {}   {}   {}", bot.name, bot.profile.label(), car_def(model.0).name, hearts, state));
     }
     for _ in 0..setup.eliminated {
         lines.push("PNJ éliminé !".to_string());

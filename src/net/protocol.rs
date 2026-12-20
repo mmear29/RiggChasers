@@ -15,7 +15,9 @@ pub(crate) struct Peer {
 
 #[derive(Resource)]
 pub(crate) struct Net {
-    pub(crate) socket: UdpSocket,
+    /// Port réseau : ouvert seulement quand on crée ou rejoint une partie
+    /// (`open_host` / `open_client`), fermé en revenant aux menus
+    pub(crate) socket: Option<UdpSocket>,
     pub(crate) role: Role,
     pub(crate) my_index: Option<u8>,
     pub(crate) my_state: CarState,
@@ -30,41 +32,34 @@ pub(crate) struct Net {
     pub(crate) rockets: Vec<RocketObj>,
     pub(crate) next_item_id: u32,
     /// Explosions à traiter localement (cratère, effet, dégâts éventuels)
-    pub(crate) booms: Vec<Vec2>,
+    /// Explosions à traiter (position, numéro de la voiture qui a tiré)
+    pub(crate) booms: Vec<Boom>,
+    /// Mines posées (elles restent jusqu'à ce qu'on roule dessus)
+    pub(crate) mines: Vec<MineObj>,
     /// Réseau actif : seulement en partie multijoueur (rien n'est envoyé ni
     /// reçu dans les menus ou en solo)
     pub(crate) enabled: bool,
-    /// Rôle donné au lancement (hôte, ou client avec `join <ip>`)
-    pub(crate) launch_role: Role,
+    /// Adresse donnée au lancement avec `join <ip>` (préremplie dans l'écran
+    /// « Rejoindre une partie »)
+    pub(crate) launch_join: Option<String>,
+    /// Nos tours bouclés (envoyés avec notre état : mode Course)
+    pub(crate) my_laps: u8,
+    /// Hôte : état des PNJ qu'il simule (envoyés avec les positions des joueurs)
+    pub(crate) bot_states: HashMap<u8, CarState>,
 }
 
 impl Net {
     pub(crate) fn new() -> Self {
         let args: Vec<String> = std::env::args().collect();
-        let (role, bind_addr) = match args.get(1).map(String::as_str) {
-            Some("join") => {
-                let host = args
-                    .get(2)
-                    .expect("usage : cargo run --release -- join <ip-de-l-hote>");
-                let target = if host.contains(':') {
-                    host.clone()
-                } else {
-                    format!("{host}:{PORT}")
-                };
-                let server: SocketAddr = target.parse().expect("adresse IP invalide");
-                (Role::Client(server), "0.0.0.0:0".to_string())
-            }
-            _ => (Role::Host, format!("0.0.0.0:{PORT}")),
+        let launch_join = match args.get(1).map(String::as_str) {
+            Some("join") => args.get(2).cloned(),
+            _ => None,
         };
-
-        let socket = UdpSocket::bind(&bind_addr).expect("impossible d'ouvrir le port UDP");
-        socket.set_nonblocking(true).expect("socket non bloquante");
-
         Net {
-            socket,
-            role,
-            my_index: if matches!(role, Role::Host) { Some(0) } else { None },
-            my_state: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            socket: None,
+            role: Role::Host,
+            my_index: Some(0),
+            my_state: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
             peers: HashMap::new(),
             next_index: 1,
             remote: HashMap::new(),
@@ -73,11 +68,63 @@ impl Net {
             rockets: Vec::new(),
             next_item_id: 0,
             booms: Vec::new(),
+            mines: Vec::new(),
             enabled: false,
-            launch_role: role,
+            launch_join,
+            my_laps: 0,
+            bot_states: HashMap::new(),
+        }
+    }
+
+    /// Ouvre le port pour héberger une partie
+    pub(crate) fn open_host(&mut self) -> Result<(), String> {
+        self.close();
+        let socket = UdpSocket::bind(format!("0.0.0.0:{PORT}"))
+            .map_err(|e| format!("Impossible d'ouvrir le port UDP {PORT} ({e}). Une autre partie est peut-être déjà ouverte sur ce PC."))?;
+        socket.set_nonblocking(true).map_err(|e| e.to_string())?;
+        self.socket = Some(socket);
+        self.role = Role::Host;
+        self.my_index = Some(0);
+        self.next_index = 1;
+        Ok(())
+    }
+
+    /// Ouvre un port (numéro libre) pour rejoindre l'hôte à cette adresse
+    pub(crate) fn open_client(&mut self, host: SocketAddr) -> Result<(), String> {
+        self.close();
+        let socket = UdpSocket::bind("0.0.0.0:0").map_err(|e| format!("Impossible d'ouvrir un port UDP ({e})"))?;
+        socket.set_nonblocking(true).map_err(|e| e.to_string())?;
+        self.socket = Some(socket);
+        self.role = Role::Client(host);
+        self.my_index = None;
+        Ok(())
+    }
+
+    /// Ferme le port et oublie tout ce qui concerne la partie en réseau
+    pub(crate) fn close(&mut self) {
+        self.socket = None;
+        self.enabled = false;
+        self.role = Role::Host;
+        self.my_index = Some(0);
+        self.peers.clear();
+        self.remote.clear();
+        self.oil.clear();
+        self.rockets.clear();
+        self.booms.clear();
+        self.mines.clear();
+        self.bot_states.clear();
+    }
+
+    /// Envoie un paquet (rien si le port est fermé)
+    pub(crate) fn send(&self, msg: &[u8], to: SocketAddr) {
+        if let Some(s) = &self.socket {
+            let _ = s.send_to(msg, to);
         }
     }
 }
+
+/// Taille d'un état de voiture sur le réseau (10 nombres de 4 octets)
+pub(crate) const STATE_BYTES: usize = 40;
 
 pub(crate) fn write_state(out: &mut Vec<u8>, s: &CarState) {
     for v in s {
@@ -87,7 +134,7 @@ pub(crate) fn write_state(out: &mut Vec<u8>, s: &CarState) {
 
 pub(crate) fn read_state(b: &[u8]) -> CarState {
     let f = |i: usize| f32::from_le_bytes(b[i..i + 4].try_into().unwrap());
-    [f(0), f(4), f(8), f(12), f(16), f(20), f(24), f(28), f(32)]
+    [f(0), f(4), f(8), f(12), f(16), f(20), f(24), f(28), f(32), f(36)]
 }
 
 pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
@@ -96,33 +143,18 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
     let is_host = matches!(net.role, Role::Host);
 
     match (is_host, tag) {
-        // ── Hôte : un client dit bonjour ──
-        (true, TAG_HELLO) => {
-            if !net.peers.contains_key(&from) {
-                let index = net.next_index;
-                net.next_index = net.next_index.wrapping_add(1).max(1);
-                net.peers.insert(from, Peer { index, last_seen: Instant::now() });
-            }
-            let peer = net.peers.get_mut(&from).unwrap();
-            peer.last_seen = Instant::now();
-            let index = peer.index;
-            let _ = net.socket.send_to(&[TAG_WELCOME, index], from);
-        }
+        // (les joueurs arrivent par la salle d'attente : voir net/lobby.rs)
         // ── Hôte : un client envoie sa position ──
-        (true, TAG_STATE) if body.len() >= 36 => {
+        (true, TAG_STATE) if body.len() >= STATE_BYTES => {
             if let Some(peer) = net.peers.get_mut(&from) {
                 peer.last_seen = Instant::now();
                 let index = peer.index;
                 net.remote.insert(index, (read_state(body), Instant::now()));
             }
         }
-        // ── Client : l'hôte nous attribue un numéro ──
-        (false, TAG_WELCOME) if !body.is_empty() => {
-            net.my_index = Some(body[0]);
-        }
         // ── Client : positions de tous les joueurs ──
         (false, TAG_SNAPSHOT) => {
-            for chunk in body.chunks_exact(37) {
+            for chunk in body.chunks_exact(STATE_BYTES + 1) {
                 let index = chunk[0];
                 if Some(index) != net.my_index {
                     net.remote
@@ -137,17 +169,30 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
             let pos = Vec2::new(f(1), f(5));
             let dir = Vec2::new(f(9), f(13));
             let style = body.get(17).copied().unwrap_or(0);
-            spawn_item(net, subtype, pos, dir, style);
+            // (le tireur : le joueur qui a envoyé la demande)
+            let owner = net.peers.get(&from).map_or(KILLER_NONE, |p| p.index);
+            spawn_item(net, subtype, pos, dir, style, owner);
         }
         // ── Hôte : un joueur signale qu'il vient d'être touché par une roquette ──
         (true, TAG_HIT) if body.len() >= 4 => {
             let id = u32::from_le_bytes(body[0..4].try_into().unwrap());
             net.rockets.retain(|r| r.id != id);
         }
+        // ── Hôte : un joueur a roulé sur une mine ──
+        (true, TAG_MINE) if body.len() >= 5 => {
+            let id = u32::from_le_bytes(body[0..4].try_into().unwrap());
+            // (seulement pour sa propre voiture)
+            let victim = net.peers.get(&from).map_or(KILLER_NONE, |p| p.index);
+            if victim != KILLER_NONE {
+                host_trigger_mine(net, id, victim);
+            }
+        }
         // ── Client : une roquette a explosé ──
         (false, TAG_BOOM) if body.len() >= 8 => {
             let f = |i: usize| f32::from_le_bytes(body[i..i + 4].try_into().unwrap());
-            net.booms.push(Vec2::new(f(0), f(4)));
+            let owner = body.get(8).copied().unwrap_or(KILLER_NONE);
+            let mine = (body.get(9) == Some(&1)).then(|| body.get(10).copied().unwrap_or(KILLER_NONE));
+            net.booms.push(Boom { pos: Vec2::new(f(0), f(4)), owner, mine });
         }
         // ── Client : liste à jour des flaques d'huile et des roquettes ──
         (false, TAG_ITEMS) => {
@@ -163,7 +208,7 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
                 }
                 let id = u32::from_le_bytes(body[i..i + 4].try_into().unwrap());
                 let pos = Vec2::new(f(body, i + 4), f(body, i + 8));
-                oil.push(OilSlick { id, pos, spawned: Instant::now(), life: OIL_LIFETIME });
+                oil.push(OilSlick { id, pos, spawned: Instant::now(), life: OIL_LIFETIME.get() });
                 i += 12;
             }
             net.oil = oil;
@@ -179,10 +224,25 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
                 let pos = Vec2::new(f(body, i + 4), f(body, i + 8));
                 let dir = Vec2::new(f(body, i + 12), f(body, i + 16));
                 let style = body[i + 20];
-                rockets.push(RocketObj { id, pos, dir, spawned: Instant::now(), style });
+                rockets.push(RocketObj { id, pos, dir, spawned: Instant::now(), style, owner: KILLER_NONE });
                 i += 21;
             }
             net.rockets = rockets;
+
+            // mines (absentes chez un hôte d'une version plus ancienne)
+            let Some(&mine_count) = body.get(i) else { return };
+            i += 1;
+            let mut mines = Vec::new();
+            for _ in 0..mine_count {
+                if body.len() < i + 13 {
+                    break;
+                }
+                let id = u32::from_le_bytes(body[i..i + 4].try_into().unwrap());
+                let pos = Vec2::new(f(body, i + 4), f(body, i + 8));
+                mines.push(MineObj { id, pos, owner: body[i + 12] });
+                i += 13;
+            }
+            net.mines = mines;
         }
         _ => {}
     }
@@ -200,15 +260,22 @@ pub(crate) fn make_state_boost(tf: &Transform, status: f32, model: u8, boosting:
     let p = tf.translation;
     let q = tf.rotation;
     let m = model as f32 + if boosting { STATE_BOOST_FLAG } else { 0.0 };
-    [p.x, p.y, p.z, q.x, q.y, q.z, q.w, status, m]
+    // (le 10e nombre, les tours bouclés, est ajouté à l'envoi : `net_send`)
+    [p.x, p.y, p.z, q.x, q.y, q.z, q.w, status, m, 0.0]
 }
 
 /// Modèle de voiture et booster, d'après l'état réseau
 pub(crate) fn model_and_boost(s: &CarState) -> (u8, bool) {
     let v = s[8].max(0.0);
+    let v = if v >= STATE_SHIELD_FLAG { v - STATE_SHIELD_FLAG } else { v };
     let boosting = v >= STATE_BOOST_FLAG;
     let m = if boosting { v - STATE_BOOST_FLAG } else { v };
     ((m as u8).min(car_count().saturating_sub(1)), boosting)
+}
+
+/// La voiture est-elle sous bouclier ? (codé dans la valeur du modèle)
+pub(crate) fn state_shielded(s: &CarState) -> bool {
+    s[8] >= STATE_SHIELD_FLAG
 }
 
 /// L'état réseau d'une voiture code aussi l'état de ses pièces :

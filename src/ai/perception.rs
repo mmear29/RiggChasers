@@ -15,6 +15,10 @@ pub(crate) struct CarView {
     pub(crate) dead: bool,
     /// Invulnérable : les roquettes la traversent, pas de collision
     pub(crate) immune: bool,
+    /// Sous bouclier : inutile de l'attaquer
+    pub(crate) shielded: bool,
+    /// Sous booster (une charge dangereuse si elle nous vise)
+    pub(crate) boosting: bool,
     pub(crate) flipped: bool,
     /// Sur le camion (rampes ou plateau)
     pub(crate) on_truck: bool,
@@ -94,6 +98,8 @@ pub(crate) struct Perception {
     /// Roquettes en vol : (identifiant, position, direction)
     pub(crate) rockets: Vec<(u32, Vec2, Vec2)>,
     pub(crate) oil: Vec<Vec2>,
+    /// Mines posées sur la piste
+    pub(crate) mines: Vec<Vec2>,
 }
 
 impl Perception {

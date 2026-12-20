@@ -2,6 +2,8 @@
 //! est rangé ici (réflexes, vitesse, précision, prudence, agressivité...).
 //! Le cerveau (`brain.rs`) est le même pour tous : seul le profil change.
 
+use crate::*;
+
 /// Niveau de difficulté d'un PNJ
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)]
@@ -11,7 +13,7 @@ pub(crate) enum Difficulty {
     Hard,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BotProfile {
     pub(crate) difficulty: Difficulty,
     /// Temps de réaction (s) : délai entre ce qui arrive et sa réaction
@@ -47,60 +49,63 @@ pub(crate) struct BotProfile {
 }
 
 impl BotProfile {
+    /// Profil d'un niveau : ses valeurs sont des réglages (BOT_EASY_*,
+    /// BOT_AVG_*, BOT_HARD_* dans config/tuning.rs), modifiables dans le menu
+    /// de debug. Un PNJ facile est prudent et lent ; un PNJ moyen roule assez
+    /// vite sans être parfait, vise à peu près, pense à se soigner, se défend
+    /// et embête les autres ; un PNJ expert est rapide, précis et agressif.
     pub(crate) fn new(difficulty: Difficulty) -> Self {
         match difficulty {
             Difficulty::Easy => BotProfile {
                 difficulty,
-                reaction: 0.45,
-                think_interval: 0.3,
-                cruise: 0.62,
-                steer_noise: 0.14,
-                aim_error: 0.09,
-                fire_tolerance: 1.0,
-                heal_below: 40,
-                heal_until: 80,
-                aggression: 0.3,
-                dodge: 0.1,
-                ramp_tolerance: 0.25,
-                scavenge_range: 60.0,
-                ram_min_hp: 60,
-                bump_speed: 18.0,
+                reaction: BOT_EASY_REACTION.get(),
+                think_interval: BOT_EASY_THINK.get(),
+                cruise: BOT_EASY_CRUISE.get(),
+                steer_noise: BOT_EASY_STEER_NOISE.get(),
+                aim_error: BOT_EASY_AIM_ERROR.get(),
+                fire_tolerance: BOT_EASY_FIRE_TOLERANCE.get(),
+                heal_below: BOT_EASY_HEAL_BELOW.get(),
+                heal_until: BOT_EASY_HEAL_UNTIL.get(),
+                aggression: BOT_EASY_AGGRESSION.get(),
+                dodge: BOT_EASY_DODGE.get(),
+                ramp_tolerance: BOT_EASY_RAMP_TOLERANCE.get(),
+                scavenge_range: BOT_EASY_SCAVENGE_RANGE.get(),
+                ram_min_hp: BOT_EASY_RAM_MIN_HP.get(),
+                bump_speed: BOT_EASY_BUMP_SPEED.get(),
             },
-            // Un joueur « moyen » : roule assez vite sans être parfait, vise
-            // à peu près, pense à se soigner, se défend et embête les autres
             Difficulty::Average => BotProfile {
                 difficulty,
-                reaction: 0.28,
-                think_interval: 0.2,
-                cruise: 0.76,
-                steer_noise: 0.08,
-                aim_error: 0.045,
-                fire_tolerance: 1.4,
-                heal_below: 55,
-                heal_until: 95,
-                aggression: 0.6,
-                dodge: 0.35,
-                ramp_tolerance: 0.32,
-                scavenge_range: 120.0,
-                ram_min_hp: 40,
-                bump_speed: 22.0,
+                reaction: BOT_AVG_REACTION.get(),
+                think_interval: BOT_AVG_THINK.get(),
+                cruise: BOT_AVG_CRUISE.get(),
+                steer_noise: BOT_AVG_STEER_NOISE.get(),
+                aim_error: BOT_AVG_AIM_ERROR.get(),
+                fire_tolerance: BOT_AVG_FIRE_TOLERANCE.get(),
+                heal_below: BOT_AVG_HEAL_BELOW.get(),
+                heal_until: BOT_AVG_HEAL_UNTIL.get(),
+                aggression: BOT_AVG_AGGRESSION.get(),
+                dodge: BOT_AVG_DODGE.get(),
+                ramp_tolerance: BOT_AVG_RAMP_TOLERANCE.get(),
+                scavenge_range: BOT_AVG_SCAVENGE_RANGE.get(),
+                ram_min_hp: BOT_AVG_RAM_MIN_HP.get(),
+                bump_speed: BOT_AVG_BUMP_SPEED.get(),
             },
             Difficulty::Hard => BotProfile {
                 difficulty,
-                reaction: 0.16,
-                think_interval: 0.12,
-                cruise: 0.88,
-                steer_noise: 0.03,
-                aim_error: 0.02,
-                fire_tolerance: 1.8,
-                heal_below: 65,
-                heal_until: 100,
-                aggression: 0.85,
-                dodge: 0.65,
-                ramp_tolerance: 0.38,
-                scavenge_range: 250.0,
-                ram_min_hp: 30,
-                bump_speed: 25.0,
+                reaction: BOT_HARD_REACTION.get(),
+                think_interval: BOT_HARD_THINK.get(),
+                cruise: BOT_HARD_CRUISE.get(),
+                steer_noise: BOT_HARD_STEER_NOISE.get(),
+                aim_error: BOT_HARD_AIM_ERROR.get(),
+                fire_tolerance: BOT_HARD_FIRE_TOLERANCE.get(),
+                heal_below: BOT_HARD_HEAL_BELOW.get(),
+                heal_until: BOT_HARD_HEAL_UNTIL.get(),
+                aggression: BOT_HARD_AGGRESSION.get(),
+                dodge: BOT_HARD_DODGE.get(),
+                ramp_tolerance: BOT_HARD_RAMP_TOLERANCE.get(),
+                scavenge_range: BOT_HARD_SCAVENGE_RANGE.get(),
+                ram_min_hp: BOT_HARD_RAM_MIN_HP.get(),
+                bump_speed: BOT_HARD_BUMP_SPEED.get(),
             },
         }
     }

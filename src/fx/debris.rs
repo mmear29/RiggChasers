@@ -123,7 +123,7 @@ pub(crate) fn update_debris(
     let mut ages: Vec<(f32, Entity)> = Vec::new();
     for (e, mut d, mut tf, short, pickable) in &mut q {
         d.age += dt;
-        let life = short.map_or(DEBRIS_LIFETIME, |s| s.life);
+        let life = short.map_or(DEBRIS_LIFETIME.get(), |s| s.life);
         // Les voxels qu'une voiture peut ramasser ne disparaissent jamais
         // d'eux-mêmes : ce sont ses PV. Ils ne sont retirés (avec tous ses
         // débris) que quand elle est remise à neuf, détruite puis réapparue,
@@ -150,7 +150,7 @@ pub(crate) fn update_debris(
             if u < u0 - margin || u > u1 + margin || v.abs() > obs.half_width + margin {
                 continue;
             }
-            if tf.translation.y > obs.base_y + obs.slope * u + TRUCK_DEBRIS_CLEAR_HEIGHT {
+            if tf.translation.y > obs.base_y + obs.slope * u + TRUCK_DEBRIS_CLEAR_HEIGHT.get() {
                 continue; // encore bien au-dessus : il retombera à côté ou dessus
             }
             let side = if v >= 0.0 { 1.0 } else { -1.0 };
@@ -174,7 +174,7 @@ pub(crate) fn update_debris(
             }
             continue;
         }
-        d.vel.y -= GRAVITY * dt;
+        d.vel.y -= GRAVITY.get() * dt;
         tf.translation += d.vel * dt;
         // les murs de bordure les renvoient sur la piste (on peut les ramasser)
         let flat = Vec2::new(tf.translation.x, tf.translation.z);
@@ -201,9 +201,9 @@ pub(crate) fn update_debris(
             }
         }
     }
-    if ages.len() > DEBRIS_MAX {
+    if ages.len() > DEBRIS_MAX.get() {
         ages.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-        for (_, e) in ages.iter().take(ages.len() - DEBRIS_MAX) {
+        for (_, e) in ages.iter().take(ages.len() - DEBRIS_MAX.get()) {
             commands.entity(*e).despawn_recursive();
         }
     }
@@ -232,7 +232,7 @@ pub(crate) fn keep_voxels_in_play_area(
         }
         // entre les murs : ramené au point le plus proche de la piste
         let flat = Vec2::new(p.x, p.z);
-        if let Some((at, dir)) = lay.wall_clamp(flat, PLAY_AREA_MARGIN) {
+        if let Some((at, dir)) = lay.wall_clamp(flat, PLAY_AREA_MARGIN.get()) {
             p.x = at.x;
             p.z = at.y;
             moved = true;

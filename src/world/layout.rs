@@ -1107,7 +1107,7 @@ impl TrackLayout {
             let x = (u - z.start).rem_euclid(TAU);
             // distance au bord le plus proche (m) : positive dedans, négative dehors
             let d = if x <= z.len { x.min(z.len - x) } else { -(x - z.len).min(TAU - x) };
-            let t = (0.5 + d * self.mid_r / ZONE_BLEND).clamp(0.0, 1.0);
+            let t = (0.5 + d * self.mid_r / ZONE_BLEND.get()).clamp(0.0, 1.0);
             let s = t * t * (3.0 - 2.0 * t);
             w[z.soil.index()] += s;
             covered += s;
@@ -1151,7 +1151,7 @@ impl TrackLayout {
         let rmin = 1.0 / kmax.max(1e-6);
         if rmin < self.half_w + 1.5 {
             out.push(format!(
-                "Virage trop serré : rayon {:.1} m pour une demi-largeur de {:.1} m (élargir la forme ou réduire la largeur)",
+                "Virage très serré : rayon {:.1} m pour une demi-largeur de {:.1} m. La piste s'y chevauche : les bords repliés sont retirés automatiquement",
                 rmin, self.half_w
             ));
         }
@@ -1227,6 +1227,72 @@ pub(crate) fn track_yaw(u: f32) -> f32 {
 }
 
 impl TrackLayout {
+    /// Le point (u, r) de la grille de piste est-il bien sur SA partie de
+    /// piste ? Non quand la piste se chevauche (virage plus serré que la
+    /// demi-largeur, deux parties de piste collées) : une autre partie de la
+    /// ligne centrale est alors plus proche, et c'est elle qui « possède » ce
+    /// morceau de sol.
+    pub(crate) fn owns(&self, u: f32, r: f32) -> bool {
+        if self.circle.is_some() {
+            return true;
+        }
+        let (u2, r2) = self.uv(self.point(u, r));
+        (r2 - r).abs() < 0.5 && wrap_pi_f(u2 - u).abs() * self.mid_r < 2.0
+    }
+
+    /// Ligne parallèle au centre (bord, mur, repère de zone) à la position
+    /// `r`, de `u0` à `u0 + len`, découpée en `steps` pas. Là où la piste se
+    /// chevauche, cette ligne passerait par-dessus l'autre partie de la piste
+    /// (boucle du bord intérieur d'un virage trop serré...) : ces morceaux
+    /// sont retirés. Renvoie les morceaux qui restent, chacun en (u, point).
+    pub(crate) fn edge_runs(&self, u0: f32, len: f32, r: f32, steps: usize) -> Vec<Vec<(f32, Vec2)>> {
+        let off = (r - self.mid_r).abs();
+        let limit = off.min(self.half_w) - 0.25;
+        let keep = |u: f32| self.circle.is_some() || off < 0.5 || (self.uv(self.point(u, r)).1 - self.mid_r).abs() >= limit;
+        // frontière entre un point gardé `a` et un point retiré `b` (côté gardé)
+        let boundary = |mut a: f32, mut b: f32| {
+            for _ in 0..8 {
+                let m = (a + b) * 0.5;
+                if keep(m) {
+                    a = m;
+                } else {
+                    b = m;
+                }
+            }
+            a
+        };
+        let n = steps.max(2);
+        let us: Vec<f32> = (0..=n).map(|k| u0 + len * k as f32 / n as f32).collect();
+        let flags: Vec<bool> = us.iter().map(|u| keep(*u)).collect();
+        let mut runs: Vec<Vec<(f32, Vec2)>> = Vec::new();
+        let mut cur: Vec<(f32, Vec2)> = Vec::new();
+        for k in 0..=n {
+            if flags[k] {
+                if cur.is_empty() && k > 0 {
+                    let ub = boundary(us[k], us[k - 1]);
+                    cur.push((ub, self.point(ub, r)));
+                }
+                cur.push((us[k], self.point(us[k], r)));
+            } else if !cur.is_empty() {
+                let ub = boundary(us[k - 1], us[k]);
+                cur.push((ub, self.point(ub, r)));
+                runs.push(std::mem::take(&mut cur));
+            }
+        }
+        if !cur.is_empty() {
+            runs.push(cur);
+        }
+        // tour complet coupé quelque part : le dernier morceau rejoint le premier
+        if len >= TAU - 1e-4 && runs.len() > 1 && flags[0] && flags[n] {
+            let mut last = runs.pop().unwrap_or_default();
+            let first = runs.remove(0);
+            last.extend(first.into_iter().skip(1));
+            runs.insert(0, last);
+        }
+        runs.retain(|r| r.len() >= 2);
+        runs
+    }
+
     /// Si `p` dépasse les murs (en gardant une marge `m`) : le point le plus
     /// proche dans la piste, et la normale du mur touché (vers l'extérieur
     /// de la piste)

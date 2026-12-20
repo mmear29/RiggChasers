@@ -32,6 +32,13 @@ pub(crate) struct Health {
     pub(crate) just_restored: bool,
     /// Garée sur le plateau, mais une autre voiture y était avant elle : pas de soins
     pub(crate) heal_blocked: bool,
+    /// Dernier à l'avoir touchée (numéro de voiture, `KILLER_TRUCK`) et
+    /// depuis combien de temps (s) : c'est lui qui l'élimine si elle meurt
+    /// dans les `KILL_CREDIT_TIME` secondes
+    pub(crate) last_hit: Option<(u8, f32)>,
+    /// Bouclier : temps restant (s). Tant qu'il dure, aucun dégât (chocs,
+    /// roquettes, mines, caisse du camion)
+    pub(crate) shield: f32,
 }
 
 /// Le plateau ne soigne qu'une voiture à la fois : la première arrivée avec
@@ -49,13 +56,29 @@ impl Default for HealSlot {
 
 impl Default for Health {
     fn default() -> Self {
-        Health { hp: MAX_HP, immune: 0.0, dead: false, dead_wait: 0.0, hit_cooldown: 0.0, heal_acc: 0.0, healing: false, platform_off: 0.0, voxels_lost: 0, heal_credit: 0.0, drop_pending: 0, just_restored: false, heal_blocked: false }
+        Health { hp: MAX_HP.get(), immune: 0.0, dead: false, dead_wait: 0.0, hit_cooldown: 0.0, heal_acc: 0.0, healing: false, platform_off: 0.0, voxels_lost: 0, heal_credit: 0.0, drop_pending: 0, just_restored: false, heal_blocked: false, last_hit: None, shield: 0.0 }
     }
 }
 
 impl Health {
+    /// Touchée par cette voiture (ou le camion) : auteur de l'élimination si
+    /// elle meurt bientôt
+    pub(crate) fn hit_by(&mut self, who: u8) {
+        if who != KILLER_NONE {
+            self.last_hit = Some((who, 0.0));
+        }
+    }
+
+    /// Qui l'élimine si elle meurt maintenant
+    pub(crate) fn killer(&self) -> u8 {
+        match self.last_hit {
+            Some((who, age)) if age <= KILL_CREDIT_TIME.get() => who,
+            _ => KILLER_SELF,
+        }
+    }
+
     pub(crate) fn can_take_damage(&self) -> bool {
-        !self.dead && self.immune <= 0.0
+        !self.dead && self.immune <= 0.0 && self.shield <= 0.0
     }
 
     /// Retire des points de vie. Renvoie vrai si ce coup met le véhicule
@@ -85,16 +108,16 @@ impl Health {
         if self.hit_cooldown > 0.0 {
             return false;
         }
-        let dmg = if speed >= BIG_IMPACT_SPEED {
-            BIG_IMPACT_DAMAGE
-        } else if speed >= SMALL_IMPACT_SPEED {
-            SMALL_IMPACT_DAMAGE
+        let dmg = if speed >= BIG_IMPACT_SPEED.get() {
+            BIG_IMPACT_DAMAGE.get()
+        } else if speed >= SMALL_IMPACT_SPEED.get() {
+            SMALL_IMPACT_DAMAGE.get()
         } else {
             0
         };
         if dmg > 0 && self.can_take_damage() {
             let knocked_out = self.damage(dmg);
-            self.hit_cooldown = COLLISION_COOLDOWN;
+            self.hit_cooldown = COLLISION_COOLDOWN.get();
             return knocked_out;
         }
         false
@@ -106,7 +129,7 @@ impl Health {
             STATUS_DEAD
         } else if self.immune > 0.0 {
             STATUS_IMMUNE
-        } else if self.hp <= SMOKE_HP {
+        } else if self.hp <= SMOKE_HP.get() {
             STATUS_SMOKING
         } else {
             STATUS_OK

@@ -4,6 +4,7 @@ pub(crate) mod debris;
 pub(crate) mod effects;
 pub(crate) mod skids;
 pub(crate) mod mud;
+pub(crate) mod shield;
 
 use crate::*;
 
@@ -11,7 +12,8 @@ pub(crate) struct FxPlugin;
 
 impl Plugin for FxPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup_mud)
+        app.add_systems(Startup, (setup_mud, setup_shield_assets))
+            .add_systems(Update, (shield_bubbles.after(GameSet::Physics), animate_shield_pops, spawn_shockwaves.after(GameSet::Physics), animate_shockwaves))
             .add_systems(Update, (spray_mud.after(GameSet::Physics), update_mud).chain())
             .add_systems(PostUpdate, keep_voxels_in_play_area.before(bevy::transform::TransformSystem::TransformPropagate))
             .add_systems(Update, (despawn_old_skids, animate_fx, car_fx, animate_sparks, update_debris, spawn_impact_sparks.after(GameSet::Physics), spawn_scrape_sparks.after(GameSet::Physics)));

@@ -56,7 +56,7 @@ pub(crate) fn car_visuals(
         });
         // La caisse (0.6 de haut) est posée à CAR_CLEARANCE au-dessus de la route ;
         // cabine et phares sont placés par rapport à elle.
-        let body_y = CAR_CLEARANCE + 0.3;
+        let body_y = CAR_CLEARANCE.get() + 0.3;
         // Carrosserie découpée en petits carreaux : elle peut se cabosser
         let body_mesh = subdivided_box(Vec3::new(1.8, 0.6, 3.6), 8);
         let original = match body_mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
@@ -153,6 +153,7 @@ pub(crate) fn spawn_car(
             CarModel(model),
             SpinSpeed(0.0),
             CarDamage::default(),
+            PlayerProfile::default(),
         ))
         .with_children(|p| {
             body_mat = car_visuals(p, meshes, materials, models, model, color, is_local);
@@ -174,7 +175,7 @@ pub(crate) fn spawn_car_part(
 ) -> Entity {
     let def = car_def(model);
     if !def.is_voxel() {
-        let body_y = CAR_CLEARANCE + 0.3;
+        let body_y = CAR_CLEARANCE.get() + 0.3;
         let glass = || StandardMaterial {
             base_color: Color::srgba(0.55, 0.75, 0.9, 0.55),
             alpha_mode: AlphaMode::Blend,
@@ -232,7 +233,7 @@ pub(crate) fn spawn_car_part(
 pub(crate) fn part_center(model: u8, kind: PartKind) -> Vec3 {
     let def = car_def(model);
     if !def.is_voxel() {
-        let body_y = CAR_CLEARANCE + 0.3;
+        let body_y = CAR_CLEARANCE.get() + 0.3;
         return match kind {
             PartKind::PareBrise => Vec3::new(0.0, body_y + 0.5, -0.62),
             PartKind::Vitres => Vec3::new(0.0, body_y + 0.5, 0.2),

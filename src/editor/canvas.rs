@@ -314,12 +314,43 @@ fn finish_drawing(st: &mut EditorState) {
 
 // ───────────────────────────── Dessin ─────────────────────────────
 
+/// Bandes dans la largeur pour peindre la piste (voir `fill_owners`)
+const FILL_STRIPS: usize = 8;
+
+/// Pour chaque coin des bandes de la piste peinte : appartient-il à sa partie
+/// de piste ? (vide si la piste ne se chevauche nulle part : une seule bande).
+/// Calculé une fois par tracé.
+fn fill_owners(st: &mut EditorState, n: usize, step: usize) -> Arc<Vec<bool>> {
+    if let Some((l, v)) = &st.fill_cache {
+        if Arc::ptr_eq(l, &st.layout) {
+            return v.clone();
+        }
+    }
+    let lay = st.layout.clone();
+    let cols = n.div_ceil(step) + 1;
+    let mut v = Vec::with_capacity(cols * (FILL_STRIPS + 1));
+    let mut any = false;
+    for c in 0..cols {
+        let a = ((c * step) % n) as f32 / n as f32 * TAU;
+        for j in 0..=FILL_STRIPS {
+            let r = lay.inner_r() + 2.0 * lay.half_w * j as f32 / FILL_STRIPS as f32;
+            let own = lay.owns(a, r);
+            any |= !own;
+            v.push(own);
+        }
+    }
+    let v = Arc::new(if any { v } else { Vec::new() });
+    st.fill_cache = Some((lay, v.clone()));
+    v
+}
+
 fn draw(st: &mut EditorState, painter: &egui::Painter, xf: &Xf, hover: Option<Pos2>) {
     let lay = st.layout.clone();
     let line = |w: f32, c: egui::Color32| egui::Stroke::new(w, c);
     // la piste, colorée selon le sol
     let n = lay.na.max(64);
     let step = (n / 400).max(1);
+    let fold = fill_owners(st, n, step);
     let mut k = 0;
     while k < n {
         let a0 = k as f32 / n as f32 * TAU;
@@ -332,23 +363,34 @@ fn draw(st: &mut EditorState, painter: &egui::Painter, xf: &Xf, hover: Option<Po
             c[2] += s.b() as f32 * w;
         }
         let fill = egui::Color32::from_rgb(c[0] as u8, c[1] as u8, c[2] as u8);
-        let quad = vec![
-            xf.s(lay.point(a0, lay.inner_r())),
-            xf.s(lay.point(a1, lay.inner_r())),
-            xf.s(lay.point(a1, lay.outer_r())),
-            xf.s(lay.point(a0, lay.outer_r())),
-        ];
-        painter.add(egui::Shape::convex_polygon(quad, fill, egui::Stroke::NONE));
+        // en bandes dans la largeur : là où la piste se chevauche (virage
+        // très serré), les bandes qui appartiennent à l'autre partie de la
+        // piste ne sont pas peintes deux fois
+        let strips = if fold.is_empty() { 1 } else { FILL_STRIPS };
+        for j in 0..strips {
+            if !fold.is_empty() && !(fold[k / step * (FILL_STRIPS + 1) + j] || fold[k / step * (FILL_STRIPS + 1) + j + 1] || fold[(k / step + 1) * (FILL_STRIPS + 1) + j] || fold[(k / step + 1) * (FILL_STRIPS + 1) + j + 1]) {
+                continue;
+            }
+            let r0 = lay.inner_r() + 2.0 * lay.half_w * j as f32 / strips as f32;
+            let r1 = lay.inner_r() + 2.0 * lay.half_w * (j + 1) as f32 / strips as f32;
+            let quad = vec![xf.s(lay.point(a0, r0)), xf.s(lay.point(a1, r0)), xf.s(lay.point(a1, r1)), xf.s(lay.point(a0, r1))];
+            painter.add(egui::Shape::convex_polygon(quad, fill, egui::Stroke::NONE));
+        }
         k += step;
     }
-    // bords (murs), avec la couleur de la zone de jeu sur le bord extérieur
-    let edge = |r: f32| -> Vec<Pos2> { (0..=200).map(|k| xf.s(lay.point(k as f32 / 200.0 * TAU, r))).collect() };
-    painter.add(egui::Shape::line(edge(lay.inner_r()), line(2.0, egui::Color32::WHITE)));
-    painter.add(egui::Shape::line(edge(lay.outer_r()), line(2.0, egui::Color32::WHITE)));
+    // bords (murs), avec la couleur de la zone de jeu sur le bord extérieur ;
+    // les morceaux de bord qui passeraient sur la piste (virage trop serré)
+    // sont retirés, comme les murs en jeu
+    for r in [lay.inner_r(), lay.outer_r()] {
+        for run in lay.edge_runs(0.0, TAU, r, 400) {
+            painter.add(egui::Shape::line(run.iter().map(|(_, p)| xf.s(*p)).collect(), line(2.0, egui::Color32::WHITE)));
+        }
+    }
     for z in &lay.zones {
-        let steps = ((z.len / TAU * 200.0).ceil() as usize).max(2);
-        let pts: Vec<Pos2> = (0..=steps).map(|k| xf.s(lay.point(z.start + z.len * k as f32 / steps as f32, lay.outer_r() + 1.2))).collect();
-        painter.add(egui::Shape::line(pts, line(4.0, zone_color(z.kind))));
+        let steps = ((z.len / TAU * 400.0).ceil() as usize).max(2);
+        for run in lay.edge_runs(z.start, z.len, lay.outer_r() + 1.2, steps) {
+            painter.add(egui::Shape::line(run.iter().map(|(_, p)| xf.s(*p)).collect(), line(4.0, zone_color(z.kind))));
+        }
     }
     // ligne centrale
     let center: Vec<Pos2> = (0..=300).map(|k| xf.s(lay.point(k as f32 / 300.0 * TAU, lay.mid_r))).collect();

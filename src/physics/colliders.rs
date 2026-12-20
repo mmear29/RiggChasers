@@ -174,7 +174,7 @@ pub(crate) struct ContactBody<'a> {
 impl ContactBody<'_> {
     fn inv_inertia(&self, t: Vec3) -> Vec3 {
         let tl = self.rot.inverse() * t;
-        self.rot * Vec3::new(tl.x / INERTIA.x, tl.y / INERTIA.y, tl.z / INERTIA.z)
+        self.rot * Vec3::new(tl.x / INERTIA.v3().x, tl.y / INERTIA.v3().y, tl.z / INERTIA.v3().z)
     }
 
     /// Résout un contact au point `p`, de normale `n` (vers la voiture) et de
@@ -192,8 +192,8 @@ impl ContactBody<'_> {
         let slide = vp - n * vn;
         if vn < 0.0 {
             let k = 1.0 + n.dot(self.inv_inertia(r.cross(n)).cross(r));
-            let restitution = if glide { 0.0 } else { CONTACT_RESTITUTION };
-            let friction = if glide { CONTACT_GLIDE_FRICTION } else { CONTACT_FRICTION };
+            let restitution = if glide { 0.0 } else { CONTACT_RESTITUTION.get() };
+            let friction = if glide { CONTACT_GLIDE_FRICTION.get() } else { CONTACT_FRICTION.get() };
             let j = -(1.0 + restitution) * vn / k * share;
             *self.v += n * j;
             *self.w += self.inv_inertia(r.cross(n * j));
@@ -210,7 +210,7 @@ impl ContactBody<'_> {
             }
         }
         // on ressort la voiture de l'autre objet
-        *self.com += n * ((depth - CONTACT_SLOP).max(0.0) * CONTACT_PUSH * share);
+        *self.com += n * ((depth - CONTACT_SLOP.get()).max(0.0) * CONTACT_PUSH.get() * share);
         ((-vn).max(0.0), slide)
     }
 }

@@ -173,8 +173,8 @@ pub(crate) fn crease_mesh(mesh: &mut Mesh, original: &[[f32; 3]], a: Vec3, b: Ve
             // pas plus de DENT_MAX par rapport à la forme d'origine
             let orig = Vec3::from(original[k]);
             let off = next - orig;
-            if off.length() > DENT_MAX {
-                next = orig + off.normalize() * DENT_MAX;
+            if off.length() > DENT_MAX.get() {
+                next = orig + off.normalize() * DENT_MAX.get();
             }
             *v = next.to_array();
             moved[k] = f;
@@ -422,7 +422,7 @@ pub(crate) fn apply_dents(
         .filter(|h| {
             // la caisse qui tape le sol (tonneau, retournement) compte aussi,
             // mais seulement quand c'est violent
-            let min = if h.kind == ImpactKind::Ground { SMALL_IMPACT_SPEED * 1.5 } else { SMALL_IMPACT_SPEED * 0.8 };
+            let min = if h.kind == ImpactKind::Ground { SMALL_IMPACT_SPEED.get() * 1.5 } else { SMALL_IMPACT_SPEED.get() * 0.8 };
             h.speed >= min
         })
         .map(|h| (h.entity, (h.position, h.normal, h.speed, None)))
@@ -433,6 +433,10 @@ pub(crate) fn apply_dents(
     let to_drop = std::mem::take(&mut health.drop_pending) as usize;
     let mut hits: Vec<(Vec3, Vec3, f32, Option<Vec3>)> =
         all_hits.iter().filter(|(e, _)| *e == car).map(|(_, h)| *h).collect();
+    // (sous bouclier : la carrosserie ne prend rien)
+    if health.shield > 0.0 {
+        hits.clear();
+    }
     // Roquette : une bosse du côté de l'explosion
     for &(target, blast) in &rocket_hits {
         if target != car {
@@ -440,7 +444,7 @@ pub(crate) fn apply_dents(
         }
         let c = car_tf.translation + car_tf.rotation * Vec3::Y * 0.6;
         let toward = (blast - c).normalize_or_zero();
-        hits.push((c + toward * 1.0, -toward, BIG_IMPACT_SPEED, Some(blast)));
+        hits.push((c + toward * 1.0, -toward, BIG_IMPACT_SPEED.get(), Some(blast)));
     }
     if hits.is_empty() && to_drop == 0 {
         continue;
@@ -480,16 +484,16 @@ pub(crate) fn apply_dents(
             continue;
         };
         // le capot et les portes, en tôle fine, se cabossent davantage
-        let depth_gain = if panel_meshes.contains(&e) { PANEL_DENT_GAIN } else { 1.0 };
+        let depth_gain = if panel_meshes.contains(&e) { PANEL_DENT_GAIN.get() } else { 1.0 };
         let Some(mesh) = meshes.get_mut(&handle) else { continue };
         let has_colors = mesh.attribute(Mesh::ATTRIBUTE_COLOR).is_some();
         // Voxels arrachés (modèles voxel : ils ont des couleurs par sommet),
         // les plus proches du coup d'abord, en cherchant de plus en plus loin
         // tant qu'il en manque
         if let (true, Some((at, n, speed))) = (has_colors && left > 0, drop_at) {
-            let violence = ((speed - VOXEL_LOSS_SPEED) / BIG_IMPACT_SPEED).clamp(0.0, 1.5);
+            let violence = ((speed - VOXEL_LOSS_SPEED.get()) / BIG_IMPACT_SPEED.get()).clamp(0.0, 1.5);
             let local_at = inv.transform_point3(at);
-            let mut radius = VOXEL_LOSS_RADIUS * (1.0 + violence);
+            let mut radius = VOXEL_LOSS_RADIUS.get() * (1.0 + violence);
             while left > 0 && radius < 6.0 {
                 for cell in tear_voxels(mesh, &orig, local_at, radius, left) {
                     left -= 1;
@@ -503,11 +507,11 @@ pub(crate) fn apply_dents(
             }
         }
         for &(p, n, speed, _) in &hits {
-            let strength = ((speed - SMALL_IMPACT_SPEED * 0.8) / BIG_IMPACT_SPEED).clamp(0.0, 1.5);
+            let strength = ((speed - SMALL_IMPACT_SPEED.get() * 0.8) / BIG_IMPACT_SPEED.get()).clamp(0.0, 1.5);
             let local_p = inv.transform_point3(p);
             // la normale du choc pointe vers la voiture : on enfonce dans ce sens
             let local_dir = (rot_inv * n).normalize_or_zero();
-            dent_mesh(mesh, &orig, local_p, local_dir, DENT_DEPTH * strength * depth_gain, DENT_RADIUS * (0.7 + 0.5 * strength));
+            dent_mesh(mesh, &orig, local_p, local_dir, DENT_DEPTH.get() * strength * depth_gain, DENT_RADIUS.get() * (0.7 + 0.5 * strength));
         }
         // on garde les voxels arrachés en mémoire : le camion pourra les remettre
         if !newly_torn.is_empty() {
@@ -523,8 +527,8 @@ pub(crate) fn apply_dents(
     // Il en manque encore (plus de voxels à découvert, ou voiture d'origine
     // sans voxels) : des voxels de la couleur de la voiture tombent quand même
     if left > 0 {
-        let (at, n, speed) = drop_at.unwrap_or((car_tf.translation + Vec3::Y * 0.8, Vec3::NEG_Y, SMALL_IMPACT_SPEED));
-        let violence = ((speed - VOXEL_LOSS_SPEED) / BIG_IMPACT_SPEED).clamp(0.0, 1.5);
+        let (at, n, speed) = drop_at.unwrap_or((car_tf.translation + Vec3::Y * 0.8, Vec3::NEG_Y, SMALL_IMPACT_SPEED.get()));
+        let violence = ((speed - VOXEL_LOSS_SPEED.get()) / BIG_IMPACT_SPEED.get()).clamp(0.0, 1.5);
         let chip = fx.chip_mats.get(model.0 as usize).cloned().unwrap_or_else(|| fx.chip_mats[0].clone());
         let from = car_tf.translation + Vec3::Y * 0.7 + (at - car_tf.translation).normalize_or_zero() * 0.8;
         for _ in 0..left {
@@ -596,25 +600,25 @@ pub(crate) fn local_damage_rules(
     if health.dead {
         mask |= DMG_ALL;
     }
-    if hp <= MAX_HP * 70 / 100 {
+    if hp <= MAX_HP.get() * 70 / 100 {
         mask |= DMG_GLASS_CRACKED;
     }
-    if hp <= MAX_HP * 45 / 100 {
+    if hp <= MAX_HP.get() * 45 / 100 {
         mask |= DMG_GLASS_GONE;
     }
-    if hp <= MAX_HP * 40 / 100 {
+    if hp <= MAX_HP.get() * 40 / 100 {
         mask |= DMG_FRONT_GONE;
     }
-    if hp <= MAX_HP * 30 / 100 {
+    if hp <= MAX_HP.get() * 30 / 100 {
         mask |= DMG_WINDOWS_GONE;
     }
-    if hp <= MAX_HP * 20 / 100 {
+    if hp <= MAX_HP.get() * 20 / 100 {
         mask |= DMG_REAR_GONE;
     }
     // Capot et portes : sous `CAR_PANELS_HP`, un choc frontal arrache le
     // capot, un choc sur un flanc la porte de ce côté (au-dessus, ils se
     // cabossent et battent sur leurs charnières : voir `panels.rs`)
-    if hp < CAR_PANELS_HP && !health.dead {
+    if hp < CAR_PANELS_HP.get() && !health.dead && health.shield <= 0.0 {
         let inv_rot = tf.rotation.inverse();
         let side_hit = |dir: Vec3, mask: &mut u8| {
             // `dir` : d'où vient le coup, dans le repère de la voiture
@@ -628,7 +632,7 @@ pub(crate) fn local_damage_rules(
             }
         };
         for hit in impacts.iter().filter(|h| h.entity == entity) {
-            if hit.kind == ImpactKind::Ground || hit.speed < PANEL_DETACH_SPEED {
+            if hit.kind == ImpactKind::Ground || hit.speed < PANEL_DETACH_SPEED.get() {
                 continue;
             }
             // la normale du choc pointe vers la voiture : le coup vient de l'opposé
@@ -646,18 +650,18 @@ pub(crate) fn local_damage_rules(
     }
     let inv = tf.compute_affine().inverse();
     for hit in impacts.iter().filter(|h| h.entity == entity) {
-        if hit.kind == ImpactKind::Ground || hp >= MAX_HP * 85 / 100 {
+        if hit.kind == ImpactKind::Ground || hp >= MAX_HP.get() * 85 / 100 || health.shield > 0.0 {
             continue;
         }
         let local = inv.transform_point3(hit.position);
-        if hit.speed >= BIG_IMPACT_SPEED * 0.7 {
+        if hit.speed >= BIG_IMPACT_SPEED.get() * 0.7 {
             if local.z < -1.0 {
                 mask |= DMG_FRONT_GONE;
             } else if local.z > 1.0 {
                 mask |= DMG_REAR_GONE;
             }
         }
-        if hit.speed >= BIG_IMPACT_SPEED && local.z < 0.0 {
+        if hit.speed >= BIG_IMPACT_SPEED.get() && local.z < 0.0 {
             mask |= DMG_GLASS_CRACKED;
         }
     }
@@ -829,10 +833,10 @@ pub(crate) fn impact_chips(
 ) {
     for hit in impacts.read() {
         let Ok((model, body, health)) = cars.get(hit.entity) else { continue };
-        if health.immune > 0.0 || hit.kind == ImpactKind::Ground || hit.speed < SMALL_IMPACT_SPEED * 1.5 {
+        if health.immune > 0.0 || health.shield > 0.0 || hit.kind == ImpactKind::Ground || hit.speed < SMALL_IMPACT_SPEED.get() * 1.5 {
             continue;
         }
-        let count = ((hit.speed / BIG_IMPACT_SPEED) * 6.0).clamp(2.0, 12.0) as u32;
+        let count = ((hit.speed / BIG_IMPACT_SPEED.get()) * 6.0).clamp(2.0, 12.0) as u32;
         let chip = model_chip_material(&fx, model.0);
         spawn_chips(&mut commands, &fx, chip, hit.position, body.vel * 0.5, count, hit.entity, &mut seed);
     }

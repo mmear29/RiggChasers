@@ -27,6 +27,7 @@ impl Plugin for EditorPlugin {
             .add_systems(OnEnter(AppState::Editor), enter_editor)
             .add_systems(Update, editor_ui.run_if(in_state(AppState::Editor)))
             .add_systems(OnEnter(AppState::CarSelect), refresh_circuit_list)
+            .add_systems(OnEnter(AppState::ModeSelect), refresh_circuit_list)
             .add_systems(Update, circuit_picker_ui.run_if(in_state(AppState::CarSelect)));
     }
 }
@@ -110,6 +111,8 @@ pub(crate) struct EditorState {
     /// Tracé calculé (refait quand la forme ou la largeur change)
     pub(crate) layout: Arc<TrackLayout>,
     pub(crate) problems: Vec<String>,
+    /// Piste peinte : coins des bandes qui appartiennent à leur partie de piste (par tracé)
+    pub(crate) fill_cache: Option<(Arc<TrackLayout>, Arc<Vec<bool>>)>,
     pub(crate) tool: Tool,
     pub(crate) view: View,
     pub(crate) drag: Drag,
@@ -158,6 +161,7 @@ impl Default for EditorState {
             saved: data.clone(),
             committed: data.clone(),
             problems: layout.problems(),
+            fill_cache: None,
             layout,
             data,
             id: String::new(),
@@ -290,7 +294,36 @@ impl TrackLayout {
     }
 }
 
-fn enter_editor(mut st: ResMut<EditorState>, profile: Res<PlayerProfile>) {
+impl EditorState {
+    /// Supprime l'élément sélectionné avec l'outil en cours (bosse ou creux,
+    /// objet posé)
+    fn delete_selected(&mut self) {
+        match self.tool {
+            Tool::Bumps => {
+                if let Some(i) = self.selected_bump.take().filter(|i| *i < self.data.bumps.len()) {
+                    let b = self.data.bumps.remove(i);
+                    self.message = format!("{} supprimé{}", if b.height >= 0.0 { "Bosse" } else { "Creux" }, if b.height >= 0.0 { "e" } else { "" });
+                }
+            }
+            Tool::Props => {
+                if let Some(i) = self.selected_object.take().filter(|i| *i < self.data.props.objects.len()) {
+                    self.data.props.objects.remove(i);
+                    self.message = "Objet supprimé".into();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Un champ de texte a le clavier (nom du circuit...) : pas de raccourcis.
+/// (`wants_keyboard_input` d'egui est vrai dès qu'un widget quelconque a le
+/// focus, même la vue du circuit après un clic : on ne s'en sert pas.)
+fn typing(ctx: &egui::Context) -> bool {
+    ctx.memory(|m| m.focused()).is_some_and(|id| egui::widgets::text_edit::TextEditState::load(ctx, id).is_some())
+}
+
+fn enter_editor(mut st: ResMut<EditorState>, profile: Res<PlayerIdentity>) {
     st.author_tag = profile.author_tag();
     st.refresh_files();
     st.drag = Drag::None;
@@ -307,17 +340,21 @@ fn editor_ui(
     mut net: ResMut<Net>,
     mut setup: ResMut<MatchSetup>,
     mut choice: ResMut<CarChoice>,
-    mut local: Query<&mut DrivenCar, With<LocalCar>>,
+    mut local: Query<(&mut DrivenCar, &mut PlayerProfile), With<LocalCar>>,
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else { return };
     let st = &mut *st;
     // raccourcis clavier
-    if !ctx.wants_keyboard_input() {
+    if !typing(ctx) {
         let (z, y, shift) = ctx.input(|i| (i.modifiers.command && i.key_pressed(egui::Key::Z), i.modifiers.command && i.key_pressed(egui::Key::Y), i.modifiers.shift));
         if z && !shift {
             st.undo();
         } else if y || (z && shift) {
             st.redo();
+        }
+        // Suppr : supprime la bosse (ou l'objet) sélectionné
+        if ctx.input(|i| i.key_pressed(egui::Key::Delete)) && st.drag == Drag::None {
+            st.delete_selected();
         }
     }
 
@@ -361,10 +398,17 @@ fn editor_ui(
             if choice.0.is_none() {
                 choice.0 = Some(0);
             }
-            if let Ok(mut car) = local.get_single_mut() {
+            if let Ok((mut car, mut profile)) = local.get_single_mut() {
                 car.placed_as = None;
                 car.out = false;
+                // essai du circuit : profil Dieu (objets partout et à volonté,
+                // changement de voiture en roulant)
+                profile.0 = ProfileKind::Dieu;
             }
+            set_testing(true);
+            // un PNJ par défaut pour essayer les attaques
+            setup.npc = true;
+            setup.bots = setup.bots.max(1);
             setup.start_match();
             test.0 = true;
             next_screen.set(AppState::Playing);
@@ -372,7 +416,7 @@ fn editor_ui(
     }
 }
 
-fn refresh_circuit_list(mut sel: ResMut<SelectedCircuit>, active: Res<ActiveCircuit>, mode: Res<ActiveModeId>, profile: Res<PlayerProfile>) {
+fn refresh_circuit_list(mut sel: ResMut<SelectedCircuit>, active: Res<ActiveCircuit>, mode: Res<ActiveModeId>, profile: Res<PlayerIdentity>) {
     sel.list = list_circuits();
     sel.mode = mode.id.clone();
     sel.pseudo = profile.pseudo.clone();
@@ -387,7 +431,7 @@ fn refresh_circuit_list(mut sel: ResMut<SelectedCircuit>, active: Res<ActiveCirc
 
 /// Listes déroulantes du circuit et du mode, et pseudo, en haut de l'écran
 /// de choix de la voiture
-fn circuit_picker_ui(mut contexts: EguiContexts, mut sel: ResMut<SelectedCircuit>, mut profile: ResMut<PlayerProfile>) {
+fn circuit_picker_ui(mut contexts: EguiContexts, mut sel: ResMut<SelectedCircuit>, mut profile: ResMut<PlayerIdentity>) {
     let Some(ctx) = contexts.try_ctx_mut() else { return };
     let sel = &mut *sel;
     egui::Area::new(egui::Id::new("circuit_picker"))

@@ -76,9 +76,9 @@ pub(crate) fn update_wheel_suspension(
         // suivi par un petit ressort purement visuel pour l'adoucir.
         let k = (if wheel.local_xz.y < 0.0 { 0 } else { 2 }) + (if wheel.local_xz.x < 0.0 { 0 } else { 1 });
         let target = body.wheel_offset[k];
-        let a = WHEEL_SPRING_K * (target - wheel.offset) - WHEEL_SPRING_DAMP * wheel.vel;
+        let a = WHEEL_SPRING_K.get() * (target - wheel.offset) - WHEEL_SPRING_DAMP.get() * wheel.vel;
         wheel.vel += a * dt;
-        wheel.offset = (wheel.offset + wheel.vel * dt).clamp(WHEEL_TRAVEL_MIN, WHEEL_TRAVEL_MAX);
+        wheel.offset = (wheel.offset + wheel.vel * dt).clamp(WHEEL_TRAVEL_MIN.get(), WHEEL_TRAVEL_MAX.get());
         tf.translation.y = wheel.base_y + wheel.offset;
     }
 }

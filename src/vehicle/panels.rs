@@ -74,7 +74,7 @@ impl PanelHinge {
                 Vec3::Y,
                 1.0,
                 1.0,
-                PANEL_REST_OPEN * 0.75,
+                PANEL_REST_OPEN.get() * 0.75,
                 1.0,
                 0.0,
             )),
@@ -84,7 +84,7 @@ impl PanelHinge {
                 Vec3::NEG_X,
                 -1.0,
                 1.2,
-                PANEL_REST_OPEN,
+                PANEL_REST_OPEN.get(),
                 -1.0,
                 1.7,
             )),
@@ -94,7 +94,7 @@ impl PanelHinge {
                 Vec3::X,
                 1.0,
                 1.2,
-                PANEL_REST_OPEN,
+                PANEL_REST_OPEN.get(),
                 -1.0,
                 3.1,
             )),
@@ -113,23 +113,23 @@ pub(crate) fn animate_panels(
     let dt = time.delta_secs().min(0.05);
     // Coups directs : la pièce touchée s'abîme davantage et sursaute
     for hit in impacts.read() {
-        if hit.kind == ImpactKind::Ground || hit.speed < SMALL_IMPACT_SPEED * 0.8 {
+        if hit.kind == ImpactKind::Ground || hit.speed < SMALL_IMPACT_SPEED.get() * 0.8 {
             continue;
         }
         for (mut h, _, parent, gt) in &mut panels {
-            if parent.get() != hit.entity || gt.translation().distance(hit.position) > PANEL_HIT_RADIUS {
+            if parent.get() != hit.entity || gt.translation().distance(hit.position) > PANEL_HIT_RADIUS.get() {
                 continue;
             }
-            let strength = (hit.speed / BIG_IMPACT_SPEED).min(1.5);
-            h.knock = (h.knock + strength * PANEL_KNOCK_PER_HIT).min(1.0);
+            let strength = (hit.speed / BIG_IMPACT_SPEED.get()).min(1.5);
+            h.knock = (h.knock + strength * PANEL_KNOCK_PER_HIT.get()).min(1.0);
             h.vel += strength * 6.0;
         }
     }
     // roquette : les pièces du côté de l'explosion prennent cher
     for r in rockets.read() {
         for (mut h, _, parent, gt) in &mut panels {
-            if parent.get() == r.entity && gt.translation().distance(r.blast) < BLAST_RADIUS + 1.0 {
-                h.knock = (h.knock + PANEL_KNOCK_PER_HIT * 1.5).min(1.0);
+            if parent.get() == r.entity && gt.translation().distance(r.blast) < BLAST_RADIUS.get() + 1.0 {
+                h.knock = (h.knock + PANEL_KNOCK_PER_HIT.get() * 1.5).min(1.0);
                 h.vel += 9.0;
             }
         }
@@ -141,14 +141,14 @@ pub(crate) fn animate_panels(
     for (mut h, mut tf, parent, _) in &mut panels {
         // (voitures des autres joueurs : on ne connaît pas leurs PV, pièces fermées)
         let Ok((car_tf, body, health)) = cars.get(parent.get()) else { continue };
-        if health.hp >= MAX_HP {
+        if health.hp >= MAX_HP.get() {
             h.knock = 0.0; // voiture remise à neuf
         } else if health.healing {
             h.knock = (h.knock - dt * 0.2).max(0.0);
         }
         // Liberté de mouvement proportionnelle aux dégâts de la voiture :
         // 0 à 100 PV (la pièce ne bouge pas), 1 quand il n'en reste plus
-        let f = ((MAX_HP - health.hp) as f32 / MAX_HP as f32).clamp(0.0, 1.0);
+        let f = ((MAX_HP.get() - health.hp) as f32 / MAX_HP.get() as f32).clamp(0.0, 1.0);
         let limit = h.max_open * f;
 
         // Ce que la pièce ressent : l'inverse de l'accélération de la voiture
@@ -188,7 +188,7 @@ pub(crate) fn animate_panels(
             }
         }
         // tordue selon les dégâts de la voiture et les coups qu'elle a pris
-        let twist = PANEL_TWIST * (f + h.knock * 0.3).min(1.0);
+        let twist = PANEL_TWIST.get() * (f + h.knock * 0.3).min(1.0);
         // position : rotation autour de la charnière, et un peu de torsion
         let r = Quat::from_axis_angle(h.axis, h.angle) * Quat::from_axis_angle(h.twist_axis, h.twist_sign * twist);
         tf.translation = h.pivot + r * (h.center - h.pivot);
@@ -211,12 +211,12 @@ pub(crate) fn crumple_panels(
 ) {
     for (part, mut h, parent) in &mut panels {
         let Ok(health) = cars.get(parent.get()) else { continue };
-        let f = ((MAX_HP - health.hp) as f32 / MAX_HP as f32).clamp(0.0, 1.0);
+        let f = ((MAX_HP.get() - health.hp) as f32 / MAX_HP.get() as f32).clamp(0.0, 1.0);
         let level = (f + h.knock * 0.35).min(1.0);
-        let target = (level / PANEL_CRUMPLE_STEP).floor() as u32;
+        let target = (level / PANEL_CRUMPLE_STEP.get()).floor() as u32;
         if target < h.crumples {
             // la tôle se redresse pendant les soins : on pourra la refroisser
-            if health.healing || health.hp >= MAX_HP {
+            if health.healing || health.hp >= MAX_HP.get() {
                 h.crumples = target;
             }
             continue;
@@ -245,7 +245,7 @@ pub(crate) fn crumple_panels(
             // creusé le plus souvent, parfois bombé
             let inward = r(&mut seed) < 0.7;
             let dir = if inward { -out } else { out * 0.6 };
-            let depth = PANEL_CRUMPLE_DEPTH * (0.7 + 0.6 * r(&mut seed)) * (0.7 + 0.8 * level);
+            let depth = PANEL_CRUMPLE_DEPTH.get() * (0.7 + 0.6 * r(&mut seed)) * (0.7 + 0.8 * level);
             let (b, radius) = if r(&mut seed) < 0.45 {
                 // un pli : un sillon de travers sur la pièce
                 let ang = r(&mut seed) * std::f32::consts::TAU;

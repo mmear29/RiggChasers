@@ -13,10 +13,10 @@ impl Plugin for ItemsPlugin {
         app.init_resource::<RecentBooms>()
             .init_resource::<VanishedRockets>()
             .add_systems(Startup, setup_rocket_models)
-            .add_systems(Update, (test_rocket_launcher, host_simulate_items, apply_booms).chain().in_set(GameSet::Items))
+            .add_systems(Update, (test_rocket_launcher, host_simulate_items, detect_mine_triggers, apply_booms).chain().in_set(GameSet::Items))
             .add_systems(
                 Update,
-                (sync_item_visuals, rocket_bursts, animate_rocket_trails).chain().in_set(GameSet::ItemVisuals),
+                (sync_item_visuals, sync_mine_visuals, rocket_bursts, animate_rocket_trails).chain().in_set(GameSet::ItemVisuals),
             );
     }
 }

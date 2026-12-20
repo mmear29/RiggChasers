@@ -23,4 +23,8 @@ pub(crate) enum AppState {
     EditorMenu,
     /// Éditeur de circuit
     Editor,
+    /// Rejoindre une partie en réseau (adresse de l'hôte)
+    Join,
+    /// Salle d'attente d'une partie en réseau
+    Lobby,
 }

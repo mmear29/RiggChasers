@@ -30,10 +30,12 @@ mod vehicle;
 mod world;
 mod editor;
 mod content;
+mod social;
 
 // Tout le code du jeu voit tous les types et fonctions des modules.
 pub(crate) use content::car::*;
 pub(crate) use content::mode::*;
+pub(crate) use content::identity::*;
 pub(crate) use content::profile::*;
 pub(crate) use world::track::*;
 pub(crate) use world::terrain::*;
@@ -48,7 +50,11 @@ pub(crate) use physics::vehicle::*;
 pub(crate) use truck::truck::*;
 pub(crate) use truck::ramps::*;
 pub(crate) use truck::events::*;
+pub(crate) use net::lobby::*;
+pub(crate) use social::chat::*;
+pub(crate) use social::scores::*;
 pub(crate) use net::protocol::*;
+pub(crate) use net::session::*;
 pub(crate) use net::sync::*;
 pub(crate) use items::items::*;
 pub(crate) use items::visuals::*;
@@ -57,6 +63,7 @@ pub(crate) use fx::debris::*;
 pub(crate) use fx::effects::*;
 pub(crate) use fx::skids::*;
 pub(crate) use fx::mud::*;
+pub(crate) use fx::shield::*;
 pub(crate) use player::drive::*;
 pub(crate) use player::health::*;
 pub(crate) use player::input::*;
@@ -80,17 +87,21 @@ pub(crate) use audio::car::*;
 pub(crate) use audio::sfx::*;
 pub(crate) use audio::ambience::*;
 pub(crate) use states::*;
+pub(crate) use config::graphics::*;
 pub(crate) use config::settings::*;
 pub(crate) use ui::widgets::*;
 pub(crate) use ui::menus::*;
+pub(crate) use ui::backdrop::*;
 pub(crate) use ui::car_select::*;
 pub(crate) use ui::hud::*;
 pub(crate) use game::*;
 pub(crate) use events::*;
 pub(crate) use config::tuning::*;
+pub(crate) use config::knobs::knobs_generation;
+pub(crate) use config::configs::*;
+pub(crate) use config::controls::*;
 
 pub(crate) use bevy::audio::Volume;
-pub(crate) use bevy::input::mouse::MouseWheel;
 pub(crate) use bevy::prelude::*;
 pub(crate) use bevy::render::mesh::{Indices, PrimitiveTopology};
 pub(crate) use bevy::render::render_asset::RenderAssetUsages;
@@ -105,9 +116,54 @@ pub(crate) use std::time::{Duration, Instant};
 /// État d'une voiture : [x, z, angle de lacet]
 /// Position (x, y, z), rotation (quaternion x, y, z, w), état
 /// (STATUS_OK / STATUS_IMMUNE / STATUS_DEAD), modèle de voiture
-pub(crate) type CarState = [f32; 9];
+pub(crate) type CarState = [f32; 10];
+
+/// Version du jeu et date de compilation (heure de Paris approchée : UTC+1),
+/// par ex. « 0.1.0 du 18/12/2026 à 01:20 »
+pub(crate) fn build_stamp() -> String {
+    let secs: i64 = env!("RR_BUILD_TIME").parse().unwrap_or(0) + 3600;
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // date civile à partir du nombre de jours depuis 1970 (algorithme de H. Hinnant)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{} du {d:02}/{m:02}/{y} à {:02}:{:02}", env!("CARGO_PKG_VERSION"), rem / 3600, rem % 3600 / 60)
+}
+
+/// Dossier du jeu : celui qui contient `assets/` (fichiers de contenu) et où
+/// vont `saves/`. On le cherche à partir du dossier courant, puis du projet,
+/// puis de l'exécutable, pour que le jeu trouve toujours son contenu, d'où
+/// qu'on le lance (`cargo run` dans un sous-dossier, double-clic sur le .exe...)
+fn use_game_folder() {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.extend(cwd.ancestors().take(4).map(|p| p.to_path_buf()));
+    }
+    if let Ok(dir) = std::env::var("CARGO_MANIFEST_DIR") {
+        candidates.push(dir.into());
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        candidates.extend(exe.ancestors().skip(1).take(4).map(|p| p.to_path_buf()));
+    }
+    if let Some(root) = candidates.into_iter().find(|d| d.join("assets").join("cars").is_dir()) {
+        if std::env::current_dir().ok().as_deref() != Some(root.as_path()) {
+            println!("Dossier du jeu : {}", root.display());
+        }
+        let _ = std::env::set_current_dir(&root);
+        // (les modèles, sons et images sont lus depuis le même dossier)
+        std::env::set_var("BEVY_ASSET_ROOT", &root);
+    }
+}
 
 fn main() {
+    println!("Ring Racers {}", build_stamp());
+    use_game_folder();
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {

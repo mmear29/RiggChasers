@@ -1,4 +1,8 @@
 //! Réglages et paramètres.
 
+pub(crate) mod graphics;
 pub(crate) mod settings;
 pub(crate) mod tuning;
+pub(crate) mod knobs;
+pub(crate) mod configs;
+pub(crate) mod controls;

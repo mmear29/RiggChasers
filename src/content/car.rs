@@ -309,6 +309,37 @@ static CARS: LazyLock<RwLock<Arc<Vec<CarDef>>>> = LazyLock::new(|| {
     RwLock::new(Arc::new(cars))
 });
 
+/// Remplace la liste des voitures (partie en réseau : celles de l'hôte ; en
+/// revenant aux menus : les nôtres). Voir aussi `CarsVersion`.
+pub(crate) fn set_cars(list: Vec<CarDef>) {
+    let list = Arc::new(list);
+    match CARS.write() {
+        Ok(mut g) => *g = list,
+        Err(e) => *e.into_inner() = list,
+    }
+}
+
+/// Change à chaque remplacement de la liste des voitures (les modèles 3D
+/// sont alors rechargés)
+#[derive(Resource, Default)]
+pub(crate) struct CarsVersion(pub(crate) u64);
+
+impl CarDef {
+    /// Voiture jouable sur ce PC : une voiture voxel dont on n'a pas les
+    /// modèles 3D (voiture de l'hôte) est dessinée en voiture simple, avec
+    /// le même gabarit (même physique)
+    pub(crate) fn playable_here(mut self) -> Self {
+        if let Some(p) = self.prefix() {
+            let path = std::path::Path::new("assets").join(format!("{p}_roue.glb"));
+            if !path.exists() {
+                warn!("Voiture {} : modèles 3D absents sur ce PC, dessinée en voiture simple", self.id);
+                self.model = CarModelKind::Simple;
+            }
+        }
+        self
+    }
+}
+
 /// Toutes les voitures disponibles (index = numéro de modèle)
 pub(crate) fn cars() -> Arc<Vec<CarDef>> {
     CARS.read().map(|c| c.clone()).unwrap_or_else(|e| e.into_inner().clone())
@@ -325,7 +356,6 @@ pub(crate) fn car_count() -> u8 {
 }
 
 /// Numéro de modèle d'une voiture d'après son identifiant
-#[allow(dead_code)] // (servira à l'éditeur de voitures et à la synchro réseau)
 pub(crate) fn car_index(id: &str) -> Option<u8> {
     cars().iter().position(|c| c.id == id).map(|i| i as u8)
 }

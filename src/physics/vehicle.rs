@@ -86,6 +86,8 @@ pub(crate) struct OtherCar {
     pub(crate) boosting: bool,
     /// Voiture simulée ici (joueur ou PNJ) ; aucune pour un joueur distant
     pub(crate) entity: Option<Entity>,
+    /// Numéro de la voiture (joueur, PNJ) : qui a touché qui
+    pub(crate) key: u8,
 }
 
 /// Plus fort contact de chaque sorte pendant l'image (pour les dégâts, les
@@ -113,7 +115,7 @@ impl HitLog {
         if kind != ImpactKind::Wall && n.y.abs() < 0.5 && n.dot(our_fwd).abs() < 0.6 {
             let flat = Vec3::new(slide.x, 0.0, slide.z);
             let speed = flat.length();
-            if speed >= SCRAPE_SPARK_SPEED && self.scrape.map_or(true, |s| speed > s.0) {
+            if speed >= SCRAPE_SPARK_SPEED.get() && self.scrape.map_or(true, |s| speed > s.0) {
                 self.scrape = Some((speed, p, flat / speed, Vec3::new(n.x, 0.0, n.z).normalize_or_zero()));
             }
         }
@@ -163,9 +165,9 @@ pub(crate) fn step_vehicle(
     // volant qu'on tourne moins vite), lissé dans le temps.
     let steer = if stunned { 0.0 } else { (input.steer + input.pull).clamp(-1.0, 1.0) };
     let wear = input.wear.clamp(0.0, 1.0);
-    let accel = ACCEL * (1.0 - WEAR_ACCEL_LOSS * wear);
-    let max_speed = MAX_SPEED * (1.0 - WEAR_SPEED_LOSS * wear);
-    let max_steer = STEER_VIS_MAX / (1.0 + body.speed.abs() / 18.0);
+    let accel = ACCEL.get() * (1.0 - WEAR_ACCEL_LOSS.get() * wear);
+    let max_speed = MAX_SPEED.get() * (1.0 - WEAR_SPEED_LOSS.get() * wear);
+    let max_steer = STEER_VIS_MAX.get() / (1.0 + body.speed.abs() / 18.0);
     *steer_angle += (steer * max_steer - *steer_angle) * (1.0 - (-10.0 * dt).exp());
     let steer_a = *steer_angle;
 
@@ -179,8 +181,8 @@ pub(crate) fn step_vehicle(
     let mut com = tf.translation + rot * com_local;
     let mut v = body.vel;
     let mut w = body.ang_vel;
-    let x_rest = GRAVITY / (4.0 * WHEEL_K); // compression au repos de chaque ressort
-    let h = dt / PHYS_SUBSTEPS as f32;
+    let x_rest = GRAVITY.get() / (4.0 * WHEEL_K.get()); // compression au repos de chaque ressort
+    let h = dt / PHYS_SUBSTEPS.get() as f32;
     let mut wheel_contact = [false; 4];
     let mut wheel_on_platform = [false; 4];
     let mut wheel_x = [0.0_f32; 4];
@@ -215,8 +217,8 @@ pub(crate) fn step_vehicle(
     // rampe) : elle le reste tant qu'elle est au-dessus de son emprise
     let mut carried = body.on_truck;
 
-    for _ in 0..PHYS_SUBSTEPS {
-        let mut force = Vec3::new(0.0, -GRAVITY, 0.0);
+    for _ in 0..PHYS_SUBSTEPS.get() {
+        let mut force = Vec3::new(0.0, -GRAVITY.get(), 0.0);
         let mut torque = Vec3::ZERO;
         let up = rot * Vec3::Y;
         let car_fwd = rot * Vec3::NEG_Z;
@@ -280,7 +282,7 @@ pub(crate) fn step_vehicle(
                         // rampe, elle doit monter dessus, pas passer sous)
                         let _ = below;
                         // une petite marche se franchit, une haute est un mur
-                        modes[mi] = if depth > WHEEL_STEP * wheel_r && push.length() * 2.0 < depth {
+                        modes[mi] = if depth > WHEEL_STEP.get() * wheel_r && push.length() * 2.0 < depth {
                             CONTACT_SIDE
                         } else {
                             CONTACT_TOP
@@ -297,7 +299,7 @@ pub(crate) fn step_vehicle(
                     if modes[mi] == CONTACT_SIDE {
                         let pv = v + w.cross(r);
                         let n = Vec3::new(push.x, 0.0, push.y).normalize_or_zero();
-                        let f = n * (BODY_K * push.length() - BODY_C * pv.dot(n)).max(0.0);
+                        let f = n * (BODY_K.get() * push.length() - BODY_C.get() * pv.dot(n)).max(0.0);
                         force += f;
                         torque += r.cross(f);
                         continue;
@@ -316,9 +318,9 @@ pub(crate) fn step_vehicle(
             let gvy = if on_obstacle { ground_vertical_velocity(ground, center.x, center.z) } else { 0.0 };
             let vp = v + w.cross(rc) - Vec3::new(gvel2.x, gvy, gvel2.y);
 
-            let mut n_force = WHEEL_K * x - WHEEL_C * vp.y;
-            if x > WHEEL_BUMP_STOP {
-                n_force += WHEEL_K * 12.0 * (x - WHEEL_BUMP_STOP);
+            let mut n_force = WHEEL_K.get() * x - WHEEL_C.get() * vp.y;
+            if x > WHEEL_BUMP_STOP.get() {
+                n_force += WHEEL_K.get() * 12.0 * (x - WHEEL_BUMP_STOP.get());
             }
             let n_force = n_force.max(0.0);
 
@@ -331,22 +333,24 @@ pub(crate) fn step_vehicle(
             let v_lat = vp.dot(side);
 
             // Adhérence
-            let mut mu_lat = (MU_LAT_BASE + MU_LAT_PER_SPEED * speed_now.abs()) * (1.0 - WEAR_GRIP_LOSS * wear);
-            let mut mu_long = MU_LONG;
+            // (jamais négative : avec « adhérence selon la vitesse » négative,
+            // à haute vitesse le calcul passerait sous zéro)
+            let mut mu_lat = ((MU_LAT_BASE.get() + MU_LAT_PER_SPEED.get() * speed_now.abs()) * (1.0 - WEAR_GRIP_LOSS.get() * wear)).max(0.0);
+            let mut mu_long = MU_LONG.get();
             let oily = input.oil.max(if in_oil { 1.0 } else { 0.0 });
             if oily > 0.0 {
                 mu_lat *= 1.0 - 0.7 * oily;
                 mu_long *= 1.0 - 0.7 * oily;
             }
             if donut && !is_front {
-                mu_lat *= DONUT_REAR_GRIP; // l'arrière chasse
+                mu_lat *= DONUT_REAR_GRIP.get(); // l'arrière chasse
             } else if handbrake && !is_front {
-                mu_lat *= HANDBRAKE_REAR_GRIP;
+                mu_lat *= HANDBRAKE_REAR_GRIP.get();
             }
             if stunned {
                 mu_lat *= 0.4;
             }
-            let f_lat = (-v_lat * TIRE_LAT_STIFF).clamp(-mu_lat * n_force, mu_lat * n_force);
+            let f_lat = (-v_lat * TIRE_LAT_STIFF.get()).clamp(-(mu_lat * n_force).max(0.0), (mu_lat * n_force).max(0.0));
 
             // Moteur / freins (4 roues motrices)
             let f_long = if donut {
@@ -354,33 +358,33 @@ pub(crate) fn step_vehicle(
                 // adhérence latérale tient l'avant en place), roues arrière
                 // qui patinent sur place
                 if is_front {
-                    -(DRAG / 4.0).min(v_long.abs() * 10.0) * v_long.signum()
+                    -(DRAG.get() / 4.0).min(v_long.abs() * 10.0) * v_long.signum()
                 } else {
                     0.0
                 }
             } else if boosting {
-                BOOST_ACCEL / 4.0 * ((BOOST_SPEED - v_long) / 3.0).clamp(0.0, 1.0)
+                BOOST_ACCEL.get() / 4.0 * ((BOOST_SPEED.get() - v_long) / 3.0).clamp(0.0, 1.0)
             } else if input.kick && throttle {
-                let a = accel + (BOOST_ACCEL - accel) * DONUT_EXIT_POWER;
-                let top = max_speed + (BOOST_SPEED - max_speed) * DONUT_EXIT_POWER;
+                let a = accel + (BOOST_ACCEL.get() - accel) * DONUT_EXIT_POWER.get();
+                let top = max_speed + (BOOST_SPEED.get() - max_speed) * DONUT_EXIT_POWER.get();
                 a / 4.0 * ((top - v_long) / 3.0).clamp(0.0, 1.0)
             } else if handbrake && !is_front {
                 -v_long * 30.0 // roues arrière bloquées
             } else if throttle {
                 accel / 4.0 * ((max_speed - v_long) / 3.0).clamp(0.0, 1.0)
             } else if brake && speed_now > 1.0 {
-                -(BRAKE / 4.0).min(v_long.abs() * 20.0) * v_long.signum()
+                -(BRAKE.get() / 4.0).min(v_long.abs() * 20.0) * v_long.signum()
             } else if brake {
                 // marche arrière, limitée à 30 % de la vitesse max
-                -ACCEL / 4.0 * 0.6 * ((MAX_SPEED * 0.3 + v_long) / 2.0).clamp(0.0, 1.0)
+                -ACCEL.get() / 4.0 * 0.6 * ((MAX_SPEED.get() * 0.3 + v_long) / 2.0).clamp(0.0, 1.0)
             } else {
                 // roue libre (moteur mort : ça freine nettement plus)
-                let drag = (if dead { DRAG * 2.5 } else { DRAG }) / 4.0;
+                let drag = (if dead { DRAG.get() * 2.5 } else { DRAG.get() }) / 4.0;
                 -drag.min(v_long.abs() * 10.0) * v_long.signum()
             };
             // sortie de donut : les roues arrière patinent sur place
-            let mu_long = if input.kick && !is_front { mu_long * DONUT_EXIT_GRIP } else { mu_long };
-            let f_long = f_long.clamp(-mu_long * n_force, mu_long * n_force);
+            let mu_long = if input.kick && !is_front { mu_long * DONUT_EXIT_GRIP.get() } else { mu_long };
+            let f_long = f_long.clamp(-(mu_long * n_force).max(0.0), (mu_long * n_force).max(0.0));
 
             let fw = Vec3::Y * n_force + f * f_long;
             force += fw;
@@ -388,30 +392,30 @@ pub(crate) fn step_vehicle(
             // force latérale appliquée plus haut (voir LAT_FORCE_RAISE)
             let fl = side * f_lat;
             force += fl;
-            torque += (rc + up * (com_y * LAT_FORCE_RAISE)).cross(fl);
+            torque += (rc + up * (com_y * LAT_FORCE_RAISE.get())).cross(fl);
         }
 
         let grounded = wheel_contact.iter().filter(|c| **c).count();
         if grounded >= 2 {
-            force -= up * (DOWNFORCE * speed_now * speed_now);
+            force -= up * (DOWNFORCE.get() * speed_now * speed_now);
         }
         if grounded == 0 {
-            force.y -= AIR_EXTRA_GRAVITY;
+            force.y -= AIR_EXTRA_GRAVITY.get();
             let pitch_axis = rot * Vec3::X;
             // Décollage : on bride la vitesse verticale vers le haut, et la
             // vitesse de bascule avant/arrière
             if was_grounded {
                 // (sauf une voiture projetée par un choc au boost)
-                if v.y > MAX_TAKEOFF_VY && body.launched <= 0.0 {
-                    v.y = MAX_TAKEOFF_VY;
+                if v.y > MAX_TAKEOFF_VY.get() && body.launched <= 0.0 {
+                    v.y = MAX_TAKEOFF_VY.get();
                 }
                 let wp = w.dot(pitch_axis);
-                let clamped = wp.clamp(-MAX_TAKEOFF_PITCH_RATE, MAX_TAKEOFF_PITCH_RATE);
+                let clamped = wp.clamp(-MAX_TAKEOFF_PITCH_RATE.get(), MAX_TAKEOFF_PITCH_RATE.get());
                 w += pitch_axis * (clamped - wp);
             }
             // En vol : le tangage revient doucement à plat (seulement le tangage)
             let level = up.cross(Vec3::Y).dot(pitch_axis);
-            torque += pitch_axis * (level * AIR_PITCH_LEVEL - w.dot(pitch_axis) * AIR_PITCH_DAMP);
+            torque += pitch_axis * (level * AIR_PITCH_LEVEL.get() - w.dot(pitch_axis) * AIR_PITCH_DAMP.get());
         }
         was_grounded = grounded > 0;
         if grounded >= 2 && !stunned {
@@ -422,18 +426,18 @@ pub(crate) fn step_vehicle(
             let boost = if handbrake { 1.6 } else { 1.0 };
             // (sur le camion, "ne pas tourner" veut dire tourner avec lui)
             let target = if donut {
-                steer * DONUT_YAW_RATE + platform_yaw_rate
+                steer * DONUT_YAW_RATE.get() + platform_yaw_rate
             } else {
-                steer * STEER_RATE * ramp * dir * boost + platform_yaw_rate
+                steer * STEER_RATE.get() * ramp * dir * boost + platform_yaw_rate
             };
-            let gain = if donut { YAW_ASSIST * DONUT_YAW_GAIN } else { YAW_ASSIST };
-            torque += up * ((target - w.dot(up)) * gain * INERTIA.y);
+            let gain = if donut { YAW_ASSIST.get() * DONUT_YAW_GAIN.get() } else { YAW_ASSIST.get() };
+            torque += up * ((target - w.dot(up)) * gain * INERTIA.v3().y);
         }
         if grounded >= 3 {
             // Rappel vers l'horizontale + amortissement du roulis/tangage
-            torque += up.cross(Vec3::Y) * UPRIGHT_K;
+            torque += up.cross(Vec3::Y) * UPRIGHT_K.get();
             let w_tilt = w - up * w.dot(up);
-            torque -= w_tilt * UPRIGHT_DAMP;
+            torque -= w_tilt * UPRIGHT_DAMP.get();
         }
 
         // ── Caisse au contact du sol (toit, flancs, pare-chocs...) ──
@@ -454,10 +458,10 @@ pub(crate) fn step_vehicle(
                 body_impact = -vp.y;
                 body_impact_point = pt;
             }
-            let n = (BODY_K * depth - BODY_C * vp.y).max(0.0);
+            let n = (BODY_K.get() * depth - BODY_C.get() * vp.y).max(0.0);
             let vt = Vec3::new(vp.x, 0.0, vp.z);
             let vt_len = vt.length();
-            let ft = if vt_len > 1e-4 { -vt / vt_len * (BODY_MU * n).min(vt_len * 20.0) } else { Vec3::ZERO };
+            let ft = if vt_len > 1e-4 { -vt / vt_len * (BODY_MU.get() * n).min(vt_len * 20.0) } else { Vec3::ZERO };
             let fb = Vec3::Y * n + ft;
             force += fb;
             torque += r.cross(fb);
@@ -466,7 +470,7 @@ pub(crate) fn step_vehicle(
         // Flaque d'huile : on perd de la vitesse au-delà d'un seuil
         // (après être passé dessus, la vitesse permise remonte peu à peu)
         let oily = input.oil.max(if in_oil { 1.0 } else { 0.0 });
-        let oil_cap = OIL_MAX_SPEED + (max_speed - OIL_MAX_SPEED).max(0.0) * (1.0 - oily);
+        let oil_cap = OIL_MAX_SPEED.get() + (max_speed - OIL_MAX_SPEED.get()).max(0.0) * (1.0 - oily);
         if oily > 0.0 && speed_now > oil_cap {
             force -= flat_fwd * (speed_now - oil_cap) * 3.0;
         }
@@ -479,11 +483,11 @@ pub(crate) fn step_vehicle(
         // repère de la voiture, on y ramène donc le couple
         v += force * h;
         let tl = rot.inverse() * torque;
-        let al = Vec3::new(tl.x / INERTIA.x, tl.y / INERTIA.y, tl.z / INERTIA.z);
+        let al = Vec3::new(tl.x / INERTIA.v3().x, tl.y / INERTIA.v3().y, tl.z / INERTIA.v3().z);
         w += (rot * al) * h;
         // léger frein sur les rotations, mesurées par rapport au camion si on est dessus
         let w_base = Vec3::Y * platform_yaw_rate;
-        w = w_base + (w - w_base) * (-ANG_DAMP * h).exp();
+        w = w_base + (w - w_base) * (-ANG_DAMP.get() * h).exp();
 
         // ── Collisions en boîtes : rien ne passe à travers le camion (plateau,
         // cabine, planches), les autres voitures ni les murs ──
@@ -500,7 +504,7 @@ pub(crate) fn step_vehicle(
                         // une roue posée dessus, ou contre une marche assez
                         // basse pour la franchir : c'est la suspension qui la porte
                         let wheel_bottom = mine.center.y - half.y;
-                        if n.y > 0.6 || p.y < wheel_bottom + WHEEL_STEP * wheel_r {
+                        if n.y > 0.6 || p.y < wheel_bottom + WHEEL_STEP.get() * wheel_r {
                             continue;
                         }
                     } else {
@@ -524,7 +528,7 @@ pub(crate) fn step_vehicle(
                 let mine = Obb::from_local(*cb.com, rot, c - com_local, half);
                 let mut outer: Option<(f32, Vec3, f32)> = None;
                 let mut inner: Option<(f32, Vec3, f32)> = None;
-                let (wall_in, wall_out) = (lay.inner_r() + WALL_MARGIN, lay.outer_r() - WALL_MARGIN);
+                let (wall_in, wall_out) = (lay.inner_r() + WALL_MARGIN.get(), lay.outer_r() - WALL_MARGIN.get());
                 for vtx in mine.vertices() {
                     let (vu, rr) = lay.uv(Vec2::new(vtx.x, vtx.z));
                     if rr > wall_out && outer.map_or(true, |o| rr - wall_out > o.0) {
@@ -582,8 +586,8 @@ pub(crate) fn step_vehicle(
         // (on juge l'attitude d'AVANT le choc : le choc lui-même fait
         // rebondir et tanguer la voiture)
         let up = body.rot * Vec3::Y;
-        let kind = if up.y > LANDING_UPRIGHT {
-            let k = 1.0 - LANDING_SLOWDOWN * ((body_impact - SMALL_IMPACT_SPEED * 0.5) / BIG_IMPACT_SPEED).clamp(0.0, 1.0);
+        let kind = if up.y > LANDING_UPRIGHT.get() {
+            let k = 1.0 - LANDING_SLOWDOWN.get() * ((body_impact - SMALL_IMPACT_SPEED.get() * 0.5) / BIG_IMPACT_SPEED.get()).clamp(0.0, 1.0);
             v.x *= k;
             v.z *= k;
             ImpactKind::Landing
@@ -613,9 +617,9 @@ pub(crate) fn step_vehicle(
     // Débattement de chaque roue, pour l'affichage (roue pendante en l'air)
     for k in 0..4 {
         body.wheel_offset[k] = if wheel_contact[k] {
-            (wheel_x[k] - x_rest).clamp(WHEEL_TRAVEL_MIN, WHEEL_TRAVEL_MAX)
+            (wheel_x[k] - x_rest).clamp(WHEEL_TRAVEL_MIN.get(), WHEEL_TRAVEL_MAX.get())
         } else {
-            WHEEL_TRAVEL_MIN
+            WHEEL_TRAVEL_MIN.get()
         };
     }
 
@@ -627,7 +631,7 @@ pub(crate) fn step_vehicle(
     } else {
         body.no_wheel_time = 0.0;
     }
-    body.flipped = airborne && body_contact && body.no_wheel_time > FLIP_DELAY;
+    body.flipped = airborne && body_contact && body.no_wheel_time > FLIP_DELAY.get();
 
     tf.translation = pos;
     tf.rotation = rot;
@@ -649,12 +653,12 @@ pub(crate) fn step_vehicle(
 /// le bas de la voiture est arrêté net mais le haut continue sur sa lancée,
 /// ce qui la fait basculer — d'où les tonneaux dans les gros accidents.
 pub(crate) fn trip(w: &mut Vec3, rot: Quat, toward: Vec3, speed: f32) {
-    if speed <= TRIP_SPEED {
+    if speed <= TRIP_SPEED.get() {
         return;
     }
     let up = rot * Vec3::Y;
     let axis = up.cross(toward).normalize_or_zero();
-    *w += axis * (speed - TRIP_SPEED) * 0.35;
+    *w += axis * (speed - TRIP_SPEED.get()) * 0.35;
 }
 
 /// Le point est au-dessus de l'emprise de l'obstacle (rampes comprises, à

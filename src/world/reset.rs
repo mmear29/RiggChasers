@@ -59,6 +59,7 @@ pub(crate) fn reset_world_on_new_match(
     }
     net.oil.clear();
     net.rockets.clear();
+    net.mines.clear();
     booms.0.clear();
     vanished.0.clear();
 
@@ -75,16 +76,16 @@ pub(crate) fn reset_world_on_new_match(
         let (anchor, yaw, _, _) = truck_pose(start_u);
         *tf = Transform::from_translation(Vec3::new(anchor.x, base, anchor.y)).with_rotation(Quat::from_rotation_y(yaw));
         truck.angle = start_u;
-        truck.ramp_angles = [RAMP_REST_ANGLE; 2];
+        truck.ramp_angles = [RAMP_REST_ANGLE.get(); 2];
         truck.base_y = base;
         truck.slope = 0.0;
-        truck.speed = TRUCK_SPEED;
+        truck.speed = TRUCK_SPEED.get();
         truck.oil_time = 0.0;
         truck.wobble_phase = 0.0;
-        spin.0 = TRUCK_SPEED;
+        spin.0 = TRUCK_SPEED.get();
     }
     for mut ramp in &mut ramps {
-        ramp.angle = RAMP_REST_ANGLE;
+        ramp.angle = RAMP_REST_ANGLE.get();
         ramp.ang_vel = 0.0;
     }
 

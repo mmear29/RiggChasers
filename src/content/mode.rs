@@ -74,11 +74,17 @@ pub(crate) struct ItemRules {
     pub(crate) booster: bool,
     pub(crate) oil: bool,
     pub(crate) rocket: bool,
+    /// (absente des modes écrits avant la mine : permise)
+    #[serde(default = "yes")]
+    pub(crate) mine: bool,
+    /// (absent des modes écrits avant le bouclier : permis)
+    #[serde(default = "yes")]
+    pub(crate) shield: bool,
 }
 
 impl Default for ItemRules {
     fn default() -> Self {
-        ItemRules { booster: true, oil: true, rocket: true }
+        ItemRules { booster: true, oil: true, rocket: true, mine: true, shield: true }
     }
 }
 
@@ -127,7 +133,7 @@ impl ModeDef {
         };
         let lives = if self.rules.lives == 0 { "vies illimitées".to_string() } else { format!("{} vies", self.rules.lives) };
         let i = &self.rules.items;
-        let items: Vec<&str> = [(i.booster, "booster"), (i.oil, "huile"), (i.rocket, "roquette")].iter().filter(|x| x.0).map(|x| x.1).collect();
+        let items: Vec<&str> = [(i.booster, "booster"), (i.oil, "huile"), (i.rocket, "roquette"), (i.mine, "mine"), (i.shield, "bouclier")].iter().filter(|x| x.0).map(|x| x.1).collect();
         let items = if items.is_empty() { "sans objets".to_string() } else { items.join(", ") };
         format!("{win} · {lives} · {items}")
     }
@@ -175,7 +181,7 @@ pub(crate) fn builtin_modes() -> Vec<ModeDef> {
                 win: WinRule::Laps,
                 lives: 0,
                 laps: 5,
-                items: ItemRules { booster: false, oil: false, rocket: false },
+                items: ItemRules { booster: false, oil: false, rocket: false, mine: false, shield: false },
                 truck_events: false,
             },
             ModeTuning::default(),
@@ -219,6 +225,19 @@ static MODES: LazyLock<RwLock<Arc<Vec<ModeDef>>>> = LazyLock::new(|| {
 static ACTIVE: LazyLock<RwLock<Arc<ModeDef>>> =
     LazyLock::new(|| RwLock::new(Arc::new(modes().iter().find(|m| m.id == DEFAULT_MODE_ID).cloned().unwrap_or_else(|| builtin_modes().remove(0)))));
 
+/// Relit les fichiers des modes (après en avoir enregistré un)
+pub(crate) fn reload_modes() {
+    let (list, errors) = load_modes();
+    for e in errors {
+        warn!("Mode ignoré : {e}");
+    }
+    let list = Arc::new(list);
+    match MODES.write() {
+        Ok(mut g) => *g = list,
+        Err(e) => *e.into_inner() = list,
+    }
+}
+
 /// Tous les modes disponibles
 pub(crate) fn modes() -> Arc<Vec<ModeDef>> {
     MODES.read().map(|m| m.clone()).unwrap_or_else(|e| e.into_inner().clone())
@@ -258,6 +277,16 @@ impl Default for ActiveModeId {
 }
 
 impl ActiveModeId {
+    /// Joue ce mode, venu d'ailleurs que notre liste (partie en réseau : le
+    /// mode de l'hôte, déjà vérifié)
+    pub(crate) fn apply(&mut self, m: ModeDef) {
+        self.id = m.id.clone();
+        if *active_mode() != m {
+            set_active_mode(m);
+            self.version += 1;
+        }
+    }
+
     /// Joue ce mode (s'il existe ; sinon on garde le mode actuel)
     pub(crate) fn set(&mut self, id: &str) {
         if let Some(m) = modes().iter().find(|m| m.id == id) {

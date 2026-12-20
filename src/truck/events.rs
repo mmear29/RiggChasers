@@ -93,7 +93,7 @@ fn hitch(obs: &Obstacle) -> Vec3 {
 }
 
 fn interval(settings: &Settings) -> f32 {
-    if settings.fast_truck_events { TRUCK_EVENT_TEST_INTERVAL } else { TRUCK_EVENT_INTERVAL }
+    if settings.fast_truck_events { TRUCK_EVENT_TEST_INTERVAL.get() } else { TRUCK_EVENT_INTERVAL.get() }
 }
 
 /// Décompte, tirage au sort, début et fin des événements
@@ -113,6 +113,7 @@ pub(crate) fn run_truck_events(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     keys: Res<ButtonInput<KeyCode>>,
+    local_profile: Query<&PlayerProfile, With<LocalCar>>,
 ) {
     // nouvelle partie : on repart de zéro
     if ev.epoch != Some(setup.epoch) {
@@ -141,11 +142,10 @@ pub(crate) fn run_truck_events(
         None => {
             // raccourcis de debug : pavé numérique 1/2/3 (toujours), ou 1/2/3 du haut
             // du clavier quand l'option « Événements camion rapides » est cochée
-            // (sinon ces touches servent seulement à choisir l'objet).
+            // (sauf si le profil du joueur s'en sert pour changer de voiture).
             // Ils ne marchent que si aucun événement n'est en cours (on est dans `None`).
-            let pressed = |pad: KeyCode, top: KeyCode| {
-                keys.just_pressed(pad) || (settings.fast_truck_events && keys.just_pressed(top))
-            };
+            let top_row = settings.fast_truck_events && !local_profile.get_single().is_ok_and(|p| p.powers().car_swap);
+            let pressed = |pad: KeyCode, top: KeyCode| keys.just_pressed(pad) || (top_row && keys.just_pressed(top));
             let forced = if pressed(KeyCode::Numpad1, KeyCode::Digit1) {
                 Some(TruckEventKind::Caisse)
             } else if pressed(KeyCode::Numpad2, KeyCode::Digit2) {
@@ -169,9 +169,9 @@ pub(crate) fn run_truck_events(
                 x ^= x >> 16;
                 let r = x as f32 / u32::MAX as f32;
                 let kinds: Vec<TruckEventKind> = [
-                    (TruckEventKind::Caisse, TRUCK_EVENT_CRATE_ON),
-                    (TruckEventKind::Fumee, TRUCK_EVENT_SMOKE_ON),
-                    (TruckEventKind::Huile, TRUCK_EVENT_OIL_ON),
+                    (TruckEventKind::Caisse, TRUCK_EVENT_CRATE_ON.get()),
+                    (TruckEventKind::Fumee, TRUCK_EVENT_SMOKE_ON.get()),
+                    (TruckEventKind::Huile, TRUCK_EVENT_OIL_ON.get()),
                 ]
                 .into_iter()
                 .filter(|(_, on)| *on)
@@ -187,7 +187,7 @@ pub(crate) fn run_truck_events(
                 };
                 ev.count += 1;
                 ev.active = Some(kind);
-                ev.time_left = TRUCK_EVENT_DURATION;
+                ev.time_left = TRUCK_EVENT_DURATION.get();
                 ev.oil_timer = 0.0;
                 ev.smoke_timer = 0.0;
                 // klaxon pour annoncer l'événement (on l'entend de partout)
@@ -217,7 +217,7 @@ pub(crate) fn run_truck_events(
         }
     }
     // soins du plateau renforcés pendant l'événement
-    heal.1 = ev.mult(TRUCK_EVENT_HEAL_MULT);
+    heal.1 = ev.mult(TRUCK_EVENT_HEAL_MULT.get());
 }
 
 fn spawn_crate(
@@ -229,9 +229,9 @@ fn spawn_crate(
 ) {
     let h = hitch(obs);
     let back = -Vec3::new(obs.forward().x, 0.0, obs.forward().y);
-    let start = h + back * (CRATE_CABLE_LEN * 0.9);
-    let start = Vec3::new(start.x, start.y.max(obs.base_y + CRATE_SIZE * 0.5), start.z);
-    let s = CRATE_SIZE;
+    let start = h + back * (CRATE_CABLE_LEN.get() * 0.9);
+    let start = Vec3::new(start.x, start.y.max(obs.base_y + CRATE_SIZE.get() * 0.5), start.z);
+    let s = CRATE_SIZE.get();
     let steel = materials.add(StandardMaterial {
         base_color: Color::srgb(0.38, 0.42, 0.46),
         metallic: 0.7,
@@ -270,8 +270,8 @@ fn spawn_crate(
             ));
         });
     let cable = materials.add(StandardMaterial { base_color: Color::srgb(0.08, 0.08, 0.09), metallic: 0.5, ..default() });
-    let cyl = meshes.add(Cylinder::new(CRATE_CABLE_RADIUS, 1.0));
-    for k in 0..CRATE_CABLE_SEGMENTS {
+    let cyl = meshes.add(Cylinder::new(CRATE_CABLE_RADIUS.get(), 1.0));
+    for k in 0..CRATE_CABLE_SEGMENTS.get() {
         commands.spawn((Mesh3d(cyl.clone()), MeshMaterial3d(cable.clone()), Transform::default(), TowCable(k), TruckEventThing));
     }
 }
@@ -299,8 +299,8 @@ pub(crate) fn update_tow_crate(
     let Ok((mut c, mut tf)) = crates.get_single_mut() else { return };
     let Some(obs) = ground.obstacles.first().cloned() else { return };
     let h = hitch(&obs);
-    let half = CRATE_SIZE * 0.5;
-    let r = CRATE_SIZE * 0.6; // rayon de choc
+    let half = CRATE_SIZE.get() * 0.5;
+    let r = CRATE_SIZE.get() * 0.6; // rayon de choc
     if dt > 0.0 {
         let substeps = 2;
         let sdt = dt / substeps as f32;
@@ -310,8 +310,8 @@ pub(crate) fn update_tow_crate(
             tf.translation += c.vel * sdt;
             // câble : jamais plus loin que sa longueur
             let d = tf.translation - h;
-            if d.length() > CRATE_CABLE_LEN {
-                tf.translation = h + d.normalize() * CRATE_CABLE_LEN;
+            if d.length() > CRATE_CABLE_LEN.get() {
+                tf.translation = h + d.normalize() * CRATE_CABLE_LEN.get();
             }
             // sol : la caisse touche par son coin (ou sa face) le plus bas
             let ext = support_half_height(tf.rotation, half);
@@ -331,7 +331,7 @@ pub(crate) fn update_tow_crate(
             if grounded {
                 // frottement : glisse sur le béton, freinée par la boue
                 let soft = soil_softness_at(p.xz());
-                let drag = CRATE_GROUND_DRAG * (0.5 + 0.6 * soft);
+                let drag = CRATE_GROUND_DRAG.get() * (0.5 + 0.6 * soft);
                 let k = (-drag * sdt).exp();
                 let slide = Vec3::new(c.vel.x, 0.0, c.vel.z);
                 c.vel.x *= k;
@@ -340,7 +340,7 @@ pub(crate) fn update_tow_crate(
                 // le frottement au ras du sol la fait basculer vers l'avant
                 // (et le choc d'une retombée la fait rebondir de travers)
                 let fall = (before.y.min(0.0)).abs();
-                c.spin += Vec3::Y.cross(slide) * (1.0 - k) / half * CRATE_TUMBLE;
+                c.spin += Vec3::Y.cross(slide) * (1.0 - k) / half * CRATE_TUMBLE.get();
                 if fall > 2.0 {
                     let wobble = Vec3::new(slide.z, 0.0, -slide.x).normalize_or(Vec3::X);
                     c.spin += wobble * fall * 0.15;
@@ -348,8 +348,8 @@ pub(crate) fn update_tow_crate(
                 // posée : elle retombe à plat sur la face la plus proche du sol
                 let (axis, _) = flattest_face(tf.rotation);
                 let err = axis.cross(Vec3::Y);
-                c.spin += err * CRATE_SETTLE * sdt;
-                c.spin *= (-CRATE_SPIN_DAMP_GROUND * sdt).exp();
+                c.spin += err * CRATE_SETTLE.get() * sdt;
+                c.spin *= (-CRATE_SPIN_DAMP_GROUND.get() * sdt).exp();
             } else {
                 c.spin *= (-0.3 * sdt).exp();
             }
@@ -370,7 +370,7 @@ pub(crate) fn update_tow_crate(
                 if moved >= 0.25 {
                     c.last_groove = Some(here);
                     if on_ground && moved < 3.0 {
-                        ground.terrain.dig(here.x, here.y, half * 1.1, moved * CRATE_GROOVE_PER_METER, 0.18, moved * 0.8, 0.01);
+                        ground.terrain.dig(here.x, here.y, half * 1.1, moved * CRATE_GROOVE_PER_METER.get(), 0.18, moved * 0.8, 0.01);
                     }
                 }
             }
@@ -386,30 +386,31 @@ pub(crate) fn update_tow_crate(
         let dims = car_dims(model.0);
         let Some((n, depth)) = crate_contact(&ctf, &dims, cp, r) else { continue };
         // la caisse (moins lourde) recule davantage que la voiture
-        let w_crate = 1.0 / (1.0 + CRATE_MASS);
+        let w_crate = 1.0 / (1.0 + CRATE_MASS.get());
         tf.translation += n * depth * w_crate;
         ctf.translation -= n * depth * (1.0 - w_crate);
         let rel = (c.vel - body.vel).dot(n); // < 0 : elles se rapprochent
         if rel < 0.0 {
-            let j = -(1.0 + 0.3) * rel / (1.0 / CRATE_MASS + 1.0);
-            c.vel += n * (j / CRATE_MASS);
+            let j = -(1.0 + 0.3) * rel / (1.0 / CRATE_MASS.get() + 1.0);
+            c.vel += n * (j / CRATE_MASS.get());
             body.vel -= n * j;
             // le coup la fait tourner : il porte rarement pile au centre
             let arm = Vec3::new(-n.x * half, (ctf.translation.y + 0.3 - cp.y).clamp(-half, half), -n.z * half);
-            c.spin += arm.cross(n * j) / (CRATE_MASS * half * half) * 0.6;
+            c.spin += arm.cross(n * j) / (CRATE_MASS.get() * half * half) * 0.6;
         }
         let closing = -rel;
         let cd = c.hit_cd.entry(e).or_insert(0.0);
         if closing >= 2.5 && *cd <= 0.0 {
-            *cd = CRATE_HIT_COOLDOWN;
+            *cd = CRATE_HIT_COOLDOWN.get();
             let g = settings.sfx_gain() * listener.gain_at(cp);
             play_at(&mut commands, &sounds.crate_hit, (0.3 + 0.08 * closing).min(1.0) * g, 0.9 + 0.2 * (closing * 0.1).fract());
             let point = cp - n * r;
             impacts.send(VehicleImpact { entity: e, position: point, normal: -n, speed: closing, kind: ImpactKind::Truck });
             // un coup franc de caisse : gros dégâts
-            if closing >= CRATE_HIT_SPEED && health.immune <= 0.0 {
-                snd.impact = snd.impact.max(BIG_IMPACT_SPEED);
-                if health.damage(CRATE_HIT_DAMAGE) {
+            if closing >= CRATE_HIT_SPEED.get() && health.immune <= 0.0 {
+                snd.impact = snd.impact.max(BIG_IMPACT_SPEED.get());
+                health.hit_by(KILLER_TRUCK);
+                if health.damage(CRATE_HIT_DAMAGE.get()) {
                     knock_out(&mut lives, &mut effects);
                 }
             }
@@ -430,9 +431,9 @@ pub(crate) fn update_tow_crate(
     // se pose sur le sol (sans jamais passer dessous)
     let a = h;
     let b = tf.translation + (h - tf.translation).normalize_or_zero() * half;
-    let n = CRATE_CABLE_SEGMENTS.max(1);
-    let seg = CRATE_CABLE_LEN / n as f32;
-    let rad = CRATE_CABLE_RADIUS + 0.04;
+    let n = CRATE_CABLE_SEGMENTS.get().max(1);
+    let seg = CRATE_CABLE_LEN.get() / n as f32;
+    let rad = CRATE_CABLE_RADIUS.get() + 0.04;
     let floor_at = |ground: &Ground, p: Vec3| ground.terrain.height(p.x, p.z) + rad;
     if c.rope.len() != n + 1 {
         c.rope = (0..=n).map(|k| a.lerp(b, k as f32 / n as f32)).collect();
@@ -508,7 +509,7 @@ pub(crate) fn update_tow_crate(
         ctf.translation = (p + q) * 0.5;
         ctf.rotation = Quat::from_rotation_arc(Vec3::Y, d / l);
         // (un poil plus long : pas de jour aux jointures)
-        ctf.scale = Vec3::new(1.0, l + CRATE_CABLE_RADIUS * 2.0, 1.0);
+        ctf.scale = Vec3::new(1.0, l + CRATE_CABLE_RADIUS.get() * 2.0, 1.0);
     }
 }
 
@@ -596,7 +597,7 @@ pub(crate) fn truck_event_emitters(
                 .clone();
             ev.smoke_timer -= dt;
             while ev.smoke_timer <= 0.0 {
-                ev.smoke_timer += TRUCK_SMOKE_EVERY;
+                ev.smoke_timer += TRUCK_SMOKE_EVERY.get();
                 // derrière le plateau, au-dessus des rampes
                 let u = rand01(&mut seed) * TRUCK_RAMP_LEN;
                 let p2 = obs.anchor + obs.forward() * u;
@@ -610,7 +611,7 @@ pub(crate) fn truck_event_emitters(
                     Mesh3d(fx.smoke_mesh.clone()),
                     MeshMaterial3d(mat.clone()),
                     Transform::from_translation(p).with_scale(Vec3::splat(1.0)),
-                    HeavySmoke { age: 0.0, vel, size: TRUCK_SMOKE_SIZE * (0.8 + rand01(&mut seed) * 0.5) },
+                    HeavySmoke { age: 0.0, vel, size: TRUCK_SMOKE_SIZE.get() * (0.8 + rand01(&mut seed) * 0.5) },
                     bevy::pbr::NotShadowCaster,
                 ));
             }
@@ -618,11 +619,11 @@ pub(crate) fn truck_event_emitters(
         TruckEventKind::Huile => {
             ev.oil_timer -= dt;
             if ev.oil_timer <= 0.0 {
-                ev.oil_timer = TRUCK_EVENT_OIL_EVERY;
+                ev.oil_timer = TRUCK_EVENT_OIL_EVERY.get();
                 // (seul l'hôte crée les flaques : elles sont envoyées aux autres)
                 if matches!(net.role, Role::Host) {
                     let p = obs.anchor - obs.forward() * 1.5;
-                    spawn_oil_lasting(&mut net, p, Duration::from_secs_f32(TRUCK_EVENT_OIL_LIFE));
+                    spawn_oil_lasting(&mut net, p, Duration::from_secs_f32(TRUCK_EVENT_OIL_LIFE.get()));
                 }
             }
         }
@@ -640,7 +641,7 @@ pub(crate) fn animate_heavy_smoke(
     let dt = time.delta_secs();
     for (e, mut s, mut tf) in &mut q {
         s.age += dt;
-        let k = s.age / TRUCK_SMOKE_LIFE;
+        let k = s.age / TRUCK_SMOKE_LIFE.get();
         if k >= 1.0 {
             commands.entity(e).despawn();
             continue;

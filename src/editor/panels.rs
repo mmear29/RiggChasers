@@ -339,7 +339,7 @@ fn zones_panel(ui: &mut egui::Ui, st: &mut EditorState) {
 
 fn bumps_panel(ui: &mut egui::Ui, st: &mut EditorState) {
     ui.label(egui::RichText::new("Bosses et creux").strong());
-    ui.small("Clique sur la piste pour en ajouter, sur une bosse pour la choisir ; glisse-la pour la déplacer.");
+    ui.small("Clique sur la piste pour en ajouter, sur une bosse pour la choisir ; glisse-la pour la déplacer. Suppr pour la supprimer.");
     ui.horizontal(|ui| {
         ui.label("Nouvelle :");
         ui.radio_value(&mut st.new_bump_dip, false, "Bosse");
@@ -366,7 +366,7 @@ fn bumps_panel(ui: &mut egui::Ui, st: &mut EditorState) {
             b.width = hw * 2.0 + 20.0;
             b.offset = 0.0;
         }
-        if ui.button("🗑 Supprimer").clicked() {
+        if ui.button("🗑 Supprimer").on_hover_text("Touche Suppr").clicked() {
             st.data.bumps.remove(i);
             st.selected_bump = None;
         }
@@ -436,7 +436,7 @@ fn props_panel(ui: &mut egui::Ui, st: &mut EditorState) {
                     ui.add(egui::Slider::new(&mut o.rot[2], -180.0..=180.0).text("Autour de z (°)"));
                 });
                 ui.add(egui::Slider::new(&mut o.scale, 0.05..=20.0).logarithmic(true).text("Échelle"));
-                if ui.button("🗑 Supprimer l'objet").clicked() {
+                if ui.button("🗑 Supprimer l'objet").on_hover_text("Touche Suppr").clicked() {
                     st.data.props.objects.remove(i);
                     st.selected_object = None;
                 }

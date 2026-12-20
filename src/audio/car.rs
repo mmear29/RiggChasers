@@ -174,7 +174,7 @@ pub(crate) fn car_audio(
 
         // Moteur : sa hauteur suit la vitesse (par rapport au sol), plus haute
         // quand on accélère ; coupé hors partie et quand la voiture est hors service
-        let ratio = (spin.0.abs() / MAX_SPEED).clamp(0.0, 1.5);
+        let ratio = (spin.0.abs() / MAX_SPEED.get()).clamp(0.0, 1.5);
         let throttle = if snd.throttle { 1.0 } else { 0.0 };
         let engine_on = alive && !dead;
         let target_vol = if engine_on { 0.25 + 0.15 * throttle + 0.15 * ratio.min(1.0) } else { 0.0 };
@@ -220,11 +220,11 @@ pub(crate) fn car_audio(
         // Sons joués une fois : chocs (petit / gros, comme les dégâts) et atterrissage
         if playing && voice.cooldown <= 0.0 && sfx > 0.001 {
             let hit = snd.impact;
-            if hit >= SMALL_IMPACT_SPEED * 0.8 {
-                let (handle, vol) = if hit >= BIG_IMPACT_SPEED {
+            if hit >= SMALL_IMPACT_SPEED.get() * 0.8 {
+                let (handle, vol) = if hit >= BIG_IMPACT_SPEED.get() {
                     (sounds.impact_big.clone(), 0.9)
                 } else {
-                    (sounds.impact_small.clone(), 0.35 + 0.4 * (hit / BIG_IMPACT_SPEED))
+                    (sounds.impact_small.clone(), 0.35 + 0.4 * (hit / BIG_IMPACT_SPEED.get()))
                 };
                 commands.spawn((
                     AudioPlayer::new(handle),
@@ -233,8 +233,8 @@ pub(crate) fn car_audio(
                         .with_speed(0.9 + 0.2 * (time.elapsed_secs() * 7.3).sin().abs()),
                 ));
                 voice.cooldown = 0.15;
-            } else if snd.deck_hit >= SMALL_IMPACT_SPEED * 0.8 {
-                let vol = (0.2 + 0.35 * (snd.deck_hit / BIG_IMPACT_SPEED)).min(0.55);
+            } else if snd.deck_hit >= SMALL_IMPACT_SPEED.get() * 0.8 {
+                let vol = (0.2 + 0.35 * (snd.deck_hit / BIG_IMPACT_SPEED.get())).min(0.55);
                 commands.spawn((
                     AudioPlayer::new(sounds.deck_hit.clone()),
                     PlaybackSettings::DESPAWN
@@ -242,8 +242,8 @@ pub(crate) fn car_audio(
                         .with_speed(0.9 + 0.2 * (time.elapsed_secs() * 5.1).sin().abs()),
                 ));
                 voice.cooldown = 0.2;
-            } else if snd.mud_hit >= SMALL_IMPACT_SPEED * 0.8 {
-                let vol = (0.25 + 0.4 * (snd.mud_hit / BIG_IMPACT_SPEED)).min(0.6);
+            } else if snd.mud_hit >= SMALL_IMPACT_SPEED.get() * 0.8 {
+                let vol = (0.25 + 0.4 * (snd.mud_hit / BIG_IMPACT_SPEED.get())).min(0.6);
                 commands.spawn((
                     AudioPlayer::new(sounds.mud_hit.clone()),
                     PlaybackSettings::DESPAWN

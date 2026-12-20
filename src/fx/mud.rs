@@ -49,7 +49,7 @@ pub(crate) fn setup_mud(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>
 }
 
 fn spawn_blob(commands: &mut Commands, mud: &MudAssets, at: Vec3, vel: Vec3, from: Entity, seed: &mut u32) {
-    let size = MUD_SIZE * (0.6 + rand01(seed) * 0.8);
+    let size = MUD_SIZE.get() * (0.6 + rand01(seed) * 0.8);
     let k = (rand01(seed) * 3.0) as usize % 3;
     commands.spawn((
         Mesh3d(mud.mesh.clone()),
@@ -78,12 +78,12 @@ pub(crate) fn spray_mud(
     if dt <= 0.0 {
         return;
     }
-    let mut budget = MUD_MAX.saturating_sub(blobs.iter().count());
+    let mut budget = MUD_MAX.get().saturating_sub(blobs.iter().count());
     // mollesse du sol × quantité propre à la zone (peu dans l'herbe)
     let soft_at = |p: Vec3| {
         let (a, r) = track_uv(p.xz());
         let w = zone_mix(a, r);
-        let zone = w[0] * MUD_ZONE_AMOUNT[0] + w[1] * MUD_ZONE_AMOUNT[1] + w[2] * MUD_ZONE_AMOUNT[2];
+        let zone = w[0] * MUD_ZONE_AMOUNT.get_arr()[0] + w[1] * MUD_ZONE_AMOUNT.get_arr()[1] + w[2] * MUD_ZONE_AMOUNT.get_arr()[2];
         soil_softness(a, r) * zone
     };
     for (e, tf, body, spin, model) in &cars {
@@ -103,12 +103,12 @@ pub(crate) fn spray_mud(
         let right = Vec3::new(-fwd.z, 0.0, fwd.x);
         let lateral = body.vel.dot(right).abs();
         // patinage (roues arrière qui tournent dans le vide) + glissade de côté
-        let intensity = (spin.0.abs() / DONUT_WHEEL_SPIN).min(1.0) + ((lateral - 4.0) / 8.0).clamp(0.0, 1.0);
+        let intensity = (spin.0.abs() / DONUT_WHEEL_SPIN.get()).min(1.0) + ((lateral - 4.0) / 8.0).clamp(0.0, 1.0);
         if intensity <= 0.0 {
             continue;
         }
         let a = acc.entry(e).or_insert(0.0);
-        *a += dt * MUD_PER_SEC * intensity * soft.min(1.6);
+        *a += dt * MUD_PER_SEC.get() * intensity * soft.min(1.6);
         let dims = car_dims(model.0);
         while *a >= 1.0 && budget > 0 {
             *a -= 1.0;
@@ -118,11 +118,11 @@ pub(crate) fn spray_mud(
             let at = tf.transform_point(Vec3::new(wx, dims.wheel_r * 0.4, wz));
             // projetée vers l'arrière de la roue, un peu vers le haut : jet serré
             let back = -fwd * (5.0 + rand01(&mut seed) * 4.0) * if spin.0 < 0.0 { -1.0 } else { 1.0 };
-            let (up0, up1) = MUD_SPREAD_UP;
+            let (up0, up1) = MUD_SPREAD_UP.get();
             let vel = body.vel * 0.3
                 + back
                 + Vec3::Y * (up0 + rand01(&mut seed) * (up1 - up0))
-                + right * ((rand01(&mut seed) - 0.5) * 2.0 * MUD_SPREAD_SIDE + wx.signum() * lateral * 0.15);
+                + right * ((rand01(&mut seed) - 0.5) * 2.0 * MUD_SPREAD_SIDE.get() + wx.signum() * lateral * 0.15);
             spawn_blob(&mut commands, &mud, at, vel, e, &mut seed);
         }
         if *a > 1.0 {
@@ -131,11 +131,11 @@ pub(crate) fn spray_mud(
     }
     // grosse retombée ou tonneau dans la boue : gerbe tout autour
     for hit in impacts.read() {
-        if !matches!(hit.kind, ImpactKind::Ground | ImpactKind::Landing) || hit.speed < MUD_SLAM_SPEED {
+        if !matches!(hit.kind, ImpactKind::Ground | ImpactKind::Landing) || hit.speed < MUD_SLAM_SPEED.get() {
             continue;
         }
         let soft = soft_at(hit.position);
-        let n = ((hit.speed - MUD_SLAM_SPEED + 3.0) * 2.5 * soft) as usize;
+        let n = ((hit.speed - MUD_SLAM_SPEED.get() + 3.0) * 2.5 * soft) as usize;
         for _ in 0..n.min(budget) {
             budget -= 1;
             let a = rand01(&mut seed) * TAU;
@@ -217,14 +217,14 @@ pub(crate) fn update_mud(
                 };
                 let t = t + dt;
                 // collée un moment, puis elle coule le long de la carrosserie...
-                if t > MUD_STICK_TIME {
-                    local.y -= MUD_DRIP_SPEED * dt;
-                    tf.scale.y = b.size * (0.6 + 0.6 * ((t - MUD_STICK_TIME) / 1.0).min(1.0));
+                if t > MUD_STICK_TIME.get() {
+                    local.y -= MUD_DRIP_SPEED.get() * dt;
+                    tf.scale.y = b.size * (0.6 + 0.6 * ((t - MUD_STICK_TIME.get()) / 1.0).min(1.0));
                 }
                 tf.translation = ctf.transform_point(local);
                 tf.rotation = ctf.rotation;
                 // ... et tombe quand elle arrive en bas de la caisse
-                if local.y < dims.body.1 || t > MUD_STICK_TIME + 3.0 {
+                if local.y < dims.body.1 || t > MUD_STICK_TIME.get() + 3.0 {
                     b.state = MudState::Flying;
                     b.vel = Vec3::new(rand01(&mut seed) - 0.5, -0.5, rand01(&mut seed) - 0.5);
                     tf.scale = Vec3::splat(b.size);
@@ -235,15 +235,19 @@ pub(crate) fn update_mud(
             }
             MudState::Splat { t } => {
                 let t = t + dt;
-                if t > MUD_SPLAT_TIME {
+                if t > MUD_SPLAT_TIME.get() {
                     commands.entity(e).despawn();
                     continue;
                 }
                 // elle s'enfonce dans la boue en s'effaçant
-                let k = 1.0 - t / MUD_SPLAT_TIME;
+                let k = 1.0 - t / MUD_SPLAT_TIME.get();
                 tf.scale = Vec3::new(b.size * 1.8 * (0.5 + 0.5 * k), b.size * 0.25 * k, b.size * 1.8 * (0.5 + 0.5 * k));
+                // (tombée sur la piste, elle y reste même si le camion passe)
                 let p = tf.translation;
-                tf.translation.y = ground_height_at(&ground, p.x, p.z) + 0.02 * k;
+                let terrain = ground.terrain.height(p.x, p.z);
+                if p.y < terrain + 0.1 {
+                    tf.translation.y = terrain + 0.02 * k;
+                }
                 b.state = MudState::Splat { t };
             }
         }

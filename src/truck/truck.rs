@@ -94,7 +94,7 @@ pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_ang
         thickness: TRUCK_CAB_HEIGHT,
     });
     let (anchor, yaw, _, _) = truck_pose(angle);
-    let (lin_vel, angular_velocity) = truck_motion(angle, TRUCK_SPEED);
+    let (lin_vel, angular_velocity) = truck_motion(angle, TRUCK_SPEED.get());
     Obstacle {
         anchor,
         yaw,
@@ -122,7 +122,7 @@ pub(crate) fn spawn_truck(commands: &mut Commands, asset_server: &AssetServer) {
     let wheel_scene: Handle<Scene> = asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/camion_roue.glb"));
     let ramp_scene: Handle<Scene> = asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/camion_rampe.glb"));
     // Grosses roues, placées à l'extérieur de la caisse pour rester visibles.
-    let wheel_r = TRUCK_WHEEL_R;
+    let wheel_r = TRUCK_WHEEL_R.get();
     let wheel_x = TRUCK_HALF_WIDTH + 0.17;
     // L'avant du camion (direction de marche) correspond aux z locaux
     // négatifs : u croissant <=> z = -u (cohérent avec le "forward" utilisé
@@ -139,13 +139,13 @@ pub(crate) fn spawn_truck(commands: &mut Commands, asset_server: &AssetServer) {
         .spawn((
             Transform::from_translation(start_pos).with_rotation(Quat::from_rotation_y(yaw)),
             Visibility::default(),
-            SpinSpeed(TRUCK_SPEED),
+            SpinSpeed(TRUCK_SPEED.get()),
             Truck {
                 angle: start_u,
-                ramp_angles: [RAMP_REST_ANGLE; 2],
+                ramp_angles: [RAMP_REST_ANGLE.get(); 2],
                 base_y: track_height(start_u),
                 slope: 0.0,
-                speed: TRUCK_SPEED,
+                speed: TRUCK_SPEED.get(),
                 oil_time: 0.0,
                 wobble_phase: 0.0,
             },
@@ -158,8 +158,8 @@ pub(crate) fn spawn_truck(commands: &mut Commands, asset_server: &AssetServer) {
             for (index, side) in [-1.0_f32, 1.0].into_iter().enumerate() {
                 p.spawn((
                     SceneRoot(ramp_scene.clone()),
-                    ramp_transform(side, RAMP_REST_ANGLE),
-                    TruckRamp { index, side, angle: RAMP_REST_ANGLE, ang_vel: 0.0 },
+                    ramp_transform(side, RAMP_REST_ANGLE.get()),
+                    TruckRamp { index, side, angle: RAMP_REST_ANGLE.get(), ang_vel: 0.0 },
                 ));
             }
 
@@ -206,11 +206,11 @@ pub(crate) fn update_truck_wheels(
         // Point de contact "au repos" de la roue (bas de roue), en monde
         let contact = truck_tf.transform_point(Vec3::new(wheel.local_xz.x, 0.0, wheel.local_xz.y));
         let ground_h = ground.terrain.height(contact.x, contact.z);
-        let target = (ground_h - contact.y).clamp(-TRUCK_WHEEL_TRAVEL, TRUCK_WHEEL_TRAVEL);
-        let a = TRUCK_WHEEL_K * (target - wheel.offset) - TRUCK_WHEEL_DAMP * wheel.vel;
+        let target = (ground_h - contact.y).clamp(-TRUCK_WHEEL_TRAVEL.get(), TRUCK_WHEEL_TRAVEL.get());
+        let a = TRUCK_WHEEL_K.get() * (target - wheel.offset) - TRUCK_WHEEL_DAMP.get() * wheel.vel;
         wheel.vel += a * dt;
-        wheel.offset = (wheel.offset + wheel.vel * dt).clamp(-TRUCK_WHEEL_TRAVEL, TRUCK_WHEEL_TRAVEL);
-        tf.translation.y = TRUCK_WHEEL_R + wheel.offset;
+        wheel.offset = (wheel.offset + wheel.vel * dt).clamp(-TRUCK_WHEEL_TRAVEL.get(), TRUCK_WHEEL_TRAVEL.get());
+        tf.translation.y = TRUCK_WHEEL_R.get() + wheel.offset;
     }
 }
 
@@ -246,26 +246,26 @@ pub(crate) fn update_truck(
         let on_oil = wheels_u.iter().any(|&u| {
             [-1.0_f32, 1.0].iter().any(|&side| {
                 let p = probe.anchor + probe.forward() * u + probe.right() * (side * TRUCK_HALF_WIDTH);
-                net.oil.iter().any(|o| o.pos.distance(p) < OIL_RADIUS)
+                net.oil.iter().any(|o| o.pos.distance(p) < OIL_RADIUS.get())
             })
         });
         if on_oil {
-            truck.oil_time = TRUCK_OIL_TIME;
+            truck.oil_time = TRUCK_OIL_TIME.get();
         }
     }
     truck.oil_time = (truck.oil_time - dt).max(0.0);
     let oily = truck.oil_time > 0.0;
     // (il accélère un peu pendant un événement)
-    let cruise = TRUCK_SPEED * event.mult(TRUCK_EVENT_SPEED_MULT);
-    let target_speed = if oily { cruise * TRUCK_OIL_SPEED_FACTOR } else { cruise };
+    let cruise = TRUCK_SPEED.get() * event.mult(TRUCK_EVENT_SPEED_MULT.get());
+    let target_speed = if oily { cruise * TRUCK_OIL_SPEED_FACTOR.get() } else { cruise };
     // perd vite sa vitesse sur l'huile, la reprend doucement ensuite
     let rate = if oily { 3.0 } else { 0.8 };
     truck.speed += (target_speed - truck.speed) * (1.0 - (-rate * dt).exp());
     truck.wobble_phase += dt * 5.5;
     // Chasse de l'arrière : oscillation qui s'éteint avec le temps d'huile
-    let wobble = TRUCK_OIL_WOBBLE * (truck.oil_time / TRUCK_OIL_TIME) * truck.wobble_phase.sin();
+    let wobble = TRUCK_OIL_WOBBLE.get() * (truck.oil_time / TRUCK_OIL_TIME.get()) * truck.wobble_phase.sin();
     // les roues patinent : elles tournent plus vite que le camion n'avance
-    spin.0 = if oily { TRUCK_SPEED * 1.6 } else { truck.speed };
+    spin.0 = if oily { TRUCK_SPEED.get() * 1.6 } else { truck.speed };
     // Option de test « figer les PNJ » : camion figé sur place (il repart en
     // douceur ensuite)
     if settings.freeze_npcs {
@@ -353,7 +353,7 @@ pub(crate) fn update_truck(
     // Fumée des pneus arrière qui patinent sur l'huile
     *smoke_timer -= dt;
     if oily && *smoke_timer <= 0.0 {
-        *smoke_timer = TIRE_SMOKE_INTERVAL * 1.5;
+        *smoke_timer = TIRE_SMOKE_INTERVAL.get() * 1.5;
         let fwd = Vec2::new(-heading.sin(), -heading.cos());
         let right = Vec2::new(-fwd.y, fwd.x);
         for side in [-1.0_f32, 1.0] {

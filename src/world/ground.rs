@@ -82,6 +82,14 @@ impl Obstacle {
         let d = Vec2::new(x, z) - self.anchor;
         (d.dot(self.forward()), d.dot(self.right()))
     }
+    /// Le point (x, z) est-il sous l'emprise de l'obstacle, vu de dessus ?
+    /// (entre les rampes et sous le plateau compris)
+    pub(crate) fn covers(&self, x: f32, z: f32) -> bool {
+        let (u, v) = self.local(x, z);
+        let u0 = self.segments.iter().map(|s| s.u_start).fold(f32::INFINITY, f32::min);
+        let u1 = self.segments.iter().map(|s| s.u_end).fold(f32::NEG_INFINITY, f32::max);
+        v.abs() <= self.half_width && u >= u0 && u <= u1
+    }
     /// Hauteur ABSOLUE du dessus de l'obstacle en (x, z), ou None si ce point
     /// est hors de son emprise.
     pub(crate) fn top_at(&self, x: f32, z: f32) -> Option<f32> {

@@ -19,14 +19,20 @@ pub(crate) struct SkidAssets {
     pub(crate) mud_mat: Handle<StandardMaterial>,
 }
 
-/// Trace dans la boue ? (zone rouge, ou presque) : matériau, largeur et
-/// durée de vie de la trace en ce point
-fn skid_style(skid: &SkidAssets, p: Vec3) -> (Handle<StandardMaterial>, f32, Duration) {
+/// Style de la trace selon la zone du sol en ce point (celle qui domine) :
+/// matériau, largeur et durée de vie — ou rien si les traces sont coupées
+/// dans cette zone (menu F1, « Traces par zone »)
+fn skid_style(skid: &SkidAssets, p: Vec3) -> Option<(Handle<StandardMaterial>, f32, Duration)> {
     let (a, r) = track_uv(Vec2::new(p.x, p.z));
-    if zone_mix(a, r)[2] > 0.5 {
-        (skid.mud_mat.clone(), 1.35, Duration::from_secs_f32(MUD_SKID_LIFETIME))
-    } else {
-        (skid.mat.clone(), 1.0, SKID_LIFETIME)
+    let w = zone_mix(a, r);
+    let zone = if w[2] >= w[0] && w[2] >= w[1] { 2 } else if w[0] >= w[1] { 0 } else { 1 };
+    match zone {
+        // zone verte (herbe)
+        0 => SKID_GREEN_ON.get().then(|| (skid.mat.clone(), SKID_GREEN_WIDTH.get(), Duration::from_secs_f32(SKID_GREEN_LIFETIME.get()))),
+        // zone rouge (boue) : traces creusées, plus sombres
+        2 => SKID_RED_ON.get().then(|| (skid.mud_mat.clone(), SKID_RED_WIDTH.get(), Duration::from_secs_f32(MUD_SKID_LIFETIME.get()))),
+        // zone grise (béton)
+        _ => SKID_GREY_ON.get().then(|| (skid.mat.clone(), SKID_GREY_WIDTH.get(), SKID_LIFETIME.get())),
     }
 }
 
@@ -45,8 +51,9 @@ pub(crate) fn spawn_skid_pair(
 ) {
     for side in [-1.0_f32, 1.0] {
         let mut p = center + right * 0.85 * side;
-        p.y = ground_height_at(ground, p.x, p.z) + 0.03;
-        let (mat, wide, life) = skid_style(skid, p);
+        // (sur la piste : le camion qui passe dessus ne les emporte pas)
+        p.y = ground.terrain.height(p.x, p.z) + 0.03;
+        let Some((mat, wide, life)) = skid_style(skid, p) else { continue };
         commands.spawn((
             Mesh3d(skid.mesh.clone()),
             MeshMaterial3d(mat),
@@ -54,6 +61,8 @@ pub(crate) fn spawn_skid_pair(
                 .with_rotation(rotation)
                 .with_scale(Vec3::new(0.32 * wide, 1.0, 0.32 * wide)),
             SkidMark { spawned: Instant::now(), life },
+            bevy::pbr::NotShadowCaster,
+            FarCull(&VIEW_DIST_SMALL),
         ));
     }
 }
@@ -62,8 +71,8 @@ pub(crate) fn spawn_skid_pair(
 /// noire étirée de `a` à `b` et inclinée selon le relief. Mises bout à bout
 /// frame après frame, ces bandes forment une trace de dérapage continue.
 pub(crate) fn spawn_skid_strip(commands: &mut Commands, skid: &SkidAssets, ground: &Ground, a: Vec3, b: Vec3) {
-    let ha = ground_height_at(ground, a.x, a.z);
-    let hb = ground_height_at(ground, b.x, b.z);
+    let ha = ground.terrain.height(a.x, a.z);
+    let hb = ground.terrain.height(b.x, b.z);
     let dx = b.x - a.x;
     let dz = b.z - a.z;
     let len = (dx * dx + dz * dz).sqrt();
@@ -75,7 +84,7 @@ pub(crate) fn spawn_skid_strip(commands: &mut Commands, skid: &SkidAssets, groun
     let yaw = dx.atan2(dz);
     let pitch = ((hb - ha) / len).atan();
     let center = Vec3::new((a.x + b.x) / 2.0, (ha + hb) / 2.0 + 0.03, (a.z + b.z) / 2.0);
-    let (mat, wide, life) = skid_style(skid, center);
+    let Some((mat, wide, life)) = skid_style(skid, center) else { return };
     commands.spawn((
         Mesh3d(skid.mesh.clone()),
         MeshMaterial3d(mat),
@@ -84,6 +93,9 @@ pub(crate) fn spawn_skid_strip(commands: &mut Commands, skid: &SkidAssets, groun
             // un léger recouvrement (+0.06) évite les jours entre deux bandes
             .with_scale(Vec3::new(0.3 * wide, 1.0, len + 0.06)),
         SkidMark { spawned: Instant::now(), life },
+        // (une trace plate n'a pas besoin de projeter d'ombre)
+        bevy::pbr::NotShadowCaster,
+        FarCull(&VIEW_DIST_SMALL),
     ));
 }
 
@@ -100,7 +112,7 @@ pub(crate) fn despawn_old_skids(
             commands.entity(entity).despawn();
         } else {
             let p = tf.translation;
-            tf.translation.y = ground_height_at(&ground, p.x, p.z) + 0.03;
+            tf.translation.y = ground.terrain.height(p.x, p.z) + 0.03;
         }
     }
 }

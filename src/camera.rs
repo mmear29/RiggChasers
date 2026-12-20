@@ -6,21 +6,21 @@ use crate::*;
 use bevy::input::mouse::MouseMotion;
 use bevy::window::{CursorGrabMode, PrimaryWindow};
 
-/// Orientation choisie autour de la voiture, par rapport à « derrière elle »
-#[derive(Resource)]
+/// Orientation choisie autour de la voiture, par rapport à la vue normale
+/// (derrière elle, à `CAM_HEIGHT` au-dessus et `CAM_BACK` en arrière)
+#[derive(Resource, Default)]
 pub(crate) struct CameraOrbit {
     /// Rotation autour de la voiture (rad, 0 = derrière)
     pub(crate) yaw: f32,
-    /// Hauteur de vue (rad au-dessus de l'horizon)
+    /// Hauteur de vue ajoutée à la vue normale (rad)
     pub(crate) pitch: f32,
-    /// Distance à la voiture
-    pub(crate) distance: f32,
 }
 
-impl Default for CameraOrbit {
-    fn default() -> Self {
-        // même vue qu'avant : 4,5 m au-dessus, 10 m derrière
-        CameraOrbit { yaw: 0.0, pitch: (4.5_f32).atan2(10.0), distance: (4.5_f32 * 4.5 + 10.0 * 10.0).sqrt() }
+impl CameraOrbit {
+    /// Hauteur de vue (rad au-dessus de l'horizon) et distance à la voiture
+    fn view(&self) -> (f32, f32) {
+        let (h, b) = (CAM_HEIGHT.get(), CAM_BACK.get());
+        ((h.atan2(b) + self.pitch).clamp(-0.15, 1.45), (h * h + b * b).sqrt().max(0.5))
     }
 }
 
@@ -28,7 +28,7 @@ impl Default for CameraOrbit {
 /// bloqué pendant ce temps, pour tourner sans fin)
 pub(crate) fn camera_orbit_input(
     mouse: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
+    (actions, controls, time): (Res<Actions>, Res<Controls>, Res<Time<Real>>),
     screen: Res<State<AppState>>,
     mut motion: EventReader<MouseMotion>,
     mut orbit: ResMut<CameraOrbit>,
@@ -36,7 +36,7 @@ pub(crate) fn camera_orbit_input(
 ) {
     let delta: Vec2 = motion.read().map(|m| m.delta).sum();
     let playing = *screen.get() == AppState::Playing;
-    let dragging = playing && mouse.pressed(MouseButton::Right);
+    let dragging = playing && controls.device == InputDevice::KeyboardMouse && mouse.pressed(MouseButton::Right);
     if let Ok(mut w) = window.get_single_mut() {
         let grab = if dragging { CursorGrabMode::Locked } else { CursorGrabMode::None };
         if w.cursor_options.grab_mode != grab {
@@ -47,12 +47,20 @@ pub(crate) fn camera_orbit_input(
     if !playing {
         return;
     }
-    if keys.just_pressed(KeyCode::KeyC) || mouse.just_pressed(MouseButton::Middle) {
+    if actions.just(Action::CameraReset) {
         *orbit = CameraOrbit::default();
     }
+    // stick droit de la manette : tourne la caméra (≈ 2,5 tours de tête par seconde à fond)
+    if actions.camera != Vec2::ZERO {
+        let k = 2.5 * controls.camera_speed * time.delta_secs();
+        orbit.yaw -= actions.camera.x * k;
+        let base = CAM_HEIGHT.get().atan2(CAM_BACK.get());
+        orbit.pitch = (base + orbit.pitch - actions.camera.y * k * 0.6).clamp(-0.15, 1.45) - base;
+    }
     if dragging {
-        orbit.yaw -= delta.x * CAMERA_ORBIT_SENSITIVITY;
-        orbit.pitch = (orbit.pitch + delta.y * CAMERA_ORBIT_SENSITIVITY).clamp(-0.15, 1.45);
+        orbit.yaw -= delta.x * CAMERA_ORBIT_SENSITIVITY.get();
+        let base = CAM_HEIGHT.get().atan2(CAM_BACK.get());
+        orbit.pitch = (base + orbit.pitch + delta.y * CAMERA_ORBIT_SENSITIVITY.get()).clamp(-0.15, 1.45) - base;
     }
 }
 
@@ -70,8 +78,9 @@ pub(crate) fn camera_follow(
     // roulis) : elle reste droite même quand la voiture fait des tonneaux.
     let f = car.rotation * Vec3::NEG_Z;
     let yaw = if f.x.abs() + f.z.abs() > 0.05 { (-f.x).atan2(-f.z) } else { 0.0 };
-    let (sp, cp) = orbit.pitch.sin_cos();
-    let offset = Quat::from_rotation_y(yaw + orbit.yaw) * Vec3::new(0.0, sp, cp) * orbit.distance;
+    let (pitch, distance) = orbit.view();
+    let (sp, cp) = pitch.sin_cos();
+    let offset = Quat::from_rotation_y(yaw + orbit.yaw) * Vec3::new(0.0, sp, cp) * distance;
     // Les murs de bordure ne doivent pas cacher la voiture : si la caméra
     // passerait derrière un mur, on la rapproche de la voiture
     let lay = layout();
@@ -82,11 +91,11 @@ pub(crate) fn camera_follow(
     }
     let mut target = car.translation + offset * scale;
     // jamais sous le sol
-    let floor = ground_height_at(&ground, target.x, target.z) + 0.5;
+    let floor = ground_height_at(&ground, target.x, target.z) + CAM_FLOOR.get();
     target.y = target.y.max(floor);
-    let k = 1.0 - (-10.0 * time.delta_secs()).exp();
+    let k = 1.0 - (-CAM_FOLLOW.get() * time.delta_secs()).exp();
     cam.translation = cam.translation.lerp(target, k);
-    cam.look_at(car.translation + Vec3::Y * 1.2, Vec3::Y);
+    cam.look_at(car.translation + Vec3::Y * CAM_LOOK_HEIGHT.get(), Vec3::Y);
 }
 
 /// Un trait de vitesse (effet du booster) : file vers l'arrière et s'efface
@@ -132,15 +141,16 @@ pub(crate) fn boost_fx(
     if let Ok(mut proj) = cam.get_single_mut() {
         if let Projection::Perspective(p) = proj.as_mut() {
             let full = car.get_single().is_ok_and(|(_, _, e)| e.boost.is_some());
-            let target = BOOST_FOV_BASE + if full { BOOST_FOV_EXTRA } else if boosting { BOOST_FOV_EXTRA * 0.4 } else { 0.0 };
-            let k = 1.0 - (-6.0 * real.delta_secs()).exp();
+            let extra = BOOST_FOV_EXTRA.get().to_radians();
+            let target = CAM_FOV.get().to_radians() + if full { extra } else if boosting { extra * 0.4 } else { 0.0 };
+            let k = 1.0 - (-CAM_FOV_SMOOTH.get() * real.delta_secs()).exp();
             p.fov += (target - p.fov) * k;
         }
     }
     // traits de vitesse
     if dt > 0.0 && boosting {
         if let Ok((car_tf, body, _)) = car.get_single() {
-            *spawn_acc += dt * BOOST_STREAKS_PER_SEC;
+            *spawn_acc += dt * BOOST_STREAKS_PER_SEC.get();
             let fwd = body.forward();
             let right = Vec3::new(-fwd.z, 0.0, fwd.x).normalize_or_zero();
             while *spawn_acc >= 1.0 {

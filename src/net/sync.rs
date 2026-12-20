@@ -8,19 +8,43 @@ pub(crate) struct RemoteMotion {
     pub(crate) vel: Vec2,
     /// Sous booster (un choc avec elle projette)
     pub(crate) boosting: bool,
+    /// Sous bouclier (on affiche la bulle)
+    pub(crate) shielded: bool,
 }
 
-pub(crate) fn net_receive(mut net: ResMut<Net>) {
+/// Reçoit tous les paquets arrivés (salle d'attente et partie). Tourne dès
+/// que le port est ouvert, menus compris.
+pub(crate) fn net_receive(mut net: ResMut<Net>, mut lobby: ResMut<Lobby>, mut chat: ResMut<Chat>, mut board: ResMut<Scoreboard>) {
     let net = &mut *net;
-    if !net.enabled {
-        return;
-    }
+    let Some(socket) = net.socket.as_ref() else { return };
+    let mut packets: Vec<(Vec<u8>, SocketAddr)> = Vec::new();
     let mut buf = [0u8; 2048];
-    for _ in 0..256 {
-        match net.socket.recv_from(&mut buf) {
-            Ok((n, from)) => handle_packet(net, &buf[..n], from),
+    for _ in 0..512 {
+        match socket.recv_from(&mut buf) {
+            Ok((n, from)) => packets.push((buf[..n].to_vec(), from)),
             Err(e) if e.kind() == ErrorKind::WouldBlock => break,
             Err(_) => continue, // ex. "connection reset" sous Windows
+        }
+    }
+    for (data, from) in packets {
+        if !handle_lobby_packet(net, &mut lobby, (&mut chat, &mut board), &data, from) {
+            // paquets de partie : seulement d'un joueur connu (ou de l'hôte)
+            let known = match net.role {
+                Role::Host => net.peers.contains_key(&from),
+                Role::Client(host) => from == host,
+            };
+            if known {
+                handle_packet(net, &data, from);
+            }
+        }
+    }
+}
+
+/// Nos tours bouclés, envoyés avec notre état
+pub(crate) fn track_my_laps(mut net: ResMut<Net>, local: Query<&RaceProgress, With<LocalCar>>) {
+    if let Ok(r) = local.get_single() {
+        if net.my_laps != r.laps.min(255) as u8 {
+            net.my_laps = r.laps.min(255) as u8;
         }
     }
 }
@@ -33,27 +57,29 @@ pub(crate) fn net_send(time: Res<Time>, mut net: ResMut<Net>) {
     if !net.send_timer.tick(time.delta()).just_finished() {
         return;
     }
-    let my_state = net.my_state;
+    let mut my_state = net.my_state;
+    my_state[9] = net.my_laps as f32;
     let role = net.role;
 
     match role {
         Role::Client(server) => {
-            let msg = match net.my_index {
-                None => vec![TAG_HELLO],
-                Some(_) => {
-                    let mut m = vec![TAG_STATE];
-                    write_state(&mut m, &my_state);
-                    m
-                }
-            };
-            let _ = net.socket.send_to(&msg, server);
+            if net.my_index.is_some() {
+                let mut m = vec![TAG_STATE];
+                write_state(&mut m, &my_state);
+                net.send(&m, server);
+            }
         }
         Role::Host => {
-            net.peers.retain(|_, p| p.last_seen.elapsed() < TIMEOUT);
+            // (les joueurs silencieux sont retirés par la salle d'attente)
 
             let mut msg = vec![TAG_SNAPSHOT, 0]; // joueur 0 = l'hôte
             write_state(&mut msg, &my_state);
             for (&index, (state, _)) in net.remote.iter() {
+                msg.push(index);
+                write_state(&mut msg, state);
+            }
+            // les PNJ simulés par l'hôte, comme des joueurs
+            for (&index, state) in net.bot_states.iter() {
                 msg.push(index);
                 write_state(&mut msg, state);
             }
@@ -73,10 +99,17 @@ pub(crate) fn net_send(time: Res<Time>, mut net: ResMut<Net>) {
                 items_msg.extend_from_slice(&r.dir.y.to_le_bytes());
                 items_msg.push(r.style);
             }
+            items_msg.push(net.mines.len().min(255) as u8);
+            for m in net.mines.iter().take(255) {
+                items_msg.extend_from_slice(&m.id.to_le_bytes());
+                items_msg.extend_from_slice(&m.pos.x.to_le_bytes());
+                items_msg.extend_from_slice(&m.pos.y.to_le_bytes());
+                items_msg.push(m.owner);
+            }
 
             for addr in net.peers.keys() {
-                let _ = net.socket.send_to(&msg, addr);
-                let _ = net.socket.send_to(&items_msg, addr);
+                net.send(&msg, *addr);
+                net.send(&items_msg, *addr);
             }
         }
     }
@@ -120,6 +153,7 @@ pub(crate) fn sync_remote_cars(
                 // Ce joueur a changé de voiture : on la recrée avec le bon modèle
                 let (model, boosting) = model_and_boost(s);
                 motion.boosting = boosting;
+                motion.shielded = state_shielded(s);
                 if model != car.model {
                     commands.entity(entity).despawn_recursive();
                     continue;
@@ -152,7 +186,7 @@ pub(crate) fn sync_remote_cars(
                     dyaw += TAU;
                 }
                 car_steer.last_yaw = shown_yaw;
-                let target = (dyaw / dt * 0.35).clamp(-STEER_VIS_MAX, STEER_VIS_MAX);
+                let target = (dyaw / dt * 0.35).clamp(-STEER_VIS_MAX.get(), STEER_VIS_MAX.get());
                 car_steer.angle += (target - car_steer.angle) * (1.0 - (-8.0 * dt).exp());
             }
         }
@@ -176,6 +210,6 @@ pub(crate) fn sync_remote_cars(
             transform,
             false,
         );
-        commands.entity(entity).insert((RemoteCar { index, model }, RemoteMotion { vel: Vec2::ZERO, boosting: false }));
+        commands.entity(entity).insert((RemoteCar { index, model }, RemoteMotion { vel: Vec2::ZERO, boosting: false, shielded: false }));
     }
 }

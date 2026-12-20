@@ -78,10 +78,15 @@ impl Plugin for EventsPlugin {
             .add_event::<VehicleScrape>()
             .add_event::<RocketHit>()
             .add_event::<OutOfLives>()
-            .add_event::<BoomSound>();
+            .add_event::<BoomSound>()
+            .add_event::<MineBeep>();
     }
 }
 
 /// Une roquette vient d'exploser (pour le « bang »)
 #[derive(Event, Debug)]
-pub(crate) struct BoomSound(pub(crate) Vec3);
+pub(crate) struct BoomSound(pub(crate) Vec3, pub(crate) f32);
+
+/// Le bouton d'une mine s'allume : un petit bip (à cet endroit)
+#[derive(Event)]
+pub(crate) struct MineBeep(pub(crate) Vec3);

@@ -16,6 +16,40 @@ pub(crate) struct Terrain {
     pub(crate) wear: Vec<f32>,
     /// Morceaux de maillage à reconstruire
     pub(crate) dirty: Vec<bool>,
+    /// Points de la grille qui appartiennent à leur partie de piste (faux là
+    /// où la piste se chevauche : virage plus serré que la demi-largeur...).
+    /// Vide si la piste ne se chevauche nulle part.
+    pub(crate) owned: Vec<bool>,
+}
+
+/// Points de la grille qui appartiennent à leur partie de piste (voir
+/// `Terrain::owned`). Un point ne peut appartenir à une autre partie de la
+/// piste que si le bord de piste de sa colonne, du même côté, est lui aussi
+/// dans ce cas : on ne vérifie en détail que ces colonnes-là.
+fn owned_grid(lay: &TrackLayout) -> Vec<bool> {
+    let (na, nr) = (lay.na, lay.nr);
+    let mut owned = vec![true; na * nr];
+    let mut any = false;
+    for ia in 0..na {
+        let a = ia as f32 * TAU / na as f32;
+        let mid = nr / 2;
+        for (end, range) in [(0, (0..mid).collect::<Vec<_>>()), (nr - 1, (mid..nr).collect())] {
+            if lay.owns(a, lay.terrain_r(end)) {
+                continue;
+            }
+            for ir in range {
+                if !lay.owns(a, lay.terrain_r(ir)) {
+                    owned[ia * nr + ir] = false;
+                    any = true;
+                }
+            }
+        }
+    }
+    if any {
+        owned
+    } else {
+        Vec::new()
+    }
 }
 
 impl Terrain {
@@ -31,7 +65,9 @@ impl Terrain {
                 heights.push(layout.base_height(a, r) + irregularity(&layout, a, r) * (1.0 - flat));
             }
         }
+        let owned = owned_grid(&layout);
         Terrain {
+            owned,
             na,
             nr,
             chunks: layout.chunks,
@@ -41,6 +77,11 @@ impl Terrain {
             dirty: vec![false; na / TERRAIN_CHUNK],
             heights,
         }
+    }
+
+    /// Ce point de la grille est-il bien sur sa partie de piste ?
+    pub(crate) fn owns(&self, ia: usize, ir: usize) -> bool {
+        self.owned.is_empty() || self.owned[self.idx(ia, ir)]
     }
 
     pub(crate) fn idx(&self, ia: usize, ir: usize) -> usize {
@@ -96,13 +137,13 @@ impl Terrain {
         let a = (ia % self.na) as f32 * TAU / self.na as f32;
         let r = lay.terrain_r(ir);
         let signed_a = wrap_pi_f(a - lay.start_u);
-        let pal = &*PALETTE;
+        let pal = &ground_palette();
         // petites variations naturelles
         let n1 = (31.0 * a).sin() * (1.3 * r).cos();
         let n2 = (97.0 * a + 2.1 * r).sin() * (5.3 * r - 3.0 * a).cos();
         // Herbe, et chemin de terre là où passe le camion (bords irréguliers)
         let grass = pal[0] * (0.9 + 0.08 * n1 + 0.05 * n2);
-        let edge = DIRT_PATH_HALF + 0.35 * (13.0 * a).sin() + 0.2 * (41.0 * a + 1.0).sin();
+        let edge = DIRT_PATH_HALF.get() + 0.35 * (13.0 * a).sin() + 0.2 * (41.0 * a + 1.0).sin();
         let path = (((edge - (r - lay.mid_r).abs()) / 0.6) + 0.5).clamp(0.0, 1.0);
         let dirt = pal[1] * (0.92 + 0.08 * n2);
         let green = grass.lerp(dirt, path);
@@ -128,14 +169,14 @@ impl Terrain {
     /// RUT_MAX_DEPTH sous le sol d'origine.
     pub(crate) fn carve(&mut self, x: f32, z: f32, amount: f32) {
         if amount > 0.0 {
-            self.dig(x, z, RUT_RADIUS, amount, RUT_MAX_DEPTH, amount * RUT_WEAR, 0.0);
+            self.dig(x, z, RUT_RADIUS.get(), amount, RUT_MAX_DEPTH.get(), amount * RUT_WEAR.get(), 0.0);
         }
     }
 
     /// Cratère d'explosion : une cuvette profonde, un petit bourrelet de
     /// terre tout autour, et un sol noirci/boueux.
     pub(crate) fn crater(&mut self, x: f32, z: f32) {
-        self.dig(x, z, CRATER_RADIUS, CRATER_DEPTH, CRATER_MAX_DEPTH, 1.0, 0.12);
+        self.dig(x, z, CRATER_RADIUS.get(), CRATER_DEPTH.get(), CRATER_MAX_DEPTH.get(), 1.0, 0.12);
     }
 
     /// Creuse une cuvette de rayon `radius` et de profondeur `depth` au
@@ -176,7 +217,7 @@ impl Terrain {
                 // facteur varie en douceur d'une zone à l'autre : le creux
                 // reste continu à cheval sur deux zones
                 let w = lay.soil_mix(va, vr);
-                let soft = w[0] * SOIL_GREEN + w[1] * SOIL_GREY + w[2] * SOIL_RED;
+                let soft = w[0] * SOIL_GREEN.get() + w[1] * SOIL_GREY.get() + w[2] * SOIL_RED.get();
                 if soft <= 0.001 {
                     continue;
                 }
@@ -211,23 +252,36 @@ impl Terrain {
     }
 }
 
-/// Couleurs du sol (en linéaire), calculées une seule fois : herbe, terre du
-/// chemin, béton, terre rouge, ligne de départ, boue labourée (claire, sombre)
-static PALETTE: std::sync::LazyLock<[Vec3; 7]> = std::sync::LazyLock::new(|| {
-    [
-        Color::srgb(0.17, 0.62, 0.22),
-        Color::srgb(0.42, 0.29, 0.16),
-        Color::srgb(0.6, 0.6, 0.58),
-        Color::srgb(0.5, 0.15, 0.11),
-        Color::srgb(0.92, 0.92, 0.92),
-        Color::srgb(0.20, 0.13, 0.07),
-        Color::srgb(0.13, 0.07, 0.04),
-    ]
-    .map(|c| {
-        let l = c.to_linear();
-        Vec3::new(l.red, l.green, l.blue)
+/// Couleurs du sol (en linéaire) : herbe, terre du chemin, béton, terre
+/// rouge, ligne de départ, boue labourée (claire, sombre). Réglages GROUND_*
+/// (menu de debug) ; recalculées seulement quand un réglage change.
+pub(crate) fn ground_palette() -> [Vec3; 7] {
+    thread_local! {
+        static CACHE: std::cell::Cell<(u64, [Vec3; 7])> = const { std::cell::Cell::new((u64::MAX, [Vec3::ZERO; 7])) };
+    }
+    let generation = knobs_generation();
+    CACHE.with(|c| {
+        let (g, pal) = c.get();
+        if g == generation {
+            return pal;
+        }
+        let pal = [&GROUND_GRASS, &GROUND_DIRT, &GROUND_CONCRETE, &GROUND_RED, &GROUND_START, &GROUND_PLOWED, &GROUND_PLOWED_WET].map(|k| {
+            let l = k.col().to_linear();
+            Vec3::new(l.red, l.green, l.blue)
+        });
+        c.set((generation, pal));
+        pal
     })
-});
+}
+
+/// Couleurs du sol changées (menu de debug) : toute la piste est redessinée
+pub(crate) fn refresh_ground_colors(mut ground: ResMut<Ground>, mut last: Local<Option<[Vec3; 7]>>) {
+    let pal = ground_palette();
+    if last.is_some_and(|l| l != pal) {
+        ground.terrain.dirty.iter_mut().for_each(|d| *d = true);
+    }
+    *last = Some(pal);
+}
 
 /// Construit le maillage d'un morceau de piste à partir de la grille.
 pub(crate) fn build_chunk_mesh(t: &Terrain, chunk: usize) -> Mesh {
@@ -264,6 +318,12 @@ pub(crate) fn build_chunk_mesh(t: &Terrain, chunk: usize) -> Mesh {
             let v01 = v00 + 1; // en travers + 1
             let v10 = v00 + t.nr as u32; // le long + 1
             let v11 = v10 + 1;
+            // piste qui se chevauche : ce carreau appartient à l'autre partie
+            // de la piste (qui le dessine déjà), on ne le dessine pas deux fois
+            let ia = i0 + ci;
+            if !(t.owns(ia, ir) || t.owns(ia, ir + 1) || t.owns(ia + 1, ir) || t.owns(ia + 1, ir + 1)) {
+                continue;
+            }
             // Ordre choisi pour que la face visible regarde vers le haut
             indices.extend_from_slice(&[v00, v10, v01, v10, v11, v01]);
         }
@@ -355,10 +415,10 @@ pub(crate) fn carve_ruts(
         }
         // donut : les roues arrière qui patinent creusent sur place
         if let Some(spin) = rear_spin.filter(|r| r.1 && r.0 != 0.0) {
-            let rate = DONUT_DIG_PER_SEC * (spin.0.abs() / DONUT_WHEEL_SPIN).min(1.2);
+            let rate = DONUT_DIG_PER_SEC.get() * (spin.0.abs() / DONUT_WHEEL_SPIN.get()).min(1.2);
             for p in &now[2..] {
                 if ground_height_at(&ground, p.x, p.y) <= ground.terrain.height(p.x, p.y) + 0.05 {
-                    ground.terrain.dig(p.x, p.y, RUT_RADIUS, rate * dt, DONUT_DIG_MAX, rate * dt * RUT_WEAR, 0.0);
+                    ground.terrain.dig(p.x, p.y, RUT_RADIUS.get(), rate * dt, DONUT_DIG_MAX.get(), rate * dt * RUT_WEAR.get(), 0.0);
                 }
             }
         }
@@ -374,7 +434,7 @@ pub(crate) fn carve_ruts(
                 continue;
             }
             let slip = 1.0 - (step / dist).dot(fwd).abs();
-            let amount = dist * (RUT_PER_METER + RUT_SLIP_BONUS * slip);
+            let amount = dist * (RUT_PER_METER.get() + RUT_SLIP_BONUS.get() * slip);
             ground.terrain.carve(p.x, p.y, amount);
         }
     }

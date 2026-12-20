@@ -18,12 +18,16 @@ pub(crate) struct Settings {
     pub(crate) test_rockets: bool,
     /// Test : un événement camion toutes les `TRUCK_EVENT_TEST_INTERVAL` s
     pub(crate) fast_truck_events: bool,
+    /// Mini-carte en bas à droite pendant les parties
+    pub(crate) show_minimap: bool,
+    /// Chat (salle d'attente et partie)
+    pub(crate) show_chat: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         // Le HUD blanc est masqué par défaut à chaque lancement
-        Settings { hide_hud: true, music_volume: 0.8, sfx_volume: 0.8, muted: false, freeze_npcs: false, test_rockets: false, fast_truck_events: false }
+        Settings { hide_hud: true, music_volume: 0.8, sfx_volume: 0.8, muted: false, freeze_npcs: false, test_rockets: false, fast_truck_events: false, show_minimap: true, show_chat: true }
     }
 }
 

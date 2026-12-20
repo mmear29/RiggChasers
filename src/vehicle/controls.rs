@@ -18,6 +18,6 @@ pub(crate) struct VehicleControls {
     pub(crate) use_item: bool,
     /// Faire défiler les objets : +1 suivant, -1 précédent, 0 rien
     pub(crate) select_step: i32,
-    /// Choisir directement un objet (touches 1, 2, 3)
+    /// Choisir directement un objet (utilisé par les PNJ ; le joueur passe par la molette)
     pub(crate) select: Option<ItemKind>,
 }

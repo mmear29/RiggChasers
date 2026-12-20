@@ -220,7 +220,7 @@ pub(crate) struct RocketModels {
 /// Case de la grille Blender (i le long de l'axe, j de côté, k vers le haut)
 /// -> repère de la roquette (nez vers -Z, dessus vers +Y)
 fn to_local(i: f32, j: f32, k: f32, mid: f32) -> Vec3 {
-    Vec3::new(-j, k, -(i - mid)) * ROCKET_VOXEL
+    Vec3::new(-j, k, -(i - mid)) * ROCKET_VOXEL.get()
 }
 
 /// Maillage des faces visibles d'un groupe de voxels (corps ou flamme)
@@ -229,7 +229,7 @@ fn voxel_mesh(cells: &Cells, flame: bool, mid: f32, offset: Vec3) -> Mesh {
     let mut nrm: Vec<[f32; 3]> = Vec::new();
     let mut col: Vec<[f32; 4]> = Vec::new();
     let mut idx: Vec<u32> = Vec::new();
-    let h = ROCKET_VOXEL * 0.5;
+    let h = ROCKET_VOXEL.get() * 0.5;
     // voisin dans la grille -> normale dans le repère de la roquette
     let dirs: [((i32, i32, i32), Vec3); 6] = [
         ((1, 0, 0), Vec3::NEG_Z),

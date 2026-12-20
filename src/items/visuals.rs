@@ -138,7 +138,7 @@ pub(crate) fn sync_item_visuals(
         match net.rockets.iter().find(|r| r.id == rv.id) {
             Some(r) => {
                 seen_rocket.insert(rv.id);
-                let p = Vec3::new(r.pos.x, ground.terrain.height(r.pos.x, r.pos.y) + ROCKET_HOVER, r.pos.y);
+                let p = Vec3::new(r.pos.x, ground.terrain.height(r.pos.x, r.pos.y) + ROCKET_HOVER.get(), r.pos.y);
                 let step = p - rv.last;
                 rv.dist += step.length();
                 rv.last = p;
@@ -149,7 +149,7 @@ pub(crate) fn sync_item_visuals(
                 } else {
                     Vec3::new(r.dir.x, 0.0, r.dir.y).normalize_or(tf.forward().as_vec3())
                 };
-                let roll = rv.dist / ROCKET_ROLL_DISTANCE * TAU;
+                let roll = rv.dist / ROCKET_ROLL_DISTANCE.get() * TAU;
                 tf.translation = p;
                 tf.rotation = Transform::IDENTITY.looking_to(dir, Vec3::Y).rotation * Quat::from_rotation_z(roll);
                 // Fumée : des bouffées régulières tout le long du chemin
@@ -172,7 +172,7 @@ pub(crate) fn sync_item_visuals(
                             RocketTrail { age: 0.0, drift: Vec3::Y * 0.35 + wob },
                             bevy::pbr::NotShadowCaster,
                         ));
-                        at += ROCKET_SMOKE_SPACING;
+                        at += ROCKET_SMOKE_SPACING.get();
                         puffs += 1;
                     }
                     rv.smoke_left = (at - len).max(0.0);
@@ -195,7 +195,7 @@ pub(crate) fn sync_item_visuals(
     for r in net.rockets.iter().filter(|r| !seen_rocket.contains(&r.id)) {
         let style = (r.style as usize).min(rocket_models.models.len().saturating_sub(1));
         let Some(model) = rocket_models.models.get(style) else { continue };
-        let p = Vec3::new(r.pos.x, ground.terrain.height(r.pos.x, r.pos.y) + ROCKET_HOVER, r.pos.y);
+        let p = Vec3::new(r.pos.x, ground.terrain.height(r.pos.x, r.pos.y) + ROCKET_HOVER.get(), r.pos.y);
         let dir = Vec3::new(r.dir.x, 0.0, r.dir.y).normalize_or(Vec3::NEG_Z);
         commands
             .spawn((
@@ -252,10 +252,10 @@ pub(crate) fn rocket_bursts(
         let center = tf.translation;
         let heading = tf.forward().as_vec3();
         // un voxel sur n, pour ne pas dépasser `ROCKET_BURST_CHIPS`
-        let n = model.cells.len().div_ceil(ROCKET_BURST_CHIPS).max(1);
+        let n = model.cells.len().div_ceil(ROCKET_BURST_CHIPS.get()).max(1);
         let start = (rand01(&mut seed) * n as f32) as usize;
         // éclats un peu plus gros que les voxels de la roquette
-        let scale = ROCKET_VOXEL * ROCKET_CHIP_SIZE / VOXEL_SIZE;
+        let scale = ROCKET_VOXEL.get() * ROCKET_CHIP_SIZE.get() / VOXEL_SIZE;
         for &(local, color) in model.cells.iter().skip(start).step_by(n) {
             let p = tf.transform_point(local);
             let out = (p - center).normalize_or(Vec3::Y);
@@ -263,7 +263,7 @@ pub(crate) fn rocket_bursts(
                 + Vec3::Y * (3.0 + rand01(&mut seed) * 5.0)
                 + heading * (rand01(&mut seed) * 4.0)
                 + Vec3::new(rand01(&mut seed) - 0.5, 0.0, rand01(&mut seed) - 0.5) * 4.0)
-                * ROCKET_CHIP_POWER;
+                * ROCKET_CHIP_POWER.get();
             commands.spawn((
                 Mesh3d(fx.voxel_mesh.clone()),
                 MeshMaterial3d(chip_material(&mut chip_mats, &mut materials, color)),
@@ -272,10 +272,10 @@ pub(crate) fn rocket_bursts(
                     vel,
                     ang_vel: Vec3::new(rand01(&mut seed) - 0.5, rand01(&mut seed) - 0.5, rand01(&mut seed) - 0.5) * 18.0,
                     age: 0.0,
-                    half_h: ROCKET_VOXEL * ROCKET_CHIP_SIZE * 0.5,
+                    half_h: ROCKET_VOXEL.get() * ROCKET_CHIP_SIZE.get() * 0.5,
                     resting: false,
                 },
-                ShortLived { life: ROCKET_CHIP_LIFETIME, scale },
+                ShortLived { life: ROCKET_CHIP_LIFETIME.get(), scale },
             ));
         }
     }
@@ -296,7 +296,7 @@ pub(crate) fn animate_rocket_trails(time: Res<Time>, mut commands: Commands, mut
     let dt = time.delta_secs();
     for (e, mut tr, mut tf) in &mut q {
         tr.age += dt;
-        let k = tr.age / ROCKET_SMOKE_LIFE;
+        let k = tr.age / ROCKET_SMOKE_LIFE.get();
         if k >= 1.0 {
             commands.entity(e).despawn();
             continue;
@@ -305,5 +305,102 @@ pub(crate) fn animate_rocket_trails(time: Res<Time>, mut commands: Commands, mut
         // fine au départ, elle gonfle puis s'amincit en s'effaçant
         let size = 0.15 + 0.5 * k.sqrt();
         tf.scale = Vec3::splat(size * (1.0 - k * k).max(0.05));
+    }
+}
+
+/// Une mine posée (affichage) : cylindre noir et petit bouton rouge dessus
+#[derive(Component)]
+pub(crate) struct MineVisual {
+    pub(crate) id: u32,
+    /// Temps depuis la pose (le bouton clignote et bipe chaque seconde)
+    pub(crate) age: f32,
+    /// Allumé ce cycle-ci (passage éteint -> allumé : un bip)
+    pub(crate) lit: bool,
+}
+
+/// Le bouton rouge d'une mine (il clignote)
+#[derive(Component)]
+pub(crate) struct MineButton;
+
+/// Affiche / retire les mines selon la liste synchronisée dans `Net`, posées
+/// sur le sol (qui peut se creuser sous elles)
+pub(crate) fn sync_mine_visuals(
+    mut commands: Commands,
+    net: Res<Net>,
+    ground: Res<Ground>,
+    time: Res<Time>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut shown: Query<(Entity, &mut MineVisual, &mut Transform, &Children)>,
+    mut buttons: Query<&mut MeshMaterial3d<StandardMaterial>, With<MineButton>>,
+    mut mats: Local<Option<(Handle<StandardMaterial>, Handle<StandardMaterial>, Handle<StandardMaterial>)>>,
+    mut beeps: EventWriter<MineBeep>,
+) {
+    let dt = time.delta_secs();
+    let (black, red, red_off) = mats
+        .get_or_insert_with(|| {
+            (
+                materials.add(StandardMaterial { base_color: Color::srgb(0.05, 0.05, 0.06), metallic: 0.4, perceptual_roughness: 0.45, ..default() }),
+                materials.add(StandardMaterial {
+                    base_color: Color::srgb(1.0, 0.08, 0.05),
+                    emissive: LinearRgba::rgb(2.5, 0.04, 0.02),
+                    perceptual_roughness: 0.3,
+                    ..default()
+                }),
+                materials.add(StandardMaterial { base_color: Color::srgb(0.35, 0.02, 0.02), perceptual_roughness: 0.3, ..default() }),
+            )
+        })
+        .clone();
+    let mut seen: HashSet<u32> = HashSet::new();
+    let period = MINE_BLINK_PERIOD.get().max(0.1);
+    for (entity, mut mv, mut tf, children) in &mut shown {
+        match net.mines.iter().find(|m| m.id == mv.id) {
+            Some(m) => {
+                seen.insert(mv.id);
+                // posée sur la piste : le camion qui passe dessus ne l'emporte pas
+                let y = ground.terrain.height(m.pos.x, m.pos.y);
+                if (tf.translation.y - y).abs() > 0.001 {
+                    tf.translation.y = y;
+                }
+                // clignote : allumé un court instant à chaque période
+                mv.age += dt;
+                let lit = (mv.age / period).fract() < 0.3;
+                if lit != mv.lit {
+                    mv.lit = lit;
+                    if lit {
+                        beeps.send(MineBeep(tf.translation));
+                    }
+                    for c in children.iter() {
+                        if let Ok(mut mat) = buttons.get_mut(*c) {
+                            mat.0 = if lit { red.clone() } else { red_off.clone() };
+                        }
+                    }
+                }
+            }
+            None => commands.entity(entity).despawn_recursive(),
+        }
+    }
+    if net.mines.iter().all(|m| seen.contains(&m.id)) {
+        return;
+    }
+    let (body_r, button_r) = (MINE_BODY_RADIUS.get(), MINE_BUTTON_RADIUS.get());
+    let (body_h, button_h) = (0.12, 0.06);
+    for m in net.mines.iter().filter(|m| !seen.contains(&m.id)) {
+        let y = ground.terrain.height(m.pos.x, m.pos.y);
+        commands
+            .spawn((Transform::from_xyz(m.pos.x, y, m.pos.y), Visibility::default(), MineVisual { id: m.id, age: 0.0, lit: false }))
+            .with_children(|p| {
+                p.spawn((
+                    Mesh3d(meshes.add(Cylinder::new(body_r, body_h))),
+                    MeshMaterial3d(black.clone()),
+                    Transform::from_xyz(0.0, body_h / 2.0, 0.0),
+                ));
+                p.spawn((
+                    Mesh3d(meshes.add(Cylinder::new(button_r, button_h))),
+                    MeshMaterial3d(red_off.clone()),
+                    Transform::from_xyz(0.0, body_h + button_h / 2.0, 0.0),
+                    MineButton,
+                ));
+            });
     }
 }

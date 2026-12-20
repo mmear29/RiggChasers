@@ -111,10 +111,11 @@ pub(crate) fn spawn_decor(
     terrain: &Terrain,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
+    g: &Graphics,
 ) {
     let lay = terrain.layout.clone();
     // ── Touffes d'herbe éparses sur l'herbe (pas sur le chemin du camion) ──
-    let tuft = meshes.add(tuft_mesh());
+    let tuft = meshes.add(g.static_mesh(tuft_mesh()));
     let grass_mat = materials.add(StandardMaterial {
         base_color: Color::WHITE,
         perceptual_roughness: 0.9,
@@ -130,8 +131,8 @@ pub(crate) fn spawn_decor(
         let a = k as f32 / 200.0 * TAU;
         grass_area += lay.soil_mix(a, lay.mid_r)[0] / 200.0 * lay.length * lay.half_w * 2.0;
     }
-    let wanted = ((GRASS_TUFTS as f32) * grass_area / base_green_area).round() as usize;
-    let wanted = wanted.min(GRASS_TUFTS * 6);
+    let wanted = ((GRASS_TUFTS.get() as f32) * grass_area / base_green_area).round() as usize;
+    let wanted = wanted.min(GRASS_TUFTS.get() * 6);
     let mut placed = 0;
     let mut tries = 0;
     while placed < wanted && tries < wanted * 20 + 100 {
@@ -139,7 +140,7 @@ pub(crate) fn spawn_decor(
         let a = rnd(&mut seed) * TAU;
         let r = lay.inner_r() + 0.8 + rnd(&mut seed) * (lay.half_w * 2.0 - 1.6);
         let near_start = (wrap_pi_f(a - lay.start_u) * lay.mid_r).abs() < 1.0;
-        if lay.soil_mix(a, r)[0] < 0.95 || (r - lay.mid_r).abs() < DIRT_PATH_HALF + 0.6 || near_start {
+        if lay.soil_mix(a, r)[0] < 0.95 || (r - lay.mid_r).abs() < DIRT_PATH_HALF.get() + 0.6 || near_start {
             continue;
         }
         let p = lay.point(a, r);
@@ -152,6 +153,7 @@ pub(crate) fn spawn_decor(
             Transform::from_xyz(x, terrain.height(x, z), z).with_rotation(base_rot).with_scale(Vec3::splat(size)),
             GrassTuft { base_rot, size, bend: Vec2::ZERO, vel: Vec2::ZERO },
             bevy::pbr::NotShadowCaster,
+            FarCull(&VIEW_DIST_GRASS),
             CircuitEntity,
         ));
         placed += 1;
@@ -159,15 +161,15 @@ pub(crate) fn spawn_decor(
 
     // ── « $ » verts peints sur le béton des zones neutres, au milieu de la
     // piste, tous les `DOLLAR_SPACING` mètres (lisibles en arrivant) ──
-    let dollar = meshes.add(dollar_mesh(2.4, 0.3));
+    let dollar = meshes.add(g.static_mesh(dollar_mesh(2.4, 0.3)));
     let paint = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.1, 0.75, 0.25),
+        base_color: DOLLAR_COLOR.col(),
         emissive: LinearRgba::rgb(0.02, 0.15, 0.04),
         perceptual_roughness: 0.6,
         ..default()
     });
     let r = lay.mid_r;
-    let step = DOLLAR_SPACING / r;
+    let step = DOLLAR_SPACING.get() / r;
     let count = (TAU / step) as usize;
     for k in 0..count {
         let a = (k as f32 + 0.5) * step;
@@ -217,8 +219,8 @@ pub(crate) fn animate_grass(
         for c in &near {
             let d = Vec2::new(p.x - c.x, p.z - c.z);
             let dist = d.length();
-            if dist < GRASS_PUSH_RADIUS && c.y - p.y < 1.6 {
-                let k = 1.0 - dist / GRASS_PUSH_RADIUS;
+            if dist < GRASS_PUSH_RADIUS.get() && c.y - p.y < 1.6 {
+                let k = 1.0 - dist / GRASS_PUSH_RADIUS.get();
                 target += d.normalize_or(Vec2::X) * k * 1.3;
             }
         }
@@ -250,7 +252,7 @@ pub(crate) fn animate_grass(
 /// (rien sur le béton, beaucoup dans la boue)
 pub(crate) fn slam_marks(mut impacts: EventReader<VehicleImpact>, mut ground: ResMut<Ground>) {
     for hit in impacts.read() {
-        if !matches!(hit.kind, ImpactKind::Ground | ImpactKind::Landing) || hit.speed < SLAM_MARK_SPEED {
+        if !matches!(hit.kind, ImpactKind::Ground | ImpactKind::Landing) || hit.speed < SLAM_MARK_SPEED.get() {
             continue;
         }
         let p = hit.position;
@@ -258,7 +260,7 @@ pub(crate) fn slam_marks(mut impacts: EventReader<VehicleImpact>, mut ground: Re
         if ground_height_at(&ground, p.x, p.z) > ground.terrain.height(p.x, p.z) + 0.05 {
             continue;
         }
-        let v = hit.speed - SLAM_MARK_SPEED;
+        let v = hit.speed - SLAM_MARK_SPEED.get();
         let radius = (0.8 + v * 0.06).min(1.7);
         let depth = (0.04 + v * 0.012).min(0.25);
         ground.terrain.dig(p.x, p.z, radius, depth, 0.3, 0.9, 0.05);
@@ -292,6 +294,6 @@ pub(crate) fn ramp_grooves(mut ground: ResMut<Ground>, mut last: Local<[Option<V
         if dist < 1e-3 || dist > 3.0 {
             continue;
         }
-        ground.terrain.dig(p.x, p.y, RAMP_STRIP_W * 0.45, dist * RAMP_GROOVE_PER_METER, 0.14, dist * 1.2, 0.0);
+        ground.terrain.dig(p.x, p.y, RAMP_STRIP_W * 0.45, dist * RAMP_GROOVE_PER_METER.get(), 0.14, dist * 1.2, 0.0);
     }
 }

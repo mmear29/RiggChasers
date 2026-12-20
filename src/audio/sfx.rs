@@ -12,6 +12,12 @@ pub(crate) struct ItemSounds {
     pub(crate) rocket_bang: Handle<AudioSource>,
     pub(crate) oil: Handle<AudioSource>,
     pub(crate) booster: Handle<AudioSource>,
+    /// Bouclier : activation et fin (même son), et bourdonnement pendant
+    pub(crate) shield: Handle<AudioSource>,
+    pub(crate) shield_loop: Handle<AudioSource>,
+    /// Mine : posée (choc métallique), bip du bouton
+    pub(crate) mine_drop: Handle<AudioSource>,
+    pub(crate) mine_beep: Handle<AudioSource>,
 }
 
 /// Sons du camion et de ses événements
@@ -37,6 +43,10 @@ pub(crate) fn insert_sfx(commands: &mut Commands, asset_server: &AssetServer) {
         rocket_bang: asset_server.load(asset_path("sounds/roquette_bang.ogg")),
         oil: asset_server.load(asset_path("sounds/huile.ogg")),
         booster: asset_server.load(asset_path("sounds/booster.ogg")),
+        shield: asset_server.load(asset_path("sounds/bouclier.ogg")),
+        shield_loop: asset_server.load(asset_path("sounds/bouclier_boucle.ogg")),
+        mine_drop: asset_server.load(asset_path("sounds/mine_pose.ogg")),
+        mine_beep: asset_server.load(asset_path("sounds/mine_bip.ogg")),
     });
     commands.insert_resource(TruckSounds {
         engine: asset_server.load(asset_path("sounds/camion_moteur.ogg")),
@@ -79,6 +89,12 @@ pub(crate) fn item_audio(
     mut explosions: EventReader<BoomSound>,
     loops: Query<(&LoopVoice, &AudioSink, &Parent)>,
     owners: Query<&GlobalTransform>,
+    (new_bubbles, new_pops, new_mines, mut beeps): (
+        Query<(Entity, &Transform), Added<ShieldBubble>>,
+        Query<&Transform, Added<ShieldPop>>,
+        Query<&Transform, Added<MineVisual>>,
+        EventReader<MineBeep>,
+    ),
 ) {
     let sfx = settings.sfx_gain();
     let playing = *screen.get() == AppState::Playing;
@@ -94,13 +110,41 @@ pub(crate) fn item_audio(
             .id();
         commands.entity(e).add_child(voice);
     }
+    // bouclier : « vouiiip » électronique à l'activation, bourdonnement
+    // pendant (rangé sous la bulle : il s'arrête avec elle), même son à la fin
+    for (e, tf) in &new_bubbles {
+        play_at(&mut commands, &sounds.shield, SHIELD_SOUND_VOLUME.get() * sfx * listener.gain_at(tf.translation), 1.0);
+        let voice = commands
+            .spawn((
+                AudioPlayer::new(sounds.shield_loop.clone()),
+                PlaybackSettings::LOOP.with_volume(Volume::new(0.0)),
+                LoopVoice { base: SHIELD_HUM_VOLUME.get() },
+            ))
+            .id();
+        commands.entity(e).add_child(voice);
+    }
+    for tf in &new_pops {
+        play_at(&mut commands, &sounds.shield, SHIELD_SOUND_VOLUME.get() * sfx * listener.gain_at(tf.translation), 1.0);
+    }
+    // mine : choc métallique quand on la pose, bip qu'on n'entend que tout près
+    if playing {
+        for tf in &new_mines {
+            play_at(&mut commands, &sounds.mine_drop, 0.8 * sfx * listener.gain_at(tf.translation), 1.0);
+        }
+    }
+    for MineBeep(p) in beeps.read() {
+        let d = listener.0.map_or(f32::INFINITY, |l| l.distance(*p));
+        let k = (1.0 - d / MINE_BEEP_RANGE.get().max(0.1)).max(0.0);
+        play_at(&mut commands, &sounds.mine_beep, MINE_BEEP_VOLUME.get() * sfx * k * k, 1.0);
+    }
     for tf in &new_oil {
         play_at(&mut commands, &sounds.oil, 0.8 * sfx * listener.gain_at(tf.translation), 1.0);
     }
-    for BoomSound(p) in explosions.read() {
-        // une explosion s'entend de plus loin
-        let g = sfx * listener.gain_at(*p).sqrt();
-        play_at(&mut commands, &sounds.rocket_bang, g, 0.95);
+    for BoomSound(p, power) in explosions.read() {
+        // une explosion s'entend de plus loin (une mine, un peu moins fort
+        // et un peu plus aigu)
+        let g = sfx * listener.gain_at(*p).sqrt() * power.clamp(0.3, 1.5);
+        play_at(&mut commands, &sounds.rocket_bang, g, 0.95 / power.clamp(0.5, 1.5).sqrt());
     }
     // les boucles (roquettes, caisse...) : moins fort de loin, muettes hors partie
     for (lv, sink, parent) in &loops {
@@ -142,7 +186,7 @@ pub(crate) fn truck_audio(
     let dt = time.delta_secs().min(0.05);
     let playing = *screen.get() == AppState::Playing;
     let g = if playing { settings.sfx_gain() * listener.gain_at(tf.translation) } else { 0.0 };
-    let ratio = (truck.speed / TRUCK_SPEED).clamp(0.0, 1.6);
+    let ratio = (truck.speed / TRUCK_SPEED.get()).clamp(0.0, 1.6);
     // rampes : seulement quand leur bout traîne par terre
     let dragging = ground.obstacles.first().is_some_and(|obs| {
         obs.segments.iter().take(2).any(|s| {
@@ -221,7 +265,7 @@ pub(crate) fn remote_car_audio(
         snd.deck = if on_truck { (speed / 12.0).clamp(0.0, 1.0) } else { 0.0 };
         // brusque changement de vitesse à l'horizontale : un choc
         let jolt = (track.vel.xz() - before.xz()).length();
-        if jolt > SMALL_IMPACT_SPEED * 0.8 {
+        if jolt > SMALL_IMPACT_SPEED.get() * 0.8 {
             snd.impact = snd.impact.max(jolt);
         }
         // fin d'une chute rapide : atterrissage

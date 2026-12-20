@@ -33,9 +33,12 @@ pub(crate) struct GamePlugin;
 
 impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
+        // réglages de la config choisie pour les parties (avant tout le reste)
+        init_configs();
+        app.add_plugins(crate::config::controls::ControlsPlugin);
         app.init_state::<AppState>()
             .init_resource::<MatchOutcome>()
-            .insert_resource(ClearColor(Color::srgb(0.53, 0.75, 0.95)))
+            .insert_resource(ClearColor(SKY_COLOR.col()))
             .configure_sets(
                 Update,
                 (
@@ -53,6 +56,24 @@ impl Plugin for GamePlugin {
                 )
                     .chain(),
             )
+            // hors partie (menus, éditeur), aucune étape du jeu ne tourne
+            .configure_sets(
+                Update,
+                (
+                    GameSet::Input,
+                    GameSet::NetReceive,
+                    GameSet::Truck,
+                    GameSet::Items,
+                    GameSet::Physics,
+                    GameSet::VehicleVisuals,
+                    GameSet::Camera,
+                    GameSet::NetSend,
+                    GameSet::ItemVisuals,
+                    GameSet::Terrain,
+                    GameSet::Hud,
+                )
+                    .run_if(match_running),
+            )
             .add_plugins((
                 EventsPlugin,
                 crate::net::NetPlugin,
@@ -69,6 +90,7 @@ impl Plugin for GamePlugin {
                 crate::ai::AiPlugin,
             ))
             .add_plugins(crate::content::ContentPlugin)
+            .add_plugins(crate::social::SocialPlugin)
             .add_systems(Startup, setup)
             .add_systems(Update, (game_flow, log_vehicle_events).after(GameSet::Physics));
     }
@@ -90,8 +112,8 @@ pub(crate) struct MatchOutcome {
 /// du mode en cours :
 /// - dernier debout : perdu quand on n'a plus de vies, gagné quand on est le
 ///   dernier joueur en vie (PNJ et joueurs en réseau comptent)
-/// - tours : le premier à boucler le nombre de tours gagne (en réseau, les
-///   tours des autres joueurs ne sont pas encore transmis)
+/// - tours : le premier à boucler le nombre de tours gagne (PNJ et joueurs
+///   en réseau comptent)
 #[allow(clippy::too_many_arguments)]
 fn game_flow(
     mut out_of_lives: EventReader<OutOfLives>,
@@ -124,7 +146,7 @@ fn game_flow(
         if my_race.laps >= goal {
             outcome.won = true;
             next_screen.set(AppState::GameOver);
-        } else if bots.iter().any(|(_, r)| r.laps >= goal) {
+        } else if bots.iter().any(|(_, r)| r.laps >= goal) || (net.enabled && net.remote.values().any(|(s, _)| s[9] >= goal as f32)) {
             outcome.won = false;
             next_screen.set(AppState::GameOver);
         }
@@ -176,17 +198,20 @@ pub(crate) fn setup(
         Camera3d::default(),
         Transform::from_xyz(40.0, 6.0, -12.0).looking_at(Vec3::new(40.0, 1.0, 0.0), Vec3::Y),
     ));
+    // (couleur, force et direction : réglages SUN_*, AMBIENT_*, appliqués
+    // par `apply_lighting`, y compris en direct depuis le menu de debug)
     commands.spawn((
         DirectionalLight {
-            illuminance: 12_000.0,
+            illuminance: SUN_ILLUMINANCE.get(),
+            color: SUN_COLOR.col(),
             shadows_enabled: true,
             ..default()
         },
-        Transform::from_xyz(60.0, 120.0, 40.0).looking_at(Vec3::ZERO, Vec3::Y),
+        sun_transform(),
     ));
     commands.insert_resource(AmbientLight {
-        color: Color::WHITE,
-        brightness: 400.0,
+        color: AMBIENT_COLOR.col(),
+        brightness: AMBIENT_BRIGHTNESS.get(),
     });
 
     // La piste, les murs, l'herbe, le décor et les arbres dépendent du
@@ -196,18 +221,7 @@ pub(crate) fn setup(
     // Voiture locale (placée sur la grille dès que son numéro est connu)
     // Voitures voxel exportées depuis Blender (caisse + roue pour chaque modèle)
     // (une entrée par voiture du registre de contenu ; rien pour les voitures simples)
-    let models = CarModels {
-        wheels: cars()
-            .iter()
-            .map(|c| c.prefix().map(|p| asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("{p}_roue.glb")))))
-            .collect(),
-        parts: cars()
-            .iter()
-            .map(|c| {
-                c.prefix().map(|p| PartKind::ALL.map(|k| asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("{p}_{}.glb", k.file_suffix())))))
-            })
-            .collect(),
-    };
+    let models = load_car_models(&asset_server);
     // En attendant le choix au menu, notre voiture a l'apparence d'origine
     let (entity, body) = spawn_car(
         &mut commands,
@@ -251,14 +265,14 @@ pub(crate) fn setup(
         Hud,
     ));
 
-    // Compteurs d'inventaire, en bas à droite
+    // Compteurs d'inventaire, en bas à gauche (en bas à droite : la mini-carte)
     commands
         .spawn(Node {
             position_type: PositionType::Absolute,
             bottom: Val::Px(14.0),
-            right: Val::Px(16.0),
+            left: Val::Px(16.0),
             flex_direction: FlexDirection::Column,
-            align_items: AlignItems::End,
+            align_items: AlignItems::Start,
             row_gap: Val::Px(4.0),
             ..default()
         })
@@ -280,6 +294,18 @@ pub(crate) fn setup(
                 TextFont { font: fonts.regular.clone(), font_size: 20.0, ..default() },
                 TextColor(Color::srgb(0.85, 0.15, 0.15)), // rouge
                 InvCounter(ItemKind::Rocket),
+            ));
+            p.spawn((
+                Text::new("Mine x0"),
+                TextFont { font: fonts.regular.clone(), font_size: 20.0, ..default() },
+                TextColor(Color::srgb(0.95, 0.55, 0.1)), // orange
+                InvCounter(ItemKind::Mine),
+            ));
+            p.spawn((
+                Text::new("Bouclier x0"),
+                TextFont { font: fonts.regular.clone(), font_size: 20.0, ..default() },
+                TextColor(Color::srgb(0.35, 0.75, 1.0)), // bleu clair
+                InvCounter(ItemKind::Shield),
             ));
         });
 
@@ -357,11 +383,7 @@ pub(crate) fn setup(
             unlit: true,
             ..default()
         }),
-        chip_mats: cars()
-            .iter()
-            .map(|c| Color::from(LinearRgba::rgb(c.paint[0], c.paint[1], c.paint[2])))
-            .map(|c| materials.add(StandardMaterial { base_color: c, perceptual_roughness: 0.5, ..default() }))
-            .collect(),
+        chip_mats: car_chip_mats(&mut materials),
         spark_mesh: meshes.add(Cuboid::new(0.06, 0.06, 0.22)),
         spark_mat: materials.add(StandardMaterial {
             base_color: Color::srgb(1.0, 0.8, 0.3),
@@ -393,7 +415,7 @@ pub(crate) fn setup(
                 BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
             ))
             .with_children(|row| {
-                for i in 0..MAX_HP {
+                for i in 0..MAX_HP.get() {
                     row.spawn((
                         Node {
                             width: Val::Px(5.0),
@@ -426,7 +448,49 @@ pub(crate) fn setup(
     spawn_truck(&mut commands, &asset_server);
     let start_u = layout().truck_u;
     commands.insert_resource(Ground {
-        obstacles: vec![build_truck_obstacle(start_u, track_height(start_u), 0.0, [RAMP_REST_ANGLE; 2])],
+        obstacles: vec![build_truck_obstacle(start_u, track_height(start_u), 0.0, [RAMP_REST_ANGLE.get(); 2])],
         terrain,
     });
+}
+
+/// Modèles 3D des voitures voxel de la liste des voitures actuelle (caisse et
+/// roue de chaque modèle ; rien pour les voitures simples)
+pub(crate) fn load_car_models(asset_server: &AssetServer) -> CarModels {
+    CarModels {
+        wheels: cars()
+            .iter()
+            .map(|c| c.prefix().map(|p| asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("{p}_roue.glb")))))
+            .collect(),
+        parts: cars()
+            .iter()
+            .map(|c| {
+                c.prefix().map(|p| PartKind::ALL.map(|k| asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("{p}_{}.glb", k.file_suffix())))))
+            })
+            .collect(),
+    }
+}
+
+/// Matériau des éclats de peinture de chaque voiture
+fn car_chip_mats(materials: &mut Assets<StandardMaterial>) -> Vec<Handle<StandardMaterial>> {
+    cars()
+        .iter()
+        .map(|c| Color::from(LinearRgba::rgb(c.paint[0], c.paint[1], c.paint[2])))
+        .map(|c| materials.add(StandardMaterial { base_color: c, perceptual_roughness: 0.5, ..default() }))
+        .collect()
+}
+
+/// La liste des voitures a changé (partie en réseau, retour aux menus) :
+/// modèles 3D et éclats de peinture rechargés
+pub(crate) fn reload_car_assets(
+    version: Res<CarsVersion>,
+    asset_server: Res<AssetServer>,
+    mut models: ResMut<CarModels>,
+    mut fx: ResMut<FxAssets>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    if !version.is_changed() || version.is_added() {
+        return;
+    }
+    *models = load_car_models(&asset_server);
+    fx.chip_mats = car_chip_mats(&mut materials);
 }

@@ -8,13 +8,15 @@ pub(crate) struct Inventory {
     pub(crate) booster: u8,
     pub(crate) oil: u8,
     pub(crate) rocket: u8,
-    /// Objet actuellement sélectionné (molette / 1-2-3), utilisé au clic gauche
+    pub(crate) mine: u8,
+    pub(crate) shield: u8,
+    /// Objet actuellement sélectionné (molette), utilisé au clic gauche
     pub(crate) selected: ItemKind,
 }
 
 impl Default for Inventory {
     fn default() -> Self {
-        Inventory { booster: 0, oil: 0, rocket: 0, selected: ItemKind::Booster }
+        Inventory { booster: 0, oil: 0, rocket: 0, mine: 0, shield: 0, selected: ItemKind::Booster }
     }
 }
 

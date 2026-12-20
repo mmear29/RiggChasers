@@ -57,6 +57,8 @@ pub(crate) struct BotBrain {
     // esquive d'une roquette
     dodge_side: f32,
     dodge_time: f32,
+    /// Délai avant de réagir à une nouvelle charge au booster
+    ram_dodge_cooldown: f32,
     rockets_seen: Vec<(u32, f32, bool)>,
     // sortie du camion (marche arrière)
     leaving: bool,
@@ -102,6 +104,7 @@ impl BotBrain {
             dead_patience: 2.5,
             dodge_side: 0.0,
             dodge_time: 0.0,
+            ram_dodge_cooldown: 0.0,
             rockets_seen: Vec::new(),
             leaving: false,
             clear_truck: 0.0,
@@ -132,6 +135,7 @@ impl BotBrain {
         self.retry = (self.retry - dt).max(0.0);
         self.clear_truck = (self.clear_truck - dt).max(0.0);
         self.dodge_time = (self.dodge_time - dt).max(0.0);
+        self.ram_dodge_cooldown = (self.ram_dodge_cooldown - dt).max(0.0);
         for r in self.rockets_seen.iter_mut() {
             r.1 += dt;
         }
@@ -229,11 +233,11 @@ impl BotBrain {
     /// les soins à ceux qu'il a ramassés)
     fn heal_potential(me: &SelfView) -> f32 {
         let h = me.health;
-        let missing = (MAX_HP - h.hp) as f32;
+        let missing = (MAX_HP.get() - h.hp) as f32;
         if h.voxels_lost == 0 {
             missing
         } else {
-            (h.heal_credit + me.carried as f32 * HP_PER_VOXEL).min(missing)
+            (h.heal_credit + me.carried as f32 * HP_PER_VOXEL.get()).min(missing)
         }
     }
 
@@ -284,7 +288,7 @@ impl BotBrain {
             } else {
                 self.blocked_time = 0.0;
             }
-            let can_more = hp < MAX_HP && (me.health.voxels_lost == 0 || me.health.heal_credit > 0.3 || me.carried > 0);
+            let can_more = hp < MAX_HP.get() && (me.health.voxels_lost == 0 || me.health.heal_credit > 0.3 || me.carried > 0);
             if !self.leaving && (!can_more || hp >= p.heal_until) {
                 self.leaving = true;
                 self.note = "soigné : je descends";
@@ -359,7 +363,7 @@ impl BotBrain {
             }
             for o in &world.oil {
                 let a = arc_signed(pos, *o);
-                if a > -2.0 && a < 40.0 && (track_r(*o) - lane).abs() < OIL_RADIUS + 1.3 {
+                if a > -2.0 && a < 40.0 && (track_r(*o) - lane).abs() < OIL_RADIUS.get() + 1.3 {
                     cost += 50.0;
                 }
             }
@@ -386,7 +390,7 @@ impl BotBrain {
         let (u, r) = track_uv(pos);
         let k = layout().curvature(u, r).clamp(-0.2, 0.2);
         let ramp = (speed.abs() / 8.0).min(1.0).max(0.05);
-        -(speed * k / (STEER_RATE * ramp)).clamp(-0.6, 0.6)
+        -(speed * k / (STEER_RATE.get() * ramp)).clamp(-0.6, 0.6)
     }
 
     /// Avance le long de la piste, sur la voie `self.lane` (position r)
@@ -419,10 +423,10 @@ impl BotBrain {
     fn drive_race(&mut self, p: &BotProfile, me: &SelfView, world: &Perception, dt: f32) -> (f32, bool, bool, bool) {
         // en chasse : on vise la cible (voir `use_items`)
         if let Some(target) = self.hunt.or(self.ram_target).and_then(|e| world.car(e)) {
-            let t = (target.pos2.distance(me.car.pos2) / ROCKET_SPEED).min(0.5);
+            let t = (target.pos2.distance(me.car.pos2) / ROCKET_SPEED.get()).min(0.5);
             let aim = target.pos2 + target.vel2 * t;
             let steer = steer_towards(me.car.pos2, me.car.fwd, aim, 2.6, false);
-            let (th, br) = speed_control(me.speed, p.cruise * MAX_SPEED, 0.5);
+            let (th, br) = speed_control(me.speed, p.cruise * MAX_SPEED.get(), 0.5);
             return (steer, th, br, true);
         }
         let lane = self.choose_lane(me, world, lane_r(-0.15), None);
@@ -431,7 +435,7 @@ impl BotBrain {
         if crest {
             steer *= 0.3;
         }
-        let (th, br) = speed_control(me.speed, (p.cruise * MAX_SPEED).min(limit), 0.5);
+        let (th, br) = speed_control(me.speed, (p.cruise * MAX_SPEED.get()).min(limit), 0.5);
         (steer, th, br, crest)
     }
 
@@ -445,7 +449,7 @@ impl BotBrain {
             let lane = track_r(v).clamp(lane_r(-0.75), lane_r(0.75));
             self.follow_lane(me, lane, dt)
         };
-        let target_speed = if arc < 20.0 { 17.0 } else { p.cruise * MAX_SPEED };
+        let target_speed = if arc < 20.0 { 17.0 } else { p.cruise * MAX_SPEED.get() };
         let (th, br) = speed_control(me.speed, target_speed, 0.5);
         (steer, th, br, arc < 14.0)
     }
@@ -500,7 +504,7 @@ impl BotBrain {
         if gap > 45.0 {
             let lane = self.choose_lane(me, world, mid_r(), None);
             let steer = self.follow_lane(me, lane, dt);
-            let (th, br) = speed_control(me.speed, p.cruise * MAX_SPEED, 0.5);
+            let (th, br) = speed_control(me.speed, p.cruise * MAX_SPEED.get(), 0.5);
             return (steer, th, br, false);
         }
         // ── Dans l'axe, sur les rampes ou juste derrière : on monte, bien droit ──
@@ -519,7 +523,7 @@ impl BotBrain {
             if front_gap > 40.0 {
                 let lane = self.choose_lane(me, world, lane_r(-0.15), None);
                 let steer = self.follow_lane(me, lane, dt);
-                let (th, br) = speed_control(me.speed, p.cruise * MAX_SPEED, 0.5);
+                let (th, br) = speed_control(me.speed, p.cruise * MAX_SPEED.get(), 0.5);
                 return (steer, th, br, false);
             }
             let side = if track_r(me.car.pos2) < mid_r() { lane_r(-0.55) } else { lane_r(0.55) };
@@ -642,20 +646,41 @@ impl BotBrain {
         let angle_now = (track_angle(pos)).rem_euclid(TAU);
         let zone_ending = zone_at(angle_now) == Zone::Use && layout().zone_remaining(angle_now) < 7.0;
 
+        // ── Bouclier : une roquette arrive droit sur nous, un adversaire nous
+        // charge au booster, ou fin de zone en mauvais état ──
+        if me.inv.shield > 0 && me.health.shield <= 0.0 {
+            let rocket_coming = world.rockets.iter().any(|(_, rp, rd)| {
+                let to_me = pos - *rp;
+                let d = to_me.length();
+                d < 16.0 && rd.dot(to_me.normalize_or_zero()) > 0.9
+            });
+            let ram_coming = opponents.iter().any(|c| {
+                let to_me = pos - c.pos2;
+                let d = to_me.length();
+                d < 12.0 && c.vel2.length() > 18.0 && c.fwd.dot(to_me.normalize_or_zero()) > 0.85
+            });
+            let weak_end = zone_ending && me.health.hp < MAX_HP.get() / 2;
+            if (rocket_coming || ram_coming) && self.rand() < 0.3 + p.aggression * 0.3 || weak_end && self.rand() < 0.5 {
+                self.pending_item = Some((ItemKind::Shield, p.reaction * 0.3));
+                self.note = "bouclier !";
+                return;
+            }
+        }
+
         // ── Roquette ──
         if me.inv.rocket > 0 {
             let mut best: Option<(f32, Entity, bool)> = None;
             for c in &opponents {
-                if c.immune {
+                if c.immune || c.shielded {
                     continue;
                 }
                 let d = c.pos2.distance(pos);
                 if !(6.0..36.0).contains(&d) {
                     continue;
                 }
-                let t = d / ROCKET_SPEED;
+                let t = d / ROCKET_SPEED.get();
                 let predicted = c.pos2 + c.vel2 * t;
-                let from = pos + fwd * ITEM_FIRE_AHEAD;
+                let from = pos + fwd * ITEM_FIRE_AHEAD.get();
                 let to = predicted - from;
                 let along = to.dot(fwd);
                 let miss = (to - fwd * along).length();
@@ -691,18 +716,28 @@ impl BotBrain {
         // (pas juste avant la bosse : à cette vitesse, c'est le tonneau assuré)
         let to_bump = layout().nearest_jump(track_angle(pos)).unwrap_or(f32::MAX);
         let bump_near = (-5.0..70.0).contains(&to_bump);
-        if me.inv.booster > 0 && me.health.hp >= p.ram_min_hp && !me.car.on_truck && !bump_near {
+        // (sous bouclier, la charge ne nous coûte rien : on fonce sans compter)
+        let shielded = me.health.shield > 0.0;
+        if me.inv.booster > 0 && (me.health.hp >= p.ram_min_hp || shielded) && !me.car.on_truck && !bump_near {
             for c in &opponents {
-                if c.immune || c.on_truck && Some(c.entity) != squatter {
+                if c.immune || c.shielded || c.on_truck && Some(c.entity) != squatter {
                     continue;
                 }
                 let to = c.pos2 - pos;
                 let d = to.length();
                 let off = signed_angle(fwd, to.normalize_or_zero()).abs();
                 let closing = (me.car.vel2 - c.vel2).dot(to.normalize_or_zero());
-                // (pas contre plus costaud que soi : le choc fait mal aux deux)
-                let worth_it = me.health.hp + 20 >= c.hp;
-                if (4.0..14.0).contains(&d) && off < 0.18 && closing > -2.0 && worth_it && self.rand() < p.aggression * 0.35 {
+                // (pas contre plus costaud que soi : le choc fait mal aux deux ;
+                // sous bouclier, peu importe)
+                let worth_it = shielded || me.health.hp + 20 >= c.hp;
+                if (4.0..14.0).contains(&d) && off < 0.18 && closing > -2.0 && worth_it && self.rand() < p.aggression * if shielded { 0.7 } else { 0.35 } {
+                    // abîmé, avec un bouclier en poche : d'abord le bouclier,
+                    // la charge suivra (elle ne nous coûtera rien)
+                    if !shielded && me.inv.shield > 0 && me.health.hp < MAX_HP.get() / 2 {
+                        self.pending_item = Some((ItemKind::Shield, p.reaction * 0.3));
+                        self.note = "bouclier, puis je le charge";
+                        return;
+                    }
                     self.pending_item = Some((ItemKind::Booster, p.reaction * 0.3));
                     self.ram_target = Some(c.entity);
                     self.note = "je le charge !";
@@ -724,7 +759,7 @@ impl BotBrain {
         // ── Huile : un adversaire nous colle, ou le camion arrive derrière ──
         // (jamais sur la route du camion, sauf exprès : il glisserait et
         // secouerait ceux qui se soignent dessus... dont nous, bientôt)
-        let on_truck_path = (track_r(pos) - mid_r()).abs() < TRUCK_HALF_WIDTH + OIL_RADIUS + 0.5;
+        let on_truck_path = (track_r(pos) - mid_r()).abs() < TRUCK_HALF_WIDTH + OIL_RADIUS.get() + 0.5;
         if me.inv.oil > 0 && (!on_truck_path || squatter.is_some()) {
             for c in &opponents {
                 let behind = arc_signed(c.pos2, pos);
@@ -749,6 +784,27 @@ impl BotBrain {
                 return;
             }
         }
+
+        // ── Mine : comme l'huile, un piège posé derrière soi (elle reste
+        // jusqu'à ce que quelqu'un roule dessus) ──
+        // (pas sur la route du camion : il la ferait sauter pour rien ;
+        // ni à côté d'une autre mine)
+        let mine_spot_ok = (track_r(pos) - mid_r()).abs() > TRUCK_HALF_WIDTH + 1.0 && !world.mines.iter().any(|m| m.distance(pos) < 4.0);
+        if me.inv.mine > 0 && mine_spot_ok {
+            for c in &opponents {
+                let behind = arc_signed(c.pos2, pos);
+                let same_lane = (track_r(c.pos2) - track_r(pos)).abs() < 1.8;
+                if (4.0..25.0).contains(&behind) && same_lane && c.vel2.length() > 6.0 && self.rand() < 0.15 + p.aggression * 0.4 {
+                    self.pending_item = Some((ItemKind::Mine, p.reaction * 0.5));
+                    self.note = "une mine pour toi";
+                    return;
+                }
+            }
+            if zone_ending && self.rand() < 0.4 {
+                self.pending_item = Some((ItemKind::Mine, p.reaction * 0.5));
+                return;
+            }
+        }
     }
 
     // ───────────────────────────── Réflexes ─────────────────────────────
@@ -764,6 +820,33 @@ impl BotBrain {
             return;
         }
         let pos = me.car.pos2;
+        // Une charge au booster arrive sur nous : sans bouclier, on s'écarte
+        // d'un coup de volant (de son côté libre), une fois par charge
+        if me.health.shield <= 0.0 && self.ram_dodge_cooldown <= 0.0 {
+            for c in &world.cars {
+                if c.entity == me.car.entity || !c.boosting || c.dead {
+                    continue;
+                }
+                let to_me = pos - c.pos2;
+                let d = to_me.length();
+                let aim = c.fwd.dot(to_me.normalize_or_zero());
+                let closing = (c.vel2 - me.car.vel2).dot(to_me.normalize_or_zero());
+                if !(2.5..16.0).contains(&d) || aim < 0.8 || closing < 6.0 {
+                    continue;
+                }
+                self.ram_dodge_cooldown = 1.5;
+                if bot_rand(&mut self.rng) < p.dodge {
+                    let left = Vec2::new(me.car.fwd.y, -me.car.fwd.x);
+                    // on part à l'opposé de l'endroit où il vise
+                    let off = to_me - c.fwd * to_me.dot(c.fwd);
+                    let side = if off.dot(left) >= 0.0 { -1.0 } else { 1.0 };
+                    self.dodge_side = side;
+                    self.dodge_time = 0.5;
+                    self.note = "il me charge, j'esquive !";
+                }
+                break;
+            }
+        }
         for &(id, rp, dir) in &world.rockets {
             let entry = match self.rockets_seen.iter_mut().find(|r| r.0 == id) {
                 Some(e) => e,
@@ -778,11 +861,11 @@ impl BotBrain {
             entry.2 = true;
             let to_me = pos - rp;
             let along = to_me.dot(dir);
-            if along <= 0.0 || along > ROCKET_SPEED * 0.9 {
+            if along <= 0.0 || along > ROCKET_SPEED.get() * 0.9 {
                 continue; // elle s'éloigne, ou elle est encore loin
             }
             let miss = (to_me - dir * along).length();
-            if miss > BLAST_RADIUS + 1.2 {
+            if miss > BLAST_RADIUS.get() + 1.2 {
                 continue;
             }
             let roll = bot_rand(&mut self.rng);
@@ -809,6 +892,12 @@ impl BotBrain {
                 continue;
             }
             obstacles.push((c.pos2, c.vel2, 2.4));
+        }
+        // les mines (sous bouclier, on passe dessus sans risque)
+        if me.health.shield <= 0.0 {
+            for m in &world.mines {
+                obstacles.push((*m, Vec2::ZERO, 1.5));
+            }
         }
         let climbing = matches!(self.goal, Goal::Heal | Goal::Evict(_));
         if let (Some(t), false) = (&world.truck, climbing) {

@@ -6,6 +6,8 @@ use crate::*;
 #[derive(Component)]
 pub(crate) struct Explosion {
     pub(crate) age: f32,
+    /// Taille de la boule de feu (1 : roquette)
+    pub(crate) size: f32,
 }
 
 #[derive(Component)]
@@ -66,12 +68,12 @@ pub(crate) fn spawn_impact_sparks(
     mut seed: Local<u32>,
 ) {
     for hit in impacts.read() {
-        if !matches!(hit.kind, ImpactKind::Truck | ImpactKind::Car) || hit.speed < SPARK_SPEED {
+        if !matches!(hit.kind, ImpactKind::Truck | ImpactKind::Car) || hit.speed < SPARK_SPEED.get() {
             continue;
         }
         // plus le choc est violent, plus il y a d'étincelles, et plus elles vont vite
-        let count = (8.0 + (hit.speed - SPARK_SPEED) * 2.5).min(40.0) as u32;
-        let power = (hit.speed / SPARK_SPEED).min(2.5);
+        let count = (8.0 + (hit.speed - SPARK_SPEED.get()) * 2.5).min(40.0) as u32;
+        let power = (hit.speed / SPARK_SPEED.get()).min(2.5);
         for _ in 0..count {
             let mut rnd = || {
                 // petit générateur pseudo-aléatoire (suffisant pour des étincelles)
@@ -176,7 +178,7 @@ pub(crate) fn animate_fx(
         if boom.age > 0.35 {
             commands.entity(e).despawn();
         } else {
-            tf.scale = Vec3::splat(1.0 + boom.age * 14.0);
+            tf.scale = Vec3::splat((1.0 + boom.age * 14.0) * boom.size);
         }
     }
     for (e, mut smoke, mut tf) in &mut smokes {
