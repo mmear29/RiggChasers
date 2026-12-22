@@ -10,3 +10,6 @@
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Réglages et identité du joueur sur ce PC (le jeu les recrée)
+/saves/

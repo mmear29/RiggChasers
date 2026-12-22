@@ -1,0 +1,91 @@
+# Ring Racers
+
+Jeu de course multijoueur « goofy » en voxels, en 3D, vue à la troisième personne.
+Rust, Bevy 0.15 (bevy_egui 0.33, bevy_obj 0.15), réseau UDP maison. Développé sous Windows.
+Objectif : bêta entre amis, puis Steam, peut-être mobile ensuite.
+
+## Travailler avec l'auteur
+
+- Répondre en français, avec des mots simples. Commentaires, libellés et messages du jeu en français.
+- **Prévenir avant de coder** si une demande va contre l'intégrité du jeu ou d'une brique : l'auteur tranchera.
+- Dire ce qui a été vérifié et ce qui ne l'a pas été.
+- Ne faire un commit que si l'auteur le demande.
+
+## Règles permanentes du jeu
+
+1. **La conduite est la même partout.** Aucun mode, profil, circuit ou voiture ne change la physique de conduite.
+2. **Toute nouvelle variable est réglable dans le menu de debug (F1)** : la déclarer dans `knobs!` (`src/config/tuning.rs`), dans la bonne famille et le bon groupe, avec un libellé et une info-bulle en français. Elle est alors enregistrée dans les configs toute seule.
+3. La config par défaut est celle du code : ni modifiable, ni supprimable en jeu.
+4. **Aucune partie d'une voiture ne traverse** un véhicule, une rampe, le plateau du camion ou un mur.
+5. Un PNJ est une voiture comme les autres : mêmes composants, même physique, mêmes règles que le joueur.
+6. Les voxels perdus ne disparaissent pas avec le temps : seulement quand la voiture revient à 100 PV, est détruite ou perd une vie.
+7. Un mode doit marcher sur n'importe quel circuit, avec n'importe quelle voiture.
+
+## Les briques
+
+| Brique | Rôle | Dossiers |
+|---|---|---|
+| Gameplay | conduite, dégâts, objets, camion, PNJ | `physics` `player` `vehicle` `items` `truck` `ai` |
+| Circuits | format JSON, éditeur, sol, ciel, station | `world` `editor` `assets/circuits` |
+| Voitures | un fichier JSON + des modèles GLB par voiture | `content/car.rs` `assets/cars` `assets/models` |
+| Mods | modes de jeu en fichiers | `content/mode.rs` `assets/modes` |
+| Social | salon, chat, scores | `social` `net` |
+
+Transversal : `config` (réglages, contrôles, graphismes), `ui` (menus, HUD), `fx`, `audio`, `camera.rs`.
+L'ordre des étapes d'une image est dans `src/game.rs` (`GameSet`). `src/main.rs` réexporte tous les modules : `use crate::*;` suffit.
+
+## Commandes
+
+```
+cargo check                        # vérifier que ça compile (viser zéro avertissement)
+cargo run                          # jouer
+cargo run --release                # version rapide
+cargo check --features banc        # à vérifier aussi : le banc utilise le code du jeu
+```
+
+### Banc d'essai (`src/banc`, option `banc`)
+
+Absent du jeu normal. Ses sauvegardes sont à part (`target/banc/saves`), donc sans risque pour celles de l'auteur.
+Les variables d'environnement s'écrivent `$env:SIM_SCENARIO="mine"` avant la commande en PowerShell, ou `SIM_SCENARIO=mine cargo run ...` dans Git Bash.
+En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove-Item Env:SIM_SCENARIO`.
+
+**Simulation accélérée, sans fenêtre** (`cargo run --features banc`). Elle finit par une ligne `STATS`.
+À lancer après tout changement de physique, d'IA, d'objets ou d'ordre des systèmes : elle révèle aussi les conflits de requêtes ECS, que `cargo check` ne voit pas.
+
+- `SIM_SCENARIO` : `race` (défaut), `ram`, `kill`, `mine`, `truckmine`, `station`, `paint`, `heal`, `panels`, `rocketfx`, `squat`, `reverse`, `debris`, `bounds`
+- `SIM_FRAMES` (60 = 1 s de jeu ; 3600 par défaut), `SIM_SEED`, `SIM_LEVEL` (0 à 2), `SIM_PMODEL` (voiture)
+- `SIM_CIRCUIT` : un fichier `.json` (`station` et `paint` veulent `assets/circuits/test_station.json`)
+- `SIM_PLAYER` : `idle` (défaut), `drive`, `donut`, `burn`, `ram`, `reverse`, `oil`
+
+**Vrai jeu dans une fenêtre** (`BANC_FENETRE=1`) : lance une partie, enregistre des captures dans `target/banc/captures`, affiche `IMAGES/S`, puis se ferme.
+
+- `BANC_DUREE` (12 s), `BANC_CAPTURES` (`4,8` : instants en s), `BANC_NOM` (préfixe des fichiers)
+- `BANC_QUALITE` (`basse`, `moyenne`, `haute`), `BANC_PARALLAX` (0 ou 1), `BANC_PNJ` (0 à 5), `BANC_VOITURE`
+- `BANC_CIEL` (0 couleur unie, 1 jour, 2 couchant, 3 nuit, 4 apocalypse, 5 volcan, 6 alien, 7 celui du circuit)
+- `BANC_CAMERA="x,y,z,x,y,z"` (position, puis point visé), `SIM_CIRCUIT`, `SIM_PLAYER=drive`
+- Mesurer les images/s avec `--release`, sinon elles sont sous-estimées.
+
+## À savoir avant de modifier
+
+- **Réglages** : lire avec `.get()`, `.col()` (couleur), `.v3()` (vecteur). `knobs_generation()` change dès qu'un réglage bouge.
+- **Réseau** : si un message ou `CarState` change, augmenter `NET_PROTOCOL` (`net/lobby.rs`). La 9e valeur de `CarState` contient le modèle (0 à 15) et des options d'un bit chacune (`STATE_..._FLAG`).
+- **Formats de fichiers** : un nouveau champ (circuit, voiture, mode) a toujours `#[serde(default)]`, pour que les anciens fichiers s'ouvrent.
+- **Contrôles** : une nouvelle `Action` s'ajoute à la FIN de la liste, sinon les touches enregistrées se décalent.
+- **Sauvegardes** : écrire les chemins avec `saves!("fichier.json")`, jamais `"saves/..."`.
+- **Avant de la voiture = -Z.** Taille d'un voxel : 0,15 m.
+- **Station** : son sol et ses rampes ne sont pas des boîtes de collision (`ObstacleSegment.solid = false`), sinon les voitures cognent.
+- **Sol** : la matière est dans `world/surface.rs` et `assets/shaders/sol.wgsl`. Tout maillage du sol doit fournir UV_0 (asphalte, terre) et UV_1 (boue, usure).
+- **Ciels** : un ciel est un PNG de 6 faces empilées, 1280 × 7680. La lumière associée est dans `world/sky.rs`.
+- **Images générées** : `outils/ciels.c` (jour, couchant, nuit), `outils/ciels3d.c` (apocalypse, volcan, alien) et `outils/sols.c` dessinent les ciels et les textures du sol. `outils/voxlord_to_car.py` convertit une voiture voxel (GLB + JSON) pour le jeu.
+- **Menus** : ils doivent tenir en 1280 × 720 ; la page Graphismes est presque pleine.
+
+## Points ouverts
+
+- À vérifier sur une vraie carte graphique : fluidité du parallax et des phares.
+- Non testés : phares des autres joueurs en réseau, bouton « Phares » à la manette.
+- Le camion n'évite ni une station ni une partie de piste effacée sur son trajet.
+- Les PNJ ne prennent pas les routes ajoutées au pinceau, et la mini-carte ne les montre pas.
+- Une route ajoutée peut servir de raccourci : décision de l'auteur attendue.
+- Les phares ne suivent pas les déformations de la carrosserie.
+- La caméra montre peu de ciel : la relever est une option.
+- Plus tard : anti-triche, générateur de voitures, couleur des phares par joueur (`HeadlightColors` est prêt).

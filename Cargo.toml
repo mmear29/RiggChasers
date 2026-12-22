@@ -11,6 +11,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 bevy_obj = "0.15"
 
+[features]
+# banc d'essai : simulation sans fenêtre, captures, mesure des images/s
+# (voir src/banc/mod.rs et CLAUDE.md)
+banc = []
+
 # Compilation rapide pour le code du jeu, optimisée pour Bevy lui-même
 [profile.dev]
 opt-level = 1
