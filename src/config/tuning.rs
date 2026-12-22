@@ -563,6 +563,61 @@ crate::knobs! {
         "Garé : temps d'arrêt",
         "Temps (s) à rester arrêté, les 4 roues dans la place, pour être « garé » (message dans le chat pour l'instant).";
 
+    [Gameplay, "Tremplins"]
+    TREMPLIN_LENGTH: KF = KF::new(5.4), [2.0, 20.0], Next,
+        "Longueur d'un tremplin neuf",
+        "Longueur au sol (m) d'un tremplin qu'on vient de poser dans l'éditeur (chacun se règle ensuite à part).";
+    TREMPLIN_WIDTH: KF = KF::new(4.5), [1.5, 20.0], Next,
+        "Largeur d'un tremplin neuf",
+        "Largeur (m) d'un tremplin qu'on vient de poser dans l'éditeur (chacun se règle ensuite à part).";
+    TREMPLIN_HEIGHT: KF = KF::new(1.8), [0.3, 8.0], Next,
+        "Hauteur d'un tremplin neuf",
+        "Hauteur (m) d'un tremplin qu'on vient de poser dans l'éditeur (chacun se règle ensuite à part).";
+    TREMPLIN_THICK: KF = KF::new(0.25), [0.15, 0.6], Next,
+        "Épaisseur de la planche (physique)",
+        "Épaisseur (m) de la planche inclinée sur laquelle on roule, pour les collisions seulement. Prise en compte au prochain chargement du circuit.";
+    TREMPLIN_STEEL_COLOR: KC = KC::color(0.467, 0.447, 0.424), [0.0, 1.0], Next,
+        "Acier",
+        "Couleur du métal des tremplins. Prise en compte au prochain chargement du circuit.";
+    TREMPLIN_RUST_COLOR: KC = KC::color(0.494, 0.271, 0.161), [0.0, 1.0], Next,
+        "Rouille",
+        "Couleur de la rouille des tremplins (les bruns et les orangés en découlent). Prise en compte au prochain chargement du circuit.";
+    TREMPLIN_STRIPE_COLOR: KC = KC::color(0.851, 0.635, 0.118), [0.0, 1.0], Next,
+        "Bandes du sommet",
+        "Couleur des bandes peintes au sommet des tremplins (en alternance avec du noir). Prise en compte au prochain chargement du circuit.";
+
+    [Gameplay, "Boosters posés au sol"]
+    BOOST_PAD_LENGTH: KF = KF::new(6.0), [1.5, 40.0], Next,
+        "Longueur d'un booster neuf",
+        "Longueur (m) d'un booster posé d'un simple clic dans l'éditeur (sinon : la taille du rectangle tracé).";
+    BOOST_PAD_WIDTH: KF = KF::new(3.0), [1.5, 20.0], Next,
+        "Largeur d'un booster neuf",
+        "Largeur (m) d'un booster posé d'un simple clic dans l'éditeur (sinon : la taille du rectangle tracé).";
+    BOOST_PAD_PUSH: KF = KF::new(50.0), [0.0, 150.0], Live,
+        "Poussée de travers",
+        "Accélération (m/s gagnés par seconde) dans le sens des flèches pour une voiture qui arrive de travers ou à l'envers. Bien alignée, elle prend le même boost que l'objet (voir « Objet : booster »).";
+    BOOST_PAD_WAVES: KF = KF::new(1.5), [0.0, 6.0], Live,
+        "Vitesse des flèches",
+        "Nombre de vagues de lumière par seconde sur les flèches.";
+    BOOST_PAD_LIGHT: KF = KF::new(1.0), [0.0, 4.0], Live,
+        "Force de la lumière",
+        "Luminosité des flèches et des cases jaunes quand elles s'allument.";
+    BOOST_PAD_HALO: KF = KF::new(1.0), [0.0, 4.0], Live,
+        "Force du halo",
+        "Luminosité du voile de lumière sur les côtés (0 : pas de halo).";
+    BOOST_PAD_HALO_HEIGHT: KF = KF::new(0.5), [0.05, 3.0], Next,
+        "Hauteur du halo",
+        "Hauteur (m) du voile de lumière sur les côtés. Prise en compte au prochain chargement du circuit.";
+    BOOST_PAD_ARROW_COLOR: KC = KC::color(1.0, 0.557, 0.153), [0.0, 1.0], Live,
+        "Couleur des flèches",
+        "Couleur des flèches allumées.";
+    BOOST_PAD_EDGE_COLOR: KC = KC::color(1.0, 0.767, 0.153), [0.0, 1.0], Live,
+        "Couleur des cases du bord",
+        "Couleur des cases jaunes du bord quand elles s'allument.";
+    BOOST_PAD_HALO_COLOR: KC = KC::color(1.0, 0.557, 0.153), [0.0, 1.0], Live,
+        "Couleur du halo",
+        "Couleur du voile de lumière sur les côtés.";
+
     [Gameplay, "Voxels, ramassage et soins"]
     VOXEL_PICKUP_RADIUS: KF = KF::new(4.0), [0.0, 15.0], Live,
         "Rayon de ramassage",
@@ -635,6 +690,15 @@ crate::knobs! {
     TRUCK_OIL_WOBBLE: KF = KF::new(0.22), [0.0, 1.0], Live,
         "Camion dans l'huile : chasse",
         "... et chasse de l'arrière de cet angle au plus (rad).";
+    TRUCK_JUMP_MAX_VY: KF = KF::new(6.0), [0.0, 25.0], Live,
+        "Saut du camion : élan maximal",
+        "Vitesse verticale (m/s) maximale du camion quand il décolle d'un tremplin. Plus bas : il saute moins haut et moins loin.";
+    TRUCK_JUMP_NOSE: KF = KF::new(0.4), [0.05, 1.0], Live,
+        "Saut du camion : nez qui plonge",
+        "Quand une moitié du camion a quitté le tremplin et pas l'autre, part de la gravité qui la fait tomber. Plus haut : le nez plonge plus au sommet.";
+    TRUCK_JUMP_LEVEL: KF = KF::new(14.0), [0.0, 80.0], Live,
+        "Saut du camion : remise à plat",
+        "Force qui remet le camion à plat pendant le vol. Plus haut : il retombe plus à plat.";
     TRUCK_WHEEL_R: KF = KF::new(0.6), [0.2, 1.5], Next,
         "Rayon des roues du camion",
         "Rayon (m) des roues affichées du camion (visuel).";

@@ -393,13 +393,15 @@ fn brush_panel(ui: &mut egui::Ui, st: &mut EditorState) {
 }
 
 fn bumps_panel(ui: &mut egui::Ui, st: &mut EditorState) {
-    ui.label(egui::RichText::new("Bosses, creux et stations").strong());
-    ui.small("Clique sur la piste pour poser, sur un élément pour le choisir ; glisse-le pour le déplacer. Flèches d'une bosse choisie : longueur et largeur. Maj + clic (ou Maj + glisser) : plusieurs à la fois. Ctrl+C / Ctrl+V : copier / coller le groupe. Suppr pour supprimer.");
-    ui.horizontal(|ui| {
+    ui.label(egui::RichText::new("Bosses, creux, stations, tremplins, boosters").strong());
+    ui.small("Clique sur la piste pour poser (tremplin et booster : partout ; booster : trace son rectangle), sur un élément pour le choisir ; glisse-le pour le déplacer. Flèches d'une bosse choisie : longueur et largeur. Maj + clic (ou Maj + glisser) : plusieurs à la fois. Ctrl+C / Ctrl+V : copier / coller le groupe. Suppr pour supprimer.");
+    ui.horizontal_wrapped(|ui| {
         ui.label("Poser :");
         ui.radio_value(&mut st.new_item, NewItem::Bump, "Bosse");
         ui.radio_value(&mut st.new_item, NewItem::Dip, "Creux");
         ui.radio_value(&mut st.new_item, NewItem::Station, "Station essence");
+        ui.radio_value(&mut st.new_item, NewItem::Tremplin, "Tremplin");
+        ui.radio_value(&mut st.new_item, NewItem::Booster, "Booster");
     });
     if st.selection.len() > 1 {
         ui.separator();
@@ -427,6 +429,69 @@ fn bumps_panel(ui: &mut egui::Ui, st: &mut EditorState) {
         if ui.button("🗑 Supprimer la station").on_hover_text("Touche Suppr").clicked() {
             st.data.stations.remove(i);
             st.selected_station = None;
+            st.selection.clear();
+        }
+    }
+    if let Some(i) = st.selected_tremplin.filter(|i| *i < st.data.tremplins.len()) {
+        ui.separator();
+        let lay = st.layout.clone();
+        let warn = |ui: &mut egui::Ui, text: &str| {
+            ui.label(egui::RichText::new(text).color(egui::Color32::from_rgb(255, 170, 60)));
+        };
+        let t = &mut st.data.tremplins[i];
+        ui.label(egui::RichText::new(format!("Tremplin n° {}", i + 1)).strong());
+        ui.add(egui::Slider::new(&mut t.height, TREMPLIN_HEIGHTS.0..=TREMPLIN_HEIGHTS.1).text("Hauteur (m)"));
+        ui.add(egui::Slider::new(&mut t.length, TREMPLIN_LENGTHS.0..=TREMPLIN_LENGTHS.1).text("Longueur (m)"));
+        ui.add(egui::Slider::new(&mut t.width, TREMPLIN_WIDTHS.0..=TREMPLIN_WIDTHS.1).text("Largeur (m)"));
+        ui.add(egui::Slider::new(&mut t.yaw, -180.0..=180.0).text("Orientation (°)"));
+        ui.horizontal(|ui| {
+            if ui.button("Aligner sur la piste").clicked() {
+                t.yaw = TremplinData::yaw_along(&lay, t.center());
+            }
+            if ui.button("Demi-tour").clicked() {
+                t.yaw += if t.yaw > 0.0 { -180.0 } else { 180.0 };
+            }
+        });
+        ui.label(format!("Pente : {:.0}°", t.angle()));
+        if t.angle() > TREMPLIN_STEEP {
+            warn(ui, "⚠ Très raide : les voitures risquent de s'y cogner au lieu de monter");
+        }
+        if ui.button("Mettre sur le chemin du camion").on_hover_text("Le centre sur la ligne que suit le camion, dans le sens de la course : il le prendra à chaque tour.").clicked() {
+            let p = lay.point(lay.uv(t.center()).0, lay.mid_r);
+            (t.x, t.z) = (p.x, p.y);
+            t.yaw = TremplinData::yaw_along(&lay, p);
+        }
+        if truck_takes(&lay, t) {
+            ui.label(egui::RichText::new("Le camion prendra ce tremplin").color(egui::Color32::from_rgb(110, 210, 120)));
+        } else if tremplin_on_truck_path(&lay, t) {
+            warn(ui, "⚠ Sur le chemin du camion, mais il passerait à travers : il lui faut un tremplin centré, dans le sens de la course, d'au moins 3 m de large et 30° au plus");
+        }
+        if ui.button("🗑 Supprimer le tremplin").on_hover_text("Touche Suppr").clicked() {
+            st.data.tremplins.remove(i);
+            st.selected_tremplin = None;
+            st.selection.clear();
+        }
+    }
+    if let Some(i) = st.selected_booster.filter(|i| *i < st.data.boosters.len()) {
+        ui.separator();
+        let lay = st.layout.clone();
+        let b = &mut st.data.boosters[i];
+        ui.label(egui::RichText::new(format!("Booster n° {}", i + 1)).strong());
+        ui.add(egui::Slider::new(&mut b.length, BOOST_PAD_LENGTHS.0..=BOOST_PAD_LENGTHS.1).text("Longueur (m)"));
+        ui.add(egui::Slider::new(&mut b.width, BOOST_PAD_WIDTHS.0..=BOOST_PAD_WIDTHS.1).text("Largeur (m)"));
+        ui.add(egui::Slider::new(&mut b.yaw, -180.0..=180.0).text("Orientation (°)"));
+        ui.horizontal(|ui| {
+            if ui.button("Aligner sur la piste").clicked() {
+                b.yaw = TremplinData::yaw_along(&lay, b.center());
+            }
+            if ui.button("Demi-tour").clicked() {
+                b.yaw += if b.yaw > 0.0 { -180.0 } else { 180.0 };
+            }
+        });
+        ui.small("Les flèches montrent le sens de la poussée.");
+        if ui.button("🗑 Supprimer le booster").on_hover_text("Touche Suppr").clicked() {
+            st.data.boosters.remove(i);
+            st.selected_booster = None;
             st.selection.clear();
         }
     }
@@ -460,7 +525,7 @@ fn bumps_panel(ui: &mut egui::Ui, st: &mut EditorState) {
         }
     }
     ui.separator();
-    ui.small(format!("{} bosse(s) / creux, {} station(s)", st.data.bumps.len(), st.data.stations.len()));
+    ui.small(format!("{} bosse(s) / creux, {} station(s), {} tremplin(s), {} booster(s)", st.data.bumps.len(), st.data.stations.len(), st.data.tremplins.len(), st.data.boosters.len()));
 }
 
 fn props_panel(ui: &mut egui::Ui, st: &mut EditorState) {

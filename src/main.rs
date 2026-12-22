@@ -64,6 +64,8 @@ pub(crate) use world::build::*;
 pub(crate) use world::paint::*;
 pub(crate) use world::sky::*;
 pub(crate) use world::station::*;
+pub(crate) use world::tremplin::*;
+pub(crate) use world::boost_pad::*;
 pub(crate) use world::surface::*;
 pub(crate) use vehicle::lights::*;
 pub(crate) use physics::body::*;
@@ -207,6 +209,7 @@ fn run_game() {
             ..default()
         }))
         .add_plugins(GamePlugin)
+        .add_plugins(crate::config::playstation::PlayStationPlugin)
         // éditeur de circuit (interface egui) et objets .obj importés
         .add_plugins((bevy_egui::EguiPlugin, bevy_obj::ObjPlugin, editor::EditorPlugin))
         .run();

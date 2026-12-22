@@ -10,8 +10,8 @@ pub(crate) fn env_or<T: std::str::FromStr>(k: &str, d: T) -> T {
 }
 
 pub(super) fn run() {
-    App::new()
-        .add_plugins(
+    let mut app = App::new();
+    app.add_plugins(
             DefaultPlugins
                 .set(WindowPlugin { primary_window: None, exit_condition: bevy::window::ExitCondition::DontExit, ..default() })
                 .set(bevy::render::RenderPlugin {
@@ -24,7 +24,7 @@ pub(super) fn run() {
         .add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(Duration::ZERO))
         .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(1.0 / 60.0)))
         .add_plugins(GamePlugin)
-        .add_systems(Update, (sim_control, sim_impacts, sim_trace, sim_trace2, sim_mask, sim_flap, sim_dump, sim_rfx, sim_state, sim_debris_truck, sim_bounds, sim_reverse, sim_voxrule, sim_truckev, sim_ram, sim_station, sim_paint).after(GameSet::Physics))
+        .add_systems(Update, (sim_control, sim_impacts, sim_trace, sim_trace2, sim_mask, sim_flap, sim_dump, sim_rfx, sim_state, sim_debris_truck, sim_bounds, sim_reverse, sim_voxrule, sim_truckev, sim_ram, sim_station, sim_tremplin, sim_truck_jump, sim_paint, sim_booster).after(GameSet::Physics))
         .add_systems(Update, sim_reset.after(GameSet::Hud))
         .add_systems(Startup, sim_circuit)
         .add_systems(Update, sim_watch_end)
@@ -32,8 +32,9 @@ pub(super) fn run() {
         .add_systems(Update, sim_god)
         .add_systems(Update, sim_killbot.after(GameSet::Physics))
         .add_systems(Update, sim_bot_idle.after(crate::ai::bot_think).before(GameSet::Physics))
-        .add_systems(Last, sim_census)
-        .run();
+        .add_systems(Last, sim_census);
+    super::sound(&mut app);
+    app.run();
 }
 
 #[derive(Default)]
@@ -635,6 +636,196 @@ fn sim_station(
     }
 }
 
+/// Essais du booster au sol (`SIM_SCENARIO=booster`, `SIM_BOOSTER=...`) : de
+/// face, de travers, à l'envers, en l'air au-dessus ; et l'objet booster au
+/// même endroit, pour comparer les vitesses
+fn sim_booster(
+    mut me: Query<(&mut Transform, &mut VehicleBody, &mut Health, &mut ActiveEffects), (With<LocalCar>, Without<Bot>)>,
+    ground: Res<Ground>,
+    active: Res<ActiveCircuit>,
+    mut f: Local<u32>,
+    mut m: Local<[f32; 6]>,
+) {
+    if env_or("SIM_SCENARIO", "race".to_string()) != "booster" { return; }
+    let Some(b) = active.data.boosters.first().cloned() else { return };
+    let l = b.size().0;
+    // (nom, vitesse, cap par rapport aux flèches, départ u, v, hauteur, objet)
+    let cases: [(&str, f32, f32, f32, f32, f32, bool); 9] = [
+        ("à côté", 15.0, 0.0, -l * 0.5 - 4.0, 9.0, 0.05, false),
+        ("objet booster", 15.0, 0.0, -l * 0.5, 9.0, 0.05, true),
+        ("face 15 m/s", 15.0, 0.0, -l * 0.5 - 4.0, 0.0, 0.05, false),
+        ("face 30 m/s", 30.0, 0.0, -l * 0.5 - 6.0, 0.0, 0.05, false),
+        ("arrêté dessus", 0.0, 0.0, 0.0, 0.0, 0.05, false),
+        ("biais 40°", 15.0, 40.0, 0.0, 0.0, 0.05, false),
+        ("travers 90°", 10.0, 90.0, 0.0, 0.0, 0.05, false),
+        ("à l'envers", 10.0, 180.0, l * 0.5 + 3.0, 0.0, 0.05, false),
+        ("au-dessus en l'air", 25.0, 0.0, -l * 0.5 - 2.0, 0.0, 3.0, false),
+    ];
+    *f += 1;
+    const SPAN: u32 = 110;
+    if *f < 200 { return; }
+    let (case, step) = (((*f - 200) / SPAN) as usize, (*f - 200) % SPAN);
+    let Some((name, v, turn, u0, v0, up, item)) = cases.get(case).copied() else { return };
+    let Ok((mut tf, mut body, mut hp, mut eff)) = me.get_single_mut() else { return };
+    if step == 0 {
+        hp.hp = 100;
+        *eff = ActiveEffects::default();
+        let yaw = b.yaw.to_radians() + f32::to_radians(turn);
+        let p = b.world(u0, v0);
+        body.place(&mut tf, Vec3::new(p.x, ground_height_at(&ground, p.x, p.y) + up, p.y), yaw);
+        body.vel = Vec3::new(-yaw.sin(), 0.0, -yaw.cos()) * v;
+        if item { eff.boost = Some(Timer::from_seconds(BOOST_DURATION.get(), TimerMode::Once)); }
+        *m = [0.0; 6];
+        return;
+    }
+    let dir = b.axes().0;
+    let along = body.vel.xz().dot(dir);
+    if eff.on_pad { m[0] += 1.0; m[4] = m[4].max(body.vel.y.abs()); }
+    if step == 30 { m[1] = along; }
+    if step == 60 { m[2] = along; }
+    if step == 100 { m[3] = along; }
+    if eff.boost.is_some() { m[5] += 1.0; }
+    if step == SPAN - 1 {
+        println!("BOOSTER {name:<19} sur la plaque {:>3} images, boost {:>3} images | vitesse dans le sens des flèches à 0,5 s {:>5.1}, 1 s {:>5.1}, 1,7 s {:>5.1} | secousse {:.2} PV {}", m[0], m[5], m[1], m[2], m[3], m[4], hp.hp);
+    }
+}
+
+/// Essais du tremplin (`SIM_TREMPLIN="longueur,largeur,hauteur"`) : de face à
+/// plusieurs vitesses, puis de côté et par l'arrière. Une ligne par essai.
+/// `ecart` : hauteur de la voiture au-dessus de la planche pendant la montée
+/// (une marche se verrait : grand écart entre mini et maxi) ; `secousse` :
+/// plus forte variation de vitesse verticale d'une image à l'autre.
+fn sim_tremplin(
+    mut me: Query<(&mut Transform, &mut VehicleBody, &mut Health, &CarModel), (With<LocalCar>, Without<Bot>)>,
+    ground: Res<Ground>,
+    active: Res<ActiveCircuit>,
+    mut f: Local<u32>,
+    mut m: Local<[f32; 9]>,
+) {
+    if env_or("SIM_SCENARIO", "race".to_string()) != "tremplin" { return; }
+    // (vitesse, cap par rapport à la montée en degrés, départ u, départ v)
+    let Some(t) = active.data.tremplins.first().cloned() else { return };
+    let (l, w, h) = t.size();
+    let cases: [(&str, f32, f32, f32, f32); 12] = [
+        ("face 4 m/s", 4.0, 0.0, -l * 0.5 - 4.0, 0.0),
+        ("face 12 m/s", 12.0, 0.0, -l * 0.5 - 6.0, 0.0),
+        ("face 20 m/s", 20.0, 0.0, -l * 0.5 - 8.0, 0.0),
+        ("face 30 m/s", 30.0, 0.0, -l * 0.5 - 8.0, 0.0),
+        ("face 40 m/s", 40.0, 0.0, -l * 0.5 - 8.0, 0.0),
+        ("biais 20 m/s", 20.0, 15.0, -l * 0.5 - 8.0, 1.6),
+        ("bord 15 m/s", 15.0, 0.0, -l * 0.5 - 6.0, w * 0.5),
+        ("cote bas 10 m/s", 10.0, 90.0, -l * 0.35, w * 0.5 + 6.0),
+        ("cote haut 10 m/s", 10.0, 90.0, l * 0.35, w * 0.5 + 6.0),
+        ("cote haut 30 m/s", 30.0, 90.0, l * 0.35, w * 0.5 + 6.0),
+        ("arriere 10 m/s", 10.0, 180.0, l * 0.5 + 6.0, 0.0),
+        ("arriere 30 m/s", 30.0, 180.0, l * 0.5 + 6.0, 0.0),
+    ];
+    *f += 1;
+    const SPAN: u32 = 150;
+    if *f < 200 { return; }
+    let (case, step) = (((*f - 200) / SPAN) as usize, (*f - 200) % SPAN);
+    let Some((name, v, turn, u0, v0)) = cases.get(case).copied() else { return };
+    let Ok((mut tf, mut body, mut hp, model)) = me.get_single_mut() else { return };
+    let yaw = t.yaw.to_radians() + turn.to_radians();
+    let dir = Vec2::new(-yaw.sin(), -yaw.cos());
+    if step == 0 {
+        hp.hp = 100;
+        let p = t.world(u0, v0);
+        body.place(&mut tf, Vec3::new(p.x, ground_height_at(&ground, p.x, p.y) + 0.05, p.y), yaw);
+        body.vel = Vec3::new(dir.x, 0.0, dir.y) * v;
+        *m = [f32::MAX, f32::MIN, 0.0, f32::MAX, 0.0, 0.0, 0.0, 0.0, 0.0];
+        return;
+    }
+    let p = tf.translation;
+    let (u, side) = t.local(p.xz());
+    let deck = ground.obstacles.iter().skip(1).find_map(|o| o.top_at(p.x, p.z));
+    let base = ground.terrain.height(p.x, p.z);
+    if let Some(d) = deck.filter(|_| turn == 0.0 && u > -l * 0.5 + 2.5 && u < l * 0.5 - 2.0) {
+        m[0] = m[0].min(p.y - d);
+        m[1] = m[1].max(p.y - d);
+        // secousse : seulement une fois les 4 roues sur la pente
+        if m[7] > 0.0 { m[2] = m[2].max((body.vel.y - m[6]).abs()); }
+        m[7] = 1.0;
+        m[3] = m[3].min(body.vel.xz().length());
+    }
+    // coins de la caisse enfoncés dans le tremplin (sous la planche)
+    for (c, half, wheel) in car_dims(model.0).collision_boxes() {
+        if wheel { continue; }
+        for q in Obb::from_local(tf.translation, tf.rotation, c, half).vertices() {
+            let (qu, qv) = t.local(q.xz());
+            if qu.abs() < l * 0.5 && qv.abs() < w * 0.5 {
+                let into = ((qu / l + 0.5) * h + base - q.y).min(l * 0.5 - qu.abs()).min(w * 0.5 - qv.abs());
+                m[8] = m[8].max(into);
+            }
+        }
+    }
+    m[4] = m[4].max(p.y - base);
+    m[5] = m[5].max(1.0 - (tf.rotation * Vec3::Y).y);
+    m[6] = body.vel.y;
+    if env_or("SIM_DETAIL", 99usize) == case && step < 60 {
+        println!("  {step} u={u:.2} v={side:.2} y={:.3} ecart={:.3} vy={:.2} vit={:.1}", p.y - base, deck.map_or(0.0, |d| p.y - d), body.vel.y, body.vel.xz().length());
+    }
+    if step == SPAN - 1 {
+        let climb = if m[1] > f32::MIN { format!("ecart {:.3}..{:.3} secousse {:.2} vitesse mini {:.1}", m[0], m[1], m[2], m[3]) } else { "n'est pas monté".into() };
+        println!("TREMPLIN {name:<17} {climb} | haut max {:.2} penche {:.0}° enfonce {:.2} fin u={u:.1} v={side:.1} PV {}{}", m[4], (1.0 - m[5]).clamp(-1.0, 1.0).acos().to_degrees(), m[8], hp.hp, if body.flipped { " RETOURNÉ" } else { "" });
+    }
+}
+
+/// Le camion prend un tremplin (`SIM_SCENARIO=camionsaut`), avec ou sans la
+/// voiture du joueur sur son plateau (`SIM_PASSAGER=1`)
+fn sim_truck_jump(
+    truck: Query<(&Transform, &Truck)>,
+    mut me: Query<(&mut Transform, &mut VehicleBody, &Health), (With<LocalCar>, Without<Truck>)>,
+    ground: Res<Ground>,
+    mut f: Local<u32>,
+    mut m: Local<[f32; 6]>,
+) {
+    if env_or("SIM_SCENARIO", "race".to_string()) != "camionsaut" { return; }
+    *f += 1;
+    let (Ok((tf, truck)), Some(obs), Ok((mut ctf, mut body, hp))) = (truck.get_single(), ground.obstacles.first(), me.get_single_mut()) else { return };
+    let rider = env_or("SIM_PASSAGER", 0u8) == 1;
+    let p = obs.anchor + obs.forward() * (TRUCK_RAMP_LEN + TRUCK_BED_LEN * 0.5);
+    if rider && (*f == 121 || (*f > 121 && *f % 600 == 0)) {
+        body.place(&mut ctf, Vec3::new(p.x, obs.top_at(p.x, p.y).unwrap_or(0.0) + 0.05, p.y), obs.yaw);
+        let v = obs.velocity_at(p.x, p.y);
+        body.vel = Vec3::new(v.x, 0.0, v.y);
+    }
+    if rider && env_or("SIM_DETAIL", 0u8) == 2 {
+        let (u, v) = obs.local(ctf.translation.x, ctf.translation.z);
+        let up = ctf.rotation * Vec3::Y;
+        println!("  f{} u={u:.2} v={v:.2} h={:.2} droit={:.2} vit={:.1?} vy camion={:.1} PV {}", *f, ctf.translation.y - obs.base_y - obs.slope * u, up.y, body.vel, obs.base_vy, hp.hp);
+    }
+    let Some(j) = truck.jump else {
+        if m[0] > 0.0 {
+            let (u, v) = obs.local(ctf.translation.x, ctf.translation.z);
+            println!("[{:6.2}s] SAUT du camion : {:.2} s, garde mini {:.2}, plus haut {:.2}, saccade {:.2} m/image, pente {:.0}..{:.0}°{}", *f as f32 / 60.0, m[0] / 60.0, m[1], m[2], m[3], m[4], m[5],
+                if rider { format!(" | voiture u={u:.1} v={v:.1} h={:.2} PV {}", ctf.translation.y - obs.top_at(ctf.translation.x, ctf.translation.z).unwrap_or(0.0), hp.hp) } else { String::new() });
+        }
+        *m = [0.0, f32::MAX, 0.0, 0.0, 0.0, 0.0];
+        return;
+    };
+    m[0] += 1.0;
+    let decks = truck_decks(&layout(), obs.anchor);
+    // garde au sol du dessous de la caisse AFFICHÉE (négatif : elle s'enfonce)
+    let mut low = f32::MAX;
+    for i in 0..=37 {
+        let u = TRUCK_RAMP_LEN + i as f32 * 0.2;
+        let bottom = if u < TRUCK_RAMP_LEN + TRUCK_BED_LEN { TRUCK_BED_BOTTOM } else { 0.0 };
+        let w = tf.transform_point(Vec3::new(0.0, bottom, -u));
+        low = low.min(w.y - ground.terrain.height(w.x, w.z).max(deck_height(&decks, w.xz()).unwrap_or(f32::MIN)));
+    }
+    let mid = tf.transform_point(Vec3::new(0.0, 0.0, -6.5));
+    let deg = truck.slope.atan().to_degrees();
+    m[1] = m[1].min(low);
+    m[2] = m[2].max(mid.y);
+    m[3] = m[3].max((obs.base_vy + obs.slope_rate * 6.5).abs() / 60.0);
+    m[4] = m[4].min(deg);
+    m[5] = m[5].max(deg);
+    if env_or("SIM_DETAIL", 0u8) == 1 && *f < 1500 {
+        println!("  f{} h={:.2?} v={:.2?} pente={deg:.1} garde={low:.2} rampes={:.2?} voiture-plateau={:.2} PV {}", *f, j.h, j.v, truck.ramp_angles, ctf.translation.y - obs.top_at(ctf.translation.x, ctf.translation.z).unwrap_or(0.0), hp.hp);
+    }
+}
+
 fn sim_paint(
     mut me: Query<(&mut Transform, &mut VehicleBody, &Health), (With<LocalCar>, Without<Bot>)>,
     ground: Res<Ground>,
@@ -765,6 +956,28 @@ pub(super) fn sim_circuit(mut active: ResMut<ActiveCircuit>, mut mode: ResMut<Ac
         let p = ShapePreset::ALL.into_iter().find(|p| p.id() == c).expect("forme inconnue");
         CircuitData::from_preset(p, env_or("SIM_SIZE", 1.0f32), env_or("SIM_STRETCH", 1.0f32))
     };
+    // un tremplin en travers du circuit : "longueur,largeur,hauteur[,position 0..1,décalage,lacet ajouté]"
+    if let Ok(s) = std::env::var("SIM_TREMPLIN") {
+        let v: Vec<f32> = s.split(',').map(|x| x.trim().parse().expect("SIM_TREMPLIN")).collect();
+        let lay = TrackLayout::build(&data);
+        let get = |i: usize, d: f32| v.get(i).copied().unwrap_or(d);
+        let p = lay.point(get(3, 0.6) * TAU, lay.mid_r + get(4, 0.0));
+        let yaw = TremplinData::yaw_along(&lay, p) + get(5, 0.0);
+        data.tremplins.push(TremplinData { x: p.x, z: p.y, yaw, length: v[0], width: v[1], height: v[2] });
+        // (le fichier relu doit être le même, et un vieux fichier s'ouvrir)
+        let again = CircuitData::from_json(&data.to_json()).expect("relecture");
+        assert!(again.tremplins.len() == data.tremplins.len() && (again.tremplins[0].length - v[0]).abs() < 0.01);
+    }
+    // un booster au sol : "longueur,largeur[,position 0..1,décalage,lacet ajouté]"
+    if let Ok(s) = std::env::var("SIM_BOOSTER") {
+        let v: Vec<f32> = s.split(',').map(|x| x.trim().parse().expect("SIM_BOOSTER")).collect();
+        let lay = TrackLayout::build(&data);
+        let get = |i: usize, d: f32| v.get(i).copied().unwrap_or(d);
+        let p = lay.point(get(2, 0.6) * TAU, lay.mid_r + get(3, 0.0));
+        data.boosters.push(BoostPadData { x: p.x, z: p.y, yaw: TremplinData::yaw_along(&lay, p) + get(4, 0.0), length: v[0], width: v[1] });
+        let again = CircuitData::from_json(&data.to_json()).expect("relecture");
+        assert!(again.boosters.len() == data.boosters.len() && (again.boosters[0].length - v[0]).abs() < 0.01);
+    }
     if let Ok(w) = std::env::var("SIM_WIDTH") { data.track_width = w.parse().unwrap(); }
     if env_or("SIM_BUMP", 0u8) == 1 {
         data.bumps.push(BumpData { at: 0.27, offset: 0.0, length: 12.0, width: 60.0, height: 2.0 });

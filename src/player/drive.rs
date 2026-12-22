@@ -408,6 +408,27 @@ fn drive_one(
     effects.donut_kick = (effects.donut_kick - dt).max(0.0);
     let kick = effects.donut_kick > 0.0;
 
+    // ── Booster posé au sol : le même boost que l'objet, sans en consommer ;
+    // il repart de zéro tant qu'on est dessus ──
+    let pad = boost_pad_under(ground, tf.translation, body.no_wheel_time == 0.0).filter(|_| !dead && !stunned && !frozen);
+    if let Some(dir) = pad {
+        let aim = body.forward().xz().normalize_or_zero().dot(dir);
+        // (de travers ou à l'envers, le boost de la voiture l'emmènerait
+        // ailleurs : seule la plaque la pousse, tant qu'elle est dessus)
+        if aim > 0.5 {
+            if effects.boost.is_none() || !effects.on_pad {
+                snd.boost_start = true;
+            }
+            effects.boost = Some(Timer::from_seconds(BOOST_DURATION.get(), TimerMode::Once));
+        }
+        let along = body.vel.xz().dot(dir);
+        let push = BOOST_PAD_PUSH.get() * (1.0 - aim.max(0.0)) * dt;
+        let push = push.min((BOOST_SPEED.get() - along).max(0.0));
+        body.vel.x += dir.x * push;
+        body.vel.z += dir.y * push;
+    }
+    effects.on_pad = pad.is_some();
+
     let boosting = !dead
         && effects
             .boost

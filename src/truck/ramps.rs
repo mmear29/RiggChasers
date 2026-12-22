@@ -52,6 +52,7 @@ pub(crate) fn update_truck_ramps(
         .map(|(ctf, m)| (*ctf, car_dims(m.0)))
         .collect();
     let dt = time.delta_secs().min(0.05);
+    let decks = truck_decks(&layout(), truck_tf.translation.xz());
     let pitch = truck.slope.atan(); // caisse inclinée vers le haut à l'avant = rampes plus basses
     for (parent, mut tf, mut ramp) in &mut ramps {
         if parent.get() != truck_entity {
@@ -68,13 +69,15 @@ pub(crate) fn update_truck_ramps(
         // cherche (par dichotomie) l'angle où il touche juste le sol.
         let side = ramp.side;
         let tip_gap = |a: f32| {
-            let local = Vec3::new(
-                side * RAMP_STRIP_X,
-                TRUCK_BED_HEIGHT - RAMP_STRIP_LEN * a.sin(),
-                -TRUCK_RAMP_LEN + RAMP_STRIP_LEN * a.cos(),
-            );
-            let w = truck_tf.transform_point(local);
-            w.y - ground.terrain.height(w.x, w.z)
+            let gap = |along: f32| {
+                let s = RAMP_STRIP_LEN * along;
+                let w = truck_tf.transform_point(Vec3::new(side * RAMP_STRIP_X, TRUCK_BED_HEIGHT - s * a.sin(), -TRUCK_RAMP_LEN + s * a.cos()));
+                // (au-dessus d'un tremplin que le camion prend : sa planche)
+                (w.y - ground.terrain.height(w.x, w.z), deck_height(&decks, w.xz()).map_or(f32::MAX, |d| w.y - d))
+            };
+            let tip = gap(1.0);
+            // en passant le sommet, c'est le milieu de la planche qui frotte
+            [0.25, 0.5, 0.75].iter().fold(tip.0.min(tip.1), |m, s| m.min(gap(*s).1))
         };
         // La planche traverse-t-elle la caisse d'une voiture placée dessous ?
         // (on teste des points de la planche, sur sa longueur et sa largeur)

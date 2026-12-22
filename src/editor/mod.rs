@@ -78,6 +78,8 @@ pub(crate) enum NewItem {
     Bump,
     Dip,
     Station,
+    Tremplin,
+    Booster,
 }
 
 /// Poignée d'une bosse : bout avant / arrière (longueur), côté (largeur)
@@ -93,6 +95,8 @@ pub(crate) enum Sel {
     Bump(usize),
     Object(usize),
     Station(usize),
+    Tremplin(usize),
+    Booster(usize),
 }
 
 /// Un élément copié (Ctrl+C), avec sa position par rapport au centre du groupe
@@ -101,6 +105,8 @@ pub(crate) enum ClipItem {
     Bump(BumpData, Vec2),
     Object(PropObject, Vec2),
     Station(StationData, Vec2),
+    Tremplin(TremplinData, Vec2),
+    Booster(BoostPadData, Vec2),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -127,6 +133,10 @@ pub(crate) enum Drag {
     /// Poignée de taille d'une bosse
     BumpHandle(usize, BumpHandle),
     Station(usize),
+    Tremplin(usize),
+    Booster(usize),
+    /// Rectangle d'un nouveau booster, depuis ce coin
+    NewBooster(Vec2),
     /// Plusieurs éléments sélectionnés déplacés ensemble
     Group,
     /// Rectangle de sélection (Maj + glisser), depuis ce point
@@ -173,9 +183,11 @@ pub(crate) struct EditorState {
     pub(crate) place_truck: bool,
     // zones
     pub(crate) selected_zone: Option<usize>,
-    // bosses, creux et stations
+    // bosses, creux, stations et tremplins
     pub(crate) selected_bump: Option<usize>,
     pub(crate) selected_station: Option<usize>,
+    pub(crate) selected_tremplin: Option<usize>,
+    pub(crate) selected_booster: Option<usize>,
     pub(crate) new_item: NewItem,
     // pinceau de piste
     pub(crate) track_brush_add: bool,
@@ -239,6 +251,8 @@ impl Default for EditorState {
             selected_zone: None,
             selected_bump: None,
             selected_station: None,
+            selected_tremplin: None,
+            selected_booster: None,
             new_item: NewItem::Bump,
             track_brush_add: true,
             track_brush_radius: 4.0,
@@ -301,6 +315,8 @@ impl EditorState {
         self.selected_bump = None;
         self.selected_object = None;
         self.selected_station = None;
+        self.selected_tremplin = None;
+        self.selected_booster = None;
         self.selection.clear();
         self.selected_zone = None;
         self.view.fit_pending = true;
@@ -350,6 +366,8 @@ impl EditorState {
         self.selected_object = self.selected_object.filter(|i| *i < self.data.props.objects.len());
         self.selected_zone = self.selected_zone.filter(|i| *i < self.data.zones.len());
         self.selected_station = self.selected_station.filter(|i| *i < self.data.stations.len());
+        self.selected_tremplin = self.selected_tremplin.filter(|i| *i < self.data.tremplins.len());
+        self.selected_booster = self.selected_booster.filter(|i| *i < self.data.boosters.len());
         self.clean_selection();
         self.refresh_layout();
     }
@@ -389,6 +407,18 @@ impl EditorState {
                 self.message = "Station supprimée".into();
                 return;
             }
+            if let Some(i) = self.selected_tremplin.take().filter(|i| *i < self.data.tremplins.len()) {
+                self.data.tremplins.remove(i);
+                self.selection.clear();
+                self.message = "Tremplin supprimé".into();
+                return;
+            }
+            if let Some(i) = self.selected_booster.take().filter(|i| *i < self.data.boosters.len()) {
+                self.data.boosters.remove(i);
+                self.selection.clear();
+                self.message = "Booster supprimé".into();
+                return;
+            }
         }
         self.selection.clear();
         match self.tool {
@@ -412,11 +442,13 @@ impl EditorState {
 impl EditorState {
     /// Retire de la sélection ce qui n'existe plus
     pub(crate) fn clean_selection(&mut self) {
-        let (nb, no, ns) = (self.data.bumps.len(), self.data.props.objects.len(), self.data.stations.len());
+        let (nb, no, ns, nt) = (self.data.bumps.len(), self.data.props.objects.len(), self.data.stations.len(), self.data.tremplins.len());
         self.selection.retain(|s| match s {
             Sel::Bump(i) => *i < nb,
             Sel::Object(i) => *i < no,
             Sel::Station(i) => *i < ns,
+            Sel::Tremplin(i) => *i < nt,
+            Sel::Booster(i) => *i < self.data.boosters.len(),
         });
     }
 
@@ -425,7 +457,9 @@ impl EditorState {
         let mut bumps: Vec<usize> = self.selection.iter().filter_map(|s| if let Sel::Bump(i) = s { Some(*i) } else { None }).collect();
         let mut objects: Vec<usize> = self.selection.iter().filter_map(|s| if let Sel::Object(i) = s { Some(*i) } else { None }).collect();
         let mut stations: Vec<usize> = self.selection.iter().filter_map(|s| if let Sel::Station(i) = s { Some(*i) } else { None }).collect();
-        for v in [&mut bumps, &mut objects, &mut stations] {
+        let mut tremplins: Vec<usize> = self.selection.iter().filter_map(|s| if let Sel::Tremplin(i) = s { Some(*i) } else { None }).collect();
+        let mut boosters: Vec<usize> = self.selection.iter().filter_map(|s| if let Sel::Booster(i) = s { Some(*i) } else { None }).collect();
+        for v in [&mut bumps, &mut objects, &mut stations, &mut tremplins, &mut boosters] {
             v.sort_unstable();
             v.dedup();
         }
@@ -444,10 +478,22 @@ impl EditorState {
                 self.data.stations.remove(i);
             }
         }
+        for i in tremplins.into_iter().rev() {
+            if i < self.data.tremplins.len() {
+                self.data.tremplins.remove(i);
+            }
+        }
+        for i in boosters.into_iter().rev() {
+            if i < self.data.boosters.len() {
+                self.data.boosters.remove(i);
+            }
+        }
         self.selection.clear();
         self.selected_bump = None;
         self.selected_object = None;
         self.selected_station = None;
+        self.selected_tremplin = None;
+        self.selected_booster = None;
     }
 
     /// Centre (m) d'un élément sélectionnable
@@ -457,6 +503,8 @@ impl EditorState {
             Sel::Bump(i) => self.data.bumps.get(i).map(|b| lay.point(b.at * TAU, lay.mid_r + b.offset)),
             Sel::Object(i) => self.data.props.objects.get(i).map(|o| Vec2::new(o.pos[0], o.pos[2])),
             Sel::Station(i) => self.data.stations.get(i).map(|s| s.center()),
+            Sel::Tremplin(i) => self.data.tremplins.get(i).map(|t| t.center()),
+            Sel::Booster(i) => self.data.boosters.get(i).map(|b| b.center()),
         }
     }
 
@@ -486,6 +534,18 @@ impl EditorState {
                     s.z += delta.y;
                 }
             }
+            Sel::Tremplin(i) => {
+                if let Some(t) = self.data.tremplins.get_mut(i) {
+                    t.x += delta.x;
+                    t.z += delta.y;
+                }
+            }
+            Sel::Booster(i) => {
+                if let Some(b) = self.data.boosters.get_mut(i) {
+                    b.x += delta.x;
+                    b.z += delta.y;
+                }
+            }
         }
     }
 
@@ -497,6 +557,8 @@ impl EditorState {
                 Tool::Bumps => {
                     items.extend(self.selected_bump.map(Sel::Bump));
                     items.extend(self.selected_station.map(Sel::Station));
+                    items.extend(self.selected_tremplin.map(Sel::Tremplin));
+                    items.extend(self.selected_booster.map(Sel::Booster));
                 }
                 Tool::Props => items.extend(self.selected_object.map(Sel::Object)),
                 _ => {}
@@ -516,6 +578,8 @@ impl EditorState {
                     Sel::Bump(i) => self.data.bumps.get(i).map(|b| ClipItem::Bump(b.clone(), rel)),
                     Sel::Object(i) => self.data.props.objects.get(i).map(|o| ClipItem::Object(o.clone(), rel)),
                     Sel::Station(i) => self.data.stations.get(i).map(|s| ClipItem::Station(s.clone(), rel)),
+                    Sel::Tremplin(i) => self.data.tremplins.get(i).map(|t| ClipItem::Tremplin(t.clone(), rel)),
+                    Sel::Booster(i) => self.data.boosters.get(i).map(|b| ClipItem::Booster(b.clone(), rel)),
                 }
             })
             .collect();
@@ -553,6 +617,18 @@ impl EditorState {
                     self.data.stations.push(s);
                     new_sel.push(Sel::Station(self.data.stations.len() - 1));
                 }
+                ClipItem::Tremplin(mut t, rel) => {
+                    t.x = at.x + rel.x;
+                    t.z = at.y + rel.y;
+                    self.data.tremplins.push(t);
+                    new_sel.push(Sel::Tremplin(self.data.tremplins.len() - 1));
+                }
+                ClipItem::Booster(mut b, rel) => {
+                    b.x = at.x + rel.x;
+                    b.z = at.y + rel.y;
+                    self.data.boosters.push(b);
+                    new_sel.push(Sel::Booster(self.data.boosters.len() - 1));
+                }
             }
         }
         self.message = format!("{} élément(s) collé(s)", new_sel.len());
@@ -560,6 +636,8 @@ impl EditorState {
         self.selected_bump = None;
         self.selected_object = None;
         self.selected_station = None;
+        self.selected_tremplin = None;
+        self.selected_booster = None;
         self.commit();
     }
 }

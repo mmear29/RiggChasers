@@ -156,17 +156,38 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
                     along.abs() <= b.length * 0.5 && (off - b.offset).abs() <= w * 0.5
                 });
                 let hit_station = st.data.stations.iter().position(|s| station_contains(s, mouse));
-                let hit = hit_bump.map(Sel::Bump).or(hit_station.map(Sel::Station));
+                // (un tremplin est posé par-dessus le reste : il passe en premier)
+                let hit_tremplin = st.data.tremplins.iter().rposition(|t| t.contains(mouse, 0.0));
+                // (un booster est collé sur le tremplin : encore avant)
+                let hit_booster = st.data.boosters.iter().rposition(|b| b.contains(mouse, 0.0));
+                let hit = hit_booster.map(Sel::Booster).or(hit_tremplin.map(Sel::Tremplin)).or(hit_bump.map(Sel::Bump)).or(hit_station.map(Sel::Station));
                 if let Some((i, k)) = handle {
                     st.drag = Drag::BumpHandle(i, k);
                 } else if let Some(sel) = hit {
                     pick(st, sel, shift);
                 } else if shift {
                     st.drag = Drag::BoxSelect(mouse);
+                } else if st.new_item == NewItem::Booster {
+                    // (partout ; posé en relâchant la souris)
+                    st.selection.clear();
+                    st.selected_bump = None;
+                    st.selected_station = None;
+                    st.selected_tremplin = None;
+                    st.selected_booster = None;
+                    st.drag = Drag::NewBooster(mouse);
+                } else if st.new_item == NewItem::Tremplin {
+                    // (partout, même hors de la piste)
+                    st.data.tremplins.push(TremplinData::new_at(&lay, mouse));
+                    let i = st.data.tremplins.len() - 1;
+                    st.selection = vec![Sel::Tremplin(i)];
+                    set_primary(st, Sel::Tremplin(i));
+                    st.drag = Drag::Tremplin(i);
                 } else if on_track {
                     st.selection.clear();
                     st.selected_bump = None;
                     st.selected_station = None;
+                    st.selected_tremplin = None;
+                    st.selected_booster = None;
                     match st.new_item {
                         NewItem::Station => {
                             let yaw = StationData::yaw_along(&lay, mouse);
@@ -191,6 +212,8 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
                     st.selection.clear();
                     st.selected_bump = None;
                     st.selected_station = None;
+                    st.selected_tremplin = None;
+                    st.selected_booster = None;
                 }
             }
             Tool::Sky => {}
@@ -316,6 +339,18 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
                     s.z += delta.y;
                 }
             }
+            Drag::Tremplin(i) => {
+                if let Some(t) = st.data.tremplins.get_mut(i) {
+                    t.x += delta.x;
+                    t.z += delta.y;
+                }
+            }
+            Drag::Booster(i) => {
+                if let Some(b) = st.data.boosters.get_mut(i) {
+                    b.x += delta.x;
+                    b.z += delta.y;
+                }
+            }
             Drag::Group => {
                 if delta.length_squared() > 0.0 {
                     for s in st.selection.clone() {
@@ -364,6 +399,13 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
         if matches!(st.drag, Drag::Point(_)) {
             st.reset_shape_base();
         }
+        if let Drag::NewBooster(start) = st.drag {
+            st.data.boosters.push(BoostPadData::drawn(&lay, start, mouse));
+            let i = st.data.boosters.len() - 1;
+            st.selection = vec![Sel::Booster(i)];
+            set_primary(st, Sel::Booster(i));
+            st.message = "Booster posé".into();
+        }
         if let Drag::BoxSelect(start) = st.drag {
             let (lo, hi) = (start.min(mouse), start.max(mouse));
             let inside = |p: Vec2| p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y;
@@ -371,6 +413,8 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
             if st.tool == Tool::Bumps {
                 sel.extend((0..st.data.bumps.len()).map(Sel::Bump));
                 sel.extend((0..st.data.stations.len()).map(Sel::Station));
+                sel.extend((0..st.data.tremplins.len()).map(Sel::Tremplin));
+                sel.extend((0..st.data.boosters.len()).map(Sel::Booster));
             } else if st.tool == Tool::Props {
                 sel.extend((0..st.data.props.objects.len()).map(Sel::Object));
             }
@@ -398,6 +442,8 @@ fn pick(st: &mut EditorState, sel: Sel, shift: bool) {
         }
         st.selected_bump = None;
         st.selected_station = None;
+        st.selected_tremplin = None;
+        st.selected_booster = None;
         st.selected_object = None;
         if st.selection.len() == 1 {
             set_primary(st, st.selection[0]);
@@ -414,17 +460,23 @@ fn pick(st: &mut EditorState, sel: Sel, shift: bool) {
         Sel::Bump(i) => Drag::Bump(i),
         Sel::Object(i) => Drag::Object(i),
         Sel::Station(i) => Drag::Station(i),
+        Sel::Tremplin(i) => Drag::Tremplin(i),
+        Sel::Booster(i) => Drag::Booster(i),
     };
 }
 
 fn set_primary(st: &mut EditorState, sel: Sel) {
     st.selected_bump = None;
     st.selected_station = None;
+    st.selected_tremplin = None;
+    st.selected_booster = None;
     st.selected_object = None;
     match sel {
         Sel::Bump(i) => st.selected_bump = Some(i),
         Sel::Object(i) => st.selected_object = Some(i),
         Sel::Station(i) => st.selected_station = Some(i),
+        Sel::Tremplin(i) => st.selected_tremplin = Some(i),
+        Sel::Booster(i) => st.selected_booster = Some(i),
     }
 }
 
@@ -703,6 +755,57 @@ fn draw(st: &mut EditorState, painter: &egui::Painter, xf: &Xf, hover: Option<Po
         let back = xf.s(s.world(7.5, 0.0));
         let side = egui::vec2(-(tip - back).y, (tip - back).x) * 0.4;
         painter.add(egui::Shape::convex_polygon(vec![tip, back + side, back - side], egui::Color32::from_rgb(40, 200, 80), egui::Stroke::NONE));
+    }
+
+    // tremplins : emprise de plus en plus claire vers le sommet, flèche de montée
+    for (i, t) in lay.data.tremplins.iter().enumerate() {
+        let selected = st.tool == Tool::Bumps && (st.selected_tremplin == Some(i) || st.selection.contains(&Sel::Tremplin(i)));
+        let (l, w, h) = t.size();
+        let (l, w) = (l * 0.5, w * 0.5);
+        const BANDS: usize = 8;
+        for k in 0..BANDS {
+            let (a, b) = (k as f32 / BANDS as f32, (k + 1) as f32 / BANDS as f32);
+            let (u0, u1) = (l * (2.0 * a - 1.0), l * (2.0 * b - 1.0));
+            let c = |x: f32, y: f32| (x + (y - x) * b) as u8;
+            let fill = egui::Color32::from_rgb(c(70.0, 200.0), c(45.0, 110.0), c(35.0, 60.0));
+            painter.add(egui::Shape::convex_polygon(vec![xf.s(t.world(u0, -w)), xf.s(t.world(u0, w)), xf.s(t.world(u1, w)), xf.s(t.world(u1, -w))], fill, egui::Stroke::NONE));
+        }
+        let mut edge: Vec<Pos2> = t.footprint().iter().map(|p| xf.s(*p)).collect();
+        painter.add(egui::Shape::line(vec![edge[2], edge[3]], line(4.0, egui::Color32::from_rgb(217, 162, 30))));
+        edge.push(edge[0]);
+        painter.add(egui::Shape::line(edge, line(if selected { 3.0 } else { 1.5 }, if selected { egui::Color32::WHITE } else { egui::Color32::from_rgb(240, 150, 70) })));
+        // (sens de la montée)
+        let s = l.min(w);
+        painter.add(egui::Shape::convex_polygon(vec![xf.s(t.world(s * 0.6, 0.0)), xf.s(t.world(-s * 0.4, s * 0.5)), xf.s(t.world(-s * 0.4, -s * 0.5))], egui::Color32::from_rgba_unmultiplied(255, 255, 255, 170), egui::Stroke::NONE));
+        painter.text(xf.s(t.world(-l, 0.0)), egui::Align2::CENTER_CENTER, format!("{h:.1} m"), egui::FontId::proportional(13.0), egui::Color32::WHITE);
+    }
+
+    // boosters : plaque sombre, flèches dans le sens de la poussée ; et celui
+    // qu'on est en train de tracer
+    let drawing = match (st.drag, st.mouse_world) {
+        (Drag::NewBooster(a), Some(m)) => Some(BoostPadData::drawn(&lay, a, m)),
+        _ => None,
+    };
+    for (i, b) in lay.data.boosters.iter().chain(&drawing).enumerate() {
+        let new = i >= lay.data.boosters.len();
+        let selected = new || st.tool == Tool::Bumps && (st.selected_booster == Some(i) || st.selection.contains(&Sel::Booster(i)));
+        let (l, w) = b.size();
+        let mut edge: Vec<Pos2> = b.footprint().iter().map(|p| xf.s(*p)).collect();
+        painter.add(egui::Shape::convex_polygon(edge.clone(), egui::Color32::from_rgb(45, 45, 52), egui::Stroke::NONE));
+        // (autant de flèches qu'en jeu, à peu près)
+        let n = ((l / 1.2) as usize).clamp(1, 32);
+        let (arm, half) = ((w * 0.3).min(l * 0.3), w * 0.36);
+        for k in 0..n {
+            let tip = l * ((k as f32 + 0.5) / n as f32 - 0.5) + arm * 0.5;
+            let pts = vec![xf.s(b.world(tip - arm, -half)), xf.s(b.world(tip, 0.0)), xf.s(b.world(tip - arm, half))];
+            painter.add(egui::Shape::line(pts, line((0.3 * xf.zoom).clamp(1.0, 8.0), egui::Color32::from_rgb(255, 150, 40))));
+        }
+        edge.push(edge[0]);
+        painter.add(egui::Shape::line(edge, line(if selected { 3.0 } else { 1.5 }, if selected { egui::Color32::WHITE } else { egui::Color32::from_rgb(240, 190, 40) })));
+        if new {
+            let low = b.footprint().iter().map(|p| xf.s(*p)).fold(xf.s(b.center()), |a, p| if p.y > a.y { p } else { a });
+            painter.text(low + egui::vec2(0.0, 6.0), egui::Align2::CENTER_TOP, format!("{l:.1} × {w:.1} m"), egui::FontId::proportional(13.0), egui::Color32::WHITE);
+        }
     }
 
     // ligne de départ (damier) et départ du camion

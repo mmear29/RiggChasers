@@ -82,6 +82,7 @@ pub(crate) fn reset_world_on_new_match(
         truck.speed = TRUCK_SPEED.get();
         truck.oil_time = 0.0;
         truck.wobble_phase = 0.0;
+        truck.jump = None;
         spin.0 = TRUCK_SPEED.get();
     }
     for mut ramp in &mut ramps {

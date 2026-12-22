@@ -48,13 +48,13 @@ pub(crate) struct VanishedRockets(pub(crate) Vec<(Transform, u8, f32)>);
 /// anneaux, chaque sommet posé à la hauteur du terrain sous lui (juste
 /// au-dessus, pour ne pas clignoter avec la piste). Coordonnées relatives au
 /// centre de la flaque, hauteurs absolues.
-pub(crate) fn oil_mesh(terrain: &Terrain, center: Vec2) -> Mesh {
+pub(crate) fn oil_mesh(ground: &Ground, center: Vec2) -> Mesh {
     const RINGS: usize = 6;
     const SEGS: usize = 28;
     let radius = 1.6;
     let mut positions: Vec<[f32; 3]> = Vec::new();
     let mut normals: Vec<[f32; 3]> = Vec::new();
-    let height = |dx: f32, dz: f32| terrain.height(center.x + dx, center.y + dz) + 0.035;
+    let height = |dx: f32, dz: f32| ground.fixed_height(center.x + dx, center.y + dz) + 0.035;
     let normal = |dx: f32, dz: f32| {
         let e = 0.2;
         let hx = height(dx + e, dz) - height(dx - e, dz);
@@ -122,7 +122,7 @@ pub(crate) fn sync_item_visuals(
     }
     for o in net.oil.iter().filter(|o| !seen_oil.contains(&o.id)) {
         commands.spawn((
-            Mesh3d(meshes.add(oil_mesh(&ground.terrain, o.pos))),
+            Mesh3d(meshes.add(oil_mesh(&ground, o.pos))),
             MeshMaterial3d(materials.add(StandardMaterial {
                 base_color: Color::srgb(0.04, 0.04, 0.05),
                 perceptual_roughness: 0.15, // brillant, comme de l'huile
@@ -358,7 +358,7 @@ pub(crate) fn sync_mine_visuals(
             Some(m) => {
                 seen.insert(mv.id);
                 // posée sur la piste : le camion qui passe dessus ne l'emporte pas
-                let y = ground.terrain.height(m.pos.x, m.pos.y);
+                let y = ground.fixed_height(m.pos.x, m.pos.y);
                 if (tf.translation.y - y).abs() > 0.001 {
                     tf.translation.y = y;
                 }
@@ -386,7 +386,7 @@ pub(crate) fn sync_mine_visuals(
     let (body_r, button_r) = (MINE_BODY_RADIUS.get(), MINE_BUTTON_RADIUS.get());
     let (body_h, button_h) = (0.12, 0.06);
     for m in net.mines.iter().filter(|m| !seen.contains(&m.id)) {
-        let y = ground.terrain.height(m.pos.x, m.pos.y);
+        let y = ground.fixed_height(m.pos.x, m.pos.y);
         commands
             .spawn((Transform::from_xyz(m.pos.x, y, m.pos.y), Visibility::default(), MineVisual { id: m.id, age: 0.0, lit: false }))
             .with_children(|p| {

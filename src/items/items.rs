@@ -336,7 +336,7 @@ pub(crate) fn detect_mine_triggers(
             if tf.translation.xz().distance(m.pos) > 4.0 {
                 continue;
             }
-            let ground_y = ground.terrain.height(m.pos.x, m.pos.y);
+            let ground_y = ground.fixed_height(m.pos.x, m.pos.y);
             let on_button = dims.wheels.iter().any(|&(wx, wz)| {
                 // bas de la roue (le repère de la voiture est au ras du sol)
                 let p = tf.transform_point(Vec3::new(wx, 0.0, wz));

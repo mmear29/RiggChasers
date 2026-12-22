@@ -122,6 +122,7 @@ pub(crate) fn rebuild_screen_ui(
     (graphics, tab, lobby, mut config_menu): (Res<Graphics>, Res<SettingsTab>, Res<Lobby>, ResMut<ConfigMenu>),
     (controls, pad, rebinding, controls_tab): (Res<Controls>, Res<ActivePad>, Res<Rebinding>, Res<ControlsTab>),
     npc_menu: Res<NpcMenu>,
+    mut shown_error: Local<Option<String>>,
 ) {
     if !screen.is_changed()
         && !npc_menu.is_changed()
@@ -131,10 +132,13 @@ pub(crate) fn rebuild_screen_ui(
         && !tab.is_changed()
         && !config_menu.is_changed()
         && !(*screen.get() == AppState::Settings && (controls.is_changed() || pad.is_changed() || rebinding.is_changed() || controls_tab.is_changed()))
-        && !(lobby.is_changed() && *screen.get() == AppState::ModeSelect)
+        && !(*screen.get() == AppState::ModeSelect && *shown_error != lobby.error)
     {
         return;
     }
+    // (du salon, l'écran « Mode de jeu » ne montre que l'erreur : le refaire à
+    // chaque changement relancerait sans fin le son de survol)
+    shown_error.clone_from(&lobby.error);
     for e in &old {
         commands.entity(e).despawn_recursive();
     }

@@ -144,8 +144,8 @@ pub(crate) fn spawn_decor(
             continue;
         }
         let p = lay.point(a, r);
-        // (jamais à travers le sol d'une station)
-        if on_station(&lay, p) {
+        // (jamais à travers le sol d'une station, un tremplin ou un booster)
+        if on_station(&lay, p) || on_tremplin(&lay, p) || on_boost_pad(&lay, p, 0.3) {
             continue;
         }
         let (x, z) = (p.x, p.y);
@@ -181,7 +181,7 @@ pub(crate) fn spawn_decor(
         let a = (k as f32 + 0.5) * step;
         let r = r + if k % 2 == 0 { -lane } else { lane };
         // (pas sur les bosses ni les creux, ni là où la piste est gommée)
-        if lay.zone_kind(a) != Zone::Neutral || lay.soil_mix(a, r)[1] < 0.97 || lay.base_height(a, r).abs() > 0.05 || !lay.drivable(lay.point(a, r)) || on_station(&lay, lay.point(a, r)) {
+        if lay.zone_kind(a) != Zone::Neutral || lay.soil_mix(a, r)[1] < 0.97 || lay.base_height(a, r).abs() > 0.05 || !lay.drivable(lay.point(a, r)) || on_station(&lay, lay.point(a, r)) || on_tremplin(&lay, lay.point(a, r)) || on_boost_pad(&lay, lay.point(a, r), 0.3) {
             continue;
         }
         let p = lay.point(a, r);

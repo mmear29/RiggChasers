@@ -29,6 +29,10 @@ pub(crate) struct ObstacleSegment {
     /// simple sol surélevé, comme la plateforme et les rampes de la station,
     /// sur lequel on monte sans à-coup
     pub(crate) solid: bool,
+    /// Bloc caché sous une planche (tremplin) : il n'arrête une voiture que
+    /// par les côtés et par l'arrière. Son dessus et son avant, sous la
+    /// surface où l'on roule, ne comptent pas : ils feraient des marches.
+    pub(crate) inside: bool,
 }
 
 #[derive(Clone)]
@@ -110,6 +114,15 @@ impl Obstacle {
             y <= top && y >= top - seg.thickness
         })
     }
+    /// Pente (montée par mètre, dans les directions x et z du monde) du dessus
+    /// d'un décor fixe en (x, z) ; zéro à plat ou hors de l'emprise
+    pub(crate) fn gradient_at(&self, x: f32, z: f32) -> Vec2 {
+        let (u, v) = self.local(x, z);
+        self.segments
+            .iter()
+            .find(|s| !s.inside && s.h_start != s.h_end && u >= s.u_start && u <= s.u_end && v >= s.v_min && v <= s.v_max)
+            .map_or(Vec2::ZERO, |s| self.forward() * ((s.h_end - s.h_start) / (s.u_end - s.u_start).max(0.001)))
+    }
     /// Hauteur ABSOLUE du dessus de l'obstacle en (x, z), ou None si ce point
     /// est hors de son emprise.
     pub(crate) fn top_at(&self, x: f32, z: f32) -> Option<f32> {
@@ -144,6 +157,20 @@ impl Obstacle {
 pub(crate) struct Ground {
     pub(crate) obstacles: Vec<Obstacle>,
     pub(crate) terrain: Terrain,
+}
+
+impl Ground {
+    /// Hauteur du sol qui ne bouge pas : la piste, ou le dessus d'un décor
+    /// fixe (station, tremplin), mais jamais le camion. Pour ce qui reste
+    /// posé là : traces de pneus, mines, flaques d'huile.
+    /// (par-dessus les boosters, qui sont collés au sol)
+    pub(crate) fn fixed_height(&self, x: f32, z: f32) -> f32 {
+        self.bare_height(x, z) + boost_pad_lift(&self.terrain.layout, Vec2::new(x, z))
+    }
+    /// Pareil, sous les boosters
+    pub(crate) fn bare_height(&self, x: f32, z: f32) -> f32 {
+        self.obstacles.iter().filter(|o| !o.carrier).filter_map(|o| o.top_at(x, z)).fold(self.terrain.height(x, z), f32::max)
+    }
 }
 
 /// Hauteur du sol à une position donnée, piste ET obstacles compris. C'est la

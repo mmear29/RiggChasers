@@ -9,12 +9,14 @@
 //! (bibliothèque gilrs) et les présente toutes avec la même disposition :
 //! quatre boutons (bas, droite, gauche, haut), deux gâchettes, deux sticks,
 //! une croix... Une manette Xbox, PlayStation, Switch ou une manette générique
-//! marchent donc avec le même code. Seuls les NOMS affichés des boutons
+//! marchent donc avec le même code. Sous Windows, les manettes
+//! PlayStation peuvent aussi être lues directement (config/playstation.rs). Seuls les NOMS affichés des boutons
 //! changent selon la marque (A / Croix / B pour le bouton du bas).
 
 use crate::*;
 use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent, GamepadRumbleIntensity, GamepadRumbleRequest};
 use bevy::input::mouse::MouseWheel;
+use crate::config::playstation::{DirectPad, PadRumble};
 use serde::{Deserialize, Serialize};
 
 const CONTROLS_FILE: &str = saves!("controles.json");
@@ -672,9 +674,11 @@ pub(crate) fn read_actions(
 pub(crate) fn rumble_on_damage(
     controls: Res<Controls>,
     active: Res<ActivePad>,
+    direct: Query<(), With<DirectPad>>,
     cars: Query<&Health, With<LocalCar>>,
     mut last: Local<Option<i32>>,
     mut rumble: EventWriter<GamepadRumbleRequest>,
+    mut sony: EventWriter<PadRumble>,
 ) {
     let Ok(health) = cars.get_single() else {
         *last = None;
@@ -688,11 +692,17 @@ pub(crate) fn rumble_on_damage(
     }
     let Some(gamepad) = active.entity else { return };
     let k = (lost as f32 / 20.0).clamp(0.2, 1.0) * controls.rumble_strength;
-    rumble.send(GamepadRumbleRequest::Add {
-        gamepad,
-        duration: Duration::from_millis((120.0 + 280.0 * k) as u64),
-        intensity: GamepadRumbleIntensity { strong_motor: k, weak_motor: (k * 1.3).min(1.0) },
-    });
+    let (strong, weak) = (k, (k * 1.3).min(1.0));
+    let duration = Duration::from_millis((120.0 + 280.0 * k) as u64);
+    // les manettes PlayStation ont leur propre système, les autres celui de Bevy
+    sony.send(PadRumble { gamepad, duration, strong, weak });
+    if !direct.contains(gamepad) {
+        rumble.send(GamepadRumbleRequest::Add {
+            gamepad,
+            duration,
+            intensity: GamepadRumbleIntensity { strong_motor: strong, weak_motor: weak },
+        });
+    }
 }
 
 // ───────────── Réassignation ─────────────
@@ -802,6 +812,7 @@ impl Plugin for ControlsPlugin {
             .init_resource::<ActivePad>()
             .init_resource::<Actions>()
             .init_resource::<Rebinding>()
+            .add_event::<PadRumble>()
             // (après la lecture du clavier, de la souris et des manettes)
             .add_systems(
                 PreUpdate,

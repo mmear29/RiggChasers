@@ -58,6 +58,12 @@ pub(crate) struct CircuitData {
     /// Stations essence posées sur la piste
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) stations: Vec<StationData>,
+    /// Tremplins en voxels, sur la piste ou à côté
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) tremplins: Vec<TremplinData>,
+    /// Boosters posés au sol
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) boosters: Vec<BoostPadData>,
     /// Ciel du circuit et sa lumière (`SkyDef::id`, ou "uni") ; absent :
     /// grand jour
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -256,6 +262,8 @@ impl CircuitData {
             props: PropsData::default(),
             paint: Vec::new(),
             stations: Vec::new(),
+            tremplins: Vec::new(),
+            boosters: Vec::new(),
             sky: None,
         }
     }
@@ -302,6 +310,16 @@ impl CircuitData {
             s.x = r2(s.x);
             s.z = r2(s.z);
             s.yaw = r2(s.yaw);
+        }
+        for t in &mut c.tremplins {
+            for v in [&mut t.x, &mut t.z, &mut t.yaw, &mut t.length, &mut t.width, &mut t.height] {
+                *v = r2(*v);
+            }
+        }
+        for b in &mut c.boosters {
+            for v in [&mut b.x, &mut b.z, &mut b.yaw, &mut b.length, &mut b.width] {
+                *v = r2(*v);
+            }
         }
         compact_arrays(&serde_json::to_string_pretty(&c).unwrap_or_default())
     }

@@ -27,7 +27,7 @@ use std::sync::Arc;
 pub(crate) const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// À augmenter à chaque changement des messages réseau ou des règles de jeu
 /// partagées : deux versions différentes ne jouent pas ensemble.
-pub(crate) const NET_PROTOCOL: u32 = 9;
+pub(crate) const NET_PROTOCOL: u32 = 11;
 /// Joueurs au plus dans une partie (hôte compris)
 pub(crate) const MAX_PLAYERS: usize = 8;
 /// PNJ au plus dans une partie en réseau (pour l'instant)
@@ -548,10 +548,11 @@ pub(crate) fn lobby_tick(
     mut board: ResMut<Scoreboard>,
     local: Query<(&Lives, &RaceProgress), With<LocalCar>>,
 ) {
-    let (net, lobby) = (&mut *net, &mut *lobby);
+    // (à tester avant le `&mut` : lui marque le salon comme modifié)
     if !lobby.active() {
         return;
     }
+    let (net, lobby) = (&mut *net, &mut *lobby);
     if lobby.fresh {
         lobby.fresh = false;
         chat.clear();

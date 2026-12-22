@@ -4522,6 +4522,7 @@ dependencies = [
  "bevy_obj",
  "serde",
  "serde_json",
+ "windows 0.62.2",
 ]
 
 [[package]]

@@ -46,13 +46,16 @@ cargo check --features banc        # à vérifier aussi : le banc utilise le cod
 ### Banc d'essai (`src/banc`, option `banc`)
 
 Absent du jeu normal. Ses sauvegardes sont à part (`target/banc/saves`), donc sans risque pour celles de l'auteur.
+Il est muet par défaut ; `BANC_SON=1` remet le son, seulement pour vérifier un son.
 Les variables d'environnement s'écrivent `$env:SIM_SCENARIO="mine"` avant la commande en PowerShell, ou `SIM_SCENARIO=mine cargo run ...` dans Git Bash.
 En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove-Item Env:SIM_SCENARIO`.
 
 **Simulation accélérée, sans fenêtre** (`cargo run --features banc`). Elle finit par une ligne `STATS`.
 À lancer après tout changement de physique, d'IA, d'objets ou d'ordre des systèmes : elle révèle aussi les conflits de requêtes ECS, que `cargo check` ne voit pas.
 
-- `SIM_SCENARIO` : `race` (défaut), `ram`, `kill`, `mine`, `truckmine`, `station`, `paint`, `heal`, `panels`, `rocketfx`, `squat`, `reverse`, `debris`, `bounds`
+- `SIM_SCENARIO` : `race` (défaut), `ram`, `kill`, `mine`, `truckmine`, `station`, `paint`, `heal`, `panels`, `rocketfx`, `squat`, `reverse`, `debris`, `bounds`, `tremplin`, `camionsaut`, `booster`
+- `SIM_TREMPLIN="longueur,largeur,hauteur[,position 0 à 1,décalage,lacet]"` : ajoute un tremplin au circuit de `SIM_CIRCUIT` ; le scénario `tremplin` y lance la voiture de face, de côté et par l'arrière (avec `SIM_PLAYER=ram`, `SIM_CIRCUIT=stade`, `SIM_SIZE=2`, `SIM_WIDTH=40`)
+- `SIM_BOOSTER="longueur,largeur[,position 0 à 1,décalage,lacet]"` : ajoute un booster au sol ; le scénario `booster` le compare à l'objet (mêmes réglages que `tremplin`)
 - `SIM_FRAMES` (60 = 1 s de jeu ; 3600 par défaut), `SIM_SEED`, `SIM_LEVEL` (0 à 2), `SIM_PMODEL` (voiture)
 - `SIM_CIRCUIT` : un fichier `.json` (`station` et `paint` veulent `assets/circuits/test_station.json`)
 - `SIM_PLAYER` : `idle` (défaut), `drive`, `donut`, `burn`, `ram`, `reverse`, `oil`
@@ -63,6 +66,7 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 - `BANC_QUALITE` (`basse`, `moyenne`, `haute`), `BANC_PARALLAX` (0 ou 1), `BANC_PNJ` (0 à 5), `BANC_VOITURE`
 - `BANC_CIEL` (0 couleur unie, 1 jour, 2 couchant, 3 nuit, 4 apocalypse, 5 volcan, 6 alien, 7 celui du circuit)
 - `BANC_CAMERA="x,y,z,x,y,z"` (position, puis point visé), `SIM_CIRCUIT`, `SIM_PLAYER=drive`
+- `BANC_MANETTE=1` : lit la manette PlayStation branchée écrit ce que le jeu en reçoit, et la fait vibrer deux fois (à 4 s et 6 s)
 - Mesurer les images/s avec `--release`, sinon elles sont sous-estimées.
 
 ## À savoir avant de modifier
@@ -71,9 +75,13 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 - **Réseau** : si un message ou `CarState` change, augmenter `NET_PROTOCOL` (`net/lobby.rs`). La 9e valeur de `CarState` contient le modèle (0 à 15) et des options d'un bit chacune (`STATE_..._FLAG`).
 - **Formats de fichiers** : un nouveau champ (circuit, voiture, mode) a toujours `#[serde(default)]`, pour que les anciens fichiers s'ouvrent.
 - **Contrôles** : une nouvelle `Action` s'ajoute à la FIN de la liste, sinon les touches enregistrées se décalent.
+- **Manettes PlayStation** (`config/playstation.rs`, Windows) : lues directement en USB et Bluetooth, car l'interface de Windows qu'utilise Bevy n'annonce parfois aucune manette. La manette s'efface si Windows l'annonce aussi. Vibrations : `PadRumble` pour les PlayStation, le système de Bevy pour les autres (Xbox).
 - **Sauvegardes** : écrire les chemins avec `saves!("fichier.json")`, jamais `"saves/..."`.
 - **Avant de la voiture = -Z.** Taille d'un voxel : 0,15 m.
 - **Station** : son sol et ses rampes ne sont pas des boîtes de collision (`ObstacleSegment.solid = false`), sinon les voitures cognent.
+- **Camion et tremplins** : il prend ceux que `truck_takes` accepte (centrés sur son chemin, dans le sens de la course) ; saut dans `take_tremplin` (`truck/truck.rs`). Il passe à travers les autres. Essai : scénario `camionsaut` (`SIM_PASSAGER=1` : voiture sur le plateau).
+- **Tremplin** (`world/tremplin.rs`) : modèle fabriqué par le code à la taille voulue. On roule sur UNE planche inclinée ; les blocs dessous (`ObstacleSegment.inside`) n'arrêtent que par les côtés et l'arrière, sinon ils font un effet d'escalier.
+- **Booster au sol** (`world/boost_pad.rs`) : une plaque collée au terrain, sans collision ; effet dans `drive_one` (même boost que l'objet). Flèches et halo : `assets/shaders/booster.wgsl`. Le sol ne se creuse pas dessous (`Terrain::dig`). Pour poser quelque chose par terre, `Ground::fixed_height` (plaque comprise) ; `bare_height` sans elle.
 - **Sol** : la matière est dans `world/surface.rs` et `assets/shaders/sol.wgsl`. Tout maillage du sol doit fournir UV_0 (asphalte, terre) et UV_1 (boue, usure).
 - **Ciels** : un ciel est un PNG de 6 faces empilées, 1280 × 7680. La lumière associée est dans `world/sky.rs`.
 - **Images générées** : `outils/ciels.c` (jour, couchant, nuit), `outils/ciels3d.c` (apocalypse, volcan, alien) et `outils/sols.c` dessinent les ciels et les textures du sol. `outils/voxlord_to_car.py` convertit une voiture voxel (GLB + JSON) pour le jeu.
@@ -82,8 +90,9 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 ## Points ouverts
 
 - À vérifier sur une vraie carte graphique : fluidité du parallax et des phares.
+- Manettes PlayStation lues directement : Bluetooth et PS4 non essayés en vrai (vibrations comprises).
 - Non testés : phares des autres joueurs en réseau, bouton « Phares » à la manette.
-- Le camion n'évite ni une station ni une partie de piste effacée sur son trajet.
+- Le camion n'évite ni une station, ni un tremplin mal placé, ni une partie de piste effacée sur son trajet.
 - Les PNJ ne prennent pas les routes ajoutées au pinceau, et la mini-carte ne les montre pas.
 - Une route ajoutée peut servir de raccourci : décision de l'auteur attendue.
 - Les phares ne suivent pas les déformations de la carrosserie.

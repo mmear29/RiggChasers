@@ -79,11 +79,13 @@ pub(crate) fn pad_menu_navigation(
                 }
                 let across = (d - want * along).length();
                 // devant, et le moins de côté possible
-                Some((*e, along + across * 2.5))
+                Some((*e, *p, along + across * 2.5))
             })
-            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
-        if let Some((e, _)) = best {
+            .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap());
+        if let Some((e, p, _)) = best {
             focus.entity = Some(e);
+            // (retenu tout de suite : l'écran peut être refait avant la suite)
+            focus.last_pos = Some(p);
         }
     }
     if actions.pad_confirm {

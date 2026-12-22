@@ -51,7 +51,7 @@ pub(crate) fn spawn_skid_pair(
     for side in [-1.0_f32, 1.0] {
         let mut p = center + right * 0.85 * side;
         // (sur la piste : le camion qui passe dessus ne les emporte pas)
-        p.y = ground.terrain.height(p.x, p.z) + 0.03;
+        p.y = ground.fixed_height(p.x, p.z) + 0.03;
         let Some((mat, wide, life)) = skid_style(skid, p) else { continue };
         commands.spawn((
             Mesh3d(skid.mesh.clone()),
@@ -70,8 +70,8 @@ pub(crate) fn spawn_skid_pair(
 /// noire étirée de `a` à `b` et inclinée selon le relief. Mises bout à bout
 /// frame après frame, ces bandes forment une trace de dérapage continue.
 pub(crate) fn spawn_skid_strip(commands: &mut Commands, skid: &SkidAssets, ground: &Ground, a: Vec3, b: Vec3) {
-    let ha = ground.terrain.height(a.x, a.z);
-    let hb = ground.terrain.height(b.x, b.z);
+    let ha = ground.fixed_height(a.x, a.z);
+    let hb = ground.fixed_height(b.x, b.z);
     let dx = b.x - a.x;
     let dz = b.z - a.z;
     let len = (dx * dx + dz * dz).sqrt();
@@ -111,7 +111,7 @@ pub(crate) fn despawn_old_skids(
             commands.entity(entity).despawn();
         } else {
             let p = tf.translation;
-            tf.translation.y = ground.terrain.height(p.x, p.z) + 0.03;
+            tf.translation.y = ground.fixed_height(p.x, p.z) + 0.03;
         }
     }
 }

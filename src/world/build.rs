@@ -59,6 +59,7 @@ pub(crate) fn apply_circuit(
     mut materials: ResMut<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
     (screen, ret, graphics, surface): (Res<State<AppState>>, Res<SettingsReturn>, Res<Graphics>, Res<GroundSurface>),
+    mut pad_materials: ResMut<Assets<BoostPadMaterial>>,
 ) {
     // Le monde n'existe que pendant une partie : construit au lancement
     // (partie, essai depuis l'éditeur), retiré en revenant aux menus
@@ -85,10 +86,14 @@ pub(crate) fn apply_circuit(
     if let Some(obs) = ground.obstacles.get_mut(0) {
         *obs = build_truck_obstacle(lay.truck_u, track_height(lay.truck_u), 0.0, [RAMP_REST_ANGLE.get(); 2]);
     }
-    // le camion reste le premier obstacle ; les stations viennent après
+    // le camion reste le premier obstacle ; les stations et les
+    // tremplins viennent après
     ground.obstacles.truncate(1);
     ground.obstacles.extend(all_station_obstacles(&lay));
+    ground.obstacles.extend(all_tremplin_obstacles(&lay));
     spawn_circuit_world(&mut commands, &ground.terrain, &mut meshes, &mut materials, &asset_server, &graphics, &surface.material);
+    // Boosters (collés au sol : après tout ce sur quoi on roule)
+    spawn_boost_pads(&mut commands, &ground, &mut meshes, &mut pad_materials, &graphics);
     info!("Circuit « {} » : {:.0} m, {:.0} m de large", active.data.name, lay.length, lay.half_w * 2.0);
 }
 
@@ -223,6 +228,9 @@ pub(crate) fn spawn_circuit_world(
 
     // Stations essence
     spawn_stations(commands, &lay, asset_server);
+
+    // Tremplins
+    spawn_tremplins(commands, &lay, meshes, materials, g);
 
     // Décor posé sur la piste
     spawn_decor(commands, terrain, meshes, materials, g);
@@ -371,7 +379,7 @@ pub(crate) fn tree_on_track(lay: &TrackLayout, p: Vec2) -> bool {
 }
 
 /// Sur la piste elle-même, un objet se pose sur le sol de la piste
-fn prop_floor(lay: &TrackLayout, p: Vec2) -> f32 {
+pub(crate) fn prop_floor(lay: &TrackLayout, p: Vec2) -> f32 {
     let (u, r) = lay.uv(p);
     if r > lay.inner_r() - 0.6 && r < lay.outer_r() + 0.6 {
         lay.base_height(u, r.clamp(lay.inner_r(), lay.outer_r()))

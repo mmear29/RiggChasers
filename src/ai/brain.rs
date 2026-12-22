@@ -361,6 +361,8 @@ impl BotBrain {
                     cost += 80.0;
                 }
             }
+            cost += tremplin_lane_cost(pos, lane);
+            cost += boost_pad_lane_cost(pos, lane);
             for o in &world.oil {
                 let a = arc_signed(pos, *o);
                 if a > -2.0 && a < 40.0 && (track_r(*o) - lane).abs() < OIL_RADIUS.get() + 1.3 {

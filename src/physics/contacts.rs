@@ -34,7 +34,7 @@ pub(crate) fn obstacle_box_contact(ground: &Ground, p: Vec3) -> Option<(f32, Vec
             let candidates = [
                 (seg.v_max - v, obs.right()),
                 (v - seg.v_min, -obs.right()),
-                (u - seg.u_start, -obs.forward()),
+                (if seg.inside { f32::MAX } else { u - seg.u_start }, -obs.forward()),
                 (seg.u_end - u, obs.forward()),
             ];
             let (d, dir) = candidates

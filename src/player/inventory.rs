@@ -43,4 +43,6 @@ pub(crate) struct ActiveEffects {
     pub(crate) ram_cooldown: f32,
     /// Donut : horloge qui fait varier la vitesse de patinage des roues arrière
     pub(crate) burn_phase: f32,
+    /// Sur un booster posé au sol à l'image précédente
+    pub(crate) on_pad: bool,
 }

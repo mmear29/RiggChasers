@@ -153,6 +153,7 @@ pub(crate) fn station_obstacles(lay: &TrackLayout, s: &StationData) -> [Obstacle
         h_end: h1,
         thickness: thick,
         solid: true,
+        inside: false,
     };
     // plateforme et rampes : un sol, pas des blocs
     let floor = |s: ObstacleSegment| ObstacleSegment { solid: false, ..s };

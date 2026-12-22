@@ -247,6 +247,11 @@ impl Terrain {
                 if d >= outer {
                     continue;
                 }
+                // (un booster protège le sol, un peu au-delà de ses bords :
+                // la grille interpole entre ses points)
+                if on_boost_pad(&lay, lay.point(va, vr), 1.0) {
+                    continue;
+                }
                 let k = self.idx(ia, ir);
                 // béton : rien ne bouge ; boue : ça marque davantage. Le
                 // facteur varie en douceur d'une zone à l'autre : le creux

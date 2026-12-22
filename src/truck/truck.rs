@@ -17,6 +17,18 @@ pub(crate) struct Truck {
     pub(crate) oil_time: f32,
     /// Horloge de la chasse de l'arrière sur l'huile
     pub(crate) wobble_phase: f32,
+    /// En train de prendre un tremplin (montée, vol, retombée)
+    pub(crate) jump: Option<TruckJump>,
+}
+
+/// Le camion sur un tremplin : hauteur et vitesse verticale au-dessus de ses
+/// essieux arrière et de l'essieu de la cabine. Chaque bout suit la planche,
+/// puis part en vol libre quand elle s'arrête : l'avant décolle et retombe
+/// avant l'arrière.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TruckJump {
+    pub(crate) h: [f32; 2],
+    pub(crate) v: [f32; 2],
 }
 
 /// Roue du camion avec sa propre suspension (voir `update_truck_wheels`).
@@ -72,6 +84,7 @@ pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_ang
             h_end: TRUCK_BED_HEIGHT,
             thickness: RAMP_PHYS_THICK,
             solid: true,
+            inside: false,
             });
     }
     // Le plateau, plat, qu'on peut traverser
@@ -84,6 +97,7 @@ pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_ang
         h_end: TRUCK_BED_HEIGHT,
         thickness: TRUCK_BED_HEIGHT - TRUCK_BED_BOTTOM,
         solid: true,
+        inside: false,
     });
     // La cabine : un bloc plein, aussi haut que la vraie cabine
     segments.push(ObstacleSegment {
@@ -95,6 +109,7 @@ pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_ang
         h_end: TRUCK_CAB_HEIGHT,
         thickness: TRUCK_CAB_HEIGHT,
         solid: true,
+        inside: false,
     });
     let (anchor, yaw, _, _) = truck_pose(angle);
     let (lin_vel, angular_velocity) = truck_motion(angle, TRUCK_SPEED.get());
@@ -152,6 +167,7 @@ pub(crate) fn spawn_truck(commands: &mut Commands, asset_server: &AssetServer) {
                 speed: TRUCK_SPEED.get(),
                 oil_time: 0.0,
                 wobble_phase: 0.0,
+                jump: None,
             },
         ))
         .with_children(|p| {
@@ -198,6 +214,7 @@ pub(crate) fn update_truck_wheels(
     // braquage des roues de la cabine : angle = atan(empattement × courbure), négatif = à droite
     let wheelbase = TRUCK_BED_LEN * 0.5 + TRUCK_CAB_LEN * 0.5;
     let lay = layout();
+    let decks = truck_decks(&lay, truck_tf.translation.xz());
     let k = lay.curvature(truck.angle + wheelbase * 0.5 / lay.mid_r, lay.mid_r);
     let steer = -(wheelbase * k).atan();
     for (parent, mut tf, mut wheel, mut rot) in &mut wheel_q {
@@ -209,13 +226,104 @@ pub(crate) fn update_truck_wheels(
         }
         // Point de contact "au repos" de la roue (bas de roue), en monde
         let contact = truck_tf.transform_point(Vec3::new(wheel.local_xz.x, 0.0, wheel.local_xz.y));
-        let ground_h = ground.terrain.height(contact.x, contact.z);
+        let ground_h = ground.terrain.height(contact.x, contact.z).max(deck_height(&decks, contact.xz()).unwrap_or(f32::MIN));
         let target = (ground_h - contact.y).clamp(-TRUCK_WHEEL_TRAVEL.get(), TRUCK_WHEEL_TRAVEL.get());
         let a = TRUCK_WHEEL_K.get() * (target - wheel.offset) - TRUCK_WHEEL_DAMP.get() * wheel.vel;
         wheel.vel += a * dt;
         wheel.offset = (wheel.offset + wheel.vel * dt).clamp(-TRUCK_WHEEL_TRAVEL.get(), TRUCK_WHEEL_TRAVEL.get());
         tf.translation.y = TRUCK_WHEEL_R.get() + wheel.offset;
     }
+}
+
+/// De combien (m) la caisse peut s'enfoncer un court instant : les
+/// suspensions encaissent
+const JUMP_SINK: f32 = 0.2;
+
+/// Le camion prend un tremplin : monte dessus, décolle au bout et retombe.
+/// Renvoie faux (sans rien changer) quand il roule normalement.
+fn take_tremplin(truck: &mut Truck, ground: &Ground, probe: &Obstacle, (rear_u, cab_u): (f32, f32), clearance: &dyn Fn(f32) -> f32, dt: f32) -> bool {
+    let decks = truck_decks(&layout(), probe.anchor);
+    if decks.is_empty() && truck.jump.is_none() {
+        return false;
+    }
+    let total = TRUCK_RAMP_LEN + TRUCK_BED_LEN + TRUCK_CAB_LEN;
+    // le sol sous l'axe du camion : (u, hauteur), et s'il y a un tremplin
+    let mut over = false;
+    let steps = ((total - TRUCK_RAMP_LEN) / 0.2).ceil() as usize;
+    let floor: Vec<(f32, f32)> = (0..=steps)
+        .map(|i| {
+            let u = TRUCK_RAMP_LEN + (total - TRUCK_RAMP_LEN) * i as f32 / steps as f32;
+            let p = probe.anchor + probe.forward() * u;
+            let h = ground.terrain.height(p.x, p.y);
+            let deck = deck_height(&decks, p).filter(|d| *d > h);
+            over |= deck.is_some();
+            (u, deck.unwrap_or(h))
+        })
+        .collect();
+    let mut jump = match truck.jump {
+        Some(j) => j,
+        None if over => TruckJump { h: [rear_u, cab_u].map(|u| truck.base_y + truck.slope * u), v: [0.0; 2] },
+        None => return false,
+    };
+    // (penché, le camion tient moins de place à plat : le bas de sa cabine
+    // commence plus tôt)
+    let cos = 1.0 / truck.slope.hypot(1.0);
+    // Remonte la ligne de caisse (deux bouts) juste ce qu'il faut pour que
+    // rien ne passe sous le sol, à `sink` près
+    let clear = |h: &mut [f32; 2], sink: f32| {
+        for _ in 0..12 {
+            let mut worst = (0.001, 0.0);
+            for &(u, y) in &floor {
+                let s = (u - rear_u) / (cab_u - rear_u);
+                let miss = y - clearance(u / cos) - sink - (h[0] + (h[1] - h[0]) * s);
+                if miss > worst.0 {
+                    worst = (miss, s);
+                }
+            }
+            if worst.0 <= 0.001 {
+                break;
+            }
+            let (a, b) = ((1.0 - worst.1).max(0.0), worst.1.max(0.0));
+            for (end, share) in [(0, a), (1, b)] {
+                h[end] += worst.0 * share / (a * a + b * b);
+            }
+        }
+    };
+    let at = |u: f32| floor.iter().min_by(|a, b| (a.0 - u).abs().total_cmp(&(b.0 - u).abs())).map_or(0.0, |f| f.1);
+    let axles = [0.2, 0.8].map(|k| at(TRUCK_RAMP_LEN + TRUCK_BED_LEN * k));
+    let goal = [(axles[0] + axles[1]) * 0.5, at(cab_u)];
+    let old = jump.h;
+    let g = GRAVITY.get();
+    let flying = [0, 1].map(|e| old[e] > goal[e] + 0.05);
+    // En l'air, le camion se remet doucement à plat. Un seul bout en l'air :
+    // l'autre, encore posé, le porte en partie, il tombe donc moins vite
+    let pull = match flying {
+        [true, true] => {
+            let level = -TRUCK_JUMP_LEVEL.get() * (old[1] - old[0]) - 2.0 * TRUCK_JUMP_LEVEL.get().sqrt() * (jump.v[1] - jump.v[0]);
+            [-g - level * 0.5, -g + level * 0.5]
+        }
+        _ => [-g * TRUCK_JUMP_NOSE.get(); 2],
+    };
+    let mut free = [0.0; 2];
+    for e in 0..2 {
+        // vol libre, ou posé : on suit la planche (ou le sol) d'assez près
+        jump.v[e] += pull[e] * dt;
+        free[e] = old[e] + jump.v[e] * dt;
+        let follow = old[e] + (goal[e] - old[e]) * (1.0 - (-14.0 * dt).exp());
+        jump.h[e] = follow.max(free[e]).max(goal[e] - JUMP_SINK);
+    }
+    clear(&mut jump.h, JUMP_SINK * 0.5);
+    for e in 0..2 {
+        if jump.h[e] > free[e] + 1e-4 {
+            jump.v[e] = ((jump.h[e] - old[e]) / dt).min(TRUCK_JUMP_MAX_VY.get());
+        }
+    }
+    truck.slope = (jump.h[1] - jump.h[0]) / (cab_u - rear_u);
+    truck.base_y = jump.h[0] - truck.slope * rear_u;
+    // reposé sur la piste, plus de tremplin dessous : conduite normale
+    let down = (0..2).all(|e| jump.h[e] - goal[e] < 0.03);
+    truck.jump = (over || !down).then_some(jump);
+    true
 }
 
 /// Fait avancer le camion le long de la piste et tient `Obstacles` à jour
@@ -321,11 +429,13 @@ pub(crate) fn update_truck(
     }
     base += lift;
 
-    // Petit lissage, pour que les irrégularités ne fassent pas trembler la caisse
-    let k = 1.0 - (-12.0 * dt).exp();
     let (old_base, old_slope) = (truck.base_y, truck.slope);
-    truck.base_y += (base - truck.base_y) * k;
-    truck.slope += (slope - truck.slope) * k;
+    if !take_tremplin(&mut truck, &ground, &probe, (rear_u, axle_cab), &clearance, dt) {
+        // Petit lissage, pour que les irrégularités ne fassent pas trembler la caisse
+        let k = 1.0 - (-12.0 * dt).exp();
+        truck.base_y += (base - truck.base_y) * k;
+        truck.slope += (slope - truck.slope) * k;
+    }
     let (base_y, body_slope) = (truck.base_y, truck.slope);
 
     // Chasse : tout le camion pivote autour de sa cabine (c'est l'arrière qui part)

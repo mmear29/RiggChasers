@@ -11,6 +11,18 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 bevy_obj = "0.15"
 
+# lecture directe des manettes PlayStation (src/config/playstation.rs) ;
+# même version que gilrs, déjà utilisé par Bevy
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+] }
+
 [features]
 # banc d'essai : simulation sans fenêtre, captures, mesure des images/s
 # (voir src/banc/mod.rs et CLAUDE.md)

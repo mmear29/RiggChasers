@@ -6,3 +6,4 @@ pub(crate) mod tuning;
 pub(crate) mod knobs;
 pub(crate) mod configs;
 pub(crate) mod controls;
+pub(crate) mod playstation;

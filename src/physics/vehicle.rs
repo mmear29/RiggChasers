@@ -195,11 +195,11 @@ pub(crate) fn step_vehicle(
     // Boîtes de collision : les nôtres (dans le repère de la voiture), celles
     // du camion et celles des autres voitures (dans le monde, pour l'image)
     let car_boxes = dims.collision_boxes();
-    let truck_boxes: Vec<(Obb, usize)> = ground
+    let truck_boxes: Vec<(Obb, usize, bool)> = ground
         .obstacles
         .iter()
         .enumerate()
-        .flat_map(|(i, obs)| obs.segments.iter().filter(|s| s.solid).map(move |seg| (segment_box(obs, seg), i)))
+        .flat_map(|(i, obs)| obs.segments.iter().filter(|s| s.solid).map(move |seg| (segment_box(obs, seg), i, seg.inside)))
         .collect();
     let other_boxes: Vec<(Obb, Vec3)> = if input.collide_with_cars {
         others
@@ -315,7 +315,14 @@ pub(crate) fn step_vehicle(
             let contact = Vec3::new(center.x, gh, center.z);
             let rc = contact - com;
             // Vitesse du point de contact par rapport au sol (qui peut bouger : le camion)
-            let gvy = if on_obstacle { ground_vertical_velocity(ground, center.x, center.z) } else { 0.0 };
+            // Sur la pente d'un décor fixe, le sol « monte » sous la roue à mesure
+            // qu'on avance : sans en tenir compte, l'amortisseur prend la montée
+            // pour un rebond et la voiture s'enfonce dans la planche.
+            let gvy = if on_obstacle {
+                ground_vertical_velocity(ground, center.x, center.z)
+            } else {
+                fixed_slope_at(ground, center).dot(v.xz())
+            };
             let vp = v + w.cross(rc) - Vec3::new(gvel2.x, gvy, gvel2.y);
 
             let mut n_force = WHEEL_K.get() * x - WHEEL_C.get() * vp.y;
@@ -496,9 +503,13 @@ pub(crate) fn step_vehicle(
             let mut cb = ContactBody { com: &mut com, v: &mut v, w: &mut w, rot };
             for &(c, half, is_wheel) in &car_boxes {
                 // Camion
-                for (other, oi) in &truck_boxes {
+                for (other, oi, inside) in &truck_boxes {
                     let mine = Obb::from_local(*cb.com, rot, c - com_local, half);
                     let Some((n, depth)) = obb_overlap(&mine, other) else { continue };
+                    // (bloc caché sous un tremplin : ni son dessus ni son avant)
+                    if *inside && (n.y > 0.5 || n.dot(other.axes[0]) < -0.3) {
+                        continue;
+                    }
                     let p = contact_point(&mine, other, n);
                     if is_wheel {
                         // une roue posée dessus, ou contre une marche assez
@@ -514,7 +525,11 @@ pub(crate) fn step_vehicle(
                     // bas de caisse qui frôle le dessus d'une rampe ou du plateau
                     let glide = n.y > 0.8;
                     let (hit, slide) = cb.resolve(p, n, depth, obstacle_velocity_at(obs, p), 1.0, glide);
-                    hits.note(ImpactKind::Truck, hit, p, n, slide, our_fwd);
+                    // Une voiture à l'endroit qui attaque une pente fixe ou retombe
+                    // dessus ne s'abîme pas (comme sur la piste)
+                    if !(glide && !obs.carrier && (rot * Vec3::Y).y > LANDING_UPRIGHT.get()) {
+                        hits.note(ImpactKind::Truck, hit, p, n, slide, our_fwd);
+                    }
                 }
                 // Autres voitures (chacune résout sa moitié du contact)
                 for (other, ovel) in &other_boxes {
@@ -668,6 +683,19 @@ pub(crate) fn step_vehicle(
         ground_vel,
         spin_speed,
     }
+}
+
+/// Pente du décor fixe (tremplin, rampe de station) sur lequel roule une roue
+/// de centre `center` ; zéro sur la piste et sur le camion
+fn fixed_slope_at(ground: &Ground, center: Vec3) -> Vec2 {
+    let terrain = ground.terrain.height(center.x, center.z);
+    ground
+        .obstacles
+        .iter()
+        .filter(|o| !o.carrier && o.top_at(center.x, center.z).is_some_and(|top| top > terrain && top < center.y + 0.1))
+        .map(|o| o.gradient_at(center.x, center.z))
+        .next()
+        .unwrap_or(Vec2::ZERO)
 }
 
 /// Choc violent (vitesse d'impact `speed` dans la direction `toward`, à plat) :

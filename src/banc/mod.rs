@@ -25,6 +25,15 @@ pub(crate) fn run() {
     }
 }
 
+/// Le banc est muet, sauf avec `BANC_SON=1` (pour vérifier un son)
+fn sound(app: &mut App) {
+    if env_or("BANC_SON", 0u8) != 1 {
+        app.insert_resource(Settings { muted: true, ..default() });
+        // (et pour un son qui oublierait ce réglage)
+        app.insert_resource(bevy::audio::GlobalVolume::new(0.0));
+    }
+}
+
 fn windowed() {
     let _ = std::fs::create_dir_all(SHOTS_DIR);
     let mut app = App::new();
@@ -47,6 +56,11 @@ fn windowed() {
     .add_systems(Startup, simulation::sim_circuit)
     .add_systems(Update, bench)
     .add_systems(PostUpdate, fixed_camera.before(bevy::transform::TransformSystem::TransformPropagate));
+    sound(&mut app);
+    // BANC_MANETTE=1 : manette PlayStation lue directement, et ce qu'elle envoie
+    if env_or("BANC_MANETTE", 0u8) == 1 {
+        app.add_plugins(crate::config::playstation::PlayStationPlugin).add_systems(Update, show_pad);
+    }
     // SIM_PLAYER=drive : la voiture du joueur roule toute seule
     if std::env::var("SIM_PLAYER").is_ok() {
         app.add_systems(Update, simulation::sim_player.in_set(GameSet::Input).after(keyboard_controls));
@@ -147,4 +161,47 @@ fn fixed_camera(mut cameras: Query<&mut Transform, With<Camera3d>>) {
     for mut tf in &mut cameras {
         *tf = Transform::from_xyz(v[0], v[1], v[2]).looking_at(Vec3::new(v[3], v[4], v[5]), Vec3::Y);
     }
+}
+
+/// BANC_MANETTE=1 : écrit ce que le jeu reçoit de la manette, 4 fois par
+/// seconde, et abîme la voiture à 4 s et 6 s pour la faire vibrer
+fn show_pad(
+    time: Res<Time<Real>>,
+    windows: Query<&Window>,
+    active: Res<ActivePad>,
+    pads: Query<&Gamepad>,
+    actions: Res<Actions>,
+    mut cars: Query<&mut Health, With<LocalCar>>,
+    mut next: Local<f32>,
+    mut seen: Local<Vec<GamepadButton>>,
+) {
+    let (now, before) = (time.elapsed_secs(), time.elapsed_secs() - time.delta_secs());
+    for (at, lost) in [(4.0, 5), (6.0, 20)] {
+        if before < at && now >= at {
+            if let Ok(mut h) = cars.get_single_mut() {
+                h.hp -= lost;
+                println!("MANETTE choc de {lost} PV");
+            }
+        }
+    }
+    let pad = active.entity.and_then(|e| pads.get(e).ok());
+    if let Some(p) = pad {
+        for b in p.digital().get_just_pressed() {
+            println!("MANETTE appui {b:?}");
+            seen.push(*b);
+        }
+    }
+    if time.elapsed_secs() < *next {
+        return;
+    }
+    *next = time.elapsed_secs() + 0.25;
+    let sticks = pad.map(|p| (p.left_stick(), p.right_stick()));
+    println!(
+        "MANETTE {:?} ({} branchée(s)), fenêtre active {}, sticks {sticks:?}, direction {:.2}, boutons vus {}",
+        active.name,
+        active.count,
+        windows.iter().any(|w| w.focused),
+        actions.steer,
+        seen.len()
+    );
 }

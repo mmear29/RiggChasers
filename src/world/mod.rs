@@ -10,6 +10,9 @@ pub(crate) mod build;
 pub(crate) mod paint;
 pub(crate) mod sky;
 pub(crate) mod station;
+pub(crate) mod tremplin;
+#[allow(dead_code)] // (code produit par les dérivations de Bevy)
+pub(crate) mod boost_pad;
 #[allow(dead_code)] // (code produit par les dérivations de Bevy)
 pub(crate) mod surface;
 
@@ -20,6 +23,8 @@ pub(crate) struct WorldPlugin;
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(MaterialPlugin::<surface::GroundMaterial>::default())
+            .add_plugins(MaterialPlugin::<boost_pad::BoostPadMaterial>::default())
+            .add_systems(Update, boost_pad::update_boost_pads)
             .add_systems(PreStartup, surface::setup_ground_surface)
             .add_systems(Update, surface::update_ground_surface)
             .init_resource::<build::ActiveCircuit>()
