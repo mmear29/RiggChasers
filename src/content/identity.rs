@@ -10,9 +10,9 @@ use crate::*;
 use serde::{Deserialize, Serialize};
 use std::hash::{BuildHasher, Hasher};
 
-pub(crate) const IDENTITY_FILE: &str = "saves/identite.json";
+pub(crate) const IDENTITY_FILE: &str = saves!("identite.json");
 /// (ancien nom du fichier, relu une fois puis remplacé)
-const OLD_IDENTITY_FILE: &str = "saves/profil.json";
+const OLD_IDENTITY_FILE: &str = saves!("profil.json");
 
 #[derive(Resource, Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub(crate) struct PlayerIdentity {

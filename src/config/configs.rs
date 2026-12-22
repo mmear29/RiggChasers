@@ -24,7 +24,7 @@ pub(crate) const CONFIGS_DIR: &str = "assets/configs";
 /// Nom affiché de la config du code
 pub(crate) const DEFAULT_CONFIG: &str = "Par défaut";
 /// Config choisie pour les parties (gardée d'un lancement à l'autre)
-const CHOICE_FILE: &str = "saves/config_jeu.json";
+const CHOICE_FILE: &str = saves!("config_jeu.json");
 /// Taille maximale d'un fichier de config (aussi celle reçue de l'hôte)
 pub(crate) const CONFIG_MAX_BYTES: usize = 64 << 10;
 
@@ -239,7 +239,7 @@ struct Choice {
 }
 
 fn save_choice(id: &str) {
-    let _ = std::fs::create_dir_all("saves");
+    let _ = std::fs::create_dir_all(saves!(""));
     let _ = std::fs::write(CHOICE_FILE, serde_json::to_string_pretty(&Choice { config: id.into() }).unwrap_or_default());
 }
 

@@ -45,7 +45,7 @@ const BLOB_LIMITS: [usize; BLOB_KINDS] = [1 << 20, 64 << 10, 256 << 10, CONFIG_M
 const JOIN_TIMEOUT: Duration = Duration::from_secs(6);
 const HOST_TIMEOUT: Duration = Duration::from_secs(6);
 /// Fichier où l'on retient la dernière adresse rejointe
-const NET_FILE: &str = "saves/reseau.json";
+const NET_FILE: &str = saves!("reseau.json");
 
 /// Un joueur du salon
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -270,7 +270,7 @@ pub(crate) fn last_join_address(net: &Net) -> String {
 }
 
 fn remember_join_address(addr: &str) {
-    let _ = std::fs::create_dir_all("saves");
+    let _ = std::fs::create_dir_all(saves!(""));
     let _ = std::fs::write(NET_FILE, serde_json::json!({ "derniere_adresse": addr }).to_string());
 }
 

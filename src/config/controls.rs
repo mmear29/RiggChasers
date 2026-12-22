@@ -17,7 +17,7 @@ use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent, GamepadRum
 use bevy::input::mouse::MouseWheel;
 use serde::{Deserialize, Serialize};
 
-const CONTROLS_FILE: &str = "saves/controles.json";
+const CONTROLS_FILE: &str = saves!("controles.json");
 
 /// Ce que le joueur utilise pour jouer
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -411,7 +411,7 @@ impl Controls {
             vitesse_camera: Some(self.camera_speed),
             inverser_camera: Some(self.invert_camera_y),
         };
-        let _ = std::fs::create_dir_all("saves");
+        let _ = std::fs::create_dir_all(saves!(""));
         if let Err(e) = std::fs::write(CONTROLS_FILE, serde_json::to_string_pretty(&f).unwrap_or_default()) {
             warn!("{CONTROLS_FILE} : {e}");
         }

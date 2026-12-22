@@ -18,7 +18,7 @@ use bevy::render::view::VisibilityRange;
 use bevy::window::{PresentMode, PrimaryWindow};
 use serde::{Deserialize, Serialize};
 
-pub(crate) const GRAPHICS_FILE: &str = "saves/graphismes.json";
+pub(crate) const GRAPHICS_FILE: &str = saves!("graphismes.json");
 
 // (distances d'affichage et ombres allégées : réglages VIEW_DIST_*, SHADOW_*
 // dans config/tuning.rs, modifiables dans le menu de debug)
@@ -130,7 +130,7 @@ impl Graphics {
     }
 
     pub(crate) fn save(&self) {
-        let _ = std::fs::create_dir_all("saves");
+        let _ = std::fs::create_dir_all(saves!(""));
         if let Ok(t) = serde_json::to_string_pretty(self) {
             if let Err(e) = std::fs::write(GRAPHICS_FILE, t) {
                 warn!("Réglages graphiques non enregistrés : {e}");

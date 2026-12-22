@@ -1,0 +1,150 @@
+//! Banc d'essai du jeu, pour vérifier un changement sans jouer à la main.
+//! Compilé seulement avec `cargo run --features banc` ; il a ses propres
+//! sauvegardes (`target/banc/saves`).
+//!
+//! - par défaut : simulation accélérée sans fenêtre (simulation.rs) ;
+//! - avec `BANC_FENETRE=1` : le vrai jeu dans une fenêtre, qui lance une
+//!   partie, prend des captures, mesure les images par seconde et se ferme.
+
+mod simulation;
+
+use crate::ai::MatchSetup;
+use crate::*;
+use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+use simulation::env_or;
+
+/// Dossier des captures
+const SHOTS_DIR: &str = "target/banc/captures";
+
+pub(crate) fn run() {
+    let _ = std::fs::create_dir_all(saves!(""));
+    if env_or("BANC_FENETRE", 0u8) == 1 {
+        windowed();
+    } else {
+        simulation::run();
+    }
+}
+
+fn windowed() {
+    let _ = std::fs::create_dir_all(SHOTS_DIR);
+    let mut app = App::new();
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            title: "Ring Racers (banc d'essai)".into(),
+            present_mode: bevy::window::PresentMode::AutoNoVsync,
+            resolution: (env_or("BANC_LARGEUR", 1280.0_f32), env_or("BANC_HAUTEUR", 720.0_f32)).into(),
+            ..default()
+        }),
+        ..default()
+    }))
+    .add_plugins(GamePlugin)
+    .add_plugins((bevy_egui::EguiPlugin, bevy_obj::ObjPlugin, editor::EditorPlugin))
+    // (sans quoi le jeu ralentit quand sa fenêtre n'est pas devant)
+    .insert_resource(bevy::winit::WinitSettings {
+        focused_mode: bevy::winit::UpdateMode::Continuous,
+        unfocused_mode: bevy::winit::UpdateMode::Continuous,
+    })
+    .add_systems(Startup, simulation::sim_circuit)
+    .add_systems(Update, bench)
+    .add_systems(PostUpdate, fixed_camera.before(bevy::transform::TransformSystem::TransformPropagate));
+    // SIM_PLAYER=drive : la voiture du joueur roule toute seule
+    if std::env::var("SIM_PLAYER").is_ok() {
+        app.add_systems(Update, simulation::sim_player.in_set(GameSet::Input).after(keyboard_controls));
+    }
+    app.run();
+}
+
+/// Lance la partie, mesure et capture, puis quitte
+#[allow(clippy::too_many_arguments)]
+fn bench(
+    mut commands: Commands,
+    mut frame: Local<u32>,
+    mut playing: Local<Option<Instant>>,
+    mut times: Local<Vec<f32>>,
+    mut shots: Local<Option<Vec<f32>>>,
+    time: Res<Time<Real>>,
+    mut graphics: ResMut<Graphics>,
+    mut choice: ResMut<CarChoice>,
+    mut net: ResMut<Net>,
+    mut setup: ResMut<MatchSetup>,
+    mut next: ResMut<NextState<AppState>>,
+    mut local: Query<(&mut DrivenCar, &mut CarModel), With<LocalCar>>,
+    mut exit: EventWriter<AppExit>,
+) {
+    *frame += 1;
+    if *frame == 3 {
+        let quality = match env_or("BANC_QUALITE", "haute".to_string()).as_str() {
+            "basse" => Quality::Basse,
+            "moyenne" => Quality::Moyenne,
+            _ => Quality::Haute,
+        };
+        let mut g = quality.preset();
+        g.vsync = false;
+        g.parallax = env_or("BANC_PARALLAX", g.parallax as u8) == 1;
+        *graphics = g;
+    }
+    if *frame == 5 {
+        let model = env_or("BANC_VOITURE", 1u8).min(car_count().saturating_sub(1));
+        choice.0 = Some(model);
+        net.enabled = false;
+        net.role = Role::Host;
+        net.my_index = Some(0);
+        setup.bots = env_or("BANC_PNJ", 1u8).min(5);
+        setup.npc = setup.bots > 0;
+        setup.start_match();
+        if let Ok((mut car, mut m)) = local.get_single_mut() {
+            car.placed_as = None;
+            car.out = false;
+            m.0 = model;
+        }
+        next.set(AppState::Playing);
+        *playing = Some(Instant::now());
+    }
+    // (redonné à chaque image : lancer une partie recharge la config)
+    if let Some(sky) = std::env::var("BANC_CIEL").ok().and_then(|v| v.parse::<f64>().ok()) {
+        if SKY_CHOICE.get() as f64 != sky {
+            if let Some(e) = crate::config::knobs::find_knob("SKY_CHOICE") {
+                e.knob.set_value(&crate::config::knobs::KnobVal::Num(sky), e.min, e.max);
+            }
+        }
+    }
+    let Some(start) = *playing else { return };
+    let t = start.elapsed().as_secs_f32();
+    let duration = env_or("BANC_DUREE", 12.0_f32);
+    // instants des captures (s)
+    let shots = shots.get_or_insert_with(|| env_or("BANC_CAPTURES", "4,8".to_string()).split(',').filter_map(|s| s.trim().parse().ok()).collect());
+    if let Some(i) = shots.iter().position(|s| t >= *s) {
+        let at = shots.remove(i);
+        let file = format!("{SHOTS_DIR}/{}_{at}s.png", env_or("BANC_NOM", "capture".to_string()));
+        println!("CAPTURE {file}");
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+        return;
+    }
+    // (les premières secondes, le jeu charge et compile ses shaders)
+    if t > 3.0 {
+        times.push(time.delta_secs());
+    }
+    if t < duration || !shots.is_empty() {
+        return;
+    }
+    if !times.is_empty() {
+        times.sort_by(f32::total_cmp);
+        let mean = times.iter().sum::<f32>() / times.len() as f32;
+        let slow = times[(times.len() * 99 / 100).min(times.len() - 1)];
+        println!("IMAGES/S moyenne={:.0} pires_1%={:.0} (image moyenne {:.2} ms, {} images)", 1.0 / mean, 1.0 / slow, mean * 1000.0, times.len());
+        times.clear();
+        exit.send(AppExit::Success);
+    }
+}
+
+/// BANC_CAMERA="x,y,z,x,y,z" : caméra fixe (position, puis point visé)
+fn fixed_camera(mut cameras: Query<&mut Transform, With<Camera3d>>) {
+    let Ok(s) = std::env::var("BANC_CAMERA") else { return };
+    let v: Vec<f32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if v.len() != 6 {
+        return;
+    }
+    for mut tf in &mut cameras {
+        *tf = Transform::from_xyz(v[0], v[1], v[2]).looking_at(Vec3::new(v[3], v[4], v[5]), Vec3::Y);
+    }
+}

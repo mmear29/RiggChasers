@@ -12,6 +12,21 @@
 //! Note : le texte du HUD est en ASCII car la police par défaut de Bevy
 //! ne contient pas tous les caractères accentués.
 
+/// Fichier du dossier de sauvegarde. Le banc d'essai a le sien : il ne touche
+/// jamais aux vrais réglages du joueur.
+#[cfg(not(feature = "banc"))]
+macro_rules! saves {
+    ($file:literal) => {
+        concat!("saves/", $file)
+    };
+}
+#[cfg(feature = "banc")]
+macro_rules! saves {
+    ($file:literal) => {
+        concat!("target/banc/saves/", $file)
+    };
+}
+
 mod ai;
 mod audio;
 mod camera;
@@ -31,6 +46,9 @@ mod world;
 mod editor;
 mod content;
 mod social;
+/// Banc d'essai (`cargo run --features banc`), absent du jeu normal
+#[cfg(feature = "banc")]
+mod banc;
 
 // Tout le code du jeu voit tous les types et fonctions des modules.
 pub(crate) use content::car::*;
@@ -169,6 +187,14 @@ fn use_game_folder() {
 fn main() {
     println!("Ring Racers {}", build_stamp());
     use_game_folder();
+    #[cfg(feature = "banc")]
+    banc::run();
+    #[cfg(not(feature = "banc"))]
+    run_game();
+}
+
+#[cfg(not(feature = "banc"))]
+fn run_game() {
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {

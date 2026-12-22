@@ -1,0 +1,886 @@
+//! Simulation accélérée, sans fenêtre : un PNJ (et un joueur simulé) jouent,
+//! et le banc écrit dans la console ce qui se passe. Tout se choisit par des
+//! variables d'environnement `SIM_...` (voir CLAUDE.md).
+
+use crate::ai::{Bot, MatchSetup};
+use crate::*;
+
+pub(crate) fn env_or<T: std::str::FromStr>(k: &str, d: T) -> T {
+    std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
+}
+
+pub(super) fn run() {
+    App::new()
+        .add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin { primary_window: None, exit_condition: bevy::window::ExitCondition::DontExit, ..default() })
+                .set(bevy::render::RenderPlugin {
+                    render_creation: bevy::render::settings::WgpuSettings { backends: None, ..default() }.into(),
+                    ..default()
+                })
+                .set(bevy::log::LogPlugin { level: bevy::log::Level::ERROR, ..default() })
+                .disable::<bevy::winit::WinitPlugin>(),
+        )
+        .add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(Duration::ZERO))
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(1.0 / 60.0)))
+        .add_plugins(GamePlugin)
+        .add_systems(Update, (sim_control, sim_impacts, sim_trace, sim_trace2, sim_mask, sim_flap, sim_dump, sim_rfx, sim_state, sim_debris_truck, sim_bounds, sim_reverse, sim_voxrule, sim_truckev, sim_ram, sim_station, sim_paint).after(GameSet::Physics))
+        .add_systems(Update, sim_reset.after(GameSet::Hud))
+        .add_systems(Startup, sim_circuit)
+        .add_systems(Update, sim_watch_end)
+        .add_systems(Update, sim_player.in_set(GameSet::Input).after(keyboard_controls))
+        .add_systems(Update, sim_god)
+        .add_systems(Update, sim_killbot.after(GameSet::Physics))
+        .add_systems(Update, sim_bot_idle.after(crate::ai::bot_think).before(GameSet::Physics))
+        .add_systems(Last, sim_census)
+        .run();
+}
+
+#[derive(Default)]
+struct SimStats {
+    heals: u32,
+    on_truck_frames: u32,
+    rockets: u32,
+    boosts: u32,
+    oils: u32,
+    bot_deaths: u32,
+    player_hits: i32,
+    last_bot_hp: i32,
+    last_player_hp: i32,
+    last_inv: (u8, u8, u8),
+    last_note: &'static str,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sim_control(
+    mut frame: Local<u32>,
+    mut stats: Local<SimStats>,
+    mut choice: ResMut<CarChoice>,
+    mut net: ResMut<Net>,
+    mut setup: ResMut<MatchSetup>,
+    mut settings: ResMut<Settings>,
+    mut next: ResMut<NextState<AppState>>,
+    mut exit: EventWriter<AppExit>,
+    ground: Res<Ground>,
+    mut local: Query<(&mut DrivenCar, &mut CarModel, &mut Transform, &mut VehicleBody, &mut Health), (With<LocalCar>, Without<Bot>)>,
+    mut bots: Query<(&Bot, &Transform, &VehicleBody, &mut Health, &Inventory, &RaceProgress, &DrivenCar, &Lives), Without<LocalCar>>,
+    loose: Query<&LooseVoxel, Without<Trailing>>,
+    trailing: Query<&LooseVoxel, With<Trailing>>,
+) {
+    *frame += 1;
+    let f = *frame;
+    let frames: u32 = env_or("SIM_FRAMES", 3600);
+    let scenario: String = env_or("SIM_SCENARIO", "race".to_string());
+    if f == 2 {
+        choice.0 = Some(env_or("SIM_PMODEL", 1u8));
+        net.enabled = false;
+        net.role = Role::Host;
+        net.my_index = Some(0);
+        setup.npc = true;
+        setup.seed = std::env::var("SIM_SEED").ok().and_then(|v| v.parse().ok());
+        setup.difficulty = match env_or("SIM_LEVEL", 1u8) { 0 => Difficulty::Easy, 2 => Difficulty::Hard, _ => Difficulty::Average };
+        setup.start_match();
+        if scenario == "panels" { setup.difficulty = Difficulty::Hard; }
+        settings.freeze_npcs = env_or("SIM_FREEZE", 0u8) == 1;
+        settings.fast_truck_events = env_or("SIM_TRUCKEV", 0u8) == 1;
+        next.set(AppState::Playing);
+        if let Ok((mut d, mut m, ..)) = local.get_single_mut() {
+            d.placed_as = None;
+            m.0 = choice.0.unwrap();
+        }
+        return;
+    }
+    if scenario == "mine" && f > 200 && f % 240 == 0 {
+        if let Ok((_, btf, ..)) = bots.get_single() {
+            // une mine sous la future roue avant gauche du PNJ, 8 m devant lui
+            let dims = car_dims(0);
+            let (wx, wz) = dims.wheels[0];
+            let p = btf.transform_point(Vec3::new(wx, 0.0, wz - env_or("SIM_MINE_AHEAD", 1.5f32)));
+            let id = net.next_item_id;
+            net.next_item_id += 1;
+            net.mines.push(MineObj { id, pos: p.xz(), owner: 0 });
+            println!("[{:6.2}s] MINE posée {:?} (mines: {})", f as f32 / 60.0, p.xz(), net.mines.len());
+        }
+    }
+    if scenario == "truckmine" && f == 300 {
+        if let Some(o) = ground.obstacles.first() {
+            let t = TruckView::from_obstacle(o);
+            println!("camion u_tip={:.1} u_end={:.1}", t.u_tip, t.u_end);
+            for k in 0..3 {
+                // sur la trajectoire du camion (il tourne avec l'anneau)
+                let front = t.world(t.u_end, 0.0);
+                let r = front.length();
+                let a0 = front.y.atan2(front.x);
+                let dir = if (Vec2::new(-front.y, front.x) / r).dot(t.fwd) > 0.0 { 1.0 } else { -1.0 };
+                let a = a0 + dir * (4.0 + 8.0 * k as f32) / r;
+                let p = Vec2::new(a.cos(), a.sin()) * r;
+                let id = net.next_item_id;
+                net.next_item_id += 1;
+                net.mines.push(MineObj { id, pos: p, owner: 0 });
+            }
+            println!("[{:6.2}s] 3 MINES devant le camion", f as f32 / 60.0);
+        }
+    }
+    if scenario == "truckmine" && f % 30 == 0 {
+        let tv = ground.obstacles.first().map(TruckView::from_obstacle);
+        let d: Vec<String> = net.mines.iter().map(|m| tv.map_or(String::new(), |t| format!("{:.1}|{:.1}|{}", t.local(m.pos).0 - t.u_end, t.local(m.pos).1, ground.obstacles[0].covers(m.pos.x, m.pos.y)))).collect();
+        println!("[{:6.2}s] mines={} (devant le camion : {:?})", f as f32 / 60.0, net.mines.len(), d);
+    }
+    if scenario == "mine" && f % 30 == 0 {
+        if let Ok((_, btf, _, bh, ..)) = bots.get_single() {
+            println!("[{:6.2}s] PNJ hp={} pos={:?} mines={}", f as f32 / 60.0, bh.hp, btf.translation.xz(), net.mines.len());
+        }
+    }
+    if scenario == "kill" && f > 200 && f % 120 == 0 {
+        if let Ok((_, btf, ..)) = bots.get_single() {
+            net.booms.push(Boom { pos: btf.translation.xz() + Vec2::X * 0.5, owner: KILLER_NONE, mine: None });
+            println!("[{:6.2}s] BOOM", f as f32 / 60.0);
+        }
+    }
+    let Ok((bot, btf, bbody, mut bhealth, inv, race, bdriven, blives)) = bots.get_single_mut() else {
+        if f % 120 == 0 { println!("[{:6.2}s] (plus de PNJ)", f as f32 / 60.0); }
+        if f >= env_or("SIM_FRAMES", 3600u32) { exit.send(AppExit::Success); }
+        return;
+    };
+    // scénarios
+    if scenario == "kill" && f == 190 {
+        bhealth.shield = env_or("SIM_KILL_SHIELD", 0.0f32);
+    }
+    if scenario == "kill" && f % 60 == 0 {
+        println!("[{:6.2}s] PNJ hp={} shield={:.2}", f as f32 / 60.0, bhealth.hp, bhealth.shield);
+    }
+    if scenario == "heal" && f == 200 {
+        bhealth.hp = 35;
+    }
+    if scenario == "flap" && f == 200 {
+        bhealth.hp = 56;
+    }
+    if scenario == "rocketfx" {
+        let fw = Vec2::new(bbody.forward().x, bbody.forward().z).normalize_or_zero();
+        if f == 300 {
+            let p = btf.translation.xz();
+            let a = p.y.atan2(p.x) + 0.5;
+            let rp = Vec2::new(a.cos(), a.sin()) * 35.5;
+            let tan = Vec2::new(-a.sin(), a.cos());
+            let _ = fw;
+            for st in 0..3u8 { spawn_item(&mut net, 2, rp + Vec2::new(a.cos(), a.sin()) * (st as f32 - 1.0) * 1.5, tan, st, KILLER_NONE); }
+            println!("FIRE");
+        }
+        if f == 318 {
+            let ps: Vec<Vec2> = net.rockets.iter().map(|r| r.pos).collect();
+            net.rockets.clear();
+            for p in ps { host_explode(&mut net, p, KILLER_NONE); }
+            println!("BOOM");
+        }
+    }
+    if scenario == "flap2" {
+        for (fr, hp) in [(200u32, 90), (800, 70), (1400, 50), (2000, 30), (2600, 10)] {
+            if f == fr { bhealth.hp = hp; bhealth.immune = 0.0; println!("[{:6.2}s] PV -> {}", f as f32 / 60.0, hp); }
+        }
+    }
+    if scenario == "panels" && f == 200 {
+        bhealth.hp = 38;
+    }
+    if scenario == "panels2" {
+        for (frame, off, name) in [(300u32, Vec3::new(-2.2, 0.0, 0.0), "gauche"), (500, Vec3::new(0.0, 0.0, -2.8), "avant"), (700, Vec3::new(2.2, 0.0, 0.0), "droite")] {
+            if f == frame - 2 { bhealth.hp = 60; bhealth.immune = 0.0; }
+            if f == frame {
+                let p = btf.transform_point(off);
+                net.booms.push(Boom { pos: p.xz(), owner: KILLER_NONE, mine: None });
+                println!("[{:6.2}s] roquette côté {}", f as f32 / 60.0, name);
+            }
+        }
+    }
+    if scenario == "squat" || scenario == "squat_heal" {
+        if let (Some(obs), Ok((_, _, mut ltf, mut lbody, _))) = (ground.obstacles.first(), local.get_single_mut()) {
+            if f > 120 {
+                let p = obs.anchor + obs.forward() * (TRUCK_RAMP_LEN + TRUCK_BED_LEN * 0.5);
+                if f % 600 == 121 || f == 121 {
+                    let top = obs.top_at(p.x, p.y).unwrap_or(0.0);
+                    lbody.place(&mut ltf, Vec3::new(p.x, top + 0.05, p.y), obs.yaw);
+                    let pv = Vec2::new(-p.y, p.x) * obs.angular_velocity;
+                    lbody.vel = Vec3::new(pv.x, 0.0, pv.y);
+                }
+            }
+        }
+        if scenario == "squat_heal" && f == 200 {
+            bhealth.hp = 35;
+        }
+    }
+    // statistiques
+    if bot.brain.note != stats.last_note {
+        println!("[{:6.2}s] note: {}", f as f32 / 60.0, bot.brain.note);
+        stats.last_note = bot.brain.note;
+    }
+    let now_inv = (inv.booster, inv.oil, inv.rocket);
+    if race.zone != Zone::Use && (now_inv.0 < stats.last_inv.0 || now_inv.1 < stats.last_inv.1 || now_inv.2 < stats.last_inv.2) {
+        println!("[{:6.2}s] OBJET-HORS-ZONE zone={:?} avant={:?} apres={:?} roquettes_en_vol={} huiles={}", f as f32 / 60.0, race.zone, stats.last_inv, now_inv, net.rockets.len(), net.oil.len());
+    }
+    if race.zone == Zone::Use {
+        if now_inv.0 < stats.last_inv.0 { stats.boosts += 1; println!("[{:6.2}s] BOOST", f as f32 / 60.0); }
+        if now_inv.1 < stats.last_inv.1 { stats.oils += 1; println!("[{:6.2}s] OIL", f as f32 / 60.0); }
+        if now_inv.2 < stats.last_inv.2 { stats.rockets += 1; println!("[{:6.2}s] ROCKET", f as f32 / 60.0); }
+    }
+    stats.last_inv = now_inv;
+    if bhealth.healing { stats.on_truck_frames += 1; }
+    if bhealth.hp > stats.last_bot_hp && bhealth.healing { stats.heals += (bhealth.hp - stats.last_bot_hp) as u32; }
+    if bhealth.hp == 0 && stats.last_bot_hp > 0 { stats.bot_deaths += 1; println!("[{:6.2}s] BOT DEAD", f as f32 / 60.0); }
+    stats.last_bot_hp = bhealth.hp;
+    if let Ok((.., lh)) = local.get_single() {
+        if lh.hp < stats.last_player_hp { stats.player_hits += stats.last_player_hp - lh.hp; }
+        stats.last_player_hp = lh.hp;
+    }
+    let every: u32 = env_or("SIM_EVERY", 60);
+    if f % every == 0 {
+        let p = btf.translation;
+        let a = p.z.atan2(p.x).rem_euclid(TAU);
+        let r = p.xz().length();
+        let truck = ground.obstacles.first().map(|o| { let tv = TruckView::from_obstacle(o); let (u, v) = tv.local(p.xz()); (u, v) }).unwrap_or((0.0, 0.0));
+        let bl = loose.iter().filter(|l| Some(l.owner) != None).count();
+        let tr = trailing.iter().count();
+        println!(
+            "[{:6.2}s] goal={:?} a={:.2} r={:.1} y={:.2} spd={:.1} hp={} lives={} laps={} zone={:?} inv={:?} truck(u={:.1},v={:.2}) heal={} flip={} loose={} trail={} out={}",
+            f as f32 / 60.0, bot.brain.goal, a, r, p.y, bbody.speed, bhealth.hp, blives.0, race.laps, race.zone, now_inv, truck.0, truck.1, bhealth.healing, bbody.flipped, bl, tr, bdriven.out
+        );
+    }
+    if f >= frames {
+        println!("STATS heal_hp={} truck_s={:.1} rockets={} boosts={} oils={} bot_deaths={} player_dmg={} bot_laps={}", stats.heals, stats.on_truck_frames as f32 / 60.0, stats.rockets, stats.boosts, stats.oils, stats.bot_deaths, stats.player_hits, race.laps);
+        exit.send(AppExit::Success);
+    }
+}
+
+/// SIM_GOD : le joueur simulé a le profil Dieu
+fn sim_god(mut q: Query<(&mut PlayerProfile, &Inventory, &RaceProgress, &ActiveEffects), With<LocalCar>>, net: Res<Net>, mut last: Local<(u8, u8, u8, usize, usize, bool)>, mut f: Local<u32>) {
+    *f += 1;
+    for (mut p, inv, race, eff) in &mut q {
+        if std::env::var("SIM_GOD").is_ok() {
+            p.0 = ProfileKind::Dieu;
+        }
+        let now = (inv.booster, inv.oil, inv.rocket, net.rockets.len(), net.oil.len(), eff.boost.is_some());
+        if now.3 > last.3 || now.4 > last.4 || (now.5 && !last.5) {
+            println!("f{} JOUEUR-OBJET zone={:?} roquettes={} huiles={} boost={}", *f, race.zone, now.3, now.4, now.5);
+        }
+        *last = now;
+    }
+}
+
+/// Joueur simulé : immobile ("idle"), ou il roule sur la voie extérieure ("drive")
+pub(super) fn sim_player(mut q: Query<(&Transform, &VehicleBody, &mut VehicleControls, &ActiveEffects), With<LocalCar>>, ground: Res<Ground>, mut f: Local<u32>, mut net: ResMut<Net>) {
+    let mode: String = env_or("SIM_PLAYER", "idle".to_string());
+    let Ok((tf, body, mut c, eff)) = q.get_single_mut() else { return };
+    *c = VehicleControls::default();
+    *f += 1;
+    if std::env::var("SIM_GOD").is_ok() && *f > 200 && *f % 90 == 0 {
+        c.use_item = true;
+        c.select = Some([ItemKind::Booster, ItemKind::Oil, ItemKind::Rocket][((*f / 90) % 3) as usize]);
+    }
+    if mode == "burn" {
+        // 300..480 : frein à main + accélérateur, direction selon SIM_STEER
+        if (300..480).contains(&*f) { c.throttle = true; c.handbrake = true; c.steer = env_or("SIM_STEER", 0.0f32); }
+        if *f % 30 == 0 && (240..520).contains(&*f) {
+            let fwd = body.forward();
+            let rear = tf.translation + fwd * -1.2 + Vec3::new(-fwd.z, 0.0, fwd.x) * 0.95;
+            let _ = rear;
+            let dh: f32 = ground.terrain.heights.iter().zip(&ground.terrain.original).map(|(h, o)| (o - h).max(0.0)).sum();
+            let deep = ground.terrain.heights.iter().zip(&ground.terrain.original).map(|(h, o)| o - h).fold(0.0f32, f32::max);
+            println!("f{} BURN pos=({:.2},{:.2}) speed={:.2} yawrate={:.2} volume_creuse={:.2} plus_profond={:.3}", *f, tf.translation.x, tf.translation.z, body.speed, body.ang_vel.y, dh, deep);
+        }
+        return;
+    }
+    if mode == "donut" {
+        // 300..480 : donut ; 480..600 : on relâche le frein à main, accélérateur gardé
+        if (300..480).contains(&*f) { c.throttle = true; c.handbrake = true; c.steer = 1.0; }
+        if (480..600).contains(&*f) { c.throttle = true; }
+        if *f % 12 == 0 && (440..600).contains(&*f) {
+            println!("f{} DONUT speed={:.1} kick={:.2} boost={}", *f, body.speed, eff.donut_kick, eff.boost.is_some());
+        }
+        return;
+    }
+    if mode == "ram" {
+        c.throttle = true;
+        return;
+    }
+    if mode == "reverse" {
+        if *f > env_or("SIM_REV_AT", 260u32) { c.brake = true; c.steer = env_or("SIM_STEER", 0.0f32); }
+        return;
+    }
+    if mode == "oilstraight" {
+        c.throttle = body.speed < 22.0;
+        if *f == 470 { let p = tf.translation.xz() + body.forward().xz().normalize_or_zero() * 8.0; spawn_item(&mut net, 1, p, Vec2::ZERO, 0, KILLER_NONE); }
+        if (470..700).contains(&*f) && *f % 4 == 0 { { let fw = body.forward().xz(); let vv = body.vel.xz(); let slip = fw.angle_to(vv); println!("f{} OILS speed={:.1} slip={:.2} wob={:.2} oil_time={:.2}", *f, body.speed, slip, eff.oil_wobble, eff.oil_time); } }
+        return;
+    }
+    if mode == "oil" && *f == 400 {
+        let p = tf.translation.xz() + body.forward().xz().normalize_or_zero() * 12.0;
+        spawn_item(&mut net, 1, p, Vec2::ZERO, 0, KILLER_NONE);
+        println!("f{} OIL posée", *f);
+    }
+    if mode == "oil" && (390..620).contains(&*f) && *f % 6 == 0 {
+        println!("f{} OILFX speed={:.1} yawrate={:.2} oil_time={:.2}", *f, body.speed, body.ang_vel.y, eff.oil_time);
+    }
+    if mode == "drive" || mode == "oil" {
+        let pos = tf.translation.xz();
+        let mut lane: f32 = env_or("SIM_PLANE", 45.0);
+        if let Some(o) = ground.obstacles.first() {
+            let t = TruckView::from_obstacle(o);
+            let a = arc_signed(pos, t.world(t.u_tip, 0.0));
+            let b = arc_signed(pos, t.world(t.u_end, 0.0));
+            if a < 30.0 && b > -8.0 && (lane - 40.0).abs() < 4.0 { lane = 34.0; }
+        }
+        let a = track_angle(pos) + 12.0 / lane;
+        let target = track_point(a, lane);
+        c.steer = steer_towards(pos, body.forward().xz().normalize_or_zero(), target, 2.2, false);
+        let to_bump = wrap_pi(BUMP_CENTER - track_angle(pos)) * 40.0;
+        let v = if (-3.0..35.0).contains(&to_bump) { 20.0 } else { env_or("SIM_PSPEED", 26.0) };
+        let (th, br) = speed_control(body.speed, v, 0.5);
+        c.throttle = th;
+        c.brake = br;
+        if body.flipped { c.action = true; }
+    }
+}
+
+fn sim_impacts(mut ev: EventReader<VehicleImpact>, bots: Query<(&Transform, &VehicleBody), With<Bot>>, time: Res<Time>) {
+    if env_or("SIM_IMPACTS", 0u8) == 0 { ev.clear(); return; }
+    for e in ev.read() {
+        if env_or("SIM_IMPACTS", 0u8) == 2 { println!("   [{:.2}] IMPACT {:?} speed={:.1} point={:.2?} n={:.2?}", time.elapsed_secs(), e.kind, e.speed, e.position, e.normal); continue; }
+        if let Ok((tf, b)) = bots.get(e.entity) {
+            let up = b.rot * Vec3::Y;
+            println!("   [{:.2}] IMPACT bot {:?} speed={:.1} up.y={:.2} angvel={:.2} pos={:.1?}", time.elapsed_secs(), e.kind, e.speed, up.y, Vec3::new(b.ang_vel.x,0.0,b.ang_vel.z).length(), tf.translation);
+        }
+    }
+}
+
+fn sim_trace(q: Query<(&Transform, &VehicleBody, &VehicleControls), With<Bot>>, mut f: Local<u32>) {
+    *f += 1;
+    let a0: u32 = env_or("SIM_TRACE_FROM", 0);
+    let a1: u32 = env_or("SIM_TRACE_TO", 0);
+    if *f < a0 || *f > a1 { return; }
+    for (tf, b, c) in &q {
+        let up = b.rot * Vec3::Y;
+        let roll = b.ang_vel.dot(b.rot * Vec3::NEG_Z);
+        let pitch = b.ang_vel.dot(b.rot * Vec3::X);
+        println!("  f={} a={:.3} y={:.2} spd={:.1} vy={:.1} steer={:.2} th={} br={} up.y={:.2} roll={:.2} pitch={:.2} yawr={:.2}", *f, tf.translation.z.atan2(tf.translation.x), tf.translation.y, b.speed, b.vel.y, c.steer, c.throttle as u8, c.brake as u8, up.y, roll, pitch, b.ang_vel.y);
+    }
+}
+
+fn sim_trace2(q: Query<(&Transform, &VehicleBody, &VehicleControls, &Bot, &ActiveEffects)>, pl: Query<&Transform, With<LocalCar>>, mut f: Local<u32>, ground: Res<Ground>, truck: Query<&Truck>) {
+    *f += 1;
+    let a0: u32 = env_or("SIM_T2_FROM", 0);
+    let a1: u32 = env_or("SIM_T2_TO", 0);
+    if *f < a0 || *f > a1 || *f % 3 != 0 { return; }
+    let ppos = pl.get_single().map(|t| t.translation).unwrap_or_default();
+    for (tf, b, c, bot, fx) in &q {
+        let p = tf.translation;
+        let (tu, tv) = ground.obstacles.first().map(|o| TruckView::from_obstacle(o).local(p.xz())).unwrap_or((0.0, 0.0));
+        let hdg = ground.obstacles.first().map(|o| signed_angle(o.forward(), b.forward().xz().normalize_or_zero())).unwrap_or(0.0);
+        let relv = ground.obstacles.first().map(|o| { let t = TruckView::from_obstacle(o); let rv = b.vel.xz() - t.vel_at(p.xz()); (rv.dot(t.fwd), rv.dot(t.right)) }).unwrap_or((0.0,0.0));
+        print!(" oil_t={:.1}", truck.iter().next().map(|t| t.oil_time).unwrap_or(0.0));
+        print!("  hdg={:.3} rel=({:.2},{:.2}) y={:.2}", hdg, relv.0, relv.1, p.y);
+        println!("  t2 f={} a={:.3} r={:.1} spd={:.1} steer={:.2} th={} br={} goal={:?} dbg={:.2?} boost={} truck(u={:.1} v={:.1}) player: a={:.3} r={:.1} d={:.1}", *f, p.z.atan2(p.x), p.xz().length(), b.speed, c.steer, c.throttle as u8, c.brake as u8, bot.brain.goal, bot.brain.debug, fx.boost.is_some(), tu, tv, ppos.z.atan2(ppos.x), ppos.xz().length(), ppos.distance(p));
+    }
+}
+
+fn sim_mask(q: Query<(&CarDamage, &Health), With<Bot>>, mut last: Local<u8>, time: Res<Time>) {
+    for (d, h) in &q {
+        if d.mask != *last {
+            println!("[{:6.2}] MASK {:08b} -> {:08b} hp={}", time.elapsed_secs(), *last, d.mask, h.hp);
+            *last = d.mask;
+        }
+    }
+}
+
+fn sim_flap(q: Query<(&Transform, &PanelHinge, &CarPart)>, mut f: Local<u32>, mut maxa: Local<[f32; 8]>) {
+    if env_or("SIM_FLAP", 0u8) == 0 { return; }
+    *f += 1;
+    for (i, (t, _, _)) in q.iter().enumerate().take(8) {
+        maxa[i] = maxa[i].max(t.rotation.to_axis_angle().1);
+    }
+    if *f % 300 != 0 { return; }
+    let v: Vec<String> = q.iter().enumerate().map(|(i, (_, h, p))| format!("{:?}=max{:.2}(k{:.2},plis{})", p.kind, maxa[i.min(7)], h.knock, h.crumples)).collect();
+    println!("  FLAP {}", v.join(" "));
+    *maxa = [0.0; 8];
+}
+
+fn sim_dump(
+    mut f: Local<u32>,
+    meshes: Res<Assets<Mesh>>,
+    bots: Query<(Entity, &GlobalTransform), With<Bot>>,
+    parts: Query<(Entity, &CarPart, &Parent)>,
+    children: Query<&Children>,
+    mq: Query<(&Mesh3d, &GlobalTransform)>,
+) {
+    let at: u32 = env_or("SIM_DUMP", 0u32);
+    if at == 0 { return; }
+    *f += 1;
+    if *f != at { return; }
+    let Ok((car, cgt)) = bots.get_single() else { return };
+    let inv = cgt.affine().inverse();
+    let mut out = String::new();
+    let mut base = 1usize;
+    for (pe, part, parent) in &parts {
+        if parent.get() != car || !part.kind.is_sheet_metal() { continue; }
+        for e in children.iter_descendants(pe) {
+            let Ok((m3, gt)) = mq.get(e) else { continue };
+            let Some(mesh) = meshes.get(&m3.0) else { continue };
+            let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { continue };
+            let cols = match mesh.attribute(Mesh::ATTRIBUTE_COLOR) { Some(bevy::render::mesh::VertexAttributeValues::Float32x4(c)) => c.clone(), _ => vec![[0.5,0.5,0.5,1.0]; pos.len()] };
+            out += &format!("o {:?}\n", part.kind);
+            for (p, c) in pos.iter().zip(&cols) {
+                let w = inv.transform_point3(gt.transform_point(Vec3::from(*p)));
+                out += &format!("v {} {} {} {} {} {}\n", w.x, w.y, w.z, c[0], c[1], c[2]);
+            }
+            let idx: Vec<usize> = mesh.indices().map(|i| i.iter().collect()).unwrap_or_default();
+            for t in idx.chunks(3) { if t.len()==3 { out += &format!("f {} {} {}\n", t[0]+base, t[1]+base, t[2]+base); } }
+            base += pos.len();
+        }
+    }
+    std::fs::write(std::env::var("SIM_DUMP_FILE").unwrap_or("target/banc/dump.obj".into()), out).ok();
+    println!("DUMPED");
+}
+
+fn sim_rfx(q: Query<&ShortLived>, t: Query<&RocketTrail>, r: Query<(&RocketVisual, &Transform)>, mut f: Local<u32>) {
+    if env_or("SIM_SCENARIO", "race".to_string()) != "rocketfx" { return; }
+    *f += 1;
+    if *f % 5 == 0 && *f > 290 && *f < 700 {
+        let rv: Vec<String> = r.iter().map(|(v, tf)| format!("{}:{:.1},{:.1},{:.1}", v.style, tf.translation.x, tf.translation.y, tf.translation.z)).collect();
+        println!("f{} CHIPS {} TRAIL {} R {:?}", *f, q.iter().count(), t.iter().count(), rv);
+    }
+}
+
+fn sim_state(screen: Res<State<AppState>>, outcome: Res<MatchOutcome>, debris: Query<&Transform, With<Debris>>, ground: Res<Ground>, mut f: Local<u32>) {
+    *f += 1;
+    if screen.is_changed() { println!("f{} ETAT {:?} gagné={}", *f, screen.get(), outcome.won); }
+    if *f % 600 == 0 {
+        let on_truck = debris.iter().filter(|t| ground.obstacles.iter().any(|o| o.top_at(t.translation.x, t.translation.z).is_some_and(|top| t.translation.y > top - 0.3))).count();
+        println!("f{} DEBRIS total={} sur_camion={}", *f, debris.iter().count(), on_truck);
+    }
+}
+
+fn sim_debris_truck(mut commands: Commands, fx: Res<FxAssets>, ground: Res<Ground>, debris: Query<&Transform, With<Debris>>, mut f: Local<u32>) {
+    if env_or("SIM_SCENARIO", "race".to_string()) != "debris" { return; }
+    *f += 1;
+    let Some(o) = ground.obstacles.first() else { return };
+    if *f == 300 {
+        for k in 0..40 {
+            let u = TRUCK_RAMP_LEN + (k % 10) as f32 * 0.9;
+            let v = ((k / 10) as f32 - 1.5) * 0.4;
+            let p = o.anchor + o.forward() * u + o.right() * v;
+            let y = o.top_at(p.x, p.y).unwrap_or(0.0) + 1.5;
+            commands.spawn((Mesh3d(fx.voxel_mesh.clone()), Transform::from_xyz(p.x, y, p.y), Debris { vel: Vec3::ZERO, ang_vel: Vec3::ZERO, age: 0.0, half_h: 0.07, resting: false }));
+        }
+        println!("DEBRIS lâchés sur le plateau");
+    }
+    if *f == 300 + 240 || *f == 300 + 900 {
+        let mut inside = 0; let mut ys = Vec::new();
+        for t in &debris {
+            let (u, v) = o.local(t.translation.x, t.translation.z);
+            let (u0, u1) = o.segments.iter().fold((f32::MAX, f32::MIN), |(a, b), s| (a.min(s.u_start), b.max(s.u_end)));
+            if u >= u0 && u <= u1 && v.abs() <= o.half_width { inside += 1; }
+            ys.push(t.translation.y - ground.terrain.height(t.translation.x, t.translation.z));
+        }
+        let maxy = ys.iter().cloned().fold(0.0_f32, f32::max);
+        println!("f{} DEBRIS n={} dans_emprise={} hauteur_max_au_dessus_sol={:.2}", *f, debris.iter().count(), inside, maxy);
+    }
+}
+
+fn sim_bounds(mut commands: Commands, fx: Res<FxAssets>, ground: Res<Ground>, q: Query<&Transform, With<Debris>>, mut f: Local<u32>) {
+    if env_or("SIM_SCENARIO", "race".to_string()) != "bounds" { return; }
+    *f += 1;
+    if *f == 200 {
+        for k in 0..60 {
+            let a = k as f32 * 0.1;
+            let r = if k % 2 == 0 { OUTER_R - 0.5 } else { INNER_R + 0.5 };
+            let out = if k % 2 == 0 { 1.0 } else { -1.0 };
+            let p = Vec3::new(a.cos() * r, if k % 3 == 0 { -3.0 } else { 1.0 }, a.sin() * r);
+            let vel = Vec3::new(a.cos(), 0.3, a.sin()) * out * 40.0 + Vec3::Y * if k % 5 == 0 { -30.0 } else { 0.0 };
+            commands.spawn((Mesh3d(fx.voxel_mesh.clone()), Transform::from_translation(p), Debris { vel, ang_vel: Vec3::ZERO, age: 0.0, half_h: 0.075, resting: false }));
+        }
+    }
+    if *f == 202 || *f == 260 || *f == 500 {
+        let bad = q.iter().filter(|t| { let r = t.translation.xz().length(); r < INNER_R || r > OUTER_R || t.translation.y < ground.terrain.height(t.translation.x, t.translation.z) - 0.02 }).count();
+        println!("f{} BOUNDS n={} hors_zone={}", *f, q.iter().count(), bad);
+    }
+}
+
+fn sim_reverse(
+    mut q: Query<(&mut Transform, &mut VehicleBody, &mut DrivenCar, &mut CarSteer, &CarModel), With<LocalCar>>,
+    ground: Res<Ground>,
+    mut f: Local<u32>,
+    mut last: Local<Vec<(f32, f32)>>,
+) {
+    if env_or("SIM_SCENARIO", "race".to_string()) != "reverse" { return; }
+    *f += 1;
+    let Ok((mut tf, mut body, _d, _s, model)) = q.get_single_mut() else { return };
+    let Some(o) = ground.obstacles.first() else { return };
+    let v0: f32 = env_or("SIM_V", 0.0f32);
+    let yaw_off: f32 = env_or("SIM_YAW", 0.0f32);
+    if *f == 150 {
+        let u = TRUCK_RAMP_LEN + TRUCK_BED_LEN * env_or("SIM_UFRAC", 0.55f32);
+        let p = o.anchor + o.forward() * u + o.right() * v0;
+        let y = o.top_at(p.x, p.y).unwrap_or(0.0) + 0.3;
+        body.place(&mut tf, Vec3::new(p.x, y, p.y), o.yaw + yaw_off);
+        // emportée par le camion
+        body.vel = Vec3::new(-p.y, 0.0, p.x) * o.angular_velocity;
+        body.ang_vel = Vec3::Y * -o.angular_velocity;
+        println!("PLACÉE sur le plateau u={u:.2} v={v0:.2} modèle={}", model.0);
+    }
+    if *f > 150 && *f % 6 == 0 && *f < 150 + 60 * 8 {
+        let (u, v) = o.local(tf.translation.x, tf.translation.z);
+        let gh = ground.terrain.height(tf.translation.x, tf.translation.z);
+        println!("f{} REV u={:.2} v={:.2} y-sol={:.2} speed={:.2} pitch={:.2} modes={:?}", *f, u, v, tf.translation.y - gh, body.speed, (body.rot * Vec3::NEG_Z).y, body.contact_modes);
+        last.push((u, body.speed));
+    }
+}
+
+fn sim_voxrule(
+    bots: Query<(Entity, &Health), With<Bot>>,
+    loose: Query<&LooseVoxel>,
+    trailing: Query<&LooseVoxel, With<Trailing>>,
+    mut f: Local<u32>,
+) {
+    if env_or("SIM_VOXLOG", 0u8) == 0 { return; }
+    *f += 1;
+    if *f % 60 != 0 { return; }
+    for (e, h) in &bots {
+        let all = loose.iter().filter(|l| l.owner == e).count();
+        let bag = trailing.iter().filter(|l| l.owner == e).count();
+        println!("f{} VOX hp={} perdus={} voxels_au_sol+sac={} sac={} credit={:.1} soins={}", *f, h.hp, h.voxels_lost, all, bag, h.heal_credit, h.healing);
+    }
+}
+
+fn sim_truckev(
+    mut ev: ResMut<TruckEvent>,
+    crates: Query<&Transform, With<TowCrate>>,
+    smoke: Query<(), With<HeavySmoke>>,
+    net: Res<Net>,
+    ground: Res<Ground>,
+    bots: Query<(&Transform, &Health), With<Bot>>,
+    me: Query<(&Transform, &Health), With<LocalCar>>,
+    mud: Query<(), With<MudBlob>>,
+    cables: Query<&Transform, With<TowCable>>,
+    mut worst: Local<f32>,
+    mut f: Local<u32>,
+) {
+    if env_or("SIM_TRUCKEV", 0u8) == 0 { return; }
+    if *f == 0 { *worst = 9.0; }
+    for t in &cables {
+        if t.translation == Vec3::ZERO { continue; }
+        let dir = t.rotation * Vec3::Y;
+        let l = t.scale.y;
+        for i in 0..=10 {
+            let p = t.translation + dir * l * (i as f32 / 10.0 - 0.5);
+            let gap = p.y - ground.terrain.height(p.x, p.z);
+            if gap < *worst { *worst = gap; }
+        }
+    }
+    *f += 1;
+    if *f == 100 { ev.count = env_or("SIM_EVCOUNT", 0u32); }
+    if *f % env_or("SIM_EVEVERY", 60u32) != 0 { return; }
+    let obs = ground.obstacles.first();
+    let c = crates.get_single().ok().map(|t| {
+        let d = obs.map_or(0.0, |o| { let h = o.anchor; (t.translation.xz() - h).length() });
+        let up = t.rotation * Vec3::Y;
+        let flat = [Vec3::X, Vec3::Y, Vec3::Z].iter().map(|a| (t.rotation * *a).y.abs()).fold(0.0f32, f32::max);
+        let bump = ground.terrain.heights.iter().zip(&ground.terrain.original).map(|(h, o)| h - o).fold(0.0f32, f32::max);
+        format!("caisse=({:.1},{:.1},{:.1}) dist_camion={:.1} haut=({:.2},{:.2},{:.2}) bosse_max={:.2} plat={:.2}", t.translation.x, t.translation.y, t.translation.z, d, up.x, up.y, up.z, bump, flat)
+    });
+    let b = bots.iter().next().map(|(t, h)| (t.translation.xz(), h.hp));
+    let m = me.get_single().ok().map(|(t, h)| (t.translation.xz(), h.hp));
+    if *f % 300 == 0 { println!("f{} CABLE pire_ecart_sol={:.3} morceaux={}", *f, *worst, cables.iter().count()); *worst = 9.0; }
+    println!("f{} EV {:?} reste={:.0} prochain={:.0} {} fumee={} huile={} boue={} pnj={:?} moi={:?}", *f, ev.active, ev.time_left, ev.next_in, c.unwrap_or_default(), smoke.iter().count(), net.oil.len(), mud.iter().count(), b, m);
+}
+
+fn sim_station(
+    mut me: Query<(&mut Transform, &mut VehicleBody, &Health), (With<LocalCar>, Without<Bot>)>,
+    ground: Res<Ground>,
+    active: Res<ActiveCircuit>,
+    mut f: Local<u32>,
+    mut parked: EventReader<CarParked>,
+    mut left: EventReader<CarLeftBay>,
+) {
+    if env_or("SIM_SCENARIO", "race".to_string()) != "station" { return; }
+    *f += 1;
+    for p in parked.read() { println!("f{} GARE slot={} station={} place={}", *f, p.slot, p.station, p.bay + 1); }
+    for p in left.read() { println!("f{} PARTI slot={} place={}", *f, p.slot, p.bay + 1); }
+    let Ok((mut tf, mut body, hp)) = me.get_single_mut() else { return };
+    let Some(s) = active.data.stations.first().cloned() else { return };
+    let yaw_car = |dir: Vec2| (-dir.x).atan2(-dir.y);
+    let (ea, _) = s.axes();
+    let lay = layout();
+    // 1) garé dans la place 2, à l'arrêt
+    if *f == 200 {
+        let p = s.world(2.75, 2.4);
+        println!("station sur la piste={} sol station={:.2} sol piste={:.2}", station_on_track(&lay, &s), ground_height_at(&ground, p.x, p.y), ground.terrain.height(p.x, p.y));
+        body.place(&mut tf, Vec3::new(p.x, ground_height_at(&ground, p.x, p.y) + 0.5, p.y), yaw_car(ea));
+    }
+    // 2) on repart en avançant, puis droit dans une pompe (de côté)
+    if *f == 400 {
+        let p = s.world(2.75, 4.5);
+        let (_, eb) = s.axes();
+        body.place(&mut tf, Vec3::new(p.x, ground_height_at(&ground, p.x, p.y) + 0.5, p.y), yaw_car(-eb));
+        body.vel = Vec3::new(-eb.x, 0.0, -eb.y) * 8.0;
+        println!("f{} vers la pompe à 8 m/s, PV {}", *f, hp.hp);
+    }
+    // 3) entrée par la rampe à 15 m/s dans le sens de circulation
+    if *f == 600 {
+        let p = s.world(-12.0, -6.0);
+        body.place(&mut tf, Vec3::new(p.x, ground_height_at(&ground, p.x, p.y) + 0.5, p.y), yaw_car(ea));
+        body.vel = Vec3::new(ea.x, 0.0, ea.y) * 15.0;
+        println!("f{} par la rampe à 15 m/s, PV {}", *f, hp.hp);
+    }
+    if (200..900).contains(&*f) && (*f % 20 == 0 || (600..616).contains(&*f)) {
+        let p = tf.translation;
+        let (a, b) = s.local(p.xz());
+        println!("f{} a={:.1} b={:.1} y-sol={:.2} sol={:.2} v={:.1} PV {}", *f, a, b, p.y - ground.terrain.height(p.x, p.z), ground_height_at(&ground, p.x, p.z), body.vel.xz().length(), hp.hp);
+    }
+}
+
+fn sim_paint(
+    mut me: Query<(&mut Transform, &mut VehicleBody, &Health), (With<LocalCar>, Without<Bot>)>,
+    ground: Res<Ground>,
+    mut f: Local<u32>,
+) {
+    if env_or("SIM_SCENARIO", "race".to_string()) != "paint" { return; }
+    *f += 1;
+    let Ok((mut tf, mut body, hp)) = me.get_single_mut() else { return };
+    let start = |deg: f32, r: f32| { let a = deg.to_radians(); Vec2::new(r * a.cos(), r * a.sin()) };
+    let launch = |tf: &mut Transform, body: &mut VehicleBody, p: Vec2, dir: Vec2, v: f32| {
+        body.place(tf, Vec3::new(p.x, ground_height_at(&ground, p.x, p.y) + 0.4, p.y), (-dir.x).atan2(-dir.y));
+        body.vel = Vec3::new(dir.x, 0.0, dir.y) * v;
+    };
+    let a250 = 250f32.to_radians();
+    let a210 = 210f32.to_radians();
+    if *f == 200 { launch(&mut tf, &mut body, start(250.0, 42.0), -Vec2::new(a250.cos(), a250.sin()), 10.0); println!("GOMME : vers l'intérieur à 250°"); }
+    if *f == 400 { launch(&mut tf, &mut body, start(210.0, 44.0), Vec2::new(a210.cos(), a210.sin()), 10.0); println!("ROUTE : vers l'extérieur à 210°"); }
+    if *f > 200 && *f % 10 == 0 && *f < 650 {
+        let p = tf.translation.xz();
+        let lay = layout();
+        println!("f{} r={:.1} bord={:.2} zone={:?} v={:.1} PV {} sol={:.2}", *f, p.length(), lay.edge_distance(p), zone_at_point(p), body.vel.xz().length(), hp.hp, ground.terrain.height(p.x, p.y));
+    }
+}
+
+fn sim_ram(
+    mut me: Query<(&mut Transform, &mut VehicleBody, &mut ActiveEffects, &Health), (With<LocalCar>, Without<Bot>)>,
+    mut bot: Query<(&mut Transform, &mut VehicleBody, &mut Health, &mut ActiveEffects), (With<Bot>, Without<LocalCar>)>,
+    ground: Res<Ground>,
+    mut f: Local<u32>,
+    waves: Query<(), With<Shockwave>>,
+    bubbles: Query<(), With<ShieldBubble>>,
+    pops: Query<(), With<ShieldPop>>,
+) {
+    if env_or("SIM_SCENARIO", "race".to_string()) != "ram" { return; }
+    *f += 1;
+    let (Ok((mut mtf, mut mb, mut me_eff, mh)), Ok((mut btf, mut bb, mut bh, mut b_eff))) = (me.get_single_mut(), bot.get_single_mut()) else { return };
+    let a0: f32 = 2.4;
+    let lateral: f32 = env_or("SIM_RAM_OFF", 0.0f32);
+    if *f == 300 {
+        let r = 40.0;
+        let p = Vec3::new(r * a0.cos(), 0.0, r * a0.sin());
+        let h = ground_height_at(&ground, p.x, p.z);
+        bb.place(&mut btf, Vec3::new(p.x, h + 0.2, p.z), std::f32::consts::PI - a0);
+        let a1 = a0 - 12.0 / r;
+        let rb = r + lateral;
+        let q = Vec3::new(rb * a1.cos(), 0.0, rb * a1.sin());
+        let hq = ground_height_at(&ground, q.x, q.z);
+        let dir = (Vec3::new(p.x, 0.0, p.z) - Vec3::new(q.x, 0.0, q.z)).normalize();
+        let yaw = (-dir.x).atan2(-dir.z);
+        mb.place(&mut mtf, Vec3::new(q.x, hq + 0.2, q.z), yaw);
+        let speed: f32 = env_or("SIM_RAM_SPEED", 28.0f32);
+        mb.vel = dir * speed;
+        if env_or("SIM_RAM_BOOST", 1u32) == 1 {
+            me_eff.boost = Some(Timer::from_seconds(3.0, TimerMode::Once));
+        }
+        // le PNJ fonce aussi vers nous (face à face), au boost ou non
+        let bot_speed: f32 = env_or("SIM_RAM_BOT_SPEED", 0.0f32);
+        if bot_speed > 0.0 {
+            bb.place(&mut btf, Vec3::new(p.x, h + 0.2, p.z), yaw + std::f32::consts::PI);
+            bb.vel = -dir * bot_speed;
+            if env_or("SIM_RAM_BOT_BOOST", 0u32) == 1 {
+                b_eff.boost = Some(Timer::from_seconds(3.0, TimerMode::Once));
+            }
+        }
+        bh.hp = env_or("SIM_RAM_BOT_HP", bh.hp);
+        bh.shield = env_or("SIM_RAM_BOT_SHIELD", 0.0f32);
+        println!("RAM départ : moi {} PV, pnj {} PV", mh.hp, bh.hp);
+    }
+    if (*f > 300 && *f < 400 && (*f % 4 == 0 || std::env::var("SIM_RAM_ALL").is_ok())) || (655..700).contains(&*f) {
+        println!("f{} RAM dist={:.1} | pnj hp={} y={:.2} vy={:.1} v={:.1} | moi hp={} v={:.1} | ondes={} bulles={} pops={} shield={:.2}", *f, mtf.translation.distance(btf.translation), bh.hp, btf.translation.y - ground_height_at(&ground, btf.translation.x, btf.translation.z), bb.vel.y, bb.vel.xz().length(), mh.hp, mb.vel.xz().length(), waves.iter().count(), bubbles.iter().count(), pops.iter().count(), bh.shield);
+    }
+}
+
+fn sim_reset(
+    mut setup: ResMut<crate::ai::MatchSetup>,
+    ground: Res<Ground>,
+    net: Res<Net>,
+    debris: Query<(), With<Debris>>,
+    loose: Query<(), With<LooseVoxel>>,
+    skids: Query<(), With<SkidMark>>,
+    mud: Query<(), With<MudBlob>>,
+    me: Query<(&Transform, &Health, &DrivenCar), With<LocalCar>>,
+    bots: Query<&Transform, With<Bot>>,
+    truck: Query<&Truck>,
+    mut f: Local<u32>,
+) {
+    let at: u32 = env_or("SIM_RESET_AT", 0u32);
+    if at == 0 { return; }
+    *f += 1;
+    if *f == at || *f == at - 1 || *f == at + 2 || *f == at + 60 {
+        let vol: f32 = ground.terrain.heights.iter().zip(&ground.terrain.original).map(|(h, o)| (h - o).abs()).sum();
+        let wear: f32 = ground.terrain.wear.iter().sum();
+        let m = me.get_single().ok().map(|(t, h, d)| (t.translation, h.hp, d.placed_as));
+        let b: Vec<Vec3> = bots.iter().map(|t| t.translation).collect();
+        println!("f{} RESET debris={} voxels={} traces={} boue={} huile={} roquettes={} sol_modifie={:.1} usure={:.1} camion={:?} moi={:?} pnj={:?}", *f, debris.iter().count(), loose.iter().count(), skids.iter().count(), mud.iter().count(), net.oil.len(), net.rockets.len(), vol, wear, truck.get_single().ok().map(|t| t.angle), m, b);
+    }
+    if *f == at {
+        setup.start_match();
+    }
+}
+
+pub(super) fn sim_circuit(mut active: ResMut<ActiveCircuit>, mut mode: ResMut<ActiveModeId>) {
+    if std::env::var("SIM_LIST").is_ok() {
+        for c in cars().iter() { println!("VOITURE {} « {} » roue={} com={} roquette={}", c.id, c.name, c.wheels.radius, c.com_y, c.rocket_style); }
+        for m in modes().iter() { println!("MODE-DISPO {} « {} » {} dégâts×{} sons={:?}", m.id, m.name, m.summary(), m.tuning.damage_mult, m.assets); }
+        let (_, e1) = load_cars(); let (_, e2) = load_modes();
+        for e in e1.iter().chain(&e2) { println!("REFUS {e}"); }
+    }
+    if let Ok(m) = std::env::var("SIM_MODE") {
+        mode.set(&m);
+        println!("MODE {} : {}", active_mode().name, active_mode().summary());
+    }
+    if let Ok(dir) = std::env::var("SIM_EXPORT_CONTENT") {
+        std::fs::create_dir_all(format!("{dir}/cars")).unwrap();
+        std::fs::create_dir_all(format!("{dir}/modes")).unwrap();
+        for c in builtin_cars() {
+            std::fs::write(format!("{dir}/cars/{}.json", c.id), c.to_json()).unwrap();
+        }
+        for m in builtin_modes() {
+            std::fs::write(format!("{dir}/modes/{}.json", m.id), m.to_json()).unwrap();
+        }
+        println!("EXPORT CONTENU {dir}");
+    }
+    let Ok(c) = std::env::var("SIM_CIRCUIT") else { return };
+    let mut data = if c.ends_with(".json") {
+        CircuitData::from_json(&std::fs::read_to_string(&c).expect("fichier")).expect("circuit")
+    } else {
+        let p = ShapePreset::ALL.into_iter().find(|p| p.id() == c).expect("forme inconnue");
+        CircuitData::from_preset(p, env_or("SIM_SIZE", 1.0f32), env_or("SIM_STRETCH", 1.0f32))
+    };
+    if let Ok(w) = std::env::var("SIM_WIDTH") { data.track_width = w.parse().unwrap(); }
+    if env_or("SIM_BUMP", 0u8) == 1 {
+        data.bumps.push(BumpData { at: 0.27, offset: 0.0, length: 12.0, width: 60.0, height: 2.0 });
+        data.bumps.push(BumpData { at: 0.75, offset: 0.0, length: 20.0, width: 60.0, height: -1.5 });
+    }
+    if let Ok(out) = std::env::var("SIM_EXPORT") {
+        data.name = "Stade d'exemple".into();
+        data.start = 0.02;
+        data.truck_start = 0.32;
+        data.zones = vec![
+            ZoneData { kind: ZoneKind::Pickup, soil: Soil::Grass, start: 0.0, end: 0.22 },
+            ZoneData { kind: ZoneKind::Neutral, soil: Soil::Concrete, start: 0.22, end: 0.47 },
+            ZoneData { kind: ZoneKind::Use, soil: Soil::Mud, start: 0.47, end: 0.92 },
+            ZoneData { kind: ZoneKind::Neutral, soil: Soil::Grass, start: 0.92, end: 1.0 },
+        ];
+        data.bumps = vec![
+            BumpData { at: 0.3, offset: 0.0, length: 12.0, width: 40.0, height: 2.0 },
+            BumpData { at: 0.62, offset: -3.5, length: 8.0, width: 8.0, height: 0.7 },
+            BumpData { at: 0.68, offset: 3.5, length: 8.0, width: 8.0, height: 0.7 },
+            BumpData { at: 0.8, offset: 0.0, length: 18.0, width: 40.0, height: -1.4 },
+        ];
+        // des arbres tout autour, et deux rochers
+        for (x, z, r) in [(-95.0, 0.0, 14.0), (95.0, 0.0, 14.0), (0.0, -60.0, 20.0), (0.0, 62.0, 20.0), (0.0, 0.0, 12.0), (-40.0, 0.0, 9.0), (40.0, 0.0, 9.0)] {
+            data.props.painted.push(PaintStroke { prop: PROP_TREE.into(), x, z, radius: r, density: 1.2 });
+        }
+        data.props.objects.push(PropObject { model: "props/rocher.obj".into(), pos: [-20.0, 0.0, 0.0], rot: [0.0, 30.0, 0.0], scale: 2.0 });
+        data.props.objects.push(PropObject { model: "props/rocher.obj".into(), pos: [22.0, 0.0, 3.0], rot: [0.0, -60.0, 0.0], scale: 1.4 });
+        std::fs::write(&out, data.to_json()).unwrap();
+        println!("EXPORT {out}");
+    }
+    let lay = TrackLayout::build(&data);
+    println!("CIRCUIT {} longueur={:.0} mid_r={:.1} problemes={:?}", c, lay.length, lay.mid_r, lay.problems());
+    active.set("sim", data);
+}
+
+fn sim_watch_end(
+    state: Res<State<AppState>>,
+    outcome: Res<crate::game::MatchOutcome>,
+    me: Query<(&Lives, &RaceProgress), With<LocalCar>>,
+    bots: Query<(&Lives, &RaceProgress), With<crate::ai::Bot>>,
+    mut f: Local<u32>,
+    mut done: Local<bool>,
+) {
+    *f += 1;
+    if *f % 1000 == 0 {
+        let m = me.get_single().ok().map(|(l, r)| (l.0, r.laps));
+        let b: Vec<(u8, u32)> = bots.iter().map(|(l, r)| (l.0, r.laps)).collect();
+        println!("f{} VIES/TOURS moi={:?} pnj={:?}", *f, m, b);
+    }
+    if *state.get() == AppState::GameOver && !*done {
+        *done = true;
+        println!("f{} FIN {}", *f, if outcome.won { "gagné" } else { "perdu" });
+    }
+}
+
+
+/// SIM_CENSUS=N : toutes les N images, inventaire de ce qui serait dessiné
+fn sim_census(
+    q: Query<(Entity, &Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>, Has<bevy::pbr::NotShadowCaster>, Option<&Parent>)>,
+    all: Query<Entity>,
+    meshes: Res<Assets<Mesh>>,
+    mats: Res<Assets<StandardMaterial>>,
+    names: Query<&Name>,
+    mut f: Local<u32>,
+) {
+    *f += 1;
+    let every: u32 = env_or("SIM_CENSUS", 0);
+    if every == 0 || *f % every != 0 { return; }
+    use std::collections::HashMap;
+    let mut by_mesh: HashMap<AssetId<Mesh>, (u32, usize)> = HashMap::new();
+    let mut mat_ids = std::collections::HashSet::new();
+    let mut tris = 0usize;
+    let mut casters = 0u32;
+    let mut casters_tris = 0usize;
+    let mut blend = 0u32;
+    let mut pairs = std::collections::HashSet::new();
+    for (_, m, mat, nsc, _) in &q {
+        let t = meshes.get(&m.0).map(|mm| mm.indices().map(|i| i.len()).unwrap_or(mm.count_vertices()) / 3).unwrap_or(0);
+        tris += t;
+        let e = by_mesh.entry(m.0.id()).or_insert((0, t));
+        e.0 += 1;
+        if let Some(mat) = mat { mat_ids.insert(mat.0.id()); pairs.insert((m.0.id(), mat.0.id())); if mats.get(&mat.0).is_some_and(|x| matches!(x.alpha_mode, AlphaMode::Blend)) { blend += 1; } }
+        if !nsc { casters += 1; casters_tris += t; }
+    }
+    let _ = names;
+    println!("f{} CENSUS entites={} maillages_dessines={} maillages_distincts={} materiaux_distincts={} lots(maillage+materiau)={} triangles={} ombres: {} objets / {} triangles, transparents={} ; assets: {} maillages, {} materiaux",
+        *f, all.iter().count(), q.iter().count(), by_mesh.len(), mat_ids.len(), pairs.len(), tris, casters, casters_tris, blend, meshes.len(), mats.len());
+    let mut v: Vec<_> = by_mesh.into_iter().collect();
+    v.sort_by_key(|(_, (n, t))| std::cmp::Reverse(*n as usize * t.max(&1)));
+    for (_, (n, t)) in v.iter().take(8) {
+        println!("    {} x {} triangles = {}", n, t, *n as usize * t);
+    }
+}
+
+
+/// SIM_BOT_IDLE=1 : le PNJ ne touche plus à ses commandes (mais sa physique tourne)
+fn sim_bot_idle(mut q: Query<&mut VehicleControls, With<Bot>>) {
+    if std::env::var("SIM_BOT_IDLE").is_ok() {
+        for mut c in &mut q {
+            *c = VehicleControls::default();
+        }
+    }
+}
+
+
+/// SIM_KILLBOT=1 : toutes les 90 images (après 200), le joueur élimine le PNJ
+fn sim_killbot(mut q: Query<(&mut Health, &mut Lives, &mut ActiveEffects), With<Bot>>, mut f: Local<u32>) {
+    if std::env::var("SIM_KILLBOT").is_err() { return; }
+    *f += 1;
+    if *f > 200 && *f % 90 == 0 {
+        for (mut h, mut l, mut e) in &mut q {
+            if h.dead { continue; }
+            h.immune = 0.0;
+            h.hit_by(0);
+            if h.damage(500) { knock_out(&mut l, &mut e); }
+            println!("f{} KILLBOT vies restantes {}", *f, l.0);
+        }
+    }
+}
