@@ -79,7 +79,7 @@ pub(crate) fn setup_backdrop(mut commands: Commands, asset_server: Res<AssetServ
 pub(crate) fn scene_presence(
     screen: Res<State<AppState>>,
     ret: Res<SettingsReturn>,
-    mut cam3d: Query<&mut Camera, (With<Camera3d>, Without<UiCamera>)>,
+    mut cam3d: Query<&mut Camera, (With<Camera3d>, Without<UiCamera>, Without<crate::world::station_lights::MirrorCamera>)>,
     mut ui_cam: Query<&mut Camera, With<UiCamera>>,
     mut backdrop: Query<&mut Visibility, With<MenuBackdrop>>,
     winit: Option<ResMut<WinitSettings>>,

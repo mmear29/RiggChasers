@@ -10,6 +10,8 @@ pub(crate) mod build;
 pub(crate) mod paint;
 pub(crate) mod sky;
 pub(crate) mod station;
+#[allow(dead_code)] // (code produit par les dérivations de Bevy)
+pub(crate) mod station_lights;
 pub(crate) mod tremplin;
 #[allow(dead_code)] // (code produit par les dérivations de Bevy)
 pub(crate) mod boost_pad;
@@ -25,6 +27,15 @@ impl Plugin for WorldPlugin {
         app.add_plugins(MaterialPlugin::<surface::GroundMaterial>::default())
             .add_plugins(MaterialPlugin::<boost_pad::BoostPadMaterial>::default())
             .add_systems(Update, boost_pad::update_boost_pads)
+            .add_plugins((MaterialPlugin::<station_lights::GlowMaterial>::default(), MaterialPlugin::<station_lights::GlassMaterial>::default()))
+            .add_systems(Update, (station_lights::light_stations, station_lights::update_station_lamps).chain())
+            // (après la caméra du joueur, avant le calcul des vues)
+            .add_systems(
+                PostUpdate,
+                station_lights::update_mirror
+                    .before(bevy::transform::TransformSystem::TransformPropagate)
+                    .before(bevy::render::camera::CameraUpdateSystem),
+            )
             .add_systems(PreStartup, surface::setup_ground_surface)
             .add_systems(Update, surface::update_ground_surface)
             .init_resource::<build::ActiveCircuit>()

@@ -3,6 +3,7 @@
 //! la touche C (ou le clic molette) remet la caméra derrière la voiture.
 
 use crate::*;
+use crate::world::station_lights::MirrorCamera;
 use bevy::input::mouse::MouseMotion;
 use bevy::window::{CursorGrabMode, PrimaryWindow};
 
@@ -69,7 +70,7 @@ pub(crate) fn camera_follow(
     orbit: Res<CameraOrbit>,
     ground: Res<Ground>,
     car: Query<&Transform, (With<LocalCar>, Without<Camera3d>)>,
-    mut cam: Query<&mut Transform, With<Camera3d>>,
+    mut cam: Query<&mut Transform, (With<Camera3d>, Without<MirrorCamera>)>,
 ) {
     let (Ok(car), Ok(mut cam)) = (car.get_single(), cam.get_single_mut()) else {
         return;
@@ -114,7 +115,7 @@ pub(crate) fn boost_fx(
     real: Res<Time<Real>>,
     mut commands: Commands,
     car: Query<(&Transform, &VehicleBody, &ActiveEffects), (With<LocalCar>, Without<Camera3d>, Without<SpeedStreak>)>,
-    mut cam: Query<&mut Projection, (With<Camera3d>, Without<SpeedStreak>)>,
+    mut cam: Query<&mut Projection, (With<Camera3d>, Without<SpeedStreak>, Without<MirrorCamera>)>,
     mut streaks: Query<(Entity, &mut SpeedStreak, &mut Transform), Without<Camera3d>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,

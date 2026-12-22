@@ -55,7 +55,7 @@ fn windowed() {
     })
     .add_systems(Startup, simulation::sim_circuit)
     .add_systems(Update, bench)
-    .add_systems(PostUpdate, fixed_camera.before(bevy::transform::TransformSystem::TransformPropagate));
+    .add_systems(PostUpdate, fixed_camera.before(bevy::transform::TransformSystem::TransformPropagate).before(crate::world::station_lights::update_mirror));
     sound(&mut app);
     // BANC_MANETTE=1 : manette PlayStation lue directement, et ce qu'elle envoie
     if env_or("BANC_MANETTE", 0u8) == 1 {
@@ -152,7 +152,7 @@ fn bench(
 }
 
 /// BANC_CAMERA="x,y,z,x,y,z" : caméra fixe (position, puis point visé)
-fn fixed_camera(mut cameras: Query<&mut Transform, With<Camera3d>>) {
+fn fixed_camera(mut cameras: Query<&mut Transform, (With<Camera3d>, Without<crate::world::station_lights::MirrorCamera>)>) {
     let Ok(s) = std::env::var("BANC_CAMERA") else { return };
     let v: Vec<f32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
     if v.len() != 6 {

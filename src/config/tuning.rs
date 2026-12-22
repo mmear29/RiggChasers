@@ -967,6 +967,68 @@ crate::knobs! {
 
     // ═══════════════ GRAPHISMES ET ÉCLAIRAGE ═══════════════
 
+    [Graphics, "Station essence : lumières"]
+    STATION_SIGN_COLOR: KC = KC::color(1.0, 0.8, 0.12), [0.0, 1.0], Live,
+        "Couleur de l'enseigne",
+        "Couleur des lettres du toit et de leur lumière.";
+    STATION_SIGN_GLOW: KF = KF::new(1.0), [0.0, 3.0], Live,
+        "Éclat de l'enseigne",
+        "Luminosité des lettres du toit.";
+    STATION_SIGN_POWER: KF = KF::new(0.25), [0.0, 5.0], Live,
+        "Lumière de l'enseigne",
+        "Puissance (millions de lumens) de chacune des 6 lampes jaunes autour du toit.";
+    STATION_TWINKLE: KF = KF::new(0.8), [0.0, 1.0], Live,
+        "Scintillement : ampleur",
+        "Force du scintillement de l'enseigne (0 : lumière fixe).";
+    STATION_TWINKLE_SPEED: KF = KF::new(1.0), [0.0, 5.0], Live,
+        "Scintillement : vitesse",
+        "Vitesse du scintillement de l'enseigne.";
+    STATION_GREEN_COLOR: KC = KC::color(0.25, 1.0, 0.4), [0.0, 1.0], Live,
+        "Couleur des prix et des pompes",
+        "Couleur des chiffres du panneau et de la lumière qui sort des écrans.";
+    STATION_GREEN_POWER: KF = KF::new(0.08), [0.0, 5.0], Live,
+        "Lumière des prix et des pompes",
+        "Puissance (millions de lumens) de la lumière verte des pompes ; le panneau des prix en a le double.";
+    STATION_NEON_COLOR: KC = KC::color(0.92, 0.97, 1.0), [0.0, 1.0], Live,
+        "Couleur des néons",
+        "Couleur de la lumière des néons du plafond.";
+    STATION_NEON_POWER: KF = KF::new(1.6), [0.0, 10.0], Live,
+        "Lumière des néons",
+        "Puissance (millions de lumens) de chacun des 4 néons, un au-dessus de chaque place.";
+    STATION_WINDOW_COLOR: KC = KC::color(1.0, 0.8, 0.5), [0.0, 1.0], Live,
+        "Couleur de la vitrine",
+        "Couleur de la lumière de la boutique.";
+    STATION_WINDOW_GLOW: KF = KF::new(0.55), [0.0, 3.0], Live,
+        "Éclat de la vitrine",
+        "Luminosité de l'intérieur de la boutique, vu à travers la vitre.";
+    STATION_WINDOW_POWER: KF = KF::new(0.5), [0.0, 10.0], Live,
+        "Lumière de la vitrine",
+        "Puissance (millions de lumens) de la lumière qui sort de la vitrine.";
+    STATION_HALO: KF = KF::new(1.0), [0.0, 4.0], Live,
+        "Force des halos",
+        "Luminosité de la lueur autour des lettres, des écrans, des néons et de la vitrine (0 : pas de halo).";
+    STATION_LIGHT_DISTANCE: KF = KF::new(120.0), [10.0, 1000.0], Live,
+        "Lumières : distance",
+        "Au-delà de cette distance (m) de la caméra, les lampes de la station sont éteintes (les lettres et les écrans restent allumés).";
+    STATION_MIRROR: KF = KF::new(0.6), [0.0, 1.0], Live,
+        "Reflet : force",
+        "Part du reflet dans la vitrine, vue de face (0 : pas de reflet, et rien à calculer). De biais, elle reflète plus. Jamais en qualité basse.";
+    STATION_MIRROR_GRAIN: KF = KF::new(1.0), [0.0, 4.0], Live,
+        "Reflet : grain",
+        "Grain de la vitre (0 : verre parfait).";
+    STATION_MIRROR_DISTANCE: KF = KF::new(45.0), [5.0, 300.0], Live,
+        "Reflet : distance",
+        "Au-delà de cette distance (m) entre la caméra et la vitrine, le reflet s'arrête.";
+    STATION_MIRROR_FAR: KF = KF::new(150.0), [10.0, 1000.0], Live,
+        "Reflet : profondeur",
+        "Distance (m) jusqu'où le reflet montre le décor. Plus petit : plus rapide.";
+    STATION_MIRROR_HZ: KF = KF::new(60.0), [5.0, 240.0], Live,
+        "Reflet : images par seconde",
+        "Nombre maximum de reflets dessinés par seconde. Plus petit : plus rapide, mais saccadé.";
+    STATION_MIRROR_PIXELS: KF = KF::new(384.0), [64.0, 1024.0], Live,
+        "Reflet : finesse",
+        "Hauteur (points) de l'image du reflet ; elle est deux fois plus large.";
+
     [Graphics, "Soleil, ciel et lumière"]
     SUN_ILLUMINANCE: KF = KF::new(12000.0), [0.0, 60000.0], Live,
         "Force du soleil",

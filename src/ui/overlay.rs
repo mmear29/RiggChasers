@@ -86,7 +86,7 @@ pub(crate) fn match_overlay(
     local: Query<&GlobalTransform, With<LocalCar>>,
     others: Query<&GlobalTransform, (Or<(With<RemoteCar>, With<DrivenCar>)>, Without<LocalCar>)>,
     truck: Query<&GlobalTransform, With<Truck>>,
-    cam: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    cam: Query<(&Camera, &GlobalTransform), (With<Camera3d>, Without<crate::world::station_lights::MirrorCamera>)>,
     mut geom: Local<Option<MiniGeom>>,
 ) {
     let state = *screen.get();
