@@ -158,24 +158,61 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, st: &EditorState) {
 
 pub(crate) fn tool_panel(ui: &mut egui::Ui, st: &mut EditorState) {
     ui.horizontal_wrapped(|ui| {
-        for (t, label) in [(Tool::Shape, "Forme"), (Tool::Start, "Départ"), (Tool::Zones, "Zones"), (Tool::Bumps, "Bosses"), (Tool::Props, "Décor")] {
+        for (t, label) in [(Tool::Shape, "Forme"), (Tool::Brush, "Pinceau"), (Tool::Start, "Départ"), (Tool::Zones, "Zones"), (Tool::Bumps, "Bosses"), (Tool::Props, "Décor"), (Tool::Sky, "Ciel")] {
             if ui.selectable_label(st.tool == t, egui::RichText::new(label).size(16.0)).clicked() {
                 st.tool = t;
                 st.drawing.clear();
+                st.selection.clear();
             }
         }
     });
     ui.separator();
     match st.tool {
         Tool::Shape => shape_panel(ui, st),
+        Tool::Brush => brush_panel(ui, st),
         Tool::Start => start_panel(ui, st),
         Tool::Zones => zones_panel(ui, st),
         Tool::Bumps => bumps_panel(ui, st),
         Tool::Props => props_panel(ui, st),
+        Tool::Sky => sky_panel(ui, st),
     }
     ui.add_space(12.0);
     ui.separator();
     ui.small("Vue : molette = zoom, clic droit (ou molette) glissé = déplacer");
+}
+
+/// Ciel du circuit : une vignette par panorama. La lumière suit le ciel.
+fn sky_panel(ui: &mut egui::Ui, st: &mut EditorState) {
+    ui.label(egui::RichText::new("Ciel du circuit").strong());
+    ui.small("Le soleil, les ombres et la lumière ambiante s'accordent au ciel choisi. « ▶ Tester » pour voir le résultat.");
+    ui.add_space(6.0);
+    let current = circuit_sky(&st.data).map(|s| s.id);
+    let mut pick: Option<&'static str> = None;
+    for (i, sky) in SKIES.iter().enumerate() {
+        let selected = current == Some(sky.id);
+        if let Some(tex) = st.sky_previews.get(i) {
+            let img = egui::Image::new((*tex, egui::vec2(280.0, 105.0)));
+            if ui.add(egui::ImageButton::new(img).selected(selected)).clicked() {
+                pick = Some(sky.id);
+            }
+        }
+        if ui.selectable_label(selected, egui::RichText::new(sky.label).size(16.0)).clicked() {
+            pick = Some(sky.id);
+        }
+        ui.small(sky.about);
+        ui.add_space(8.0);
+    }
+    if ui.selectable_label(current.is_none(), egui::RichText::new("Couleur unie").size(16.0)).clicked() {
+        pick = Some(SKY_PLAIN);
+    }
+    ui.small("L'ancien ciel ; couleur et lumière selon les réglages du menu de debug");
+    if let Some(id) = pick {
+        st.data.sky = Some(id.into());
+    }
+    if SKY_CHOICE.get() as usize != SKY_FROM_CIRCUIT {
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new("⚠ La config en cours impose un ciel à tous les circuits (menu de debug, « Ciel »).").color(egui::Color32::from_rgb(255, 170, 60)));
+    }
 }
 
 fn shape_panel(ui: &mut egui::Ui, st: &mut EditorState) {
@@ -337,15 +374,64 @@ fn zones_panel(ui: &mut egui::Ui, st: &mut EditorState) {
     ui.small("Sols : terre + herbe (marque un peu), béton (lisse, rien ne s'y marque), boue (très molle, ornières et éclaboussures).");
 }
 
-fn bumps_panel(ui: &mut egui::Ui, st: &mut EditorState) {
-    ui.label(egui::RichText::new("Bosses et creux").strong());
-    ui.small("Clique sur la piste pour en ajouter, sur une bosse pour la choisir ; glisse-la pour la déplacer. Suppr pour la supprimer.");
+/// Onglet « Pinceau » : ajouter ou gommer de la piste
+fn brush_panel(ui: &mut egui::Ui, st: &mut EditorState) {
+    ui.label(egui::RichText::new("Pinceau de piste").strong());
+    ui.small("Clic gauche glissé dans la vue. Ajouter : routes secondaires, élargissements (zone neutre, asphalte). Gommer : rétrécir la piste par endroits. Les murs suivent tout seuls ; bosses, creux et stations se posent aussi sur la piste ajoutée.");
     ui.horizontal(|ui| {
-        ui.label("Nouvelle :");
-        ui.radio_value(&mut st.new_bump_dip, false, "Bosse");
-        ui.radio_value(&mut st.new_bump_dip, true, "Creux");
+        ui.radio_value(&mut st.track_brush_add, true, "➕ Ajouter de la piste");
+        ui.radio_value(&mut st.track_brush_add, false, "➖ Gommer");
     });
+    ui.add(egui::Slider::new(&mut st.track_brush_radius, 1.0..=30.0).text(if st.track_brush_add { "Rayon du pinceau (m)" } else { "Rayon de la gomme (m)" }));
+    ui.add_space(6.0);
+    ui.small(format!("{} coup(s) de pinceau", st.data.paint.len()));
+    if ui.add_enabled(!st.data.paint.is_empty(), egui::Button::new("Tout effacer (retour au tracé d'origine)")).clicked() {
+        st.data.paint.clear();
+    }
+    ui.add_space(6.0);
+    ui.small("⚠ Le camion suit toujours le tracé d'origine (son chemin de terre) : ne le gomme pas. Les PNJ restent sur le tracé d'origine et évitent ce qui est gommé ; ils ne prennent pas les routes ajoutées.");
+}
+
+fn bumps_panel(ui: &mut egui::Ui, st: &mut EditorState) {
+    ui.label(egui::RichText::new("Bosses, creux et stations").strong());
+    ui.small("Clique sur la piste pour poser, sur un élément pour le choisir ; glisse-le pour le déplacer. Flèches d'une bosse choisie : longueur et largeur. Maj + clic (ou Maj + glisser) : plusieurs à la fois. Ctrl+C / Ctrl+V : copier / coller le groupe. Suppr pour supprimer.");
+    ui.horizontal(|ui| {
+        ui.label("Poser :");
+        ui.radio_value(&mut st.new_item, NewItem::Bump, "Bosse");
+        ui.radio_value(&mut st.new_item, NewItem::Dip, "Creux");
+        ui.radio_value(&mut st.new_item, NewItem::Station, "Station essence");
+    });
+    if st.selection.len() > 1 {
+        ui.separator();
+        ui.label(egui::RichText::new(format!("{} éléments sélectionnés", st.selection.len())).strong());
+        ui.small("Glisse l'un d'eux pour tous les déplacer. Ctrl+C puis Ctrl+V pour dupliquer le groupe sous la souris.");
+        if ui.button("🗑 Supprimer la sélection").clicked() {
+            st.delete_selection();
+        }
+    }
+    if let Some(i) = st.selected_station.filter(|i| *i < st.data.stations.len()) {
+        ui.separator();
+        let lay = st.layout.clone();
+        let s = &mut st.data.stations[i];
+        ui.label(egui::RichText::new(format!("Station essence n° {}", i + 1)).strong());
+        ui.add(egui::Slider::new(&mut s.yaw, -180.0..=180.0).text("Orientation (°)"));
+        if ui.button("Aligner sur la piste").clicked() {
+            s.yaw = StationData::yaw_along(&lay, s.center());
+        }
+        if !station_on_track(&lay, s) {
+            ui.label(egui::RichText::new("⚠ Hors de la piste : ses places de stationnement seront ignorées").color(egui::Color32::from_rgb(255, 170, 60)));
+        }
+        if station_on_truck_path(&lay, s) {
+            ui.label(egui::RichText::new("⚠ Sur le chemin du camion : il passerait à travers").color(egui::Color32::from_rgb(255, 170, 60)));
+        }
+        if ui.button("🗑 Supprimer la station").on_hover_text("Touche Suppr").clicked() {
+            st.data.stations.remove(i);
+            st.selected_station = None;
+            st.selection.clear();
+        }
+    }
     let hw = st.layout.half_w;
+    let free = st.layout.mask.is_some();
     if let Some(i) = st.selected_bump.filter(|i| *i < st.data.bumps.len()) {
         ui.separator();
         let b = &mut st.data.bumps[i];
@@ -361,7 +447,8 @@ fn bumps_panel(ui: &mut egui::Ui, st: &mut EditorState) {
         ui.add(egui::Slider::new(&mut b.length, 1.0..=60.0).text("Longueur (m)"));
         ui.add(egui::Slider::new(&mut b.width, 1.0_f32..=(hw * 2.0 + 20.0)).text("Largeur (m)"));
         pct(ui, &mut b.at, "Position");
-        ui.add(egui::Slider::new(&mut b.offset, -hw..=hw).text("Décalage (m)"));
+        let reach = if free { hw + 60.0 } else { hw };
+        ui.add(egui::Slider::new(&mut b.offset, -reach..=reach).text("Décalage (m)"));
         if ui.button("Toute la largeur").clicked() {
             b.width = hw * 2.0 + 20.0;
             b.offset = 0.0;
@@ -369,10 +456,11 @@ fn bumps_panel(ui: &mut egui::Ui, st: &mut EditorState) {
         if ui.button("🗑 Supprimer").on_hover_text("Touche Suppr").clicked() {
             st.data.bumps.remove(i);
             st.selected_bump = None;
+            st.selection.clear();
         }
     }
     ui.separator();
-    ui.small(format!("{} bosse(s) / creux", st.data.bumps.len()));
+    ui.small(format!("{} bosse(s) / creux, {} station(s)", st.data.bumps.len(), st.data.stations.len()));
 }
 
 fn props_panel(ui: &mut egui::Ui, st: &mut EditorState) {
@@ -404,7 +492,13 @@ fn props_panel(ui: &mut egui::Ui, st: &mut EditorState) {
             }
         }
         PropMode::Place => {
-            ui.small("Clique pour poser l'objet choisi, clique sur un objet pour le choisir, glisse-le pour le déplacer.");
+            ui.small("Clique pour poser l'objet choisi, clique sur un objet pour le choisir, glisse-le pour le déplacer. Maj + clic (ou Maj + glisser) : plusieurs objets ; Ctrl+C / Ctrl+V : copier / coller le groupe.");
+            if st.selection.len() > 1 {
+                ui.label(egui::RichText::new(format!("{} objets sélectionnés", st.selection.len())).strong());
+                if ui.button("🗑 Supprimer la sélection").clicked() {
+                    st.delete_selection();
+                }
+            }
             egui::ComboBox::from_label("Objet").selected_text(name(&st.place_model)).show_ui(ui, |ui| {
                 for m in &models {
                     ui.selectable_value(&mut st.place_model, m.clone(), name(m));

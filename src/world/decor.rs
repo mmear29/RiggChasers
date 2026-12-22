@@ -144,6 +144,10 @@ pub(crate) fn spawn_decor(
             continue;
         }
         let p = lay.point(a, r);
+        // (jamais à travers le sol d'une station)
+        if on_station(&lay, p) {
+            continue;
+        }
         let (x, z) = (p.x, p.y);
         let size = 0.7 + rnd(&mut seed) * 0.8;
         let base_rot = Quat::from_rotation_y(rnd(&mut seed) * TAU);
@@ -159,8 +163,9 @@ pub(crate) fn spawn_decor(
         placed += 1;
     }
 
-    // ── « $ » verts peints sur le béton des zones neutres, au milieu de la
-    // piste, tous les `DOLLAR_SPACING` mètres (lisibles en arrivant) ──
+    // ── « $ » verts peints sur l'asphalte des zones neutres, au milieu de
+    // chaque voie (une fois à gauche, une fois à droite de la ligne du
+    // milieu), tous les `DOLLAR_SPACING` mètres (lisibles en arrivant) ──
     let dollar = meshes.add(g.static_mesh(dollar_mesh(2.4, 0.3)));
     let paint = materials.add(StandardMaterial {
         base_color: DOLLAR_COLOR.col(),
@@ -171,10 +176,12 @@ pub(crate) fn spawn_decor(
     let r = lay.mid_r;
     let step = DOLLAR_SPACING.get() / r;
     let count = (TAU / step) as usize;
+    let lane = (lay.half_w - ROAD_SIDE_INSET.get()).max(1.0) * 0.5;
     for k in 0..count {
         let a = (k as f32 + 0.5) * step;
-        // (pas sur les bosses ni les creux)
-        if lay.zone_kind(a) != Zone::Neutral || lay.soil_mix(a, r)[1] < 0.97 || lay.base_height(a, r).abs() > 0.05 {
+        let r = r + if k % 2 == 0 { -lane } else { lane };
+        // (pas sur les bosses ni les creux, ni là où la piste est gommée)
+        if lay.zone_kind(a) != Zone::Neutral || lay.soil_mix(a, r)[1] < 0.97 || lay.base_height(a, r).abs() > 0.05 || !lay.drivable(lay.point(a, r)) || on_station(&lay, lay.point(a, r)) {
             continue;
         }
         let p = lay.point(a, r);

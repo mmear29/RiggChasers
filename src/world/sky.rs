@@ -1,0 +1,116 @@
+//! Le ciel : un panorama à 360° en voxels (assets/skies/*.png, un cube dont
+//! les 6 faces sont empilées), ou l'ancienne couleur unie. Chaque circuit a
+//! le sien (onglet « Ciel » de l'éditeur) ; le menu de debug peut en imposer
+//! un autre (réglage SKY_CHOICE).
+//!
+//! Les images sont dessinées par `outils/ciels.c`. L'astre y est peint à
+//! l'azimut 0 : on tourne le ciel pour qu'il soit du côté d'où vient vraiment
+//! la lumière (`SUN_AZIMUTH`).
+
+use crate::*;
+use bevy::core_pipeline::Skybox;
+use bevy::render::render_resource::{TextureViewDescriptor, TextureViewDimension};
+
+/// Un ciel, et la lumière qui va avec (multipliée aux réglages du soleil)
+pub(crate) struct SkyDef {
+    /// Nom dans le fichier du circuit (`sky`)
+    pub(crate) id: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) file: &'static str,
+    /// Hauteur de l'astre (degrés) ; None : celle du réglage du soleil
+    pub(crate) elevation: Option<f32>,
+    pub(crate) sun: f32,
+    pub(crate) sun_color: [f32; 3],
+    pub(crate) ambient: f32,
+    pub(crate) ambient_color: [f32; 3],
+    /// Couleur du ciel vue dans les reflets du sol mouillé
+    pub(crate) horizon: [f32; 3],
+    /// Il fait sombre : phares allumés d'office
+    pub(crate) lights: bool,
+    /// Vignette et description, dans l'éditeur
+    pub(crate) preview: &'static str,
+    pub(crate) about: &'static str,
+}
+
+/// Les ciels ; le premier est celui des circuits qui n'en ont pas choisi
+pub(crate) const SKIES: [SkyDef; 3] = [
+    SkyDef { id: "jour", label: "Grand jour", file: "skies/jour.png", elevation: None, sun: 1.0, sun_color: [1.0, 1.0, 1.0], ambient: 1.0, ambient_color: [1.0, 1.0, 1.0], horizon: [0.72, 0.85, 0.95], lights: false, preview: "skies/apercu_jour.png", about: "Soleil haut, lumière blanche" },
+    SkyDef { id: "couchant", label: "Coucher de soleil", file: "skies/couchant.png", elevation: Some(16.0), sun: 0.95, sun_color: [1.0, 0.72, 0.45], ambient: 1.1, ambient_color: [0.92, 0.72, 0.95], horizon: [0.95, 0.62, 0.46], lights: true, preview: "skies/apercu_couchant.png", about: "Lumière rasante et orangée, ombres longues, phares allumés" },
+    SkyDef { id: "nuit", label: "Ville la nuit", file: "skies/nuit.png", elevation: Some(38.0), sun: 0.28, sun_color: [0.66, 0.76, 1.0], ambient: 0.75, ambient_color: [0.6, 0.66, 1.0], horizon: [0.16, 0.19, 0.36], lights: true, preview: "skies/apercu_nuit.png", about: "Clair de lune bleu et faible, phares allumés" },
+];
+
+/// `sky` d'un circuit : pas de panorama, la couleur unie
+pub(crate) const SKY_PLAIN: &str = "uni";
+/// Réglage `SKY_CHOICE` : 0 = couleur unie, 1.. = un de ces ciels, imposé
+/// partout, et cette valeur (par défaut) = celui du circuit
+pub(crate) const SKY_FROM_CIRCUIT: usize = SKIES.len() + 1;
+
+/// Le ciel d'un circuit (None : couleur unie)
+pub(crate) fn circuit_sky(data: &CircuitData) -> Option<&'static SkyDef> {
+    match data.sky.as_deref() {
+        Some(SKY_PLAIN) => None,
+        // (nom inconnu : circuit fait avec une version plus récente)
+        Some(id) => SKIES.iter().find(|s| s.id == id).or(SKIES.first()),
+        None => SKIES.first(),
+    }
+}
+
+/// Le ciel affiché (None : couleur unie)
+pub(crate) fn current_sky() -> Option<&'static SkyDef> {
+    match SKY_CHOICE.get() as usize {
+        0 => None,
+        i if i <= SKIES.len() => SKIES.get(i - 1),
+        _ => circuit_sky(&layout().data),
+    }
+}
+
+/// Le ciel dont la lumière doit être assortie
+pub(crate) fn sky_light() -> Option<&'static SkyDef> {
+    current_sky().filter(|_| SKY_MATCH_LIGHT.get())
+}
+
+/// Met le ciel choisi derrière la scène. Un seul est gardé en mémoire ; tant
+/// qu'il charge, on voit la couleur unie.
+pub(crate) fn apply_sky(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    images: Option<ResMut<Assets<Image>>>,
+    cams: Query<(Entity, Option<&Skybox>), With<Camera3d>>,
+    mut shown: Local<Option<(&'static str, Handle<Image>)>>,
+) {
+    let Some(mut images) = images else { return };
+    let Some(sky) = current_sky() else {
+        if shown.take().is_some() {
+            for (e, _) in &cams {
+                commands.entity(e).remove::<Skybox>();
+            }
+        }
+        return;
+    };
+    if shown.as_ref().map(|s| s.0) != Some(sky.file) {
+        for (e, _) in &cams {
+            commands.entity(e).remove::<Skybox>();
+        }
+        *shown = Some((sky.file, asset_server.load(sky.file)));
+    }
+    let Some((_, handle)) = shown.as_ref() else { return };
+    let Some(img) = images.get(handle) else { return };
+    // les 6 faces empilées deviennent un cube (une seule fois)
+    if img.texture_descriptor.array_layer_count() == 1 {
+        let Some(img) = images.get_mut(handle) else { return };
+        if img.height() != img.width() * 6 {
+            return;
+        }
+        img.reinterpret_stacked_2d_as_array(6);
+        img.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
+        // (la carte graphique reçoit le cube avant qu'on l'affiche)
+        return;
+    }
+    let brightness = SKY_BRIGHTNESS.get() * 1000.0;
+    let rotation = Quat::from_rotation_y(SUN_AZIMUTH.get().to_radians());
+    for (e, current) in &cams {
+        if current.is_none_or(|s| s.image != *handle || s.brightness != brightness || s.rotation != rotation) {
+            commands.entity(e).insert(Skybox { image: handle.clone(), brightness, rotation });
+        }
+    }
+}

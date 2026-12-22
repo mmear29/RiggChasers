@@ -143,7 +143,7 @@ pub(crate) fn update_debris(
             ages.push((d.age, e));
         }
         // Dans l'emprise du camion : chassé sur le côté le plus proche
-        for obs in &ground.obstacles {
+        for obs in ground.obstacles.iter().filter(|o| o.carrier) {
             let (u, v) = obs.local(tf.translation.x, tf.translation.z);
             let (u0, u1) = obs.segments.iter().fold((f32::MAX, f32::MIN), |(a, b), s| (a.min(s.u_start), b.max(s.u_end)));
             let margin = d.half_h + 0.1;

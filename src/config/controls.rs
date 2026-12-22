@@ -41,9 +41,12 @@ pub(crate) enum Action {
     PrevItem,
     CameraReset,
     Scores,
+    // (les nouvelles actions s'ajoutent à la fin : les touches enregistrées
+    // sont relues dans cet ordre)
+    Lights,
 }
 
-pub(crate) const ACTIONS: [Action; 11] = [
+pub(crate) const ACTIONS: [Action; 12] = [
     Action::Accelerate,
     Action::Brake,
     Action::SteerLeft,
@@ -55,6 +58,7 @@ pub(crate) const ACTIONS: [Action; 11] = [
     Action::PrevItem,
     Action::CameraReset,
     Action::Scores,
+    Action::Lights,
 ];
 
 impl Action {
@@ -75,6 +79,7 @@ impl Action {
             Action::PrevItem => "Objet précédent",
             Action::CameraReset => "Recentrer la caméra",
             Action::Scores => "Scores (maintenir)",
+            Action::Lights => "Phares",
         }
     }
 }
@@ -306,6 +311,7 @@ pub(crate) fn default_keyboard() -> Slots<KbInput> {
     set(Action::PrevItem, Some(WheelUp), None);
     set(Action::CameraReset, Some(Key(K::KeyC)), Some(Mouse(MouseButton::Middle)));
     set(Action::Scores, Some(Key(K::Tab)), None);
+    set(Action::Lights, Some(Key(K::KeyL)), None);
     s
 }
 
@@ -324,6 +330,7 @@ pub(crate) fn default_pad() -> Slots<GamepadButton> {
     set(Action::PrevItem, Some(B::LeftTrigger), None);
     set(Action::CameraReset, Some(B::RightThumb), None);
     set(Action::Scores, Some(B::Select), None);
+    set(Action::Lights, Some(B::DPadUp), None);
     s
 }
 
@@ -369,12 +376,13 @@ impl Controls {
             return c;
         };
         c.device = f.device;
-        if f.clavier.len() == ACTIONS.len() {
+        // (fichier d'avant une nouvelle action : elle garde sa touche par défaut)
+        if f.clavier.len() <= ACTIONS.len() {
             for (i, pair) in f.clavier.iter().enumerate() {
                 c.keyboard[i] = [KbInput::load(&pair[0]), KbInput::load(&pair[1])];
             }
         }
-        if f.manette.len() == ACTIONS.len() {
+        if f.manette.len() <= ACTIONS.len() {
             for (i, pair) in f.manette.iter().enumerate() {
                 c.pad[i] = [pad_load(&pair[0]), pad_load(&pair[1])];
             }

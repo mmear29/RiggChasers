@@ -258,10 +258,13 @@ pub(crate) fn remote_car_audio(
         let terrain = ground.terrain.height(p.x, p.z);
         let support = ground_height_at(&ground, p.x, p.z);
         let on_ground = p.y - support < 0.6;
-        let on_truck = support > terrain + 0.05 && on_ground;
+        // (sur le camion : bruit de plateau ; sur la station, non : pas de boue)
+        let raised = support > terrain + 0.05 && on_ground;
+        let on_truck = raised && ground.obstacles.iter().any(|o| o.carrier && o.top_at(p.x, p.z).is_some());
+        let on_station = raised && !on_truck;
         snd.throttle = flat.dot(fwd) > 2.0 && (flat - before.xz()).dot(fwd) >= 0.0;
         snd.skid = if on_ground { ((lat - 2.5) / 8.0).clamp(0.0, 1.0) } else { 0.0 };
-        snd.mud = if on_ground && !on_truck { (speed / 25.0).clamp(0.0, 1.0) * soil_softness_at(p.xz()).min(1.0) } else { 0.0 };
+        snd.mud = if on_ground && !on_truck && !on_station { (speed / 25.0).clamp(0.0, 1.0) * soil_softness_at(p.xz()).min(1.0) } else { 0.0 };
         snd.deck = if on_truck { (speed / 12.0).clamp(0.0, 1.0) } else { 0.0 };
         // brusque changement de vitesse à l'horizontale : un choc
         let jolt = (track.vel.xz() - before.xz()).length();

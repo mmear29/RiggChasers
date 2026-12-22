@@ -11,11 +11,9 @@ pub(crate) struct RaceProgress {
     pub(crate) lap_time: f32,
     pub(crate) last: Option<f32>,
     pub(crate) best: Option<f32>,
-    /// Zone de la piste où se trouve la voiture (pour le HUD et les règles)
+    /// Zone de la piste où se trouve la voiture (pour le HUD et les règles :
+    /// les objets s'utilisent dans la zone rouge, d'où qu'on y entre)
     pub(crate) zone: Zone,
-    /// Vrai si on est entré dans la zone rouge en venant de la fin de la zone
-    /// grise (sens normal de course) : seule condition pour utiliser les objets.
-    pub(crate) use_armed: bool,
 }
 
 impl Default for RaceProgress {
@@ -28,7 +26,6 @@ impl Default for RaceProgress {
             last: None,
             best: None,
             zone: Zone::Pickup,
-            use_armed: false,
         }
     }
 }

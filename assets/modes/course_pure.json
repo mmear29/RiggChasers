@@ -12,7 +12,9 @@
     "items": {
       "booster": false,
       "oil": false,
-      "rocket": false
+      "rocket": false,
+      "mine": false,
+      "shield": false
     },
     "truck_events": false
   },

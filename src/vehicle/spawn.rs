@@ -49,13 +49,8 @@ pub(crate) fn car_visuals(
     let def = car_def(model);
     if !def.is_voxel() {
         let dark = materials.add(Color::srgb(0.08, 0.08, 0.10));
-        let light = materials.add(StandardMaterial {
-            base_color: Color::srgb(1.0, 0.95, 0.6),
-            emissive: LinearRgba::rgb(2.0, 1.8, 0.8),
-            ..default()
-        });
         // La caisse (0.6 de haut) est posée à CAR_CLEARANCE au-dessus de la route ;
-        // cabine et phares sont placés par rapport à elle.
+        // la cabine est placée par rapport à elle.
         let body_y = CAR_CLEARANCE.get() + 0.3;
         // Carrosserie découpée en petits carreaux : elle peut se cabosser
         let body_mesh = subdivided_box(Vec3::new(1.8, 0.6, 3.6), 8);
@@ -79,11 +74,6 @@ pub(crate) fn car_visuals(
             Mesh3d(meshes.add(Cuboid::new(1.4, 0.5, 1.6))),
             MeshMaterial3d(dark.clone()),
             Transform::from_xyz(0.0, body_y + 0.5, 0.2),
-        ));
-        p.spawn((
-            Mesh3d(meshes.add(Cuboid::new(1.4, 0.15, 0.1))),
-            MeshMaterial3d(light),
-            Transform::from_xyz(0.0, body_y + 0.05, -1.8), // l'avant est vers -Z
         ));
         let wheel = meshes.add(Cylinder::new(WHEEL_RADIUS, 0.32));
         let lying = Quat::from_rotation_z(FRAC_PI_2);
@@ -129,6 +119,7 @@ pub(crate) fn car_visuals(
             }
         }
     }
+    spawn_car_lights(p, meshes, materials, &def);
     body_mat
 }
 
@@ -154,6 +145,8 @@ pub(crate) fn spawn_car(
             SpinSpeed(0.0),
             CarDamage::default(),
             PlayerProfile::default(),
+            CarLights::default(),
+            HeadlightColors::default(),
         ))
         .with_children(|p| {
             body_mat = car_visuals(p, meshes, materials, models, model, color, is_local);

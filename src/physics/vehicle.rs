@@ -199,7 +199,7 @@ pub(crate) fn step_vehicle(
         .obstacles
         .iter()
         .enumerate()
-        .flat_map(|(i, obs)| obs.segments.iter().map(move |seg| (segment_box(obs, seg), i)))
+        .flat_map(|(i, obs)| obs.segments.iter().filter(|s| s.solid).map(move |seg| (segment_box(obs, seg), i)))
         .collect();
     let other_boxes: Vec<(Obb, Vec3)> = if input.collide_with_cars {
         others
@@ -232,7 +232,7 @@ pub(crate) fn step_vehicle(
         // elle restait coincée au bord du plateau.
         let (_, mut pv2, mut pw) = ground_support_at(ground, com.x, com.z);
         if carried && pv2 == Vec2::ZERO {
-            if let Some(obs) = ground.obstacles.iter().find(|o| over_footprint(o, com)) {
+            if let Some(obs) = ground.obstacles.iter().find(|o| o.carrier && over_footprint(o, com)) {
                 pv2 = obs.velocity_at(com.x, com.z);
                 pw = obs.angular_velocity;
             }
@@ -526,6 +526,27 @@ pub(crate) fn step_vehicle(
                 }
                 // Murs de bordure : aucun coin ne passe au-delà
                 let mine = Obb::from_local(*cb.com, rot, c - com_local, half);
+                if lay.mask.is_some() {
+                    // piste retouchée au pinceau : le mur le plus enfoncé, puis
+                    // le plus enfoncé de l'autre côté (s'il y en a un)
+                    let mut first: Option<(f32, Vec3, Vec2)> = None;
+                    let mut contacts: Vec<(f32, Vec3, Vec2)> = Vec::new();
+                    for vtx in mine.vertices() {
+                        if let Some((depth, n_in)) = lay.wall_contact(Vec2::new(vtx.x, vtx.z), WALL_MARGIN.get()) {
+                            contacts.push((depth, vtx, n_in));
+                            if first.map_or(true, |f| depth > f.0) {
+                                first = Some((depth, vtx, n_in));
+                            }
+                        }
+                    }
+                    let second = first.and_then(|f| contacts.iter().filter(|c| c.2.dot(f.2) < 0.0).max_by(|a, b| a.0.total_cmp(&b.0)).copied());
+                    for (depth, vtx, n_in) in [first, second].into_iter().flatten() {
+                        let n = Vec3::new(n_in.x, 0.0, n_in.y);
+                        let (hit, slide) = cb.resolve(vtx, n, depth, Vec3::ZERO, 1.0, false);
+                        hits.note(ImpactKind::Wall, hit, vtx, n, slide, our_fwd);
+                    }
+                    continue;
+                }
                 let mut outer: Option<(f32, Vec3, f32)> = None;
                 let mut inner: Option<(f32, Vec3, f32)> = None;
                 let (wall_in, wall_out) = (lay.inner_r() + WALL_MARGIN.get(), lay.outer_r() - WALL_MARGIN.get());
@@ -551,7 +572,7 @@ pub(crate) fn step_vehicle(
         com += v * h;
         rot = (Quat::from_scaled_axis(w * h) * rot).normalize();
         carried = wheel_on_platform.iter().any(|p| *p)
-            || (carried && ground.obstacles.iter().any(|o| over_footprint(o, com)));
+            || (carried && ground.obstacles.iter().any(|o| o.carrier && over_footprint(o, com)));
     }
 
 

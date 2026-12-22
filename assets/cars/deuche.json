@@ -1,0 +1,140 @@
+{
+  "format": "ring_racers_car",
+  "version": 1,
+  "id": "deuche",
+  "name": "Deuche",
+  "author": "Ring Racers (généré)",
+  "icon": "icons/voiture_deuche.png",
+  "model": {
+    "kind": "voxel",
+    "prefix": "models/deuche",
+    "parts": {
+      "carrosserie": {
+        "center": [
+          0.0,
+          0.975,
+          0.0
+        ],
+        "half": [
+          0.75,
+          0.675,
+          1.95
+        ]
+      },
+      "parebrise": {
+        "center": [
+          0.0,
+          1.425,
+          -0.15
+        ],
+        "half": [
+          0.6,
+          0.075,
+          0.15
+        ]
+      },
+      "vitres": {
+        "center": [
+          0.0,
+          1.275,
+          0.6
+        ],
+        "half": [
+          0.6,
+          0.225,
+          0.75
+        ]
+      },
+      "parechoc_av": {
+        "center": [
+          0.0,
+          0.375,
+          -2.025
+        ],
+        "half": [
+          0.6,
+          0.075,
+          0.075
+        ]
+      },
+      "parechoc_ar": {
+        "center": [
+          0.0,
+          0.375,
+          2.025
+        ],
+        "half": [
+          0.6,
+          0.075,
+          0.075
+        ]
+      },
+      "capot": {
+        "center": [
+          0.0,
+          1.05,
+          -1.05
+        ],
+        "half": [
+          0.45,
+          0.3,
+          0.75
+        ]
+      },
+      "porte_g": {
+        "center": [
+          -0.525,
+          0.75,
+          0.15
+        ],
+        "half": [
+          0.075,
+          0.3,
+          0.45
+        ]
+      },
+      "porte_d": {
+        "center": [
+          0.525,
+          0.75,
+          0.15
+        ],
+        "half": [
+          0.075,
+          0.3,
+          0.45
+        ]
+      }
+    }
+  },
+  "wheels": {
+    "radius": 0.375,
+    "x": 0.6,
+    "front_z": -1.2,
+    "rear_z": 1.2
+  },
+  "body": {
+    "half_width": 0.75,
+    "bottom": 0.3,
+    "top": 1.05,
+    "front": -1.95,
+    "rear": 1.95
+  },
+  "roof": {
+    "half_width": 0.6,
+    "top": 1.65,
+    "front": -0.3,
+    "rear": 1.35
+  },
+  "com_y": 0.62,
+  "paint": [
+    0.387,
+    0.003,
+    0.015
+  ],
+  "rocket_style": 0,
+  "lights": {
+    "front": { "x": 0.525, "y": 0.975, "z": -1.2, "width": 0.15, "height": 0.15 },
+    "rear": { "x": 0.525, "y": 0.825, "z": 1.65, "width": 0.15, "height": 0.15 }
+  }
+}

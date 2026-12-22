@@ -137,6 +137,7 @@ pub(crate) fn sync_remote_cars(
         &mut CarStatus,
         &mut RemoteMotion,
         &mut SpinSpeed,
+        &mut CarLights,
     )>,
 ) {
     // Joueurs sans nouvelles depuis trop longtemps : on les oublie
@@ -146,7 +147,7 @@ pub(crate) fn sync_remote_cars(
     let mut present: HashSet<u8> = HashSet::new();
 
     let dt = time.delta_secs().max(0.0001);
-    for (entity, car, mut tf, mut car_steer, mut status, mut motion, mut spin_speed) in &mut cars {
+    for (entity, car, mut tf, mut car_steer, mut status, mut motion, mut spin_speed, mut lights) in &mut cars {
         match net.remote.get(&car.index) {
             None => commands.entity(entity).despawn_recursive(),
             Some((s, _)) => {
@@ -154,6 +155,7 @@ pub(crate) fn sync_remote_cars(
                 let (model, boosting) = model_and_boost(s);
                 motion.boosting = boosting;
                 motion.shielded = state_shielded(s);
+                lights.set_if_neq(CarLights { wanted: Some(state_lights(s)) });
                 if model != car.model {
                     commands.entity(entity).despawn_recursive();
                     continue;

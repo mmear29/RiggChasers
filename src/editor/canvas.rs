@@ -7,7 +7,7 @@ type Pos2 = egui::Pos2;
 
 const SOIL_FILL: [egui::Color32; 3] = [
     egui::Color32::from_rgb(70, 150, 60),
-    egui::Color32::from_rgb(150, 150, 145),
+    egui::Color32::from_rgb(70, 70, 75),
     egui::Color32::from_rgb(130, 50, 35),
 ];
 
@@ -69,19 +69,26 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
     let primary_pressed = resp.drag_started_by(egui::PointerButton::Primary) || resp.clicked_by(egui::PointerButton::Primary);
     let primary_down = resp.dragged_by(egui::PointerButton::Primary) || resp.is_pointer_button_down_on();
     let released = resp.drag_stopped() || resp.clicked();
+    st.mouse_world = resp.hover_pos().map(|p| xf.w(p));
     let Some(mouse_s) = resp.interact_pointer_pos().or(resp.hover_pos()) else {
         return;
     };
     let mouse = xf.w(mouse_s);
     let lay = st.layout.clone();
-    let on_track = {
-        let (_, off) = frac_at(&lay, mouse);
-        off.abs() <= lay.half_w + 1.0
-    };
+    let shift = resp.ctx.input(|i| i.modifiers.shift);
     let px = 1.0 / xf.zoom; // un pixel en mètres
 
     // ── début d'une action ──
     if primary_pressed && st.drag == Drag::None {
+        // (là où le bouton a été enfoncé : un glissé n'est reconnu qu'après
+        // quelques pixels, la souris a déjà bougé)
+        let mouse = resp.ctx.input(|i| i.pointer.press_origin()).map(|p| xf.w(p)).unwrap_or(mouse);
+        // (piste retouchée au pinceau : la piste peinte compte, la gommée non)
+        let on_track = if lay.mask.is_some() {
+            lay.edge_distance(mouse) < 1.0
+        } else {
+            frac_at(&lay, mouse).1.abs() <= lay.half_w + 1.0
+        };
         st.drag_last = mouse;
         match st.tool {
             Tool::Shape => {
@@ -137,19 +144,59 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
             }
             Tool::Bumps => {
                 let (f, off) = frac_at(&lay, mouse);
-                let hit = st.data.bumps.iter().enumerate().find(|(_, b)| {
-                    let along = wrap_pi_f((f - b.at) * TAU) * lay.mid_r;
-                    along.abs() <= b.length * 0.5 && (off - b.offset).abs() <= b.width.min(lay.half_w * 2.0) * 0.5
+                let free = lay.mask.is_some();
+                // poignées de taille de la bosse choisie
+                let handle = st.selected_bump.filter(|_| st.selection.len() <= 1).and_then(|i| {
+                    let b = st.data.bumps.get(i)?;
+                    bump_handles(&lay, b).into_iter().find(|(p, _, _)| p.distance(mouse) < 10.0 * px).map(|(_, k, _)| (i, k))
                 });
-                if let Some((i, _)) = hit {
-                    st.selected_bump = Some(i);
-                    st.drag = Drag::Bump(i);
+                let hit_bump = st.data.bumps.iter().position(|b| {
+                    let along = wrap_pi_f((f - b.at) * TAU) * lay.mid_r;
+                    let w = if free { b.width } else { b.width.min(lay.half_w * 2.0) };
+                    along.abs() <= b.length * 0.5 && (off - b.offset).abs() <= w * 0.5
+                });
+                let hit_station = st.data.stations.iter().position(|s| station_contains(s, mouse));
+                let hit = hit_bump.map(Sel::Bump).or(hit_station.map(Sel::Station));
+                if let Some((i, k)) = handle {
+                    st.drag = Drag::BumpHandle(i, k);
+                } else if let Some(sel) = hit {
+                    pick(st, sel, shift);
+                } else if shift {
+                    st.drag = Drag::BoxSelect(mouse);
                 } else if on_track {
-                    let h = if st.new_bump_dip { -0.8 } else { 1.0 };
-                    st.data.bumps.push(BumpData { at: f, offset: 0.0, length: 10.0, width: lay.half_w * 2.0 + 20.0, height: h });
-                    st.selected_bump = Some(st.data.bumps.len() - 1);
-                    st.drag = Drag::Bump(st.data.bumps.len() - 1);
+                    st.selection.clear();
+                    st.selected_bump = None;
+                    st.selected_station = None;
+                    match st.new_item {
+                        NewItem::Station => {
+                            let yaw = StationData::yaw_along(&lay, mouse);
+                            st.data.stations.push(StationData { x: mouse.x, z: mouse.y, yaw });
+                            let i = st.data.stations.len() - 1;
+                            st.selected_station = Some(i);
+                            st.selection = vec![Sel::Station(i)];
+                            st.drag = Drag::Station(i);
+                        }
+                        kind => {
+                            let h = if kind == NewItem::Dip { -0.8 } else { 1.0 };
+                            // (sur une route ajoutée au pinceau : une bosse à sa mesure)
+                            let (offset, width) = if off.abs() > lay.half_w { (off, 10.0) } else { (0.0, lay.half_w * 2.0 + 20.0) };
+                            st.data.bumps.push(BumpData { at: f, offset, length: 10.0, width, height: h });
+                            let i = st.data.bumps.len() - 1;
+                            st.selected_bump = Some(i);
+                            st.selection = vec![Sel::Bump(i)];
+                            st.drag = Drag::Bump(i);
+                        }
+                    }
+                } else {
+                    st.selection.clear();
+                    st.selected_bump = None;
+                    st.selected_station = None;
                 }
+            }
+            Tool::Sky => {}
+            Tool::Brush => {
+                brush_at(st, mouse);
+                st.drag = Drag::Brush;
             }
             Tool::Props => match st.prop_mode {
                 PropMode::Paint | PropMode::Erase => {
@@ -167,7 +214,9 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
                         .filter(|(_, d)| *d < (10.0 * px).max(1.5))
                         .min_by(|a, b| a.1.total_cmp(&b.1));
                     if let Some((i, _)) = near {
-                        st.selected_object = Some(i);
+                        pick(st, Sel::Object(i), shift);
+                    } else if shift {
+                        st.drag = Drag::BoxSelect(mouse);
                     } else {
                         st.data.props.objects.push(PropObject {
                             model: st.place_model.clone(),
@@ -175,9 +224,11 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
                             rot: [0.0; 3],
                             scale: 1.0,
                         });
-                        st.selected_object = Some(st.data.props.objects.len() - 1);
+                        let i = st.data.props.objects.len() - 1;
+                        st.selected_object = Some(i);
+                        st.selection = vec![Sel::Object(i)];
+                        st.drag = Drag::Object(i);
                     }
-                    st.drag = Drag::Object(st.selected_object.unwrap_or(0));
                 }
             },
         }
@@ -235,12 +286,57 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
                     if delta.length_squared() > 0.0 {
                         let (f, off) = frac_at(&lay, mouse);
                         b.at = f;
-                        // (une bosse sur toute la largeur reste centrée)
-                        if b.width < lay.half_w * 2.0 {
+                        // (une bosse sur toute la largeur reste centrée ; avec
+                        // le pinceau, elle peut aller sur une route ajoutée)
+                        if lay.mask.is_some() {
+                            if b.width < lay.half_w * 2.0 || off.abs() > lay.half_w {
+                                b.offset = off;
+                            }
+                        } else if b.width < lay.half_w * 2.0 {
                             b.offset = off.clamp(-lay.half_w, lay.half_w);
                         }
                     }
                 }
+            }
+            Drag::BumpHandle(i, kind) => {
+                if let Some(b) = st.data.bumps.get_mut(i) {
+                    let (f, off) = frac_at(&lay, mouse);
+                    match kind {
+                        BumpHandle::Length => {
+                            let along = wrap_pi_f((f - b.at) * TAU) * lay.mid_r;
+                            b.length = (2.0 * along.abs()).clamp(1.0, 120.0);
+                        }
+                        BumpHandle::Width => b.width = (2.0 * (off - b.offset).abs()).clamp(1.0, 200.0),
+                    }
+                }
+            }
+            Drag::Station(i) => {
+                if let Some(s) = st.data.stations.get_mut(i) {
+                    s.x += delta.x;
+                    s.z += delta.y;
+                }
+            }
+            Drag::Group => {
+                if delta.length_squared() > 0.0 {
+                    for s in st.selection.clone() {
+                        st.move_sel(s, delta);
+                    }
+                }
+            }
+            Drag::Brush => {
+                // un coup tous les 30 % du rayon, même si la souris va vite
+                let spacing = (st.track_brush_radius * 0.3).max(0.3);
+                let from = st.drag_last;
+                let dist = mouse.distance(from);
+                if dist < spacing {
+                    return;
+                }
+                let n = (dist / spacing).floor() as usize;
+                for k in 1..=n {
+                    brush_at(st, from.lerp(mouse, (k as f32 * spacing / dist).min(1.0)));
+                }
+                st.drag_last = from.lerp(mouse, (n as f32 * spacing / dist).min(1.0));
+                return;
             }
             Drag::Object(i) => {
                 if let Some(o) = st.data.props.objects.get_mut(i) {
@@ -268,8 +364,93 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
         if matches!(st.drag, Drag::Point(_)) {
             st.reset_shape_base();
         }
+        if let Drag::BoxSelect(start) = st.drag {
+            let (lo, hi) = (start.min(mouse), start.max(mouse));
+            let inside = |p: Vec2| p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y;
+            let mut sel = Vec::new();
+            if st.tool == Tool::Bumps {
+                sel.extend((0..st.data.bumps.len()).map(Sel::Bump));
+                sel.extend((0..st.data.stations.len()).map(Sel::Station));
+            } else if st.tool == Tool::Props {
+                sel.extend((0..st.data.props.objects.len()).map(Sel::Object));
+            }
+            let found: Vec<Sel> = sel.into_iter().filter(|s| st.sel_pos(*s).is_some_and(inside)).collect();
+            for s in found {
+                if !st.selection.contains(&s) {
+                    st.selection.push(s);
+                }
+            }
+            st.message = format!("{} élément(s) sélectionné(s)", st.selection.len());
+        }
         st.drag = Drag::None;
     }
+}
+
+/// Choix d'un élément au clic : Maj l'ajoute (ou le retire) de la sélection ;
+/// sinon il devient la sélection (et on peut le glisser), ou, s'il fait déjà
+/// partie d'un groupe sélectionné, tout le groupe se déplace
+fn pick(st: &mut EditorState, sel: Sel, shift: bool) {
+    if shift {
+        if let Some(k) = st.selection.iter().position(|s| *s == sel) {
+            st.selection.remove(k);
+        } else {
+            st.selection.push(sel);
+        }
+        st.selected_bump = None;
+        st.selected_station = None;
+        st.selected_object = None;
+        if st.selection.len() == 1 {
+            set_primary(st, st.selection[0]);
+        }
+        return;
+    }
+    if st.selection.len() > 1 && st.selection.contains(&sel) {
+        st.drag = Drag::Group;
+        return;
+    }
+    st.selection = vec![sel];
+    set_primary(st, sel);
+    st.drag = match sel {
+        Sel::Bump(i) => Drag::Bump(i),
+        Sel::Object(i) => Drag::Object(i),
+        Sel::Station(i) => Drag::Station(i),
+    };
+}
+
+fn set_primary(st: &mut EditorState, sel: Sel) {
+    st.selected_bump = None;
+    st.selected_station = None;
+    st.selected_object = None;
+    match sel {
+        Sel::Bump(i) => st.selected_bump = Some(i),
+        Sel::Object(i) => st.selected_object = Some(i),
+        Sel::Station(i) => st.selected_station = Some(i),
+    }
+}
+
+/// Un coup de pinceau de piste
+fn brush_at(st: &mut EditorState, at: Vec2) {
+    st.data.paint.push(TrackBrush { x: at.x, z: at.y, radius: st.track_brush_radius, add: st.track_brush_add });
+}
+
+/// Le point est-il sur l'emprise de la station ?
+fn station_contains(s: &StationData, p: Vec2) -> bool {
+    let (a, b) = s.local(p);
+    a >= STATION_A.0 && a <= STATION_A.1 && b >= STATION_B.0 && b <= STATION_B.1
+}
+
+/// Poignées de taille d'une bosse : (position, poignée, direction de la flèche)
+fn bump_handles(lay: &TrackLayout, b: &BumpData) -> [(Vec2, BumpHandle, Vec2); 4] {
+    let u = b.at * TAU;
+    let du = b.length * 0.5 / lay.mid_r;
+    let r = lay.mid_r + b.offset;
+    let (_, fwd, across, _) = lay.frame(u);
+    [
+        (lay.point(u + du, r), BumpHandle::Length, fwd),
+        (lay.point(u - du, r), BumpHandle::Length, -fwd),
+        (lay.point(u, r + b.width * 0.5), BumpHandle::Width, across),
+        (lay.point(u, r - b.width * 0.5), BumpHandle::Width, -across),
+    ]
 }
 
 fn paint_at(st: &mut EditorState, at: Vec2) {
@@ -378,12 +559,69 @@ fn draw(st: &mut EditorState, painter: &egui::Painter, xf: &Xf, hover: Option<Po
         }
         k += step;
     }
+    // piste retouchée au pinceau : ajoutée (asphalte) et gommée (herbe)
+    if let Some(mask) = lay.mask.clone() {
+        let cell_px = PAINT_CELL * xf.zoom;
+        let step = ((3.0 / cell_px).ceil() as usize).max(1);
+        let size = PAINT_CELL * step as f32 * xf.zoom + 0.6;
+        let view = painter.clip_rect().expand(size);
+        for (p, state, touched) in mask.cells(step) {
+            let c = if state == CELL_ADDED {
+                SOIL_FILL[1]
+            } else if touched && state == CELL_EMPTY {
+                egui::Color32::from_rgb(34, 70, 38)
+            } else {
+                continue;
+            };
+            let s = xf.s(p);
+            if !view.contains(s) {
+                continue;
+            }
+            painter.rect_filled(egui::Rect::from_center_size(s, egui::vec2(size, size)), 0.0, c);
+        }
+    }
+    // coups de pinceau pas encore pris en compte (pendant le tracé)
+    for b in st.data.paint.iter().skip(lay.data.paint.len()) {
+        let c = if b.add { egui::Color32::from_rgba_unmultiplied(70, 70, 75, 200) } else { egui::Color32::from_rgba_unmultiplied(34, 70, 38, 220) };
+        painter.circle_filled(xf.s(Vec2::new(b.x, b.z)), b.radius * xf.zoom, c);
+    }
     // bords (murs), avec la couleur de la zone de jeu sur le bord extérieur ;
     // les morceaux de bord qui passeraient sur la piste (virage trop serré)
-    // sont retirés, comme les murs en jeu
+    // sont retirés, comme les murs en jeu ; là où le pinceau est passé, ce
+    // sont les murs de la piste peinte
     for r in [lay.inner_r(), lay.outer_r()] {
         for run in lay.edge_runs(0.0, TAU, r, 400) {
-            painter.add(egui::Shape::line(run.iter().map(|(_, p)| xf.s(*p)).collect(), line(2.0, egui::Color32::WHITE)));
+            let mut piece: Vec<Pos2> = Vec::new();
+            for (_, p) in &run {
+                if lay.mask.as_ref().is_some_and(|m| m.touched(*p)) {
+                    if piece.len() > 1 {
+                        painter.add(egui::Shape::line(std::mem::take(&mut piece), line(2.0, egui::Color32::WHITE)));
+                    }
+                    piece.clear();
+                    continue;
+                }
+                piece.push(xf.s(*p));
+            }
+            if piece.len() > 1 {
+                painter.add(egui::Shape::line(piece, line(2.0, egui::Color32::WHITE)));
+            }
+        }
+    }
+    if let Some(mask) = lay.mask.clone() {
+        let lines = match &st.wall_cache {
+            Some((l, v)) if Arc::ptr_eq(l, &st.layout) => v.clone(),
+            _ => {
+                let v = Arc::new(mask.wall_lines(0.0));
+                st.wall_cache = Some((st.layout.clone(), v.clone()));
+                v
+            }
+        };
+        for l in lines.iter() {
+            for w in l.windows(2) {
+                if mask.wall_zone((w[0] + w[1]) * 0.5) {
+                    painter.line_segment([xf.s(w[0]), xf.s(w[1])], line(2.0, egui::Color32::WHITE));
+                }
+            }
         }
     }
     for z in &lay.zones {
@@ -406,10 +644,17 @@ fn draw(st: &mut EditorState, painter: &egui::Painter, xf: &Xf, hover: Option<Po
     }
 
     // bosses et creux
+    let free = lay.mask.is_some();
     for (i, b) in lay.bumps.iter().enumerate() {
-        let w = (b.width * 0.5).min(lay.half_w);
-        let lo = (b.offset - w).max(-lay.half_w);
-        let hi = (b.offset + w).min(lay.half_w);
+        // (une bosse « toute la largeur » reste dessinée sur la piste d'origine)
+        let full = b.offset.abs() < 0.01 && b.width >= lay.half_w * 2.0;
+        let (w, lo, hi) = if free && !full {
+            (b.width * 0.5, b.offset - b.width * 0.5, b.offset + b.width * 0.5)
+        } else {
+            let w = (b.width * 0.5).min(lay.half_w);
+            (w, (b.offset - w).max(-lay.half_w), (b.offset + w).min(lay.half_w))
+        };
+        let _ = w;
         let du = b.length * 0.5 / lay.mid_r;
         let mut poly = Vec::new();
         for k in 0..=8 {
@@ -423,7 +668,7 @@ fn draw(st: &mut EditorState, painter: &egui::Painter, xf: &Xf, hover: Option<Po
         } else {
             (egui::Color32::from_rgba_unmultiplied(40, 120, 255, 110), egui::Color32::from_rgb(90, 160, 255))
         };
-        let selected = st.selected_bump == Some(i) && st.tool == Tool::Bumps;
+        let selected = st.tool == Tool::Bumps && (st.selected_bump == Some(i) || st.selection.contains(&Sel::Bump(i)));
         // (polygone pas forcément convexe dans les virages : contour + remplissage en bandes)
         for k in 0..8 {
             let q = vec![poly[k], poly[k + 1], poly[17 - k - 1], poly[17 - k]];
@@ -434,6 +679,30 @@ fn draw(st: &mut EditorState, painter: &egui::Painter, xf: &Xf, hover: Option<Po
         painter.add(egui::Shape::line(outline, line(if selected { 3.0 } else { 1.5 }, edge_c)));
         let c = xf.s(lay.point(b.u, lay.mid_r + b.offset.clamp(lo, hi)));
         painter.text(c, egui::Align2::CENTER_CENTER, format!("{:+.1} m", b.height), egui::FontId::proportional(13.0), egui::Color32::WHITE);
+    }
+
+    // stations essence : emprise, îlot, places numérotées
+    for (i, s) in lay.data.stations.iter().enumerate() {
+        let selected = st.tool == Tool::Bumps && (st.selected_station == Some(i) || st.selection.contains(&Sel::Station(i)));
+        let ok = station_on_track(&lay, s);
+        let fp: Vec<Pos2> = s.footprint().iter().map(|p| xf.s(*p)).collect();
+        let fill = if ok { egui::Color32::from_rgba_unmultiplied(30, 160, 60, 90) } else { egui::Color32::from_rgba_unmultiplied(200, 60, 60, 90) };
+        painter.add(egui::Shape::convex_polygon(fp.clone(), fill, line(if selected { 3.0 } else { 1.5 }, egui::Color32::from_rgb(40, 200, 80))));
+        let quad = |a0: f32, a1: f32, b0: f32, b1: f32| vec![xf.s(s.world(a0, b0)), xf.s(s.world(a1, b0)), xf.s(s.world(a1, b1)), xf.s(s.world(a0, b1))];
+        painter.add(egui::Shape::convex_polygon(quad(-5.5, 5.5, -0.75, 0.75), egui::Color32::from_rgb(200, 60, 50), egui::Stroke::NONE));
+        painter.add(egui::Shape::convex_polygon(quad(-3.75, 3.75, 5.5, 8.5), egui::Color32::from_rgb(230, 230, 225), egui::Stroke::NONE));
+        for (k, (a0, a1, b0, b1)) in STATION_BAYS.iter().enumerate() {
+            let mut q = quad(*a0, *a1, *b0, *b1);
+            q.push(q[0]);
+            painter.add(egui::Shape::line(q, line(1.0, egui::Color32::WHITE)));
+            painter.text(xf.s(s.world((a0 + a1) * 0.5, (b0 + b1) * 0.5)), egui::Align2::CENTER_CENTER, format!("{}", k + 1), egui::FontId::proportional(12.0), egui::Color32::WHITE);
+        }
+        painter.text(xf.s(s.world(0.0, -5.8)), egui::Align2::CENTER_CENTER, "STATION", egui::FontId::proportional(13.0), egui::Color32::WHITE);
+        // (sens de circulation)
+        let tip = xf.s(s.world(9.5, 0.0));
+        let back = xf.s(s.world(7.5, 0.0));
+        let side = egui::vec2(-(tip - back).y, (tip - back).x) * 0.4;
+        painter.add(egui::Shape::convex_polygon(vec![tip, back + side, back - side], egui::Color32::from_rgb(40, 200, 80), egui::Stroke::NONE));
     }
 
     // ligne de départ (damier) et départ du camion
@@ -499,7 +768,7 @@ fn draw(st: &mut EditorState, painter: &egui::Painter, xf: &Xf, hover: Option<Po
     }
     for (i, o) in lay.data.props.objects.iter().enumerate() {
         let p = xf.s(Vec2::new(o.pos[0], o.pos[2]));
-        let selected = st.selected_object == Some(i) && st.tool == Tool::Props;
+        let selected = st.tool == Tool::Props && (st.selected_object == Some(i) || st.selection.contains(&Sel::Object(i)));
         if o.model == PROP_TREE {
             // (sur la piste : il n'apparaîtra pas en jeu)
             let hidden = crate::world::build::tree_on_track(&lay, Vec2::new(o.pos[0], o.pos[2]));
@@ -528,6 +797,38 @@ fn draw(st: &mut EditorState, painter: &egui::Painter, xf: &Xf, hover: Option<Po
         let pts: Vec<Pos2> = st.drawing.iter().map(|p| xf.s(*p)).collect();
         painter.add(egui::Shape::line(pts, line(3.0, egui::Color32::YELLOW)));
         painter.line_segment([xf.s(*st.drawing.last().unwrap()), xf.s(st.drawing[0])], line(1.0, egui::Color32::from_rgba_unmultiplied(255, 255, 0, 120)));
+    }
+    // poignées de taille de la bosse choisie (flèches à glisser)
+    if st.tool == Tool::Bumps && st.selection.len() <= 1 {
+        if let Some(b) = st.selected_bump.and_then(|i| st.data.bumps.get(i)) {
+            for (p, _, dir) in bump_handles(&lay, b) {
+                let c = xf.s(p);
+                let d = egui::vec2(dir.x, dir.y) * 9.0;
+                let n = egui::vec2(-d.y, d.x) * 0.7;
+                painter.add(egui::Shape::convex_polygon(vec![c + d, c - d * 0.3 + n, c - d * 0.3 - n], egui::Color32::WHITE, line(1.0, egui::Color32::BLACK)));
+            }
+        }
+    }
+    // sélection en cours : un anneau autour de chaque élément
+    if st.selection.len() > 1 {
+        for s in &st.selection {
+            if let Some(p) = st.sel_pos(*s) {
+                painter.circle_stroke(xf.s(p), 11.0, line(2.0, egui::Color32::from_rgb(255, 230, 80)));
+            }
+        }
+    }
+    // rectangle de sélection
+    if let (Drag::BoxSelect(start), Some(h)) = (st.drag, hover) {
+        let r = egui::Rect::from_two_pos(xf.s(start), h);
+        painter.rect_filled(r, 0.0, egui::Color32::from_rgba_unmultiplied(255, 230, 80, 25));
+        painter.rect_stroke(r, 0.0, line(1.5, egui::Color32::from_rgb(255, 230, 80)), egui::StrokeKind::Inside);
+    }
+    // pinceau de piste
+    if st.tool == Tool::Brush {
+        if let Some(h) = hover {
+            let c = if st.track_brush_add { egui::Color32::from_rgb(220, 220, 220) } else { egui::Color32::from_rgb(255, 90, 90) };
+            painter.circle_stroke(h, st.track_brush_radius * xf.zoom, line(1.5, c));
+        }
     }
     // pinceau
     if st.tool == Tool::Props && st.prop_mode != PropMode::Place {

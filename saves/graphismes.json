@@ -1,0 +1,10 @@
+{
+  "vsync": true,
+  "shadows": true,
+  "light_shadows": false,
+  "simple_trees": false,
+  "view_distance": false,
+  "gpu_only_meshes": true,
+  "antialiasing": true,
+  "parallax": true
+}

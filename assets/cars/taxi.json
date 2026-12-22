@@ -64,5 +64,9 @@
   },
   "com_y": 0.6,
   "paint": [0.73, 0.392, 0.004],
-  "rocket_style": 2
+  "rocket_style": 2,
+  "lights": {
+    "front": { "x": 0.45, "y": 0.675, "z": -1.65, "width": 0.3, "height": 0.15 },
+    "rear": { "x": 0.45, "y": 0.825, "z": 1.65, "width": 0.3, "height": 0.15 }
+  }
 }

@@ -55,6 +55,7 @@ pub(crate) enum MenuAction {
     ToggleLightShadows,
     ToggleSimpleTrees,
     ToggleViewDistance,
+    ToggleParallax,
     ToggleGpuMeshes,
     ToggleAntialiasing,
     /// Paramètres > Général : liste des configs de jeu (ouvrir / choisir)
@@ -177,6 +178,7 @@ pub(crate) fn rebuild_screen_ui(
                             menu_button(c, f, &format!("{}  Ombres", mark(g.shadows)), MenuAction::ToggleShadows);
                             menu_button(c, f, &format!("{}  Ombres allégées", mark(g.light_shadows)), MenuAction::ToggleLightShadows);
                             menu_note(c, f, "2 couches jusqu'à 90 m (sinon 4 jusqu'à 1 km)");
+                            menu_button(c, f, &format!("{}  Parallax du sol", mark(g.parallax)), MenuAction::ToggleParallax);
                         });
                         menu_column(row, f, "Décor", |c| {
                             menu_button(c, f, &format!("{}  Arbres simplifiés", mark(g.simple_trees)), MenuAction::ToggleSimpleTrees);
@@ -434,6 +436,7 @@ pub(crate) fn menu_actions(
                         | MenuAction::ToggleLightShadows
                         | MenuAction::ToggleSimpleTrees
                         | MenuAction::ToggleViewDistance
+                        | MenuAction::ToggleParallax
                         | MenuAction::ToggleGpuMeshes
                         | MenuAction::ToggleAntialiasing
                         | MenuAction::ToggleMinimap
@@ -535,6 +538,7 @@ pub(crate) fn menu_actions(
                 MenuAction::ToggleLightShadows => graphics.light_shadows = !graphics.light_shadows,
                 MenuAction::ToggleSimpleTrees => graphics.simple_trees = !graphics.simple_trees,
                 MenuAction::ToggleViewDistance => graphics.view_distance = !graphics.view_distance,
+                MenuAction::ToggleParallax => graphics.parallax = !graphics.parallax,
                 MenuAction::ToggleGpuMeshes => graphics.gpu_only_meshes = !graphics.gpu_only_meshes,
                 MenuAction::ToggleAntialiasing => graphics.antialiasing = !graphics.antialiasing,
                 MenuAction::ToggleConfigList => config_menu.open = !config_menu.open,

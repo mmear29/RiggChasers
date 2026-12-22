@@ -81,10 +81,9 @@ pub(crate) fn spray_mud(
     let mut budget = MUD_MAX.get().saturating_sub(blobs.iter().count());
     // mollesse du sol × quantité propre à la zone (peu dans l'herbe)
     let soft_at = |p: Vec3| {
-        let (a, r) = track_uv(p.xz());
-        let w = zone_mix(a, r);
+        let w = soil_mix_at(p.xz());
         let zone = w[0] * MUD_ZONE_AMOUNT.get_arr()[0] + w[1] * MUD_ZONE_AMOUNT.get_arr()[1] + w[2] * MUD_ZONE_AMOUNT.get_arr()[2];
-        soil_softness(a, r) * zone
+        (w[0] * SOIL_GREEN.get() + w[1] * SOIL_GREY.get() + w[2] * SOIL_RED.get()) * zone
     };
     for (e, tf, body, spin, model) in &cars {
         if body.no_wheel_time > 0.0 || body.flipped {

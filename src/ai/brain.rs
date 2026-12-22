@@ -398,7 +398,23 @@ impl BotBrain {
         // Avant la bosse : pas trop près du mur extérieur (en l'air, la
         // voiture file tout droit et se rapproche du bord)
         let to_bump = layout().nearest_jump(track_angle(me.car.pos2)).unwrap_or(f32::MAX);
-        let target_lane = if (-3.0..45.0).contains(&to_bump) { target_lane.clamp(lane_r(-0.65), lane_r(-0.3)) } else { target_lane };
+        let mut target_lane = if (-3.0..45.0).contains(&to_bump) { target_lane.clamp(lane_r(-0.65), lane_r(-0.3)) } else { target_lane };
+        // piste gommée au pinceau devant : on reste dans ce qui roule encore
+        let lay = layout();
+        if lay.mask.is_some() {
+            let u_here = track_angle(me.car.pos2);
+            let mut span = (f32::MIN, f32::MAX);
+            for k in 1..=4 {
+                let u = u_here + k as f32 * 6.0 / lay.mid_r;
+                let (lo, hi) = lay.drivable_span(u, target_lane);
+                span = (span.0.max(lo), span.1.min(hi));
+            }
+            if span.1 - span.0 > 3.0 {
+                target_lane = target_lane.clamp(span.0 + 1.5, span.1 - 1.5);
+            } else if span.1 > span.0 {
+                target_lane = (span.0 + span.1) * 0.5;
+            }
+        }
         self.lane_target = target_lane;
         // (le rayon visé part toujours d'où l'on est vraiment)
         let here = track_r(me.car.pos2);
@@ -574,7 +590,7 @@ impl BotBrain {
             return self.drive_race(p, me, world, dt);
         }
         // Une roquette prête : on se place pour tirer (voir `use_items`)
-        if me.inv.rocket > 0 && me.race.zone == Zone::Use && me.race.use_armed {
+        if me.inv.rocket > 0 && me.race.zone == Zone::Use {
             if let Some(t) = world.truck {
                 let gap = arc_signed(me.car.pos2, tc.pos2);
                 if gap > 6.0 && gap < 30.0 {
@@ -587,7 +603,7 @@ impl BotBrain {
             }
         }
         // De l'huile et le camion juste derrière nous : on la pose sur sa route
-        if me.inv.oil > 0 && me.race.zone == Zone::Use && me.race.use_armed {
+        if me.inv.oil > 0 && me.race.zone == Zone::Use {
             if let Some(t) = world.truck {
                 let behind = arc_signed(t.world(t.u_end, 0.0), me.car.pos2);
                 if behind > 2.0 && behind < 40.0 {
@@ -616,7 +632,7 @@ impl BotBrain {
         } else {
             self.ram_target = None;
         }
-        let can_use = me.race.zone == Zone::Use && me.race.use_armed;
+        let can_use = me.race.zone == Zone::Use;
         if !can_use {
             self.pending_item = None;
             self.hunt = None;

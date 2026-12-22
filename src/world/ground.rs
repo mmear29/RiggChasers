@@ -25,6 +25,10 @@ pub(crate) struct ObstacleSegment {
     /// Épaisseur du bloc sous son dessus : un point plus bas que ça passe
     /// dessous (sous une planche soulevée, par exemple)
     pub(crate) thickness: f32,
+    /// Vrai bloc qui arrête les voitures (boîte de collision) ; faux pour un
+    /// simple sol surélevé, comme la plateforme et les rampes de la station,
+    /// sur lequel on monte sans à-coup
+    pub(crate) solid: bool,
 }
 
 #[derive(Clone)]
@@ -56,6 +60,9 @@ pub(crate) struct Obstacle {
     /// mouvement doit compter dans les contacts (sinon il "lance" la voiture)
     pub(crate) base_vy: f32,
     pub(crate) slope_rate: f32,
+    /// Il emporte ce qui est posé dessus (le camion) ; faux pour un décor
+    /// fixe comme la station essence
+    pub(crate) carrier: bool,
 }
 
 impl Obstacle {
@@ -90,6 +97,19 @@ impl Obstacle {
         let u1 = self.segments.iter().map(|s| s.u_end).fold(f32::NEG_INFINITY, f32::max);
         v.abs() <= self.half_width && u >= u0 && u <= u1
     }
+    /// Le point (x, y, z) est-il dans l'un des blocs de l'obstacle ?
+    pub(crate) fn solid_at(&self, x: f32, z: f32, y: f32) -> bool {
+        let (u, v) = self.local(x, z);
+        self.segments.iter().any(|seg| {
+            if u < seg.u_start || u > seg.u_end || v < seg.v_min || v > seg.v_max {
+                return false;
+            }
+            let span = (seg.u_end - seg.u_start).max(0.001);
+            let t = ((u - seg.u_start) / span).clamp(0.0, 1.0);
+            let top = self.base_y + self.slope * u + seg.h_start + (seg.h_end - seg.h_start) * t;
+            y <= top && y >= top - seg.thickness
+        })
+    }
     /// Hauteur ABSOLUE du dessus de l'obstacle en (x, z), ou None si ce point
     /// est hors de son emprise.
     pub(crate) fn top_at(&self, x: f32, z: f32) -> Option<f32> {
@@ -101,6 +121,11 @@ impl Obstacle {
         // on garde le plus haut à cet endroit.
         let mut best: Option<f32> = None;
         for seg in &self.segments {
+            // (décor fixe : un bloc en hauteur, comme l'auvent de la station,
+            // n'est pas un sol : on passe dessous)
+            if !self.carrier && seg.h_start.min(seg.h_end) - seg.thickness > 0.5 {
+                continue;
+            }
             if u >= seg.u_start && u <= seg.u_end && v >= seg.v_min && v <= seg.v_max {
                 let span = (seg.u_end - seg.u_start).max(0.001);
                 let t = ((u - seg.u_start) / span).clamp(0.0, 1.0);
@@ -177,7 +202,8 @@ pub(crate) fn ground_support_at_y(ground: &Ground, x: f32, z: f32, y: f32) -> (f
             if top > best_h {
                 best_h = top;
                 best_vel = obs.velocity_at(x, z);
-                on_obstacle = true;
+                // (seul ce qui emporte les voitures compte : le camion)
+                on_obstacle = obs.carrier;
             }
         }
     }

@@ -107,6 +107,8 @@ pub(crate) const KILLER_NONE: u8 = 255;
 pub(crate) const STATE_BOOST_FLAG: f32 = 16.0;
 /// Ajouté aussi à la valeur du modèle quand la voiture est sous bouclier
 pub(crate) const STATE_SHIELD_FLAG: f32 = 32.0;
+/// ... et quand ses phares sont allumés
+pub(crate) const STATE_LIGHTS_FLAG: f32 = 64.0;
 
 // ───────────────────────── Réglages modifiables ─────────────────────────
 
@@ -553,6 +555,14 @@ crate::knobs! {
         "Durée du bouclier",
         "Temps (s) pendant lequel la voiture ne prend aucun dégât après avoir utilisé le bouclier : ni chocs, ni roquettes, ni mines, ni caisse du camion. Elle est quand même poussée (les chocs restent des chocs).";
 
+    [Gameplay, "Station essence"]
+    STATION_PARK_SPEED: KF = KF::new(0.6), [0.05, 5.0], Live,
+        "Garé : vitesse max",
+        "En dessous de cette vitesse (m/s), une voiture dont les 4 roues sont dans une place de la station compte comme arrêtée.";
+    STATION_PARK_TIME: KF = KF::new(0.5), [0.0, 5.0], Live,
+        "Garé : temps d'arrêt",
+        "Temps (s) à rester arrêté, les 4 roues dans la place, pour être « garé » (message dans le chat pour l'instant).";
+
     [Gameplay, "Voxels, ramassage et soins"]
     VOXEL_PICKUP_RADIUS: KF = KF::new(4.0), [0.0, 15.0], Live,
         "Rayon de ramassage",
@@ -912,9 +922,18 @@ crate::knobs! {
     AMBIENT_COLOR: KC = KC::color(1.0, 1.0, 1.0), [0.0, 1.0], Live,
         "Couleur de la lumière ambiante",
         "Teinte de la lumière ambiante (bleutée pour imiter le ciel...).";
+    SKY_CHOICE: KU = KU::new(4), [0.0, 4.0], Live,
+        "Ciel",
+        "« Celui du circuit » : le ciel choisi dans l'éditeur (onglet Ciel). Les autres choix imposent un ciel à tous les circuits.";
+    SKY_MATCH_LIGHT: KB = KB::new(true), [0.0, 1.0], Live,
+        "Éclairage assorti au ciel",
+        "La lumière suit le ciel choisi : rasante et orangée au coucher de soleil, bleue et faible la nuit (elle s'ajoute aux réglages du soleil ; sa hauteur est alors celle de l'astre). Décoché : seuls les réglages du soleil comptent.";
+    SKY_BRIGHTNESS: KF = KF::new(1.0), [0.1, 3.0], Live,
+        "Luminosité du ciel",
+        "Luminosité du panorama (1 = normale). N'éclaire pas la scène.";
     SKY_COLOR: KC = KC::color(0.53, 0.75, 0.95), [0.0, 1.0], Live,
-        "Couleur du ciel",
-        "Couleur du fond (le ciel) derrière le circuit.";
+        "Couleur du ciel uni",
+        "Couleur du fond quand le ciel est réglé sur « Couleur unie ».";
 
     [Graphics, "Ombres et distances d'affichage"]
     SHADOW_CASCADES: KU = KU::new(2), [1.0, 4.0], Live,
@@ -978,9 +997,24 @@ crate::knobs! {
     GROUND_DIRT: KC = KC::color(0.42, 0.29, 0.16), [0.0, 1.0], Live,
         "Chemin de terre",
         "Couleur du chemin de terre où passe le camion.";
-    GROUND_CONCRETE: KC = KC::color(0.6, 0.6, 0.58), [0.0, 1.0], Live,
-        "Béton (zone grise)",
-        "Couleur du béton.";
+    GROUND_CONCRETE: KC = KC::color(0.180, 0.196, 0.207), [0.0, 1.0], Live,
+        "Asphalte (zone grise)",
+        "Couleur de l'asphalte de la zone grise (et des routes ajoutées au pinceau).";
+    GROUND_ROAD_LINE: KC = KC::color(0.93, 0.93, 0.9), [0.0, 1.0], Live,
+        "Lignes de la route",
+        "Couleur des bandes peintes sur l'asphalte de la zone grise (milieu et côtés, comme sur une autoroute).";
+    ROAD_LINE_WIDTH: KF = KF::new(0.4), [0.1, 1.5], Live,
+        "Lignes : largeur",
+        "Largeur (m) des bandes blanches de la zone grise.";
+    ROAD_SIDE_INSET: KF = KF::new(0.9), [0.0, 5.0], Live,
+        "Lignes de côté : retrait",
+        "Distance (m) entre le mur et la bande blanche continue de chaque côté.";
+    ROAD_DASH_LEN: KF = KF::new(4.0), [0.5, 20.0], Live,
+        "Ligne du milieu : tiret",
+        "Longueur (m) de chaque tiret de la ligne du milieu.";
+    ROAD_DASH_GAP: KF = KF::new(5.0), [0.0, 30.0], Live,
+        "Ligne du milieu : espace",
+        "Espace (m) entre deux tirets de la ligne du milieu (0 = ligne continue).";
     GROUND_RED: KC = KC::color(0.5, 0.15, 0.11), [0.0, 1.0], Live,
         "Terre rouge (zone rouge)",
         "Couleur de la terre rouge boueuse.";
@@ -1017,6 +1051,58 @@ crate::knobs! {
     DOLLAR_SPACING: KF = KF::new(10.0), [2.0, 100.0], Next,
         "Espacement des « $ »",
         "Un « $ » peint sur le béton tous les tant de mètres.";
+
+    [Graphics, "Matière du sol (relief, boue)"]
+    SOIL_TILE: KF = KF::new(2.4), [0.3, 10.0], Live,
+        "Taille de la texture",
+        "Taille (m) du carreau de texture qui se répète : plus grand = plus gros cailloux.";
+    SOIL_BUMP: KF = KF::new(1.0), [0.0, 2.0], Live,
+        "Force du relief",
+        "À quel point cailloux, mottes et brins accrochent la lumière (0 = sol lisse).";
+    SOIL_CONTRAST: KF = KF::new(1.25), [0.0, 2.0], Live,
+        "Contraste",
+        "Différence de clarté entre les pierres et les creux (0 = couleur unie, comme avant).";
+    SOIL_WET: KF = KF::new(1.0), [0.0, 2.0], Live,
+        "Boue mouillée",
+        "Humidité de la boue : flaques dans les creux, sol sombre et brillant, surtout là où on a roulé (0 = sec). N'agit pas sur l'adhérence.";
+    SOIL_REFLECT: KF = KF::new(0.8), [0.0, 3.0], Live,
+        "Reflet du ciel",
+        "Force du reflet du ciel sur la boue mouillée.";
+    SOIL_POM_DEPTH: KF = KF::new(1.6), [0.0, 5.0], Live,
+        "Parallax : profondeur",
+        "Profondeur apparente du relief quand l'option « Parallax du sol » est cochée dans Paramètres > Graphismes.";
+    SOIL_POM_DISTANCE: KF = KF::new(22.0), [3.0, 80.0], Live,
+        "Parallax : distance",
+        "Le parallax s'efface jusqu'à cette distance (m) de la caméra. Plus loin = plus coûteux.";
+    SOIL_POM_LAYERS: KU = KU::new(20), [4.0, 64.0], Live,
+        "Parallax : précision",
+        "Nombre de couches testées par pixel : plus = relief plus net, mais plus coûteux.";
+
+    [Graphics, "Phares des voitures"]
+    HEADLIGHT_COLOR: KC = KC::color(1.0, 0.93, 0.78), [0.0, 1.0], Live,
+        "Couleur des phares avant",
+        "Couleur du verre et du faisceau (sauf pour une voiture qui a sa propre couleur dans son fichier).";
+    HEADLIGHT_POWER: KF = KF::new(9.0), [0.0, 30.0], Live,
+        "Puissance des phares avant",
+        "Force du faisceau de chaque phare (millions de lumens). 0 = le verre brille sans éclairer.";
+    HEADLIGHT_RANGE: KF = KF::new(50.0), [5.0, 120.0], Live,
+        "Portée des phares avant",
+        "Distance (m) au bout de laquelle le faisceau s'éteint.";
+    HEADLIGHT_ANGLE: KF = KF::new(22.0), [5.0, 80.0], Live,
+        "Ouverture du faisceau",
+        "Demi-angle du cône de lumière (degrés) : petit = faisceau serré.";
+    HEADLIGHT_TILT: KF = KF::new(2.0), [-10.0, 40.0], Live,
+        "Inclinaison du faisceau",
+        "De combien les phares visent vers le sol (degrés). 0 = tout droit.";
+    TAILLIGHT_COLOR: KC = KC::color(1.0, 0.03, 0.02), [0.0, 1.0], Live,
+        "Couleur des feux arrière",
+        "Couleur des phares arrière et de leur lueur sur le sol.";
+    TAILLIGHT_POWER: KF = KF::new(0.15), [0.0, 2.0], Live,
+        "Puissance des feux arrière",
+        "Force de la lueur derrière la voiture (millions de lumens).";
+    LIGHT_LENS_GLOW: KF = KF::new(3.0), [0.0, 20.0], Live,
+        "Éclat des verres",
+        "Brillance des phares allumés, avant et arrière.";
 
     [Graphics, "Traces de dérapage par zone"]
     SKID_GREEN_ON: KB = KB::new(false), [0.0, 1.0], Live,

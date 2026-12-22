@@ -62,10 +62,45 @@ impl Default for SelectedCircuit {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Tool {
     Shape,
+    /// Pinceau : ajouter ou gommer de la piste
+    Brush,
     Start,
     Zones,
     Bumps,
     Props,
+    /// Ciel et lumière du circuit
+    Sky,
+}
+
+/// Ce que pose un clic sur la piste dans l'onglet « Bosses »
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum NewItem {
+    Bump,
+    Dip,
+    Station,
+}
+
+/// Poignée d'une bosse : bout avant / arrière (longueur), côté (largeur)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum BumpHandle {
+    Length,
+    Width,
+}
+
+/// Un élément sélectionné (plusieurs à la fois avec Maj)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Sel {
+    Bump(usize),
+    Object(usize),
+    Station(usize),
+}
+
+/// Un élément copié (Ctrl+C), avec sa position par rapport au centre du groupe
+#[derive(Clone, Debug)]
+pub(crate) enum ClipItem {
+    Bump(BumpData, Vec2),
+    Object(PropObject, Vec2),
+    Station(StationData, Vec2),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -87,6 +122,15 @@ pub(crate) enum Drag {
     TruckStart,
     Draw,
     Paint,
+    /// Pinceau de piste
+    Brush,
+    /// Poignée de taille d'une bosse
+    BumpHandle(usize, BumpHandle),
+    Station(usize),
+    /// Plusieurs éléments sélectionnés déplacés ensemble
+    Group,
+    /// Rectangle de sélection (Maj + glisser), depuis ce point
+    BoxSelect(Vec2),
 }
 
 pub(crate) struct View {
@@ -129,9 +173,20 @@ pub(crate) struct EditorState {
     pub(crate) place_truck: bool,
     // zones
     pub(crate) selected_zone: Option<usize>,
-    // bosses
+    // bosses, creux et stations
     pub(crate) selected_bump: Option<usize>,
-    pub(crate) new_bump_dip: bool,
+    pub(crate) selected_station: Option<usize>,
+    pub(crate) new_item: NewItem,
+    // pinceau de piste
+    pub(crate) track_brush_add: bool,
+    pub(crate) track_brush_radius: f32,
+    /// Murs de la piste peinte, calculés une fois par tracé
+    pub(crate) wall_cache: Option<(Arc<TrackLayout>, Arc<Vec<Vec<Vec2>>>)>,
+    // sélection multiple et presse-papier
+    pub(crate) selection: Vec<Sel>,
+    pub(crate) clipboard: Vec<ClipItem>,
+    /// Position de la souris dans la vue (m), pour coller
+    pub(crate) mouse_world: Option<Vec2>,
     // décor
     pub(crate) prop_mode: PropMode,
     pub(crate) brush_prop: String,
@@ -149,6 +204,8 @@ pub(crate) struct EditorState {
     pub(crate) confirm_new: Option<ShapePreset>,
     /// Signature du joueur, mise sur les circuits qu'il enregistre
     pub(crate) author_tag: String,
+    /// Vignettes des ciels (dans l'ordre de `SKIES`)
+    pub(crate) sky_previews: Vec<egui::TextureId>,
 }
 
 impl Default for EditorState {
@@ -181,7 +238,14 @@ impl Default for EditorState {
             place_truck: false,
             selected_zone: None,
             selected_bump: None,
-            new_bump_dip: false,
+            selected_station: None,
+            new_item: NewItem::Bump,
+            track_brush_add: true,
+            track_brush_radius: 4.0,
+            wall_cache: None,
+            selection: Vec::new(),
+            clipboard: Vec::new(),
+            mouse_world: None,
             prop_mode: PropMode::Paint,
             brush_prop: PROP_TREE.into(),
             brush_radius: 10.0,
@@ -196,6 +260,7 @@ impl Default for EditorState {
             confirm_quit: false,
             confirm_new: None,
             author_tag: String::new(),
+            sky_previews: Vec::new(),
         }
     }
 }
@@ -204,6 +269,15 @@ impl EditorState {
     /// Recalcule le tracé si la forme ou la largeur a changé
     pub(crate) fn refresh_layout(&mut self) {
         let l = &self.layout.data;
+        // (pendant un coup de pinceau, la piste peinte n'est recalculée qu'à
+        // la fin : en attendant, la vue montre les cercles du pinceau)
+        if self.drag == Drag::Brush && l.paint != self.data.paint {
+            let mut a = l.clone();
+            a.paint = self.data.paint.clone();
+            if a == self.data {
+                return;
+            }
+        }
         if l.shape != self.data.shape || l.track_width != self.data.track_width {
             self.layout = Arc::new(TrackLayout::build(&self.data));
             self.problems = self.layout.problems();
@@ -226,6 +300,8 @@ impl EditorState {
         self.reset_shape_base();
         self.selected_bump = None;
         self.selected_object = None;
+        self.selected_station = None;
+        self.selection.clear();
         self.selected_zone = None;
         self.view.fit_pending = true;
         self.refresh_layout();
@@ -273,6 +349,8 @@ impl EditorState {
         self.selected_bump = self.selected_bump.filter(|i| *i < self.data.bumps.len());
         self.selected_object = self.selected_object.filter(|i| *i < self.data.props.objects.len());
         self.selected_zone = self.selected_zone.filter(|i| *i < self.data.zones.len());
+        self.selected_station = self.selected_station.filter(|i| *i < self.data.stations.len());
+        self.clean_selection();
         self.refresh_layout();
     }
 
@@ -298,6 +376,21 @@ impl EditorState {
     /// Supprime l'élément sélectionné avec l'outil en cours (bosse ou creux,
     /// objet posé)
     fn delete_selected(&mut self) {
+        if self.selection.len() > 1 {
+            let n = self.selection.len();
+            self.delete_selection();
+            self.message = format!("{n} éléments supprimés");
+            return;
+        }
+        if self.tool == Tool::Bumps {
+            if let Some(i) = self.selected_station.take().filter(|i| *i < self.data.stations.len()) {
+                self.data.stations.remove(i);
+                self.selection.clear();
+                self.message = "Station supprimée".into();
+                return;
+            }
+        }
+        self.selection.clear();
         match self.tool {
             Tool::Bumps => {
                 if let Some(i) = self.selected_bump.take().filter(|i| *i < self.data.bumps.len()) {
@@ -313,6 +406,161 @@ impl EditorState {
             }
             _ => {}
         }
+    }
+}
+
+impl EditorState {
+    /// Retire de la sélection ce qui n'existe plus
+    pub(crate) fn clean_selection(&mut self) {
+        let (nb, no, ns) = (self.data.bumps.len(), self.data.props.objects.len(), self.data.stations.len());
+        self.selection.retain(|s| match s {
+            Sel::Bump(i) => *i < nb,
+            Sel::Object(i) => *i < no,
+            Sel::Station(i) => *i < ns,
+        });
+    }
+
+    /// Supprime tous les éléments sélectionnés
+    pub(crate) fn delete_selection(&mut self) {
+        let mut bumps: Vec<usize> = self.selection.iter().filter_map(|s| if let Sel::Bump(i) = s { Some(*i) } else { None }).collect();
+        let mut objects: Vec<usize> = self.selection.iter().filter_map(|s| if let Sel::Object(i) = s { Some(*i) } else { None }).collect();
+        let mut stations: Vec<usize> = self.selection.iter().filter_map(|s| if let Sel::Station(i) = s { Some(*i) } else { None }).collect();
+        for v in [&mut bumps, &mut objects, &mut stations] {
+            v.sort_unstable();
+            v.dedup();
+        }
+        for i in bumps.into_iter().rev() {
+            if i < self.data.bumps.len() {
+                self.data.bumps.remove(i);
+            }
+        }
+        for i in objects.into_iter().rev() {
+            if i < self.data.props.objects.len() {
+                self.data.props.objects.remove(i);
+            }
+        }
+        for i in stations.into_iter().rev() {
+            if i < self.data.stations.len() {
+                self.data.stations.remove(i);
+            }
+        }
+        self.selection.clear();
+        self.selected_bump = None;
+        self.selected_object = None;
+        self.selected_station = None;
+    }
+
+    /// Centre (m) d'un élément sélectionnable
+    pub(crate) fn sel_pos(&self, s: Sel) -> Option<Vec2> {
+        let lay = &self.layout;
+        match s {
+            Sel::Bump(i) => self.data.bumps.get(i).map(|b| lay.point(b.at * TAU, lay.mid_r + b.offset)),
+            Sel::Object(i) => self.data.props.objects.get(i).map(|o| Vec2::new(o.pos[0], o.pos[2])),
+            Sel::Station(i) => self.data.stations.get(i).map(|s| s.center()),
+        }
+    }
+
+    /// Déplace un élément de `delta` (m)
+    pub(crate) fn move_sel(&mut self, s: Sel, delta: Vec2) {
+        let lay = self.layout.clone();
+        match s {
+            Sel::Bump(i) => {
+                if let Some(b) = self.data.bumps.get_mut(i) {
+                    let p = lay.point(b.at * TAU, lay.mid_r + b.offset) + delta;
+                    let (u, r) = lay.uv(p);
+                    b.at = u / TAU;
+                    if b.width < lay.half_w * 2.0 || lay.mask.is_some() {
+                        b.offset = r - lay.mid_r;
+                    }
+                }
+            }
+            Sel::Object(i) => {
+                if let Some(o) = self.data.props.objects.get_mut(i) {
+                    o.pos[0] += delta.x;
+                    o.pos[2] += delta.y;
+                }
+            }
+            Sel::Station(i) => {
+                if let Some(s) = self.data.stations.get_mut(i) {
+                    s.x += delta.x;
+                    s.z += delta.y;
+                }
+            }
+        }
+    }
+
+    /// Ctrl+C : copie la sélection (ou l'élément choisi)
+    pub(crate) fn copy_selection(&mut self) {
+        let mut items = self.selection.clone();
+        if items.is_empty() {
+            match self.tool {
+                Tool::Bumps => {
+                    items.extend(self.selected_bump.map(Sel::Bump));
+                    items.extend(self.selected_station.map(Sel::Station));
+                }
+                Tool::Props => items.extend(self.selected_object.map(Sel::Object)),
+                _ => {}
+            }
+        }
+        let pos: Vec<(Sel, Vec2)> = items.iter().filter_map(|s| self.sel_pos(*s).map(|p| (*s, p))).collect();
+        if pos.is_empty() {
+            self.message = "Rien à copier : sélectionne des éléments (Maj + clic, ou Maj + glisser)".into();
+            return;
+        }
+        let center = pos.iter().fold(Vec2::ZERO, |a, (_, p)| a + *p) / pos.len() as f32;
+        self.clipboard = pos
+            .into_iter()
+            .filter_map(|(s, p)| {
+                let rel = p - center;
+                match s {
+                    Sel::Bump(i) => self.data.bumps.get(i).map(|b| ClipItem::Bump(b.clone(), rel)),
+                    Sel::Object(i) => self.data.props.objects.get(i).map(|o| ClipItem::Object(o.clone(), rel)),
+                    Sel::Station(i) => self.data.stations.get(i).map(|s| ClipItem::Station(s.clone(), rel)),
+                }
+            })
+            .collect();
+        self.message = format!("{} élément(s) copié(s) : Ctrl+V pour les coller sous la souris", self.clipboard.len());
+    }
+
+    /// Ctrl+V : colle le groupe copié, centré sous la souris
+    pub(crate) fn paste(&mut self) {
+        if self.clipboard.is_empty() {
+            return;
+        }
+        let lay = self.layout.clone();
+        let at = self.mouse_world.unwrap_or(self.view.center);
+        let mut new_sel = Vec::new();
+        for item in self.clipboard.clone() {
+            match item {
+                ClipItem::Bump(mut b, rel) => {
+                    let (u, r) = lay.uv(at + rel);
+                    b.at = u / TAU;
+                    if b.width < lay.half_w * 2.0 || lay.mask.is_some() {
+                        b.offset = r - lay.mid_r;
+                    }
+                    self.data.bumps.push(b);
+                    new_sel.push(Sel::Bump(self.data.bumps.len() - 1));
+                }
+                ClipItem::Object(mut o, rel) => {
+                    o.pos[0] = at.x + rel.x;
+                    o.pos[2] = at.y + rel.y;
+                    self.data.props.objects.push(o);
+                    new_sel.push(Sel::Object(self.data.props.objects.len() - 1));
+                }
+                ClipItem::Station(mut s, rel) => {
+                    s.x = at.x + rel.x;
+                    s.z = at.y + rel.y;
+                    self.data.stations.push(s);
+                    new_sel.push(Sel::Station(self.data.stations.len() - 1));
+                }
+            }
+        }
+        self.message = format!("{} élément(s) collé(s)", new_sel.len());
+        self.selection = new_sel;
+        self.selected_bump = None;
+        self.selected_object = None;
+        self.selected_station = None;
+        self.commit();
     }
 }
 
@@ -341,9 +589,14 @@ fn editor_ui(
     mut setup: ResMut<MatchSetup>,
     mut choice: ResMut<CarChoice>,
     mut local: Query<(&mut DrivenCar, &mut PlayerProfile), With<LocalCar>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    asset_server: Res<AssetServer>,
 ) {
-    let Some(ctx) = contexts.try_ctx_mut() else { return };
     let st = &mut *st;
+    if st.tool == Tool::Sky && st.sky_previews.is_empty() {
+        st.sky_previews = SKIES.iter().map(|s| contexts.add_image(asset_server.load(s.preview))).collect();
+    }
+    let Some(ctx) = contexts.try_ctx_mut() else { return };
     // raccourcis clavier
     if !typing(ctx) {
         let (z, y, shift) = ctx.input(|i| (i.modifiers.command && i.key_pressed(egui::Key::Z), i.modifiers.command && i.key_pressed(egui::Key::Y), i.modifiers.shift));
@@ -355,6 +608,18 @@ fn editor_ui(
         // Suppr : supprime la bosse (ou l'objet) sélectionné
         if ctx.input(|i| i.key_pressed(egui::Key::Delete)) && st.drag == Drag::None {
             st.delete_selected();
+        }
+        // Ctrl+C / Ctrl+V : copier / coller un groupe d'éléments (lus sur le
+        // clavier directement : egui les transforme en « presse-papier
+        // système », qui peut être vide ou indisponible)
+        let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::SuperLeft, KeyCode::SuperRight]);
+        let copy = ctrl && keys.just_pressed(KeyCode::KeyC);
+        let paste = ctrl && keys.just_pressed(KeyCode::KeyV);
+        if copy && st.drag == Drag::None {
+            st.copy_selection();
+        }
+        if paste && st.drag == Drag::None {
+            st.paste();
         }
     }
 

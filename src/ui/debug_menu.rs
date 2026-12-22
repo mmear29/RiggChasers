@@ -500,6 +500,22 @@ fn knob_widget(ui: &mut egui::Ui, e: &'static Entry) -> bool {
             }
             r.changed() && e.knob.set_value(&KnobVal::Num(x as f64), min, max)
         }
+        // choix du ciel : une liste avec les noms
+        (Kind::Count, KnobVal::Num(v)) if std::ptr::addr_eq(e.knob, &SKY_CHOICE) => {
+            let name = |i: usize| match i {
+                0 => "Couleur unie",
+                SKY_FROM_CIRCUIT.. => "Celui du circuit",
+                k => SKIES[k - 1].label,
+            };
+            let mut x = (v.round() as usize).min(SKY_FROM_CIRCUIT);
+            let before = x;
+            egui::ComboBox::from_id_salt("ciel").selected_text(name(x)).show_ui(ui, |ui| {
+                for i in [SKY_FROM_CIRCUIT].into_iter().chain(1..=SKIES.len()).chain([0]) {
+                    ui.selectable_value(&mut x, i, name(i));
+                }
+            });
+            x != before && e.knob.set_value(&KnobVal::Num(x as f64), min, max)
+        }
         (Kind::Int | Kind::Count, KnobVal::Num(v)) => {
             let mut x = v.round() as i64;
             let r = ui.add(egui::Slider::new(&mut x, (min as i64)..=(max as i64)).clamping(egui::SliderClamping::Always));

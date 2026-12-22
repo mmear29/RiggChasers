@@ -27,7 +27,7 @@ use std::sync::Arc;
 pub(crate) const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// À augmenter à chaque changement des messages réseau ou des règles de jeu
 /// partagées : deux versions différentes ne jouent pas ensemble.
-pub(crate) const NET_PROTOCOL: u32 = 7;
+pub(crate) const NET_PROTOCOL: u32 = 9;
 /// Joueurs au plus dans une partie (hôte compris)
 pub(crate) const MAX_PLAYERS: usize = 8;
 /// PNJ au plus dans une partie en réseau (pour l'instant)

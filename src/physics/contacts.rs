@@ -18,7 +18,7 @@ pub(crate) fn obstacle_box_contact(ground: &Ground, p: Vec3) -> Option<(f32, Vec
         if v.abs() > obs.half_width {
             continue;
         }
-        for seg in &obs.segments {
+        for seg in obs.segments.iter().filter(|s| s.solid) {
             if u < seg.u_start || u > seg.u_end || v < seg.v_min || v > seg.v_max {
                 continue;
             }

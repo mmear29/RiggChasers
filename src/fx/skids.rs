@@ -23,8 +23,7 @@ pub(crate) struct SkidAssets {
 /// matériau, largeur et durée de vie — ou rien si les traces sont coupées
 /// dans cette zone (menu F1, « Traces par zone »)
 fn skid_style(skid: &SkidAssets, p: Vec3) -> Option<(Handle<StandardMaterial>, f32, Duration)> {
-    let (a, r) = track_uv(Vec2::new(p.x, p.z));
-    let w = zone_mix(a, r);
+    let w = soil_mix_at(Vec2::new(p.x, p.z));
     let zone = if w[2] >= w[0] && w[2] >= w[1] { 2 } else if w[0] >= w[1] { 0 } else { 1 };
     match zone {
         // zone verte (herbe)

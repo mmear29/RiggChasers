@@ -40,7 +40,7 @@ impl ActiveCircuit {
 /// Matériaux et maillages partagés du décor
 struct WorldMats {
     grass: Handle<StandardMaterial>,
-    terrain: Handle<StandardMaterial>,
+    terrain: Handle<GroundMaterial>,
     red: Handle<StandardMaterial>,
     white: Handle<StandardMaterial>,
 }
@@ -58,7 +58,7 @@ pub(crate) fn apply_circuit(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
-    (screen, ret, graphics): (Res<State<AppState>>, Res<SettingsReturn>, Res<Graphics>),
+    (screen, ret, graphics, surface): (Res<State<AppState>>, Res<SettingsReturn>, Res<Graphics>, Res<GroundSurface>),
 ) {
     // Le monde n'existe que pendant une partie : construit au lancement
     // (partie, essai depuis l'éditeur), retiré en revenant aux menus
@@ -85,7 +85,10 @@ pub(crate) fn apply_circuit(
     if let Some(obs) = ground.obstacles.get_mut(0) {
         *obs = build_truck_obstacle(lay.truck_u, track_height(lay.truck_u), 0.0, [RAMP_REST_ANGLE.get(); 2]);
     }
-    spawn_circuit_world(&mut commands, &ground.terrain, &mut meshes, &mut materials, &asset_server, &graphics);
+    // le camion reste le premier obstacle ; les stations viennent après
+    ground.obstacles.truncate(1);
+    ground.obstacles.extend(all_station_obstacles(&lay));
+    spawn_circuit_world(&mut commands, &ground.terrain, &mut meshes, &mut materials, &asset_server, &graphics, &surface.material);
     info!("Circuit « {} » : {:.0} m, {:.0} m de large", active.data.name, lay.length, lay.half_w * 2.0);
 }
 
@@ -94,6 +97,19 @@ pub(crate) fn apply_circuit(
 /// piste, elle passe bien en dessous (elle ne doit jamais la traverser).
 pub(crate) fn outside_height(lay: &TrackLayout, p: Vec2) -> f32 {
     const LEVEL: f32 = -0.1;
+    // retouché au pinceau : même idée, avec le bord de la piste peinte
+    if let Some(mask) = lay.mask.as_ref().filter(|m| m.touched(p)) {
+        let sd = mask.sd(p);
+        let (u, r) = lay.uv(p);
+        let h = lay.base_height(u, r);
+        if sd < 0.55 {
+            return h - 1.5;
+        }
+        let edge_h = h - 0.05;
+        let t = ((sd - 0.6).max(0.0) / 10.0).clamp(0.0, 1.0);
+        let s = t * t * (3.0 - 2.0 * t);
+        return edge_h + (LEVEL - edge_h) * s;
+    }
     let (u, r) = lay.uv(p);
     let (inner, outer) = (lay.inner_r(), lay.outer_r());
     if r > inner - 0.55 && r < outer + 0.55 {
@@ -114,15 +130,13 @@ pub(crate) fn spawn_circuit_world(
     materials: &mut Assets<StandardMaterial>,
     asset_server: &AssetServer,
     g: &Graphics,
+    ground_material: &Handle<GroundMaterial>,
 ) {
     let lay = terrain.layout.clone();
     let mats = WorldMats {
-        grass: materials.add(OUTER_GRASS_COLOR.col()),
-        terrain: materials.add(StandardMaterial {
-            base_color: Color::WHITE, // la couleur vient des sommets
-            perceptual_roughness: 0.95,
-            ..default()
-        }),
+        // (mate : sous un soleil rasant, elle brillait comme de l'eau)
+        grass: materials.add(StandardMaterial { base_color: OUTER_GRASS_COLOR.col(), perceptual_roughness: 0.95, reflectance: 0.1, ..default() }),
+        terrain: ground_material.clone(),
         red: materials.add(WALL_RED_COLOR.col()),
         white: materials.add(WALL_WHITE_COLOR.col()),
     };
@@ -155,6 +169,11 @@ pub(crate) fn spawn_circuit_world(
         for run in lay.edge_runs(0.0, TAU, r, steps) {
             for (a, p0, p1) in split_run(&run, 3.3) {
                 let mid = (p0 + p1) * 0.5;
+                // retouché au pinceau : ce sont les murs de la piste peinte
+                if lay.mask.as_ref().is_some_and(|m| m.touched(mid)) {
+                    colour += 1;
+                    continue;
+                }
                 let dir = p1 - p0;
                 let len = dir.length() * 1.02 + 0.05;
                 let h = lay.base_height(a, lay.mid_r + side * lay.half_w);
@@ -171,6 +190,39 @@ pub(crate) fn spawn_circuit_world(
             }
         }
     }
+
+    // Piste retouchée au pinceau : ses murs, et le sol de la piste ajoutée
+    if let Some(mask) = lay.mask.clone() {
+        for line in mask.wall_lines(0.3) {
+            let run: Vec<(f32, Vec2)> = line.iter().map(|p| (0.0, *p)).collect();
+            let mut colour = 0usize;
+            for (_, p0, p1) in split_run(&run, 3.3) {
+                let mid = (p0 + p1) * 0.5;
+                if !mask.wall_zone(mid) {
+                    colour += 1;
+                    continue;
+                }
+                let dir = p1 - p0;
+                let len = dir.length() * 1.02 + 0.05;
+                let (u, r) = lay.uv(mid);
+                let h = lay.base_height(u, r);
+                let yaw = (-dir.x).atan2(-dir.y);
+                commands.spawn((
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(if colour % 2 == 0 { mats.red.clone() } else { mats.white.clone() }),
+                    Transform::from_xyz(mid.x, 0.4 + h, mid.y).with_rotation(Quat::from_rotation_y(yaw)).with_scale(Vec3::new(1.0, 1.0, len)),
+                    CircuitEntity,
+                ));
+                colour += 1;
+            }
+        }
+        if let Some(m) = added_track_mesh(terrain, &mask) {
+            commands.spawn((Mesh3d(meshes.add(g.static_mesh(m))), MeshMaterial3d(mats.terrain.clone()), Transform::default(), CircuitEntity));
+        }
+    }
+
+    // Stations essence
+    spawn_stations(commands, &lay, asset_server);
 
     // Décor posé sur la piste
     spawn_decor(commands, terrain, meshes, materials, g);
@@ -311,6 +363,9 @@ fn split_run(run: &[(f32, Vec2)], seg: f32) -> Vec<(f32, Vec2, Vec2)> {
 
 /// Un arbre à cet endroit serait sur la piste (ou collé à un mur)
 pub(crate) fn tree_on_track(lay: &TrackLayout, p: Vec2) -> bool {
+    if lay.mask.as_ref().is_some_and(|m| m.touched(p)) {
+        return lay.edge_distance(p) < 2.5;
+    }
     let r = lay.uv(p).1;
     r > lay.inner_r() - 2.5 && r < lay.outer_r() + 2.5
 }
@@ -346,8 +401,7 @@ pub(crate) fn scatter_points(lay: &TrackLayout, stroke: &PaintStroke, salt: u32)
         let yaw = rnd() * TAU;
         let scale = 0.8 + rnd() * 0.45;
         // jamais sur la piste ni collé aux murs
-        let r = lay.uv(p).1;
-        if r > lay.inner_r() - 2.5 && r < lay.outer_r() + 2.5 {
+        if tree_on_track(lay, p) {
             continue;
         }
         out.push((p, yaw, scale));
@@ -377,6 +431,55 @@ fn spawn_prop(commands: &mut Commands, asset_server: &AssetServer, trees: &TreeA
         asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.to_string()))
     };
     commands.spawn((SceneRoot(scene), tf, PropEntity, CircuitEntity));
+}
+
+/// Le sol de la piste ajoutée au pinceau (asphalte), une case tous les 50 cm.
+/// Il déborde un peu sur le ruban (juste en dessous) pour ne laisser aucun jour.
+fn added_track_mesh(terrain: &Terrain, mask: &PaintMask) -> Option<Mesh> {
+    const STEP: f32 = 0.5;
+    let (lo, hi) = mask.bounds();
+    let nx = ((hi.x - lo.x) / STEP) as usize;
+    let nz = ((hi.y - lo.y) / STEP) as usize;
+    let pal = ground_palette();
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut colors: Vec<[f32; 4]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+    let mut index: std::collections::HashMap<(usize, usize), u32> = std::collections::HashMap::new();
+    let mut vertex = |i: usize, j: usize, positions: &mut Vec<[f32; 3]>, colors: &mut Vec<[f32; 4]>| -> u32 {
+        *index.entry((i, j)).or_insert_with(|| {
+            let p = lo + Vec2::new(i as f32, j as f32) * STEP;
+            let below = if mask.added(p) { 0.0 } else { 0.02 };
+            positions.push([p.x, terrain.height(p.x, p.y) - below, p.y]);
+            let n = (p.x * 3.1).sin() * (p.y * 2.3).cos() * 0.03;
+            let c = pal[2] * (0.96 + n);
+            colors.push([c.x, c.y, c.z, 1.0]);
+            (positions.len() - 1) as u32
+        })
+    };
+    for j in 0..nz {
+        for i in 0..nx {
+            let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+            let any = corners.iter().any(|(a, b)| mask.added(lo + Vec2::new(*a as f32, *b as f32) * STEP));
+            if !any {
+                continue;
+            }
+            let v = corners.map(|(a, b)| vertex(a, b, &mut positions, &mut colors));
+            indices.extend_from_slice(&[v[0], v[3], v[1], v[1], v[3], v[2]]);
+        }
+    }
+    if indices.is_empty() {
+        return None;
+    }
+    let n = positions.len();
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+        // (tout en asphalte, sans usure)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[1.0_f32, 0.0]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.0_f32, 0.0]; n])
+        .with_inserted_indices(Indices::U32(indices));
+    mesh.compute_smooth_normals();
+    Some(mesh)
 }
 
 /// L'herbe autour de la piste : une grille fine autour du circuit (qui épouse

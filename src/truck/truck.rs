@@ -71,6 +71,7 @@ pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_ang
             h_start: h_tip,
             h_end: TRUCK_BED_HEIGHT,
             thickness: RAMP_PHYS_THICK,
+            solid: true,
             });
     }
     // Le plateau, plat, qu'on peut traverser
@@ -82,6 +83,7 @@ pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_ang
         h_start: TRUCK_BED_HEIGHT,
         h_end: TRUCK_BED_HEIGHT,
         thickness: TRUCK_BED_HEIGHT - TRUCK_BED_BOTTOM,
+        solid: true,
     });
     // La cabine : un bloc plein, aussi haut que la vraie cabine
     segments.push(ObstacleSegment {
@@ -92,6 +94,7 @@ pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_ang
         h_start: TRUCK_CAB_HEIGHT,
         h_end: TRUCK_CAB_HEIGHT,
         thickness: TRUCK_CAB_HEIGHT,
+        solid: true,
     });
     let (anchor, yaw, _, _) = truck_pose(angle);
     let (lin_vel, angular_velocity) = truck_motion(angle, TRUCK_SPEED.get());
@@ -107,6 +110,7 @@ pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_ang
         base_vy: 0.0,
         slope_rate: 0.0,
         segments,
+        carrier: true,
     }
 }
 

@@ -155,7 +155,15 @@ pub(crate) fn host_simulate_items(
     net.rockets.retain(|r| {
         let hit_wall = lay.wall_clamp(r.pos, 0.2).is_some();
         let hit_car = cars.iter().any(|c| c.distance(r.pos) < ROCKET_RADIUS.get());
-        let hit_truck = ground.obstacles.iter().any(|o| o.top_at(r.pos.x, r.pos.y).is_some());
+        // (camion : toute son emprise ; décor fixe comme la station : ses
+        // blocs à hauteur de roquette)
+        let hit_truck = ground.obstacles.iter().any(|o| {
+            if o.carrier {
+                o.top_at(r.pos.x, r.pos.y).is_some()
+            } else {
+                o.solid_at(r.pos.x, r.pos.y, ground.terrain.height(r.pos.x, r.pos.y) + 0.8)
+            }
+        });
         if hit_wall || hit_car || hit_truck {
             booms.push((r.pos, r.owner));
             false
@@ -342,7 +350,7 @@ pub(crate) fn detect_mine_triggers(
     // Le camion qui roule dessus la déclenche aussi (l'hôte en décide)
     if matches!(net.role, Role::Host) {
         for m in net.mines.iter() {
-            if !hits.iter().any(|(id, _)| *id == m.id) && ground.obstacles.iter().any(|o| o.covers(m.pos.x, m.pos.y)) {
+            if !hits.iter().any(|(id, _)| *id == m.id) && ground.obstacles.iter().any(|o| o.carrier && o.covers(m.pos.x, m.pos.y)) {
                 info!("mine {} déclenchée par le camion", m.id);
                 hits.push((m.id, KILLER_NONE));
             }

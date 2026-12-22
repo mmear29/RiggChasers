@@ -41,6 +41,7 @@ pub(crate) struct DriveItem {
     snd: &'static mut CarAudioState,
     rear_spin: &'static mut RearWheelSpin,
     profile: Option<&'static PlayerProfile>,
+    lights: &'static CarLights,
 }
 
 /// Fait rouler tous les véhicules simulés sur cette machine (le joueur local
@@ -144,6 +145,7 @@ fn drive_one(
     let is_local = c.local.is_some();
     let model = c.model.0;
     let index = c.car.slot;
+    let lights = c.lights.on();
     // pouvoirs du profil du joueur (jamais sur la conduite : seulement les objets)
     let powers = c.profile.map(|p| p.powers()).unwrap_or_default();
     let tf = &mut *c.tf;
@@ -181,7 +183,6 @@ fn drive_one(
         inv.selected = ItemKind::Booster;
         *effects = ActiveEffects::default();
         race.zone = Zone::Pickup;
-        race.use_armed = false;
         trail.timer = 0.0;
         *health = Health::default();
         *lives = Lives::default();
@@ -208,7 +209,7 @@ fn drive_one(
                 out_of_lives.send(OutOfLives);
                 // les autres joueurs savent qu'on est éliminé
                 car_status.0 = STATUS_OUT;
-                net.my_state = make_state(tf, STATUS_OUT, model);
+                net.my_state = make_state(tf, STATUS_OUT, model, lights);
             }
             return;
         }
@@ -227,7 +228,7 @@ fn drive_one(
             health.dead_wait = 0.0;
             health.immune = IMMUNITY_DURATION.get();
             car_status.0 = health.status();
-            publish_state(net, is_local, index, make_state(tf, car_status.0, model), race.laps);
+            publish_state(net, is_local, index, make_state(tf, car_status.0, model, lights), race.laps);
             return;
         }
     }
@@ -243,7 +244,7 @@ fn drive_one(
         place_car(tf, body, trail, race, Vec3::new(x, h + 0.3, z), track_yaw(a));
         health.immune = health.immune.max(FLIP_IMMUNITY.get());
         car_status.0 = health.status();
-        publish_state(net, is_local, index, make_state(tf, car_status.0, model), race.laps);
+        publish_state(net, is_local, index, make_state(tf, car_status.0, model, lights), race.laps);
         return;
     }
 
@@ -251,18 +252,8 @@ fn drive_one(
 
     // ── Zone de la piste : vert = ramassage, neutre = rien, rouge = utilisation ──
     let pos2 = Vec2::new(tf.translation.x, tf.translation.z);
-    let zone_angle = track_angle(pos2);
-    let prev_zone = race.zone;
-    race.zone = zone_at(zone_angle);
-    // Les objets ne s'activent que si l'on entre dans la zone rouge par la
-    // fin de la zone grise. Y entrer à reculons depuis la zone verte (l'autre
-    // bord de la zone rouge) ne compte pas ; ressortir de la zone rouge
-    // désarme, il faudra y rentrer de nouveau par la zone grise.
-    if race.zone == Zone::Use && prev_zone == Zone::Neutral {
-        race.use_armed = true;
-    } else if race.zone != Zone::Use {
-        race.use_armed = false;
-    }
+    // (une route ajoutée au pinceau compte comme zone neutre)
+    race.zone = zone_at_point(pos2);
 
     // Sélection de l'objet, n'importe où sur la piste : molette (haut =
     // précédent, bas = suivant)
@@ -299,7 +290,7 @@ fn drive_one(
     }
     // Utilisation : clic gauche sur l'objet sélectionné, dans la zone rouge
     // (armée depuis la zone grise), ou n'importe où avec le profil qui le permet
-    let can_use = powers.items_anywhere || (race.zone == Zone::Use && race.use_armed);
+    let can_use = powers.items_anywhere || race.zone == Zone::Use;
     if can_use && !health.dead && !frozen && controls.use_item {
         match inv.selected {
             ItemKind::Booster if inv.booster > 0 => {
@@ -867,7 +858,7 @@ fn drive_one(
 
 
     car_status.0 = health.status();
-    let mut state = make_state_boost(tf, car_status.0, model, boosting);
+    let mut state = make_state_boost(tf, car_status.0, model, lights, boosting);
     // (bouclier : les autres joueurs voient la bulle)
     if health.shield > 0.0 {
         state[8] += STATE_SHIELD_FLAG;

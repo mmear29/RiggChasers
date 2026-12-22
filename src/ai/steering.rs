@@ -81,14 +81,20 @@ pub(crate) fn ray_to_wall(from: Vec2, dir: Vec2) -> f32 {
     // on avance le long du rayon jusqu'à sortir de la piste
     let lay = layout();
     let (lo, hi) = (lay.inner_r() + 0.2, lay.outer_r() - 0.2);
+    // (piste retouchée au pinceau : le bord vient de la grille de peinture)
+    let outside = |p: Vec2| {
+        if lay.mask.as_ref().is_some_and(|m| m.touched(p)) {
+            return lay.edge_distance(p) > -0.2;
+        }
+        let r = lay.uv(p).1;
+        r < lo || r > hi
+    };
     let mut t = 0.0;
     while t < 80.0 {
         t += 1.0;
-        let r = lay.uv(from + dir * t).1;
-        if r < lo || r > hi {
+        if outside(from + dir * t) {
             // (affinage au demi-mètre)
-            let r2 = lay.uv(from + dir * (t - 0.5)).1;
-            return if r2 < lo || r2 > hi { t - 0.5 } else { t };
+            return if outside(from + dir * (t - 0.5)) { t - 0.5 } else { t };
         }
     }
     f32::MAX

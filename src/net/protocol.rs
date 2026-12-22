@@ -249,33 +249,39 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
 }
 
 /// État réseau d'une voiture : position, rotation complète, état
-pub(crate) fn make_state(tf: &Transform, status: f32, model: u8) -> CarState {
-    make_state_boost(tf, status, model, false)
+pub(crate) fn make_state(tf: &Transform, status: f32, model: u8, lights: bool) -> CarState {
+    make_state_boost(tf, status, model, lights, false)
 }
 
 /// Même chose, en disant si la voiture est sous booster (les autres doivent
 /// le savoir : un choc au boost projette la voiture percutée). Codé dans la
-/// valeur du modèle : modèle + `STATE_BOOST_FLAG`.
-pub(crate) fn make_state_boost(tf: &Transform, status: f32, model: u8, boosting: bool) -> CarState {
+/// valeur du modèle, avec les autres options (`STATE_..._FLAG`, un bit chacune).
+pub(crate) fn make_state_boost(tf: &Transform, status: f32, model: u8, lights: bool, boosting: bool) -> CarState {
     let p = tf.translation;
     let q = tf.rotation;
-    let m = model as f32 + if boosting { STATE_BOOST_FLAG } else { 0.0 };
+    let m = model as f32 + if boosting { STATE_BOOST_FLAG } else { 0.0 } + if lights { STATE_LIGHTS_FLAG } else { 0.0 };
     // (le 10e nombre, les tours bouclés, est ajouté à l'envoi : `net_send`)
     [p.x, p.y, p.z, q.x, q.y, q.z, q.w, status, m, 0.0]
 }
 
-/// Modèle de voiture et booster, d'après l'état réseau
-pub(crate) fn model_and_boost(s: &CarState) -> (u8, bool) {
-    let v = s[8].max(0.0);
-    let v = if v >= STATE_SHIELD_FLAG { v - STATE_SHIELD_FLAG } else { v };
-    let boosting = v >= STATE_BOOST_FLAG;
-    let m = if boosting { v - STATE_BOOST_FLAG } else { v };
-    ((m as u8).min(car_count().saturating_sub(1)), boosting)
+fn state_flag(s: &CarState, flag: f32) -> bool {
+    (s[8].max(0.0) as u32) & (flag as u32) != 0
 }
 
-/// La voiture est-elle sous bouclier ? (codé dans la valeur du modèle)
+/// Modèle de voiture et booster, d'après l'état réseau
+pub(crate) fn model_and_boost(s: &CarState) -> (u8, bool) {
+    let m = (s[8].max(0.0) as u32) % STATE_BOOST_FLAG as u32;
+    ((m as u8).min(car_count().saturating_sub(1)), state_flag(s, STATE_BOOST_FLAG))
+}
+
+/// La voiture est-elle sous bouclier ?
 pub(crate) fn state_shielded(s: &CarState) -> bool {
-    s[8] >= STATE_SHIELD_FLAG
+    state_flag(s, STATE_SHIELD_FLAG)
+}
+
+/// Ses phares sont-ils allumés ?
+pub(crate) fn state_lights(s: &CarState) -> bool {
+    state_flag(s, STATE_LIGHTS_FLAG)
 }
 
 /// L'état réseau d'une voiture code aussi l'état de ses pièces :

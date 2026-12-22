@@ -40,6 +40,31 @@ pub(crate) struct CarDef {
     /// Modèle de roquette tiré (0 rouge, 1 vert, 2 jaune)
     #[serde(default)]
     pub(crate) rocket_style: u8,
+    /// Phares (absent : placés d'après la carrosserie)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) lights: Option<LightsDef>,
+}
+
+/// Phares avant et feux arrière ; couleurs propres à la voiture (sRGB, absent :
+/// celles des réglages)
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub(crate) struct LightsDef {
+    pub(crate) front: LampDef,
+    pub(crate) rear: LampDef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) front_color: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) rear_color: Option<[f32; 3]>,
+}
+
+/// Une paire de phares : centre (±x, y), face visible (z), taille (m)
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub(crate) struct LampDef {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) z: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -149,13 +174,45 @@ impl CarDef {
         r.rear = r.rear.clamp(r.front, b.rear);
         self.com_y = self.com_y.clamp(0.4, 0.9);
         self.rocket_style = self.rocket_style.min(ROCKET_STYLES as u8 - 1);
+        if let Some(l) = &mut self.lights {
+            for lamp in [&mut l.front, &mut l.rear] {
+                lamp.x = lamp.x.clamp(0.0, 1.2);
+                lamp.y = lamp.y.clamp(0.0, 2.5);
+                lamp.z = lamp.z.clamp(-3.0, 3.0);
+                lamp.width = lamp.width.clamp(0.03, 1.2);
+                lamp.height = lamp.height.clamp(0.03, 1.0);
+            }
+        }
         self
+    }
+
+    /// Phares de la voiture (à défaut : aux coins de la carrosserie)
+    pub(crate) fn lights(&self) -> LightsDef {
+        self.lights.unwrap_or_else(|| {
+            let b = &self.body;
+            let at = |z: f32| LampDef { x: b.half_width * 0.66, y: b.bottom + (b.top - b.bottom) * 0.6, z, width: 0.3, height: 0.15 };
+            LightsDef { front: at(b.front), rear: at(b.rear), front_color: None, rear_color: None }
+        })
     }
 
     #[allow(dead_code)] // (servira à l'éditeur de voitures et de modes)
     pub(crate) fn to_json(&self) -> String {
         compact_arrays(&serde_json::to_string_pretty(self).unwrap_or_default())
     }
+}
+
+/// Phares des voitures livrées avec le jeu : posés sur les voxels qui les
+/// représentent
+fn builtin_lights(id: &str) -> Option<LightsDef> {
+    let lamp = |(x, y, z, width, height): (f32, f32, f32, f32, f32)| LampDef { x, y, z, width, height };
+    let (front, rear) = match id {
+        "origine" => ((0.55, 0.75, -1.8, 0.36, 0.17), (0.55, 0.75, 1.8, 0.36, 0.17)),
+        "4x4" => ((0.6, 0.975, -2.25, 0.3, 0.15), (0.6, 1.125, 2.25, 0.3, 0.15)),
+        "bolide" => ((0.525, 0.525, -2.1, 0.45, 0.15), (0.525, 0.675, 2.1, 0.45, 0.15)),
+        "taxi" => ((0.45, 0.675, -1.65, 0.3, 0.15), (0.45, 0.825, 1.65, 0.3, 0.15)),
+        _ => return None,
+    };
+    Some(LightsDef { front: lamp(front), rear: lamp(rear), front_color: None, rear_color: None })
 }
 
 /// Les voitures livrées avec le jeu (et utilisées si leur fichier manque)
@@ -174,6 +231,7 @@ pub(crate) fn builtin_cars() -> Vec<CarDef> {
         com_y,
         paint,
         rocket_style: rocket,
+        lights: builtin_lights(id),
     };
     let voxel = |prefix: &str, parts: [([f32; 3], [f32; 3]); 8]| CarModelKind::Voxel {
         prefix: prefix.into(),

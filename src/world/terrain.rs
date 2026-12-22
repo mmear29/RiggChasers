@@ -106,6 +106,28 @@ impl Terrain {
     /// Hauteur du sol en (x, z), interpolée entre les 4 points voisins.
     /// Hors de la piste, on prolonge la valeur du bord.
     pub(crate) fn height(&self, x: f32, z: f32) -> f32 {
+        // piste ajoutée au pinceau, hors du ruban : sol fixe (bosses et creux
+        // compris), qui rejoint en douceur le bord du ruban
+        if let Some(mask) = &self.layout.mask {
+            let p = Vec2::new(x, z);
+            if mask.added(p) {
+                let (u, r) = self.layout.uv(p);
+                let edge = r.clamp(self.layout.inner_r(), self.layout.outer_r());
+                let beyond = (r - edge).abs();
+                if beyond > 0.0 {
+                    let ribbon = self.ribbon_height(x, z);
+                    let t = (beyond / 1.5).clamp(0.0, 1.0);
+                    let s = t * t * (3.0 - 2.0 * t);
+                    return ribbon + (self.layout.base_height(u, r) - ribbon) * s;
+                }
+            }
+        }
+        self.ribbon_height(x, z)
+    }
+
+    /// Hauteur du ruban (la grille déformable) en (x, z) ; hors du ruban, la
+    /// valeur du bord
+    fn ribbon_height(&self, x: f32, z: f32) -> f32 {
         let (fa, fr) = self.grid_pos(x, z);
         let ia0 = (fa.floor() as usize) % self.na;
         let ia1 = (ia0 + 1) % self.na;
@@ -147,10 +169,10 @@ impl Terrain {
         let path = (((edge - (r - lay.mid_r).abs()) / 0.6) + 0.5).clamp(0.0, 1.0);
         let dirt = pal[1] * (0.92 + 0.08 * n2);
         let green = grass.lerp(dirt, path);
-        // Béton : gris clair, avec des joints de dalle tous les 4 m
+        // Asphalte, avec les bandes blanches d'une autoroute : une continue
+        // de chaque côté, des tirets au milieu
         let arc = a * lay.mid_r;
-        let joint = ((arc.rem_euclid(4.0)) < 0.2 || ((r - lay.inner_r()).rem_euclid(5.0)) < 0.2) as i32 as f32;
-        let grey = pal[2] * (0.97 + 0.03 * n2) * (1.0 - 0.22 * joint);
+        let grey = pal[2] * (0.95 + 0.04 * n2 + 0.03 * n1) * road_line_mix(r - lay.mid_r, arc, lay.half_w, pal[2], ground_line_color());
         // Terre rouge, plus boueuse
         let red = pal[3] * (0.9 + 0.07 * n1 + 0.06 * n2);
         let mut c = green * w[0] + grey * w[1] + red * w[2];
@@ -162,6 +184,19 @@ impl Terrain {
         let wear = (self.wear[self.idx(ia, ir)] * 0.85).min(0.85);
         let c = c.lerp(mud, wear);
         [c.x, c.y, c.z, 1.0]
+    }
+
+    /// Part de chaque sol en un point (asphalte, terre, boue ; le reste est de
+    /// l'herbe) et son usure : ce que lit la matière du sol (surface.rs)
+    pub(crate) fn soil_uv(&self, ia: usize, ir: usize, w: [f32; 3]) -> ([f32; 2], [f32; 2]) {
+        let lay = &self.layout;
+        let a = (ia % self.na) as f32 * TAU / self.na as f32;
+        let edge = DIRT_PATH_HALF.get() + 0.35 * (13.0 * a).sin() + 0.2 * (41.0 * a + 1.0).sin();
+        let path = (((edge - (lay.terrain_r(ir) - lay.mid_r).abs()) / 0.6) + 0.5).clamp(0.0, 1.0);
+        let wear = self.wear[self.idx(ia, ir)].clamp(0.0, 1.0);
+        // l'herbe labourée laisse voir la terre
+        let dirt = w[0] * path.max(wear * 0.9);
+        ([w[1], dirt], [w[2], wear])
     }
 
     /// Creuse le sol autour de (x, z) : profondeur max `amount` au centre,
@@ -252,6 +287,27 @@ impl Terrain {
     }
 }
 
+/// Couleur des bandes de la route (linéaire)
+fn ground_line_color() -> Vec3 {
+    let l = GROUND_ROAD_LINE.col().to_linear();
+    Vec3::new(l.red, l.green, l.blue)
+}
+
+/// Facteur (par composante) qui transforme l'asphalte en bande blanche là où
+/// une bande est peinte : `off` = écart au milieu de la piste, `arc` =
+/// distance le long de la piste
+fn road_line_mix(off: f32, arc: f32, half_w: f32, asphalt: Vec3, line: Vec3) -> Vec3 {
+    let w = ROAD_LINE_WIDTH.get() * 0.5;
+    let side = (off.abs() - (half_w - ROAD_SIDE_INSET.get())).abs() < w;
+    let (dash, gap) = (ROAD_DASH_LEN.get(), ROAD_DASH_GAP.get());
+    let middle = off.abs() < w && (gap <= 0.0 || arc.rem_euclid(dash + gap) < dash);
+    if side || middle {
+        line / asphalt.max(Vec3::splat(1e-4))
+    } else {
+        Vec3::ONE
+    }
+}
+
 /// Couleurs du sol (en linéaire) : herbe, terre du chemin, béton, terre
 /// rouge, ligne de départ, boue labourée (claire, sombre). Réglages GROUND_*
 /// (menu de debug) ; recalculées seulement quand un réglage change.
@@ -275,8 +331,10 @@ pub(crate) fn ground_palette() -> [Vec3; 7] {
 }
 
 /// Couleurs du sol changées (menu de debug) : toute la piste est redessinée
-pub(crate) fn refresh_ground_colors(mut ground: ResMut<Ground>, mut last: Local<Option<[Vec3; 7]>>) {
-    let pal = ground_palette();
+pub(crate) fn refresh_ground_colors(mut ground: ResMut<Ground>, mut last: Local<Option<([Vec3; 7], [f32; 7])>>) {
+    let line = ground_line_color();
+    let sig = (ground_palette(), [line.x, line.y, line.z, ROAD_LINE_WIDTH.get(), ROAD_SIDE_INSET.get(), ROAD_DASH_LEN.get(), ROAD_DASH_GAP.get()]);
+    let pal = sig;
     if last.is_some_and(|l| l != pal) {
         ground.terrain.dirty.iter_mut().for_each(|d| *d = true);
     }
@@ -291,6 +349,8 @@ pub(crate) fn build_chunk_mesh(t: &Terrain, chunk: usize) -> Mesh {
     let mut positions: Vec<[f32; 3]> = Vec::with_capacity(n);
     let mut normals: Vec<[f32; 3]> = Vec::with_capacity(n);
     let mut colors: Vec<[f32; 4]> = Vec::with_capacity(n);
+    let mut soils: Vec<[f32; 2]> = Vec::with_capacity(n);
+    let mut wears: Vec<[f32; 2]> = Vec::with_capacity(n);
     // positions de toutes les colonnes utiles (une de plus de chaque côté
     // pour les normales), calculées une seule fois
     let nr = t.nr;
@@ -309,6 +369,9 @@ pub(crate) fn build_chunk_mesh(t: &Terrain, chunk: usize) -> Mesh {
             let t_r = at(c, (ir + 1).min(nr - 1)) - at(c, ir.saturating_sub(1));
             normals.push(t_a.cross(t_r).try_normalize().unwrap_or(Vec3::Y).to_array());
             colors.push(t.color_mix(ia, ir, w));
+            let (s, v) = t.soil_uv(ia, ir, w);
+            soils.push(s);
+            wears.push(v);
         }
     }
     let mut indices: Vec<u32> = Vec::with_capacity(TERRAIN_CHUNK * (t.nr - 1) * 6);
@@ -324,6 +387,14 @@ pub(crate) fn build_chunk_mesh(t: &Terrain, chunk: usize) -> Mesh {
             if !(t.owns(ia, ir) || t.owns(ia, ir + 1) || t.owns(ia + 1, ir) || t.owns(ia + 1, ir + 1)) {
                 continue;
             }
+            // gommé au pinceau : pas de piste ici
+            if let Some(mask) = &t.layout.mask {
+                let c = (at(ci + 1, ir) + at(ci + 2, ir + 1)) * 0.5;
+                let c = Vec2::new(c.x, c.z);
+                if mask.touched(c) && mask.state(c) == Some(CELL_EMPTY) {
+                    continue;
+                }
+            }
             // Ordre choisi pour que la face visible regarde vers le haut
             indices.extend_from_slice(&[v00, v10, v01, v10, v11, v01]);
         }
@@ -335,6 +406,8 @@ pub(crate) fn build_chunk_mesh(t: &Terrain, chunk: usize) -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, soils)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, wears)
     .with_inserted_indices(Indices::U32(indices))
 }
 

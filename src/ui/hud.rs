@@ -101,8 +101,7 @@ pub(crate) fn update_hud(
         _ if powers.items_anywhere => "Objets utilisables partout : clic gauche (molette pour choisir)",
         Zone::Pickup => "ZONE VERTE : Booster, Huile et Roquette recharges",
         Zone::Neutral => "Zone neutre",
-        Zone::Use if race.use_armed => "ZONE ROUGE : clic gauche pour utiliser l'objet choisi (molette pour choisir)",
-        Zone::Use => "ZONE ROUGE : objets bloques (il faut y entrer depuis la zone grise)",
+        Zone::Use => "ZONE ROUGE : clic gauche pour utiliser l'objet choisi (molette pour choisir)",
     };
     let health_label = if body.flipped && !health.dead {
         "VOITURE RETOURNEE - appuie sur ESPACE pour la remettre sur la piste".to_string()

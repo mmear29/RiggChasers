@@ -1,0 +1,9 @@
+{
+  "format": "ring_racers_config",
+  "version": 1,
+  "name": "ConfigTest2",
+  "game_version": "0.1.0",
+  "values": {
+    "MAX_HP": 305.0
+  }
+}

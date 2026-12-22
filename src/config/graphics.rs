@@ -9,6 +9,7 @@
 //! - D : distance d'affichage limitée pour le petit décor (arbres, herbe,
 //!   traces de pneus)
 //! - E : décor fixe gardé seulement en mémoire graphique
+//! - G : relief du sol en parallax (world/surface.rs)
 //! - F : qualité (Basse / Moyenne / Haute) qui règle tout d'un coup, et
 //!   anticrénelage
 
@@ -39,6 +40,8 @@ pub(crate) struct Graphics {
     pub(crate) gpu_only_meshes: bool,
     /// F : anticrénelage (MSAA x4)
     pub(crate) antialiasing: bool,
+    /// G : relief du sol en parallax (cailloux, boue) près de la caméra
+    pub(crate) parallax: bool,
 }
 
 /// Niveaux de qualité : chacun règle toutes les options
@@ -70,6 +73,7 @@ impl Quality {
                 view_distance: true,
                 gpu_only_meshes: true,
                 antialiasing: false,
+                parallax: false,
             },
             Quality::Moyenne => Graphics {
                 vsync: true,
@@ -79,6 +83,7 @@ impl Quality {
                 view_distance: true,
                 gpu_only_meshes: true,
                 antialiasing: true,
+                parallax: false,
             },
             Quality::Haute => Graphics {
                 vsync: true,
@@ -88,6 +93,7 @@ impl Quality {
                 view_distance: false,
                 gpu_only_meshes: true,
                 antialiasing: true,
+                parallax: true,
             },
         }
     }
@@ -230,7 +236,9 @@ pub(crate) fn apply_graphics(
 /// Position du soleil (hauteur et direction en degrés : `SUN_ELEVATION`,
 /// `SUN_AZIMUTH`), tourné vers le centre du circuit
 pub(crate) fn sun_transform() -> Transform {
-    let (el, az) = (SUN_ELEVATION.get().to_radians(), SUN_AZIMUTH.get().to_radians());
+    // (ciel avec éclairage assorti : le soleil est à la hauteur de l'astre peint)
+    let elevation = sky_light().and_then(|s| s.elevation).unwrap_or(SUN_ELEVATION.get());
+    let (el, az) = (elevation.to_radians(), SUN_AZIMUTH.get().to_radians());
     let dir = Vec3::new(el.cos() * az.sin(), el.sin(), el.cos() * az.cos());
     Transform::from_translation(dir * 144.0).looking_at(Vec3::ZERO, if el.cos().abs() < 1e-3 { Vec3::Z } else { Vec3::Y })
 }
@@ -238,23 +246,30 @@ pub(crate) fn sun_transform() -> Transform {
 /// Soleil, lumière ambiante et ciel : suivent leurs réglages (menu de debug,
 /// config de la partie)
 pub(crate) fn apply_lighting(
-    mut seen: Local<Option<u64>>,
+    mut seen: Local<Option<(u64, Option<&'static str>)>>,
     mut sun: Query<(&mut DirectionalLight, &mut Transform)>,
     mut ambient: ResMut<AmbientLight>,
     mut sky: ResMut<ClearColor>,
 ) {
-    let generation = knobs_generation();
+    // (le ciel change aussi avec le circuit)
+    let generation = (knobs_generation(), sky_light().map(|s| s.id));
     let new_sun = sun.iter_mut().any(|(l, _)| l.is_added());
     if *seen == Some(generation) && !new_sun {
         return;
     }
     *seen = Some(generation);
+    // ciel choisi : sa lumière se multiplie aux réglages
+    let sky_def = sky_light();
+    let tint = |c: Color, t: Option<[f32; 3]>| {
+        let (c, t) = (c.to_srgba(), t.unwrap_or([1.0; 3]));
+        Color::srgb(c.red * t[0], c.green * t[1], c.blue * t[2])
+    };
     for (mut light, mut tf) in &mut sun {
-        light.illuminance = SUN_ILLUMINANCE.get();
-        light.color = SUN_COLOR.col();
+        light.illuminance = SUN_ILLUMINANCE.get() * sky_def.map_or(1.0, |s| s.sun);
+        light.color = tint(SUN_COLOR.col(), sky_def.map(|s| s.sun_color));
         *tf = sun_transform();
     }
-    ambient.color = AMBIENT_COLOR.col();
-    ambient.brightness = AMBIENT_BRIGHTNESS.get();
+    ambient.color = tint(AMBIENT_COLOR.col(), sky_def.map(|s| s.ambient_color));
+    ambient.brightness = AMBIENT_BRIGHTNESS.get() * sky_def.map_or(1.0, |s| s.ambient);
     sky.0 = SKY_COLOR.col();
 }

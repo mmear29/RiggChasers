@@ -3,6 +3,7 @@
 pub(crate) mod visuals;
 pub(crate) mod controls;
 pub(crate) mod damage;
+pub(crate) mod lights;
 pub(crate) mod repair;
 pub(crate) mod scavenge;
 pub(crate) mod models;
@@ -20,6 +21,7 @@ impl Plugin for VehiclePlugin {
             Update,
             (update_wheel_suspension, update_wheel_rotation).chain().in_set(GameSet::VehicleVisuals),
         )
+        .add_systems(Update, (lights::toggle_lights, lights::update_car_lights).chain().after(GameSet::NetReceive))
         // Capot et portes sur charnières (voir `panels.rs`)
         .add_systems(Update, animate_panels.after(GameSet::Physics).before(apply_damage_mask))
         .add_systems(Update, crumple_panels.after(apply_dents).before(apply_damage_mask))

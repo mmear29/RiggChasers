@@ -51,6 +51,17 @@ pub(crate) struct CircuitData {
     pub(crate) bumps: Vec<BumpData>,
     /// Décor : zones peintes (arbres...) et objets posés un par un
     pub(crate) props: PropsData,
+    /// Piste retouchée au pinceau (ajouts, gomme), dans l'ordre (absent des
+    /// circuits faits avant le pinceau)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) paint: Vec<TrackBrush>,
+    /// Stations essence posées sur la piste
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) stations: Vec<StationData>,
+    /// Ciel du circuit et sa lumière (`SkyDef::id`, ou "uni") ; absent :
+    /// grand jour
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sky: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -243,6 +254,9 @@ impl CircuitData {
             ],
             bumps: Vec::new(),
             props: PropsData::default(),
+            paint: Vec::new(),
+            stations: Vec::new(),
+            sky: None,
         }
     }
 
@@ -278,6 +292,16 @@ impl CircuitData {
             o.pos = o.pos.map(r2);
             o.rot = o.rot.map(r2);
             o.scale = r2(o.scale);
+        }
+        for b in &mut c.paint {
+            b.x = r2(b.x);
+            b.z = r2(b.z);
+            b.radius = r2(b.radius);
+        }
+        for s in &mut c.stations {
+            s.x = r2(s.x);
+            s.z = r2(s.z);
+            s.yaw = r2(s.yaw);
         }
         compact_arrays(&serde_json::to_string_pretty(&c).unwrap_or_default())
     }
@@ -770,6 +794,10 @@ pub(crate) struct TrackLayout {
     /// Piste parfaitement circulaire (l'anneau) : calculs exacts et rapides
     /// (centre, rayon, angle du point u = 0, sens : +1 si les angles croissent)
     circle: Option<(Vec2, f32, f32, f32)>,
+    /// Retouches au pinceau (None : aucune)
+    pub(crate) mask: Option<Arc<PaintMask>>,
+    /// Boîte englobante du ruban seul (sans la piste ajoutée)
+    ribbon_bounds: (Vec2, Vec2),
 }
 
 impl TrackLayout {
@@ -834,9 +862,13 @@ impl TrackLayout {
             grid: Vec::new(),
             bounds: (lo, hi),
             circle: None,
+            mask: None,
+            ribbon_bounds: (lo, hi),
         };
         layout.circle = layout.detect_circle();
         layout.build_grid();
+        layout.mask = PaintMask::build(&layout, &data.paint).map(Arc::new);
+        layout.extend_bounds();
         layout
     }
 
@@ -886,8 +918,22 @@ impl TrackLayout {
         l.bumps = bumps;
         l.start_u = data.start.rem_euclid(1.0) * TAU;
         l.truck_u = data.truck_start.rem_euclid(1.0) * TAU;
+        if data.paint != self.data.paint {
+            l.mask = None;
+            l.mask = PaintMask::build(&l, &data.paint).map(Arc::new);
+            l.extend_bounds();
+        }
         l.data = data.clone();
         l
+    }
+
+    /// La boîte englobante couvre aussi la piste ajoutée au pinceau
+    fn extend_bounds(&mut self) {
+        self.bounds = self.ribbon_bounds;
+        if let Some(m) = &self.mask {
+            let (lo, hi) = m.bounds();
+            self.bounds = (self.bounds.0.min(lo), self.bounds.1.max(hi));
+        }
     }
 
     /// Grille de recherche : pour chaque case proche de la piste, le point de
@@ -1297,6 +1343,15 @@ impl TrackLayout {
     /// proche dans la piste, et la normale du mur touché (vers l'extérieur
     /// de la piste)
     pub(crate) fn wall_clamp(&self, p: Vec2, m: f32) -> Option<(Vec2, Vec2)> {
+        // retouché au pinceau : le bord vient de la grille de peinture
+        if let Some(mask) = self.mask.as_ref().filter(|k| k.touched(p)) {
+            let sd = mask.sd(p);
+            if sd <= -m {
+                return None;
+            }
+            let out = mask.outward(p);
+            return Some((p - out * (sd + m), out));
+        }
         let (u, r) = self.uv(p);
         let (lo, hi) = (self.inner_r() + m, self.outer_r() - m);
         if r >= lo && r <= hi {

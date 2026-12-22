@@ -26,7 +26,7 @@ impl Plugin for UiPlugin {
             .init_resource::<pad_nav::PadFocus>()
             .add_systems(PreUpdate, pad_nav::pad_menu_navigation.after(bevy::ui::UiSystem::Focus).after(crate::config::controls::read_actions))
             .add_systems(PostUpdate, pad_nav::pad_focus_highlight)
-            .add_systems(Update, (apply_graphics, apply_lighting))
+            .add_systems(Update, (apply_graphics, apply_lighting, apply_sky))
             .init_resource::<lobby::JoinAddress>()
             .add_systems(Update, lobby::join_ui.run_if(in_state(AppState::Join)))
             .add_systems(Update, lobby::lobby_ui.run_if(in_state(AppState::Lobby)))
