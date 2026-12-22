@@ -922,12 +922,12 @@ crate::knobs! {
     AMBIENT_COLOR: KC = KC::color(1.0, 1.0, 1.0), [0.0, 1.0], Live,
         "Couleur de la lumière ambiante",
         "Teinte de la lumière ambiante (bleutée pour imiter le ciel...).";
-    SKY_CHOICE: KU = KU::new(4), [0.0, 4.0], Live,
+    SKY_CHOICE: KU = KU::new(SKY_FROM_CIRCUIT as _), [0.0, SKY_FROM_CIRCUIT], Live,
         "Ciel",
         "« Celui du circuit » : le ciel choisi dans l'éditeur (onglet Ciel). Les autres choix imposent un ciel à tous les circuits.";
     SKY_MATCH_LIGHT: KB = KB::new(true), [0.0, 1.0], Live,
         "Éclairage assorti au ciel",
-        "La lumière suit le ciel choisi : rasante et orangée au coucher de soleil, bleue et faible la nuit (elle s'ajoute aux réglages du soleil ; sa hauteur est alors celle de l'astre). Décoché : seuls les réglages du soleil comptent.";
+        "La lumière suit le ciel choisi : rasante et orangée au coucher de soleil, bleue et faible la nuit, rouge dans le volcan (elle s'ajoute aux réglages du soleil ; sa hauteur est alors celle de l'astre). Décoché : seuls les réglages du soleil comptent.";
     SKY_BRIGHTNESS: KF = KF::new(1.0), [0.1, 3.0], Live,
         "Luminosité du ciel",
         "Luminosité du panorama (1 = normale). N'éclaire pas la scène.";
