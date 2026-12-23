@@ -307,6 +307,12 @@ pub(crate) fn setup(
                 TextColor(Color::srgb(0.35, 0.75, 1.0)), // bleu clair
                 InvCounter(ItemKind::Shield),
             ));
+            p.spawn((
+                Text::new("Fumée x0"),
+                TextFont { font: fonts.regular.clone(), font_size: 20.0, ..default() },
+                TextColor(Color::srgb(0.8, 0.82, 0.86)), // gris clair
+                InvCounter(ItemKind::Smoke),
+            ));
         });
 
     commands.insert_resource(models);

@@ -27,6 +27,8 @@ impl Plugin for WorldPlugin {
         app.add_plugins(MaterialPlugin::<surface::GroundMaterial>::default())
             .add_plugins(MaterialPlugin::<boost_pad::BoostPadMaterial>::default())
             .add_systems(Update, boost_pad::update_boost_pads)
+            // (une fois toutes les voitures placées, les distantes aussi)
+            .add_systems(Update, boost_pad::flare_boost_pads.after(GameSet::NetSend).before(GameSet::Hud))
             .add_plugins((MaterialPlugin::<station_lights::GlowMaterial>::default(), MaterialPlugin::<station_lights::GlassMaterial>::default()))
             .add_systems(Update, (station_lights::light_stations, station_lights::update_station_lamps).chain())
             // (après la caméra du joueur, avant le calcul des vues)

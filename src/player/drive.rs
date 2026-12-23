@@ -180,6 +180,7 @@ fn drive_one(
         inv.rocket = 0;
         inv.mine = 0;
         inv.shield = 0;
+        inv.smoke = 0;
         inv.selected = ItemKind::Booster;
         *effects = ActiveEffects::default();
         race.zone = Zone::Pickup;
@@ -195,6 +196,7 @@ fn drive_one(
     // ── Points de vie : minuteries, et réapparition après une mise hors service ──
     health.immune = (health.immune - dt).max(0.0);
     health.shield = (health.shield - dt).max(0.0);
+    effects.smoke_time = (effects.smoke_time - dt).max(0.0);
     health.hit_cooldown = (health.hit_cooldown - dt).max(0.0);
     if health.dead {
         if body.vel.length() < 0.5 {
@@ -278,6 +280,7 @@ fn drive_one(
         inv.rocket = allowed.rocket as u8;
         inv.mine = allowed.mine as u8;
         inv.shield = allowed.shield as u8;
+        inv.smoke = allowed.smoke as u8;
     }
     // Profil « objets à volonté » : le stock se remplit aussitôt, avec tous
     // les objets (même ceux que le mode interdit)
@@ -287,6 +290,7 @@ fn drive_one(
         inv.rocket = 1;
         inv.mine = 1;
         inv.shield = 1;
+        inv.smoke = 1;
     }
     // Utilisation : clic gauche sur l'objet sélectionné, dans la zone rouge
     // (armée depuis la zone grise), ou n'importe où avec le profil qui le permet
@@ -318,6 +322,11 @@ fn drive_one(
             ItemKind::Shield if inv.shield > 0 => {
                 inv.shield -= 1;
                 health.shield = SHIELD_DURATION.get();
+            }
+            // (la fumée elle-même : fx/smoke_field.rs)
+            ItemKind::Smoke if inv.smoke > 0 => {
+                inv.smoke -= 1;
+                effects.smoke_time = FUMI_TIME.get();
             }
             _ => {} // rien en stock pour cet objet
         }
@@ -415,7 +424,7 @@ fn drive_one(
         let aim = body.forward().xz().normalize_or_zero().dot(dir);
         // (de travers ou à l'envers, le boost de la voiture l'emmènerait
         // ailleurs : seule la plaque la pousse, tant qu'elle est dessus)
-        if aim > 0.5 {
+        if aim > BOOST_PAD_AIM {
             if effects.boost.is_none() || !effects.on_pad {
                 snd.boost_start = true;
             }
@@ -883,6 +892,10 @@ fn drive_one(
     // (bouclier : les autres joueurs voient la bulle)
     if health.shield > 0.0 {
         state[8] += STATE_SHIELD_FLAG;
+    }
+    // (fumée : chacun la calcule chez lui)
+    if effects.smoke_time > 0.0 {
+        state[8] += STATE_SMOKE_FLAG;
     }
     if !is_local {
         publish_state(net, false, index, state, race.laps);

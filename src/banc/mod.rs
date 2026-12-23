@@ -8,7 +8,7 @@
 
 mod simulation;
 
-use crate::ai::MatchSetup;
+use crate::ai::{Bot, MatchSetup};
 use crate::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use simulation::env_or;
@@ -60,6 +60,18 @@ fn windowed() {
     // BANC_MANETTE=1 : manette PlayStation lue directement, et ce qu'elle envoie
     if env_or("BANC_MANETTE", 0u8) == 1 {
         app.add_plugins(crate::config::playstation::PlayStationPlugin).add_systems(Update, show_pad);
+    }
+    // BANC_BOOSTER=1 : passe sur le premier booster du circuit
+    if env_or("BANC_BOOSTER", 0u8) == 1 {
+        app.add_systems(Update, over_booster.before(GameSet::Physics));
+    }
+    // BANC_EXPLOSIONS="devant,droite[,s]" : une explosion là toutes les s secondes (3)
+    if std::env::var("BANC_EXPLOSIONS").is_ok() {
+        app.add_systems(Update, explosions.before(GameSet::Items));
+    }
+    // BANC_FUMEE=1 : objet fumée, puis une voiture, une roquette et une explosion dedans
+    if env_or("BANC_FUMEE", 0u8) == 1 {
+        app.add_systems(Update, simulation::smoke_script.after(GameSet::NetReceive).before(GameSet::Items));
     }
     // SIM_PLAYER=drive : la voiture du joueur roule toute seule
     if std::env::var("SIM_PLAYER").is_ok() {
@@ -122,6 +134,18 @@ fn bench(
             }
         }
     }
+    // BANC_REGLAGES="NOM=valeur,NOM=valeur" : réglages du menu F1 forcés
+    for pair in env_or("BANC_REGLAGES", String::new()).split(',').filter_map(|p| p.split_once('=')) {
+        if let (Some(e), Ok(v)) = (crate::config::knobs::find_knob(pair.0.trim()), pair.1.trim().parse::<f64>()) {
+            e.knob.set_value(&crate::config::knobs::KnobVal::Num(v), e.min, e.max);
+        }
+    }
+    // BANC_VOLUTES : style des fumées (0 boules, 1 réaliste, 2 voxel)
+    if let Some(style) = std::env::var("BANC_VOLUTES").ok().and_then(|v| v.parse::<i32>().ok()) {
+        if VOLUTE_STYLE.get() != style {
+            VOLUTE_STYLE.set(style);
+        }
+    }
     let Some(start) = *playing else { return };
     let t = start.elapsed().as_secs_f32();
     let duration = env_or("BANC_DUREE", 12.0_f32);
@@ -160,6 +184,66 @@ fn fixed_camera(mut cameras: Query<&mut Transform, (With<Camera3d>, Without<crat
     }
     for mut tf in &mut cameras {
         *tf = Transform::from_xyz(v[0], v[1], v[2]).looking_at(Vec3::new(v[3], v[4], v[5]), Vec3::Y);
+    }
+}
+
+/// BANC_EXPLOSIONS="devant,droite[,s]" : une explosion à cette distance (m) de
+/// notre voiture dès 2 s, puis toutes les `s` secondes ; notre voiture fume, et le premier PNJ est hors service
+fn explosions(
+    mut playing: Local<f32>,
+    time: Res<Time>,
+    state: Res<State<AppState>>,
+    mut net: ResMut<Net>,
+    mut me: Query<(&mut Health, &Transform), (With<LocalCar>, Without<Bot>)>,
+    mut bots: Query<&mut Health, With<Bot>>,
+) {
+    if *state.get() != AppState::Playing {
+        return;
+    }
+    let before = *playing;
+    *playing += time.delta_secs();
+    let v: Vec<f32> = env_or("BANC_EXPLOSIONS", String::new()).split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    let every = v.get(2).copied().unwrap_or(3.0);
+    if *playing >= 2.0 && ((before - 2.0) / every).floor() != ((*playing - 2.0) / every).floor() && v.len() >= 2 {
+        let Ok((_, tf)) = me.get_single() else { return };
+        let pos = tf.translation.xz() + tf.forward().xz().normalize_or_zero() * v[0] + tf.right().xz().normalize_or_zero() * v[1];
+        net.booms.push(Boom { pos, owner: KILLER_NONE, mine: None });
+    }
+    if before < 0.5 && *playing >= 0.5 {
+        for (mut h, _) in &mut me {
+            h.hp = 8;
+        }
+        if let Some(mut h) = bots.iter_mut().next() {
+            h.hp = 0;
+            h.dead = true;
+        }
+    }
+}
+
+/// BANC_BOOSTER=1 : lance la voiture sur le premier booster du circuit, dans
+/// le bon sens (à 2 s), à l'envers (à 5 s), puis en travers (à 8 s)
+fn over_booster(
+    mut playing: Local<f32>,
+    time: Res<Time>,
+    state: Res<State<AppState>>,
+    active: Res<ActiveCircuit>,
+    ground: Res<Ground>,
+    mut me: Query<(&mut Transform, &mut VehicleBody), With<LocalCar>>,
+) {
+    if *state.get() != AppState::Playing {
+        return;
+    }
+    let before = *playing;
+    *playing += time.delta_secs();
+    let (Some(b), Ok((mut tf, mut body))) = (active.data.boosters.first(), me.get_single_mut()) else { return };
+    let (l, w) = b.size();
+    for (at, turn, u, v) in [(2.0, 0.0f32, -l * 0.5 - 3.0, 0.0), (5.0, 180.0, l * 0.5 + 3.0, 0.0), (8.0, 90.0, 0.0, w * 0.5 + 3.0)] {
+        if before < at && *playing >= at {
+            let yaw = b.yaw.to_radians() + turn.to_radians();
+            let p = b.world(u, v);
+            body.place(&mut tf, Vec3::new(p.x, ground_height_at(&ground, p.x, p.y) + 0.05, p.y), yaw);
+            body.vel = Vec3::new(-yaw.sin(), 0.0, -yaw.cos()) * 15.0;
+        }
     }
 }
 

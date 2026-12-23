@@ -196,6 +196,7 @@ pub(crate) fn bot_think(
     trailing: Query<&LooseVoxel, With<Trailing>>,
     mut bots: Query<(Entity, &mut Bot, &mut VehicleControls, &Inventory, &RaceProgress, &ActiveEffects)>,
     settings: Res<Settings>,
+    smoke: Res<crate::fx::smoke_field::SmokeField>,
 ) {
     if bots.is_empty() {
         return;
@@ -249,6 +250,7 @@ pub(crate) fn bot_think(
     world.rockets = net.rockets.iter().filter(|r| r.dir != Vec2::ZERO).map(|r| (r.id, r.pos, r.dir)).collect();
     world.oil = net.oil.iter().map(|o| o.pos).collect();
     world.mines = net.mines.iter().map(|m| m.pos).collect();
+    world.smoke = if smoke.is_empty() { default() } else { smoke.columns() };
 
     // ── Chaque PNJ décide ──
     for (entity, mut bot, mut controls, inv, race, effects) in &mut bots {

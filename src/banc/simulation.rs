@@ -25,6 +25,7 @@ pub(super) fn run() {
         .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(1.0 / 60.0)))
         .add_plugins(GamePlugin)
         .add_systems(Update, (sim_control, sim_impacts, sim_trace, sim_trace2, sim_mask, sim_flap, sim_dump, sim_rfx, sim_state, sim_debris_truck, sim_bounds, sim_reverse, sim_voxrule, sim_truckev, sim_ram, sim_station, sim_tremplin, sim_truck_jump, sim_paint, sim_booster).after(GameSet::Physics))
+        .add_systems(Update, smoke_script.after(GameSet::NetReceive).before(GameSet::Items))
         .add_systems(Update, sim_reset.after(GameSet::Hud))
         .add_systems(Startup, sim_circuit)
         .add_systems(Update, sim_watch_end)
@@ -643,14 +644,15 @@ fn sim_booster(
     mut me: Query<(&mut Transform, &mut VehicleBody, &mut Health, &mut ActiveEffects), (With<LocalCar>, Without<Bot>)>,
     ground: Res<Ground>,
     active: Res<ActiveCircuit>,
+    mut halos: Query<&mut BoostPadHalo>,
     mut f: Local<u32>,
-    mut m: Local<[f32; 6]>,
+    mut m: Local<[f32; 9]>,
 ) {
     if env_or("SIM_SCENARIO", "race".to_string()) != "booster" { return; }
     let Some(b) = active.data.boosters.first().cloned() else { return };
     let l = b.size().0;
     // (nom, vitesse, cap par rapport aux flèches, départ u, v, hauteur, objet)
-    let cases: [(&str, f32, f32, f32, f32, f32, bool); 9] = [
+    let cases: [(&str, f32, f32, f32, f32, f32, bool); 10] = [
         ("à côté", 15.0, 0.0, -l * 0.5 - 4.0, 9.0, 0.05, false),
         ("objet booster", 15.0, 0.0, -l * 0.5, 9.0, 0.05, true),
         ("face 15 m/s", 15.0, 0.0, -l * 0.5 - 4.0, 0.0, 0.05, false),
@@ -659,6 +661,7 @@ fn sim_booster(
         ("biais 40°", 15.0, 40.0, 0.0, 0.0, 0.05, false),
         ("travers 90°", 10.0, 90.0, 0.0, 0.0, 0.05, false),
         ("à l'envers", 10.0, 180.0, l * 0.5 + 3.0, 0.0, 0.05, false),
+        ("recule à contresens", -6.0, 0.0, l * 0.5 + 1.0, 0.0, 0.05, false),
         ("au-dessus en l'air", 25.0, 0.0, -l * 0.5 - 2.0, 0.0, 3.0, false),
     ];
     *f += 1;
@@ -675,8 +678,24 @@ fn sim_booster(
         body.place(&mut tf, Vec3::new(p.x, ground_height_at(&ground, p.x, p.y) + up, p.y), yaw);
         body.vel = Vec3::new(-yaw.sin(), 0.0, -yaw.cos()) * v;
         if item { eff.boost = Some(Timer::from_seconds(BOOST_DURATION.get(), TimerMode::Once)); }
-        *m = [0.0; 6];
+        *m = [0.0; 9];
+        // (rien ne reste de l'essai précédent)
+        for mut h in &mut halos {
+            h.heat.fill(0.0);
+            h.last.clear();
+        }
         return;
+    }
+    // le halo : éclat le plus fort, et plus grand écart entre son point le plus
+    // vif et la voiture (tant qu'elle est entre les deux bouts)
+    if let Some(h) = halos.iter().next() {
+        let (k, top) = h.heat.iter().copied().enumerate().fold((0, 0.0), |a, x| if x.1 > a.1 { x } else { a });
+        m[6] = m[6].max(top);
+        if body.vel.xz().dot(b.axes().0) < -0.3 { m[8] = m[8].max(top); }
+        let u = b.local(tf.translation.xz()).0;
+        if top > 0.5 && u.abs() < l * 0.5 {
+            m[7] = m[7].max(((k as f32 / 31.0 - 0.5) * l - u).abs());
+        }
     }
     let dir = b.axes().0;
     let along = body.vel.xz().dot(dir);
@@ -686,7 +705,7 @@ fn sim_booster(
     if step == 100 { m[3] = along; }
     if eff.boost.is_some() { m[5] += 1.0; }
     if step == SPAN - 1 {
-        println!("BOOSTER {name:<19} sur la plaque {:>3} images, boost {:>3} images | vitesse dans le sens des flèches à 0,5 s {:>5.1}, 1 s {:>5.1}, 1,7 s {:>5.1} | secousse {:.2} PV {}", m[0], m[5], m[1], m[2], m[3], m[4], hp.hp);
+        println!("BOOSTER {name:<19} sur la plaque {:>3} images, boost {:>3} images | vitesse dans le sens des flèches à 0,5 s {:>5.1}, 1 s {:>5.1}, 1,7 s {:>5.1} | secousse {:.2} PV {} | halo {:.2} ({:.2} à contresens), écart {:.2} m", m[0], m[5], m[1], m[2], m[3], m[4], hp.hp, m[6], m[8], m[7]);
     }
 }
 
@@ -1096,4 +1115,84 @@ fn sim_killbot(mut q: Query<(&mut Health, &mut Lives, &mut ActiveEffects), With<
             println!("f{} KILLBOT vies restantes {}", *f, l.0);
         }
     }
+}
+
+/// Objet fumée (`SIM_SCENARIO=fumee`, et `BANC_FUMEE=1` dans la fenêtre) :
+/// notre voiture s'en sert à 1 s en roulant, un PNJ traverse le nuage à 6 s,
+/// une roquette à 8 s, puis une explosion à 10 s. Écrit l'état du nuage.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn smoke_script(
+    time: Res<Time>,
+    state: Res<State<AppState>>,
+    ground: Res<Ground>,
+    field: Res<crate::fx::smoke_field::SmokeField>,
+    mut settings: ResMut<Settings>,
+    mut net: ResMut<Net>,
+    mut me: Query<(&Transform, &mut VehicleBody, &mut VehicleControls, &mut Inventory, &mut RaceProgress, &ActiveEffects), (With<LocalCar>, Without<Bot>)>,
+    mut bots: Query<(&mut Transform, &mut VehicleBody, &mut Health), With<Bot>>,
+    mut t: Local<f32>,
+    mut start: Local<Option<(Vec3, f32)>>,
+) {
+    if *state.get() != AppState::Playing || env_or("SIM_SCENARIO", "race".to_string()) != "fumee" && env_or("BANC_FUMEE", 0u8) != 1 {
+        return;
+    }
+    settings.freeze_npcs = true;
+    let before = *t;
+    *t += time.delta_secs();
+    let now = *t;
+    let at = |s: f32| before < s && now >= s;
+    let Ok((tf, mut body, mut controls, mut inv, mut race, effects)) = me.get_single_mut() else { return };
+    let speed = env_or("SIM_FUMEE_VITESSE", 10.0f32);
+    if at(0.9) {
+        *start = Some((tf.translation, yaw_of(&tf)));
+    }
+    let Some((p0, yaw)) = *start else { return };
+    let fwd = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
+    let right = Vec3::new(-fwd.z, 0.0, fwd.x);
+    // l'objet, par le vrai chemin : ramassé, choisi, puis bouton
+    if at(1.0) {
+        inv.smoke = 1;
+        race.zone = Zone::Use;
+        controls.select = Some(ItemKind::Smoke);
+        controls.use_item = true;
+    }
+    if (1.0..3.4).contains(&now) && speed > 0.0 {
+        body.vel = fwd * speed + Vec3::Y * body.vel.y;
+    }
+    if at(1.1) {
+        println!("[{now:5.2}s] objet utilisé : reste {}, fumée pendant {:.2} s ; départ {p0:?}, avant {fwd:?}", inv.smoke, effects.smoke_time);
+    }
+    // le milieu de la traînée
+    let mid = p0 + fwd * speed * 1.0 + if speed > 0.0 { Vec3::ZERO } else { fwd * -3.0 };
+    let height = |p: Vec3| Vec3::new(p.x, ground_height_at(&ground, p.x, p.z), p.z);
+    if let Some((mut btf, mut bbody, mut bhp)) = bots.iter_mut().next() {
+        bhp.immune = 5.0;
+        if at(6.0) {
+            let from = height(mid - right * 11.0);
+            // (l'avant du PNJ vers la droite du nuage)
+            bbody.place(&mut btf, from + Vec3::Y * 0.05, yaw - FRAC_PI_2);
+        }
+        if (6.0..7.1).contains(&now) {
+            bbody.vel = right * 20.0 + Vec3::Y * bbody.vel.y;
+        }
+    }
+    if at(8.0) {
+        spawn_item(&mut net, 2, (mid - right * 12.0).xz(), right.xz(), 0, KILLER_NONE);
+    }
+    if at(10.0) {
+        net.booms.push(Boom { pos: mid.xz(), owner: KILLER_NONE, mine: None });
+    }
+    if (now * 4.0).floor() != (before * 4.0).floor() && now > 1.0 {
+        let c = height(mid);
+        let d = |p: Vec3| field.density(height(p) + Vec3::Y * 0.9).min(9.9);
+        println!(
+            "[{now:5.2}s] volume {:6.0} m³, paquets {:4}, densité au milieu {:.2}, à 3 m à droite {:.2}, à 6 m {:.2}, à 1,9 m de haut {:.2}, 3,5 m {:.2}, max {:.1}, {:.2} ms/pas",
+            field.volume(), field.brick_count(), d(c), d(c + right * 3.0), d(c + right * 6.0), field.density(c + Vec3::Y * 1.9).min(9.9), field.density(c + Vec3::Y * 3.5).min(9.9), field.worst(), field.cost_ms
+        );
+    }
+}
+
+fn yaw_of(tf: &Transform) -> f32 {
+    let f = tf.forward();
+    (-f.x).atan2(-f.z)
 }

@@ -12,6 +12,7 @@ impl Plugin for SoundPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Listener>()
             .add_systems(Startup, load_sfx)
+            .add_systems(Update, smoke_audio.after(GameSet::Physics))
             .add_systems(
                 Update,
                 (

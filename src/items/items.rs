@@ -10,10 +10,11 @@ pub(crate) enum ItemKind {
     Rocket,
     Mine,
     Shield,
+    Smoke,
 }
 
 /// Ordre de sélection des objets (molette, boutons de la manette)
-pub(crate) const ITEM_ORDER: [ItemKind; 5] = [ItemKind::Booster, ItemKind::Oil, ItemKind::Rocket, ItemKind::Mine, ItemKind::Shield];
+pub(crate) const ITEM_ORDER: [ItemKind; 6] = [ItemKind::Booster, ItemKind::Oil, ItemKind::Rocket, ItemKind::Mine, ItemKind::Shield, ItemKind::Smoke];
 
 /// Une mine posée : elle reste là jusqu'à ce qu'une roue touche son bouton
 /// (ou que la partie soit relancée)
@@ -241,16 +242,21 @@ pub(crate) fn apply_booms(
         // (une mine : explosion moins puissante qu'une roquette)
         let power = if boom.mine.is_some() { MINE_BLAST_POWER.get() } else { 1.0 };
         explosions.send(BoomSound(Vec3::new(b.x, h + 0.5, b.y), power));
-        commands.spawn((
-            Mesh3d(fx.boom_mesh.clone()),
-            MeshMaterial3d(fx.boom_mat.clone()),
-            Transform::from_xyz(b.x, h + 0.6 * power, b.y),
-            Explosion { age: 0.0, size: power },
-        ));
-        for k in 0..8 {
-            let ang = k as f32 * TAU / 8.0;
-            let drift = Vec3::new(ang.cos() * 1.5, 2.5, ang.sin() * 1.5) * power;
-            spawn_smoke(&mut commands, &fx, Vec3::new(b.x, h + 0.5, b.y), drift);
+        if VOLUTE_STYLE.get() > 0 {
+            *seed = seed.wrapping_add(1);
+            spawn_boom_volute(&mut commands, Vec3::new(b.x, h, b.y), power, *seed);
+        } else {
+            commands.spawn((
+                Mesh3d(fx.boom_mesh.clone()),
+                MeshMaterial3d(fx.boom_mat.clone()),
+                Transform::from_xyz(b.x, h + 0.6 * power, b.y),
+                Explosion { age: 0.0, size: power },
+            ));
+            for k in 0..8 {
+                let ang = k as f32 * TAU / 8.0;
+                let drift = Vec3::new(ang.cos() * 1.5, 2.5, ang.sin() * 1.5) * power;
+                spawn_smoke(&mut commands, &fx, Vec3::new(b.x, h + 0.5, b.y), drift);
+            }
         }
         for (entity, tf, car, mut body, mut health, mut lives, mut effects) in &mut q {
             let me = Vec2::new(tf.translation.x, tf.translation.z);

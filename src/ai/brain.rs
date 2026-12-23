@@ -685,11 +685,29 @@ impl BotBrain {
             }
         }
 
+        // ── Fumée : un adversaire nous suit de près, une roquette arrive dans
+        // notre dos, ou fin de zone (autant s'en servir) ──
+        if me.inv.smoke > 0 {
+            let behind = |p: Vec2, dir: Vec2, near: f32, far: f32| {
+                let to_me = pos - p;
+                let d = to_me.length();
+                (near..far).contains(&d) && dir.dot(to_me.normalize_or_zero()) > 0.85 && fwd.dot(to_me) > 0.0
+            };
+            let chased = opponents.iter().any(|c| c.vel2.length() > 8.0 && behind(c.pos2, c.fwd, 4.0, 22.0));
+            let rocket = world.rockets.iter().any(|(_, rp, rd)| behind(*rp, *rd, 6.0, 25.0));
+            if (chased || rocket) && self.rand() < 0.04 + p.aggression * 0.06 || zone_ending && self.rand() < 0.05 {
+                self.pending_item = Some((ItemKind::Smoke, p.reaction * 0.3));
+                self.note = "fumée !";
+                return;
+            }
+        }
+
         // ── Roquette ──
         if me.inv.rocket > 0 {
             let mut best: Option<(f32, Entity, bool)> = None;
             for c in &opponents {
-                if c.immune || c.shielded {
+                // (caché par la fumée : il ne le voit pas, comme un joueur)
+                if c.immune || c.shielded || world.hidden(pos, c.pos2) {
                     continue;
                 }
                 let d = c.pos2.distance(pos);

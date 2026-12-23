@@ -10,6 +10,8 @@ pub(crate) struct RemoteMotion {
     pub(crate) boosting: bool,
     /// Sous bouclier (on affiche la bulle)
     pub(crate) shielded: bool,
+    /// Lâche de la fumée
+    pub(crate) smoking: bool,
 }
 
 /// Reçoit tous les paquets arrivés (salle d'attente et partie). Tourne dès
@@ -155,6 +157,7 @@ pub(crate) fn sync_remote_cars(
                 let (model, boosting) = model_and_boost(s);
                 motion.boosting = boosting;
                 motion.shielded = state_shielded(s);
+                motion.smoking = state_smoking(s);
                 lights.set_if_neq(CarLights { wanted: Some(state_lights(s)) });
                 if model != car.model {
                     commands.entity(entity).despawn_recursive();
@@ -212,6 +215,6 @@ pub(crate) fn sync_remote_cars(
             transform,
             false,
         );
-        commands.entity(entity).insert((RemoteCar { index, model }, RemoteMotion { vel: Vec2::ZERO, boosting: false, shielded: false }));
+        commands.entity(entity).insert((RemoteCar { index, model }, RemoteMotion { vel: Vec2::ZERO, boosting: false, shielded: false, smoking: false }));
     }
 }

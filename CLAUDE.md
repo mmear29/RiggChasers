@@ -53,7 +53,7 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 **Simulation accélérée, sans fenêtre** (`cargo run --features banc`). Elle finit par une ligne `STATS`.
 À lancer après tout changement de physique, d'IA, d'objets ou d'ordre des systèmes : elle révèle aussi les conflits de requêtes ECS, que `cargo check` ne voit pas.
 
-- `SIM_SCENARIO` : `race` (défaut), `ram`, `kill`, `mine`, `truckmine`, `station`, `paint`, `heal`, `panels`, `rocketfx`, `squat`, `reverse`, `debris`, `bounds`, `tremplin`, `camionsaut`, `booster`
+- `SIM_SCENARIO` : `race` (défaut), `ram`, `kill`, `mine`, `truckmine`, `station`, `paint`, `heal`, `panels`, `rocketfx`, `squat`, `reverse`, `debris`, `bounds`, `tremplin`, `camionsaut`, `booster`, `fumee` (`SIM_FUMEE_VITESSE`)
 - `SIM_TREMPLIN="longueur,largeur,hauteur[,position 0 à 1,décalage,lacet]"` : ajoute un tremplin au circuit de `SIM_CIRCUIT` ; le scénario `tremplin` y lance la voiture de face, de côté et par l'arrière (avec `SIM_PLAYER=ram`, `SIM_CIRCUIT=stade`, `SIM_SIZE=2`, `SIM_WIDTH=40`)
 - `SIM_BOOSTER="longueur,largeur[,position 0 à 1,décalage,lacet]"` : ajoute un booster au sol ; le scénario `booster` le compare à l'objet (mêmes réglages que `tremplin`)
 - `SIM_FRAMES` (60 = 1 s de jeu ; 3600 par défaut), `SIM_SEED`, `SIM_LEVEL` (0 à 2), `SIM_PMODEL` (voiture)
@@ -66,6 +66,10 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 - `BANC_QUALITE` (`basse`, `moyenne`, `haute`), `BANC_PARALLAX` (0 ou 1), `BANC_PNJ` (0 à 5), `BANC_VOITURE`
 - `BANC_CIEL` (0 couleur unie, 1 jour, 2 couchant, 3 nuit, 4 apocalypse, 5 volcan, 6 alien, 7 celui du circuit)
 - `BANC_CAMERA="x,y,z,x,y,z"` (position, puis point visé), `SIM_CIRCUIT`, `SIM_PLAYER=drive`
+- `BANC_EXPLOSIONS="devant,droite[,s]"` : une explosion à cette distance (m) de notre voiture dès 2 s, puis toutes les `s` secondes ; notre voiture fume, un PNJ est hors service. `BANC_VOLUTES` : style des fumées (0 à 2)
+- `BANC_FUMEE=1` : l'objet fumée à 1 s, puis dans le nuage une voiture (6 s), une roquette (8 s), une explosion (10 s)
+- `BANC_REGLAGES="NOM=valeur,..."` : réglages du menu F1 forcés pour l'essai
+- `BANC_BOOSTER=1` : lance la voiture sur le premier booster du circuit, dans le bon sens (2 s), à l'envers (5 s), en travers (8 s)
 - `BANC_MANETTE=1` : lit la manette PlayStation branchée écrit ce que le jeu en reçoit, et la fait vibrer deux fois (à 4 s et 6 s)
 - Mesurer les images/s avec `--release`, sinon elles sont sous-estimées.
 
@@ -82,9 +86,11 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 - **Lumières de la station** (`world/station_lights.rs`, réglages « Station essence : lumières ») : ajoutées par le code au modèle ; les lettres sont repérées dans son maillage par leur couleur et leur place. La vitrine est un miroir filmé par une 2e `Camera3d` (`MirrorCamera`) : toute recherche de LA caméra du jeu doit l'exclure (`Without<MirrorCamera>`). Pas de reflet en qualité basse.
 - **Camion et tremplins** : il prend ceux que `truck_takes` accepte (centrés sur son chemin, dans le sens de la course) ; saut dans `take_tremplin` (`truck/truck.rs`). Il passe à travers les autres. Essai : scénario `camionsaut` (`SIM_PASSAGER=1` : voiture sur le plateau).
 - **Tremplin** (`world/tremplin.rs`) : modèle fabriqué par le code à la taille voulue. On roule sur UNE planche inclinée ; les blocs dessous (`ObstacleSegment.inside`) n'arrêtent que par les côtés et l'arrière, sinon ils font un effet d'escalier.
-- **Booster au sol** (`world/boost_pad.rs`) : une plaque collée au terrain, sans collision ; effet dans `drive_one` (même boost que l'objet). Flèches et halo : `assets/shaders/booster.wgsl`. Le sol ne se creuse pas dessous (`Terrain::dig`). Pour poser quelque chose par terre, `Ground::fixed_height` (plaque comprise) ; `bare_height` sans elle.
+- **Booster au sol** (`world/boost_pad.rs`) : une plaque collée au terrain, sans collision ; effet dans `drive_one` (même boost que l'objet). Flèches et halo : `assets/shaders/booster.wgsl`. Au passage d'une voiture dans le bon sens, le halo grandit et la suit (`flare_boost_pads`) : calculé chez chacun, rien en réseau. Le sol ne se creuse pas dessous (`Terrain::dig`). Pour poser quelque chose par terre, `Ground::fixed_height` (plaque comprise) ; `bare_height` sans elle.
 - **Sol** : la matière est dans `world/surface.rs` et `assets/shaders/sol.wgsl`. Tout maillage du sol doit fournir UV_0 (asphalte, terre) et UV_1 (boue, usure).
 - **Ciels** : un ciel est un PNG de 6 faces empilées, 1280 × 7680. La lumière associée est dans `world/sky.rs`.
+- **Objet fumée** (`fx/smoke_field.rs` : calcul ; `fx/smoke_render.rs` et `assets/shaders/fumigene.wgsl` : affichage ; réglages `FUMI_...`) : vraie fumée en voxels, 60 pas par seconde. Seuls les paquets de 8 x 8 x 8 cases enfumés existent. Une case trop pleine déborde ; `home` est la forme que le nuage retrouve après un trou. Rien en réseau sauf `STATE_SMOKE_FLAG`. Dessinée en une passe après les objets transparents : un effet transparent placé DEVANT le nuage est donc caché par lui. Pas de fumée dans le reflet de la vitrine. Les PNJ ne visent pas à travers (`Perception::hidden`).
+- **Volutes** (`fx/volutes.rs`, `assets/shaders/volutes.wgsl`, réglages « Fumées et flammes en volutes ») : explosions et fumée de moteur, animations calculées d'avance par `outils/fumees.rs` (planches `assets/textures/volutes_*.png`). Nouvel effet : créer un composant `Volute`, tout est dessiné en un seul maillage. `VOLUTE_STYLE` : 0 anciennes boules, 1 réaliste, 2 voxel (choix de l'auteur, par défaut). Pas encore convertis : pneus, traînée et flamme de roquette, fumée lourde du camion, anneau de choc.
 - **Images générées** : `outils/ciels.c` (jour, couchant, nuit), `outils/ciels3d.c` (apocalypse, volcan, alien) et `outils/sols.c` dessinent les ciels et les textures du sol. `outils/voxlord_to_car.py` convertit une voiture voxel (GLB + JSON) pour le jeu.
 - **Menus** : ils doivent tenir en 1280 × 720 ; la page Graphismes est presque pleine.
 

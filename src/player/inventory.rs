@@ -10,13 +10,14 @@ pub(crate) struct Inventory {
     pub(crate) rocket: u8,
     pub(crate) mine: u8,
     pub(crate) shield: u8,
+    pub(crate) smoke: u8,
     /// Objet actuellement sélectionné (molette), utilisé au clic gauche
     pub(crate) selected: ItemKind,
 }
 
 impl Default for Inventory {
     fn default() -> Self {
-        Inventory { booster: 0, oil: 0, rocket: 0, mine: 0, shield: 0, selected: ItemKind::Booster }
+        Inventory { booster: 0, oil: 0, rocket: 0, mine: 0, shield: 0, smoke: 0, selected: ItemKind::Booster }
     }
 }
 
@@ -27,6 +28,8 @@ pub(crate) struct ActiveEffects {
     pub(crate) boost: Option<Timer>,
     /// Décompte de l'étourdissement après avoir pris une roquette
     pub(crate) stun: Option<Timer>,
+    /// Objet fumée : temps qu'il reste à en lâcher (s)
+    pub(crate) smoke_time: f32,
     /// Huile : temps qu'il reste à glisser après être passé dans une
     /// flaque, et phase de la chasse de l'arrière (comme le camion)
     pub(crate) oil_time: f32,

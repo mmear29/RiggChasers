@@ -80,11 +80,14 @@ pub(crate) struct ItemRules {
     /// (absent des modes écrits avant le bouclier : permis)
     #[serde(default = "yes")]
     pub(crate) shield: bool,
+    /// (absente des modes écrits avant la fumée : permise)
+    #[serde(default = "yes")]
+    pub(crate) smoke: bool,
 }
 
 impl Default for ItemRules {
     fn default() -> Self {
-        ItemRules { booster: true, oil: true, rocket: true, mine: true, shield: true }
+        ItemRules { booster: true, oil: true, rocket: true, mine: true, shield: true, smoke: true }
     }
 }
 
@@ -133,7 +136,7 @@ impl ModeDef {
         };
         let lives = if self.rules.lives == 0 { "vies illimitées".to_string() } else { format!("{} vies", self.rules.lives) };
         let i = &self.rules.items;
-        let items: Vec<&str> = [(i.booster, "booster"), (i.oil, "huile"), (i.rocket, "roquette"), (i.mine, "mine"), (i.shield, "bouclier")].iter().filter(|x| x.0).map(|x| x.1).collect();
+        let items: Vec<&str> = [(i.booster, "booster"), (i.oil, "huile"), (i.rocket, "roquette"), (i.mine, "mine"), (i.shield, "bouclier"), (i.smoke, "fumée")].iter().filter(|x| x.0).map(|x| x.1).collect();
         let items = if items.is_empty() { "sans objets".to_string() } else { items.join(", ") };
         format!("{win} · {lives} · {items}")
     }
@@ -181,7 +184,7 @@ pub(crate) fn builtin_modes() -> Vec<ModeDef> {
                 win: WinRule::Laps,
                 lives: 0,
                 laps: 5,
-                items: ItemRules { booster: false, oil: false, rocket: false, mine: false, shield: false },
+                items: ItemRules { booster: false, oil: false, rocket: false, mine: false, shield: false, smoke: false },
                 truck_events: false,
             },
             ModeTuning::default(),

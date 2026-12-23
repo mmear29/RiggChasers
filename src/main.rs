@@ -89,6 +89,7 @@ pub(crate) use fx::effects::*;
 pub(crate) use fx::skids::*;
 pub(crate) use fx::mud::*;
 pub(crate) use fx::shield::*;
+pub(crate) use fx::volutes::*;
 pub(crate) use player::drive::*;
 pub(crate) use player::health::*;
 pub(crate) use player::input::*;

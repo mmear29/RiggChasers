@@ -109,6 +109,8 @@ pub(crate) const STATE_BOOST_FLAG: f32 = 16.0;
 pub(crate) const STATE_SHIELD_FLAG: f32 = 32.0;
 /// ... et quand ses phares sont allumés
 pub(crate) const STATE_LIGHTS_FLAG: f32 = 64.0;
+/// ... et quand elle lâche de la fumée (objet)
+pub(crate) const STATE_SMOKE_FLAG: f32 = 128.0;
 
 // ───────────────────────── Réglages modifiables ─────────────────────────
 
@@ -550,6 +552,68 @@ crate::knobs! {
         "Taille du bouton",
         "Rayon (m) du bouton rouge sur la mine (visuel, pour les mines posées ensuite).";
 
+    [Gameplay, "Objet : fumée"]
+    FUMI_TIME: KF = KF::new(2.0), [0.1, 10.0], Live,
+        "Durée de la traînée",
+        "Temps (s) pendant lequel la voiture lâche de la fumée.";
+    FUMI_LIFE: KF = KF::new(15.0), [1.0, 60.0], Live,
+        "Durée de vie",
+        "Temps (s) avant que la fumée lâchée ait disparu, dispersion comprise.";
+    FUMI_FADE: KF = KF::new(3.0), [0.2, 15.0], Live,
+        "Durée de la dispersion",
+        "Pendant ses dernières secondes, la fumée remue, monte et se défait.";
+    FUMI_RATE: KF = KF::new(320.0), [10.0, 2000.0], Live,
+        "Débit",
+        "Volume de fumée (m³) lâché chaque seconde. Plus la voiture va vite, plus la traînée est longue et mince.";
+    FUMI_SPREAD: KF = KF::new(7.0), [0.0, 30.0], Live,
+        "Vitesse de sortie",
+        "Vitesse (m/s) à laquelle la fumée s'écarte en sortant.";
+    FUMI_NOZZLE: KF = KF::new(1.0), [0.3, 4.0], Live,
+        "Largeur de sortie",
+        "Rayon (m) de l'endroit d'où sort la fumée, derrière la voiture.";
+    FUMI_SHAPE_TIME: KF = KF::new(3.0), [0.2, 10.0], Live,
+        "Temps pour prendre sa place",
+        "Pendant ce temps (s) après sa sortie, la fumée fixe la forme du nuage, celle qu'elle retrouve ensuite quand on la perce.";
+    FUMI_REFILL: KF = KF::new(1.6), [0.1, 15.0], Live,
+        "Temps pour se reboucher",
+        "Temps (s) qu'un trou met à se refermer (aux deux tiers).";
+    FUMI_CAR_PUSH: KF = KF::new(6.0), [0.0, 30.0], Live,
+        "Voiture : poussée",
+        "Vitesse (m/s) à laquelle une voiture lancée écarte la fumée.";
+    FUMI_CAR_DRAG: KF = KF::new(0.35), [0.0, 1.0], Live,
+        "Voiture : entraînement",
+        "Part de la vitesse de la voiture donnée à la fumée qu'elle frôle.";
+    FUMI_CAR_MARGIN: KF = KF::new(0.4), [0.0, 3.0], Live,
+        "Voiture : portée",
+        "Distance (m) autour de la carrosserie où la fumée est poussée.";
+    FUMI_ROCKET_RADIUS: KF = KF::new(1.3), [0.0, 6.0], Live,
+        "Roquette : largeur du tunnel",
+        "Rayon (m) du trou percé par une roquette.";
+    FUMI_ROCKET_PUSH: KF = KF::new(8.0), [0.0, 30.0], Live,
+        "Roquette : poussée",
+        "Vitesse (m/s) à laquelle une roquette écarte la fumée.";
+    FUMI_BLAST_RADIUS: KF = KF::new(8.0), [0.0, 30.0], Live,
+        "Explosion : rayon",
+        "Rayon (m) dans lequel une explosion de roquette souffle la fumée. Une mine suit sa puissance.";
+    FUMI_BLAST_PUSH: KF = KF::new(18.0), [0.0, 60.0], Live,
+        "Explosion : poussée",
+        "Vitesse (m/s) de la fumée soufflée par une explosion.";
+    FUMI_SWIRL: KF = KF::new(0.5), [0.0, 8.0], Live,
+        "Remous",
+        "Force des remous qui font vivre la fumée.";
+    FUMI_RISE: KF = KF::new(0.1), [-3.0, 8.0], Live,
+        "Montée",
+        "Force qui fait monter la fumée (négatif : elle s'étale au sol).";
+    FUMI_DRAG: KF = KF::new(2.2), [0.1, 10.0], Live,
+        "Freinage de l'air",
+        "Plus c'est haut, plus vite la fumée poussée s'arrête.";
+    FUMI_SOUND_VOLUME: KF = KF::new(0.5), [0.0, 1.5], Live,
+        "Volume du son",
+        "Volume du souffle pendant qu'une voiture lâche de la fumée.";
+    FUMI_CELL: KF = KF::new(0.5), [0.25, 1.5], Live,
+        "Taille des cases",
+        "Côté (m) des cases de calcul (0,5). Plus petit : plus fin, mais beaucoup plus lourd. Changer ce réglage efface la fumée en cours.";
+
     [Gameplay, "Objet : bouclier"]
     SHIELD_DURATION: KF = KF::new(6.0), [0.5, 30.0], Live,
         "Durée du bouclier",
@@ -617,6 +681,18 @@ crate::knobs! {
     BOOST_PAD_HALO_COLOR: KC = KC::color(1.0, 0.557, 0.153), [0.0, 1.0], Live,
         "Couleur du halo",
         "Couleur du voile de lumière sur les côtés.";
+    BOOST_PAD_FLARE_SIZE: KF = KF::new(6.0), [1.0, 12.0], Next,
+        "Halo au passage : taille",
+        "Le halo devient ce nombre de fois plus haut là où passe une voiture qui prend le booster dans le bon sens (1 : pas de changement). Pris en compte au prochain chargement du circuit.";
+    BOOST_PAD_FLARE_LIGHT: KF = KF::new(6.0), [1.0, 12.0], Live,
+        "Halo au passage : force",
+        "Le halo devient ce nombre de fois plus lumineux là où passe une voiture qui prend le booster dans le bon sens (1 : pas de changement).";
+    BOOST_PAD_FLARE_WIDTH: KF = KF::new(1.4), [0.3, 6.0], Live,
+        "Halo au passage : étendue",
+        "Distance (m) sur laquelle le halo grandit devant et derrière la voiture.";
+    BOOST_PAD_FLARE_FADE: KF = KF::new(0.35), [0.02, 3.0], Live,
+        "Halo au passage : durée",
+        "Temps (s) que met le halo à retomber derrière la voiture.";
 
     [Gameplay, "Voxels, ramassage et soins"]
     VOXEL_PICKUP_RADIUS: KF = KF::new(4.0), [0.0, 15.0], Live,
@@ -1285,6 +1361,29 @@ crate::knobs! {
         "Éclat vert de remise à neuf",
         "Durée (s) de l'éclat vert d'une voiture remise à neuf.";
 
+    [Graphics, "Fumées et flammes en volutes"]
+    VOLUTE_STYLE: KI = KI::new(2), [0.0, 2.0], Live,
+        "Style",
+        "0 : anciennes boules ; 1 : réaliste ; 2 : voxel (gros carrés, peu de teintes). Explosions et fumée de moteur.";
+    VOLUTE_BOOM_SIZE: KF = KF::new(9.0), [2.0, 25.0], Live,
+        "Explosion : taille",
+        "Largeur et hauteur (m) de l'image d'une explosion de roquette ; le nuage en occupe les trois quarts à la fin. Une mine suit sa puissance.";
+    VOLUTE_BOOM_LIFE: KF = KF::new(1.9), [0.3, 6.0], Live,
+        "Explosion : durée",
+        "Temps (s) avant que le nuage d'une explosion ait disparu.";
+    VOLUTE_BOOM_LIGHT: KF = KF::new(8.0), [0.0, 40.0], Live,
+        "Explosion : lueur",
+        "Lumière jetée sur le décor par la boule de feu (millions de lumens ; 0 : aucune).";
+    VOLUTE_SMOKE_SIZE: KF = KF::new(3.0), [0.5, 10.0], Live,
+        "Fumée de moteur : taille",
+        "Largeur (m) de l'image d'une bouffée à la fin de sa vie ; la fumée en occupe les deux tiers.";
+    VOLUTE_SMOKE_LIFE: KF = KF::new(1.9), [0.3, 8.0], Live,
+        "Fumée de moteur : durée",
+        "Temps (s) avant qu'une bouffée ait disparu.";
+    VOLUTE_PIXEL: KF = KF::new(0.15), [0.05, 1.0], Live,
+        "Style voxel : taille des blocs",
+        "Côté (m) des gros carrés du style voxel (0,15 : un voxel de voiture).";
+
     [Graphics, "Projections de boue"]
     MUD_SIZE: KF = KF::new(0.04), [0.01, 0.3], Live,
         "Taille d'une motte",
@@ -1316,6 +1415,26 @@ crate::knobs! {
     MUD_SPLAT_TIME: KF = KF::new(1.5), [0.0, 20.0], Live,
         "Au sol",
         "Au sol, une motte s'efface en ce temps (s).";
+
+    [Graphics, "Objet : fumée (aspect)"]
+    FUMI_COLOR: KC = KC::color(0.86, 0.87, 0.9), [0.0, 1.0], Live,
+        "Couleur",
+        "Couleur de la fumée lâchée par les voitures (la lumière du ciel s'y ajoute).";
+    FUMI_OPACITY: KF = KF::new(6.0), [0.2, 30.0], Live,
+        "Opacité",
+        "Épaisseur de la fumée : plus c'est haut, moins on voit au travers.";
+    FUMI_DETAIL: KI = KI::new(2), [1.0, 4.0], Live,
+        "Finesse des blocs",
+        "Blocs affichés par case de calcul, dans chaque sens (2 : blocs de 25 cm pour des cases de 50 cm). Plus fin : plus lourd à dessiner.";
+    FUMI_ROUGH: KF = KF::new(0.45), [0.0, 0.8], Live,
+        "Bords irréguliers",
+        "0 : nuage bien lisse ; plus haut : des blocs manquent sur les bords.";
+    FUMI_BEVEL: KF = KF::new(0.35), [0.0, 1.0], Live,
+        "Arêtes des blocs",
+        "Force du trait sombre qui dessine le bord de chaque bloc (0 : aucun).";
+    FUMI_CLEAR: KF = KF::new(1.8), [-20.0, 20.0], Live,
+        "Vue dégagée jusqu'à sa voiture",
+        "La fumée est presque transparente de la caméra jusqu'à cette distance (m) après sa propre voiture, pour la voir encore dedans (-20 : jamais).";
 
     [Graphics, "Bouclier et onde de choc"]
     SHIELD_COLOR: KC = KC::color(0.3, 0.65, 1.0), [0.0, 1.0], Live,

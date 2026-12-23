@@ -100,9 +100,20 @@ pub(crate) struct Perception {
     pub(crate) oil: Vec<Vec2>,
     /// Mines posées sur la piste
     pub(crate) mines: Vec<Vec2>,
+    /// Cases de 1 m bouchées par la fumée (objet)
+    pub(crate) smoke: HashSet<IVec2>,
 }
 
 impl Perception {
+    /// Trop de fumée entre ces deux points pour se voir ?
+    pub(crate) fn hidden(&self, a: Vec2, b: Vec2) -> bool {
+        if self.smoke.is_empty() {
+            return false;
+        }
+        let n = (a.distance(b) * 2.0).ceil().max(1.0) as i32;
+        let thick = (0..=n).filter(|k| self.smoke.contains(&a.lerp(b, *k as f32 / n as f32).floor().as_ivec2())).count();
+        thick >= 3 // 1,5 m de fumée
+    }
     pub(crate) fn car(&self, e: Entity) -> Option<&CarView> {
         self.cars.iter().find(|c| c.entity == e)
     }

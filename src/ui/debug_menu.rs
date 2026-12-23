@@ -710,6 +710,7 @@ fn mode_panel(ui: &mut egui::Ui, menu: &mut DebugMenu) {
             ui.checkbox(&mut m.rules.items.rocket, "roquette");
             ui.checkbox(&mut m.rules.items.mine, "mine");
             ui.checkbox(&mut m.rules.items.shield, "bouclier");
+            ui.checkbox(&mut m.rules.items.smoke, "fumée");
         });
         ui.end_row();
         ui.label("Événements du camion").on_hover_text("Caisse tractée, fumée lourde, traînée d'huile");

@@ -281,3 +281,34 @@ pub(crate) fn remote_car_audio(
         track.was_boosting = motion.boosting;
     }
 }
+
+/// Le « pschhh » d'une voiture qui lâche de la fumée (objet)
+#[derive(Component)]
+pub(crate) struct SmokeVoice;
+
+pub(crate) fn smoke_audio(
+    mut commands: Commands,
+    sounds: Res<TruckSounds>,
+    cars: Query<(Entity, Option<&ActiveEffects>, Option<&RemoteMotion>), Or<(With<DrivenCar>, With<RemoteCar>)>>,
+    voices: Query<(Entity, &Parent), With<SmokeVoice>>,
+) {
+    for (e, effects, motion) in &cars {
+        let on = effects.is_some_and(|e| e.smoke_time > 0.0) || motion.is_some_and(|m| m.smoking);
+        let voice = voices.iter().find(|(_, p)| p.get() == e).map(|(v, _)| v);
+        match voice {
+            None if on => {
+                let v = commands
+                    .spawn((
+                        AudioPlayer::new(sounds.smoke.clone()),
+                        PlaybackSettings::LOOP.with_volume(Volume::new(0.0)),
+                        LoopVoice { base: FUMI_SOUND_VOLUME.get() },
+                        SmokeVoice,
+                    ))
+                    .id();
+                commands.entity(e).add_child(v);
+            }
+            Some(v) if !on => commands.entity(v).despawn_recursive(),
+            _ => {}
+        }
+    }
+}

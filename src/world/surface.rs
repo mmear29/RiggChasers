@@ -61,12 +61,12 @@ fn sampler() -> ImageSampler {
     })
 }
 
-/// Tableau de textures (une couche par sol) avec toutes ses tailles réduites :
+/// Tableau de textures (carrés de `size` pixels empilés, un par couche) avec toutes ses tailles réduites :
 /// sans elles, le gravier scintillerait au loin
-fn layered(size: u32, pixels: &[u8]) -> Image {
+pub(crate) fn layered(size: u32, layers: u32, pixels: &[u8]) -> Image {
     let levels = size.ilog2() + 1;
     let bytes = (size * size * 4) as usize;
-    let mut data = Vec::with_capacity(bytes * LAYERS as usize * 4 / 3 + 64);
+    let mut data = Vec::with_capacity(bytes * layers as usize * 4 / 3 + 64);
     for layer in pixels.chunks_exact(bytes) {
         let (mut s, mut cur) = (size as usize, layer.to_vec());
         loop {
@@ -89,7 +89,7 @@ fn layered(size: u32, pixels: &[u8]) -> Image {
         }
     }
     let mut img = Image { asset_usage: RenderAssetUsages::RENDER_WORLD, ..default() };
-    img.texture_descriptor.size = Extent3d { width: size, height: size, depth_or_array_layers: LAYERS };
+    img.texture_descriptor.size = Extent3d { width: size, height: size, depth_or_array_layers: layers };
     img.texture_descriptor.dimension = TextureDimension::D2;
     img.texture_descriptor.format = TextureFormat::Rgba8Unorm;
     img.texture_descriptor.mip_level_count = levels;
@@ -106,7 +106,7 @@ pub(crate) fn setup_ground_surface(
     mut materials: ResMut<Assets<GroundMaterial>>,
 ) {
     // en attendant la texture : un sol neutre et lisse
-    let neutral = images.add(layered(1, &[128, 128, 128, 128].repeat(LAYERS as usize)));
+    let neutral = images.add(layered(1, LAYERS, &[128, 128, 128, 128].repeat(LAYERS as usize)));
     let material = materials.add(ExtendedMaterial {
         base: StandardMaterial {
             base_color: Color::WHITE, // la couleur vient des sommets
@@ -156,7 +156,7 @@ pub(crate) fn update_ground_surface(
         if let Some(img) = images.get(&src) {
             let s = img.width();
             if s.is_power_of_two() && img.height() == s * LAYERS && img.data.len() == (s * s * 4 * LAYERS) as usize {
-                new_image = Some(layered(s, &img.data));
+                new_image = Some(layered(s, LAYERS, &img.data));
             } else {
                 warn!("{GROUND_TEXTURE} : taille ou format inattendu, sol sans texture");
             }

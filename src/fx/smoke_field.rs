@@ -1,0 +1,728 @@
+//! Fumée volumétrique (objet « fumée ») : le calcul, sans rien dessiner.
+//!
+//! L'espace est découpé en cases (`FUMI_CELL`), rangées par paquets de
+//! 8 x 8 x 8 : seuls les paquets où il y a de la fumée existent et coûtent
+//! quelque chose. Chaque case a une densité (1 = pleine) et une vitesse :
+//! - la fumée lâchée en trop grande quantité dans une case déborde dans les
+//!   voisines : le nuage gonfle jusqu'à occuper son volume, et s'arrête au
+//!   sol et contre les blocs (station, tremplins, camion) ;
+//! - voitures, roquettes et explosions la poussent ;
+//! - chaque case se souvient d'avoir été remplie (`home`) : un trou se
+//!   rebouche tout seul, comme dans Counter-Strike 2.
+//!
+//! Rien ne passe par le réseau, sauf « cette voiture lâche de la fumée »
+//! (`STATE_SMOKE_FLAG`) : chacun calcule la fumée chez lui. Elle ne change
+//! jamais la conduite. L'affichage est dans smoke_render.rs.
+
+use crate::*;
+use bevy::tasks::ComputeTaskPool;
+use bevy::utils::HashMap;
+
+/// Cases par côté d'un paquet
+pub(crate) const B: usize = 8;
+const N: usize = B * B * B;
+/// Jamais plus de paquets que ça (environ une dizaine de nuages entiers)
+pub(crate) const MAX_BRICKS: usize = 1024;
+/// Pas de calcul (s)
+const STEP: f32 = 1.0 / 60.0;
+const NONE: u32 = u32::MAX;
+/// Un paquet vide reste encore un peu (s) : il ressert souvent aussitôt
+const LINGER: f32 = 0.7;
+
+const DIRS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
+
+fn idx(x: usize, y: usize, z: usize) -> usize {
+    x + B * (y + B * z)
+}
+fn xyz(c: usize) -> (usize, usize, usize) {
+    (c % B, c / B % B, c / (B * B))
+}
+
+/// Une case remplie de fumée
+#[derive(Clone, Copy, Default)]
+struct Gas {
+    d: f32,
+    /// Temps qu'il lui reste (s)
+    life: f32,
+    v: Vec3,
+}
+
+struct Brick {
+    key: IVec3,
+    /// Cases dans le sol ou dans un bloc fixe
+    fixed: [bool; N],
+    /// Les mêmes, plus le camion s'il est là
+    solid: [bool; N],
+    /// Le camion est passé par là : à remettre comme avant
+    truck: bool,
+    /// Densité à laquelle la case revient, et pour combien de temps
+    home: [f32; N],
+    home_life: [f32; N],
+    /// Paquets voisins (`DIRS`)
+    near: [u32; 6],
+    empty_for: f32,
+}
+
+/// Une voiture, vue par la fumée
+struct Body {
+    inv: Quat,
+    pos: Vec3,
+    /// Boîte dans le repère de la voiture
+    mid: Vec3,
+    half: Vec3,
+    vel: Vec3,
+}
+
+/// Fumée qui sort d'une voiture pendant ce pas
+struct Jet {
+    pos: Vec3,
+    vel: Vec3,
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct SmokeField {
+    pub(crate) cell: f32,
+    map: HashMap<IVec3, u32>,
+    bricks: Vec<Brick>,
+    gas: Vec<[Gas; N]>,
+    next: Vec<[Gas; N]>,
+    out: Vec<[[f32; 6]; N]>,
+    /// Temps à rattraper, et horloge des remous
+    late: f32,
+    clock: f32,
+    /// Change à chaque pas (l'affichage sait qu'il doit suivre)
+    pub(crate) version: u32,
+    /// Explosions à appliquer : (place, puissance)
+    booms: Vec<(Vec3, f32)>,
+    /// Durée moyenne d'un pas (ms), pour le banc
+    pub(crate) cost_ms: f32,
+}
+
+impl SmokeField {
+    pub(crate) fn clear(&mut self) {
+        let (cell, version) = (self.cell, self.version.wrapping_add(1));
+        *self = SmokeField { cell, version, ..default() };
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.bricks.is_empty()
+    }
+    #[cfg(feature = "banc")]
+    pub(crate) fn brick_count(&self) -> usize {
+        self.bricks.len()
+    }
+    pub(crate) fn keys(&self) -> impl Iterator<Item = IVec3> + '_ {
+        self.bricks.iter().map(|b| b.key)
+    }
+    fn cell_of(&self, p: Vec3) -> IVec3 {
+        (p / self.cell).floor().as_ivec3()
+    }
+    #[cfg(feature = "banc")]
+    fn find(&self, c: IVec3) -> Option<(usize, usize)> {
+        let k = c.div_euclid(IVec3::splat(B as i32));
+        let l = c.rem_euclid(IVec3::splat(B as i32)).as_uvec3();
+        self.map.get(&k).map(|b| (*b as usize, idx(l.x as usize, l.y as usize, l.z as usize)))
+    }
+    #[cfg(feature = "banc")]
+    /// Densité à cet endroit (0 : rien)
+    pub(crate) fn density(&self, p: Vec3) -> f32 {
+        self.find(self.cell_of(p)).map_or(0.0, |(b, c)| self.gas[b][c].d)
+    }
+    #[cfg(feature = "banc")]
+    /// Volume enfumé (m³)
+    pub(crate) fn volume(&self) -> f32 {
+        self.gas.iter().flatten().map(|g| g.d.min(1.0)).sum::<f32>() * self.cell.powi(3)
+    }
+    #[cfg(feature = "banc")]
+    /// Densités plus grandes que la normale ou pas de nombre : ne doit jamais arriver
+    pub(crate) fn worst(&self) -> f32 {
+        self.gas.iter().flatten().map(|g| if g.d.is_finite() && g.v.is_finite() { g.d } else { f32::INFINITY }).fold(0.0, f32::max)
+    }
+    /// Cases de 1 m (vues de dessus) où l'on ne voit pas à travers, à hauteur de voiture
+    pub(crate) fn columns(&self) -> HashSet<IVec2> {
+        let mut set = HashSet::new();
+        for (b, gas) in self.bricks.iter().zip(&self.gas) {
+            for (c, g) in gas.iter().enumerate() {
+                let (x, y, z) = xyz(c);
+                // (la deuxième case au-dessus du sol)
+                if g.d > 0.4 && (y == 0 || !b.solid[c - B]) && (y < 2 || b.solid[c - 2 * B]) {
+                    let p = (b.key * B as i32 + IVec3::new(x as i32, y as i32, z as i32)).as_vec3() * self.cell;
+                    set.insert(IVec2::new(p.x.floor() as i32, p.z.floor() as i32));
+                }
+            }
+        }
+        set
+    }
+
+    /// Crée le paquet s'il manque
+    fn ensure(&mut self, key: IVec3, ground: &Ground) -> Option<usize> {
+        if let Some(b) = self.map.get(&key) {
+            return Some(*b as usize);
+        }
+        if self.bricks.len() >= MAX_BRICKS {
+            return None;
+        }
+        let i = self.bricks.len() as u32;
+        let mut fixed = [false; N];
+        let blocks: Vec<&Obstacle> = ground.obstacles.iter().filter(|o| !o.carrier).collect();
+        for z in 0..B {
+            for x in 0..B {
+                let p = (key * B as i32).as_vec3() * self.cell + (Vec3::new(x as f32, 0.0, z as f32) + 0.5) * self.cell;
+                let floor = smoke_floor(ground, p.xz(), self.cell);
+                for y in 0..B {
+                    let h = p.y + y as f32 * self.cell;
+                    fixed[idx(x, y, z)] = h < floor || blocks.iter().any(|o| o.solid_at(p.x, p.z, h));
+                }
+            }
+        }
+        let mut near = [NONE; 6];
+        for (k, d) in DIRS.iter().enumerate() {
+            if let Some(n) = self.map.get(&(key + *d)) {
+                near[k] = *n;
+                self.bricks[*n as usize].near[k ^ 1] = i;
+            }
+        }
+        self.bricks.push(Brick { key, fixed, solid: fixed, truck: false, home: [0.0; N], home_life: [0.0; N], near, empty_for: 0.0 });
+        self.gas.push([Gas::default(); N]);
+        self.next.push([Gas::default(); N]);
+        self.out.push([[0.0; 6]; N]);
+        self.map.insert(key, i);
+        Some(i as usize)
+    }
+
+    fn remove(&mut self, i: usize) {
+        let gone = self.bricks.swap_remove(i);
+        self.gas.swap_remove(i);
+        self.next.swap_remove(i);
+        self.out.swap_remove(i);
+        self.map.remove(&gone.key);
+        for (k, n) in gone.near.iter().enumerate() {
+            if *n != NONE {
+                // (le dernier paquet vient de prendre la place `i`)
+                let n = if *n as usize == self.bricks.len() { i } else { *n as usize };
+                self.bricks[n].near[k ^ 1] = NONE;
+            }
+        }
+        if i < self.bricks.len() {
+            self.map.insert(self.bricks[i].key, i as u32);
+            for (k, n) in self.bricks[i].near.into_iter().enumerate() {
+                if n != NONE {
+                    self.bricks[n as usize].near[k ^ 1] = i as u32;
+                }
+            }
+        }
+    }
+
+    /// Cases qui touchent la boîte [lo, hi] : (paquet, case, centre)
+    fn cells_in(&self, lo: Vec3, hi: Vec3) -> Vec<(usize, usize, Vec3)> {
+        let (a, b) = (self.cell_of(lo), self.cell_of(hi));
+        let size = IVec3::splat(B as i32);
+        let (ka, kb) = (a.div_euclid(size), b.div_euclid(size));
+        let mut list = Vec::new();
+        for kz in ka.z..=kb.z {
+            for ky in ka.y..=kb.y {
+                for kx in ka.x..=kb.x {
+                    let key = IVec3::new(kx, ky, kz);
+                    let Some(&i) = self.map.get(&key) else { continue };
+                    let base = key * size;
+                    let l0 = (a - base).max(IVec3::ZERO);
+                    let l1 = (b - base).min(size - 1);
+                    for z in l0.z..=l1.z {
+                        for y in l0.y..=l1.y {
+                            for x in l0.x..=l1.x {
+                                let c = (base + IVec3::new(x, y, z)).as_vec3() * self.cell + 0.5 * self.cell;
+                                list.push((i as usize, idx(x as usize, y as usize, z as usize), c));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        list
+    }
+
+    fn emit(&mut self, jet: &Jet, ground: &Ground) {
+        // (jamais plus petit que deux cases, sinon rien ne sortirait)
+        let r = FUMI_NOZZLE.get().max(self.cell * 1.5);
+        let size = self.cell * B as f32;
+        let (a, b) = (((jet.pos - r) / size).floor().as_ivec3(), ((jet.pos + r) / size).floor().as_ivec3());
+        for z in a.z..=b.z {
+            for y in a.y..=b.y {
+                for x in a.x..=b.x {
+                    self.ensure(IVec3::new(x, y, z), ground);
+                }
+            }
+        }
+        let cells: Vec<(usize, usize, Vec3, f32)> = self
+            .cells_in(jet.pos - r, jet.pos + r)
+            .into_iter()
+            .filter(|(b, c, _)| !self.bricks[*b].solid[*c])
+            .map(|(b, c, p)| (b, c, p, (1.0 - (p - jet.pos).length_squared() / (r * r)).max(0.0)))
+            .collect();
+        let total: f32 = cells.iter().map(|c| c.3).sum();
+        if total <= 0.0 {
+            return;
+        }
+        let amount = FUMI_RATE.get() * STEP / self.cell.powi(3) / total;
+        let (life, push) = (FUMI_LIFE.get(), FUMI_SPREAD.get());
+        for (b, c, p, w) in cells {
+            let add = amount * w;
+            let v = (p - jet.pos).normalize_or_zero() * push + jet.vel;
+            let g = &mut self.gas[b][c];
+            let k = add / (g.d + add).max(1e-6);
+            g.v = g.v.lerp(v, k);
+            g.life += (life - g.life) * k;
+            g.d += add;
+        }
+    }
+
+    /// Une voiture chasse la fumée de sa place et entraîne celle qui la frôle
+    fn part(&mut self, car: &Body) {
+        let margin = FUMI_CAR_MARGIN.get();
+        let reach = car.half + margin;
+        let r = Vec3::splat(reach.length());
+        let mid = car.pos + car.inv.inverse() * car.mid;
+        let push = FUMI_CAR_PUSH.get();
+        let drag = FUMI_CAR_DRAG.get();
+        let speed = car.vel.length();
+        for (b, c, p) in self.cells_in(mid - r, mid + r) {
+            let g = &mut self.gas[b][c];
+            let l = car.inv * (p - car.pos) - car.mid;
+            let q = l.abs() - reach;
+            if q.max_element() > 0.0 {
+                continue;
+            }
+            // vers le côté (ou le toit) le plus proche
+            let side = if q.x > q.y || l.y < 0.0 { Vec3::X * l.x.signum() } else { Vec3::Y };
+            let inside = (l.abs() - car.half).max_element() <= 0.0;
+            let out = car.inv.inverse() * side * push * (0.3 + 0.7 * (speed / 10.0).min(1.0));
+            g.v = out + car.vel * drag;
+            if inside {
+                // (dans l'habitacle, rien ne reste)
+                g.d *= (-20.0 * STEP).exp();
+            }
+        }
+    }
+
+    /// Une roquette perce un tunnel de `a` à `z`
+    fn pierce(&mut self, a: Vec3, z: Vec3) {
+        let r = FUMI_ROCKET_RADIUS.get();
+        if r <= 0.0 {
+            return;
+        }
+        let along = z - a;
+        let len2 = along.length_squared().max(1e-6);
+        for (b, c, p) in self.cells_in(a.min(z) - r, a.max(z) + r) {
+            let on = a + along * ((p - a).dot(along) / len2).clamp(0.0, 1.0);
+            let off = p - on;
+            let k = 1.0 - off.length() / r;
+            if k > 0.0 {
+                let g = &mut self.gas[b][c];
+                g.v = off.normalize_or_zero() * FUMI_ROCKET_PUSH.get() + along.normalize_or_zero() * 3.0;
+                g.d *= 1.0 - (k * 2.0).min(0.9);
+            }
+        }
+    }
+
+    /// Une explosion souffle tout autour d'elle
+    fn blast(&mut self, at: Vec3, power: f32) {
+        let r = FUMI_BLAST_RADIUS.get() * power;
+        if r <= 0.0 {
+            return;
+        }
+        for (b, c, p) in self.cells_in(at - r, at + r) {
+            let off = p - at;
+            let k = 1.0 - off.length() / r;
+            if k > 0.0 {
+                let g = &mut self.gas[b][c];
+                g.v += off.normalize_or_zero() * FUMI_BLAST_PUSH.get() * k.sqrt();
+                g.d *= 1.0 - (k * 2.5).min(1.0);
+            }
+        }
+    }
+
+    /// Le camion bouge : ses cases sont refaites à chaque pas là où il est
+    fn truck_cells(&mut self, ground: &Ground) {
+        let size = self.cell * B as f32;
+        for o in ground.obstacles.iter().filter(|o| o.carrier) {
+            let reach = o.segments.iter().map(|s| s.u_start.abs().max(s.u_end.abs())).fold(0.0, f32::max) + o.half_width + size;
+            for (brick, gas) in self.bricks.iter_mut().zip(&mut self.gas) {
+                let base = brick.key.as_vec3() * size;
+                let close = (base + size * 0.5).xz().distance(o.anchor) < reach;
+                if !close && !brick.truck {
+                    continue;
+                }
+                brick.truck = close;
+                for c in 0..N {
+                    let (x, y, z) = xyz(c);
+                    let p = base + (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * self.cell;
+                    brick.solid[c] = brick.fixed[c] || close && o.solid_at(p.x, p.z, p.y);
+                    if brick.solid[c] {
+                        gas[c] = Gas::default();
+                    }
+                }
+            }
+        }
+    }
+
+    fn step(&mut self, ground: &Ground, jets: &[Jet], cars: &[Body], rockets: &[(Vec3, Vec3)]) {
+        self.clock += STEP;
+        self.truck_cells(ground);
+        for j in jets {
+            self.emit(j, ground);
+        }
+        for car in cars {
+            self.part(car);
+        }
+        for (a, z) in rockets {
+            self.pierce(*a, *z);
+        }
+        for (at, power) in std::mem::take(&mut self.booms) {
+            self.blast(at, power);
+        }
+        if self.bricks.is_empty() {
+            return;
+        }
+
+        // ── Ce qui sort de chaque case vers ses 6 voisines ──
+        let h = self.cell;
+        let slow = (-FUMI_DRAG.get() * STEP).exp();
+        let (swirl, rise) = (FUMI_SWIRL.get() * STEP, FUMI_RISE.get() * STEP);
+        let fade = FUMI_FADE.get().max(0.05);
+        let t = self.clock;
+        {
+            let bricks = &self.bricks;
+            // vitesse : freinée, remuée
+            in_parallel(&mut self.gas, |i, gas| {
+                let brick = &bricks[i];
+                for (c, g) in gas.iter_mut().enumerate() {
+                    if g.d <= 0.0 {
+                        continue;
+                    }
+                    let (x, y, z) = xyz(c);
+                    let p = (brick.key * B as i32 + IVec3::new(x as i32, y as i32, z as i32)).as_vec3() * h;
+                    // (en se dispersant, la fumée remue et monte davantage)
+                    let end = 1.0 + 3.0 * (1.0 - g.life / fade).clamp(0.0, 1.0);
+                    let curl = Vec3::new(
+                        (p.y * 1.3 + t * 0.9).sin() + (p.z * 0.9 - t * 0.7).cos(),
+                        (p.z * 1.1 + t * 0.8).sin() + (p.x * 1.2 + t * 0.6).cos(),
+                        (p.x * 1.0 - t * 0.9).sin() + (p.y * 1.4 + t * 0.5).cos(),
+                    );
+                    g.v = (g.v + curl * swirl * end + Vec3::Y * rise * end) * slow;
+                }
+            });
+            let gas = &self.gas;
+            in_parallel(&mut self.out, |i, out| {
+                let brick = &bricks[i];
+                for c in 0..N {
+                    let g = &gas[i][c];
+                    if g.d <= 0.0 {
+                        out[c] = [0.0; 6];
+                        continue;
+                    }
+                    let over = (g.d - 1.0).max(0.0);
+                    let mut sum = 0.0;
+                    for k in 0..6 {
+                        out[c][k] = 0.0;
+                        let Some((nb, nc)) = beside(brick, i, c, k) else { continue };
+                        if bricks[nb].solid[nc] {
+                            continue;
+                        }
+                        let v = g.v[k / 2] * if k % 2 == 0 { 1.0 } else { -1.0 };
+                        // (ce qui dépasse 1 déborde ; plus il y en a, plus vite)
+                        let n_over = (gas[nb][nc].d - 1.0).max(0.0);
+                        let f = v.max(0.0) * STEP / h * g.d + (over - n_over).max(0.0) * 0.16;
+                        out[c][k] = f;
+                        sum += f;
+                    }
+                    if sum > g.d * 0.95 {
+                        out[c].iter_mut().for_each(|f| *f *= g.d * 0.95 / sum);
+                    }
+                }
+            });
+            // ── Ce qui reste, plus ce qui arrive ──
+            let out = &self.out;
+            in_parallel(&mut self.next, |i, next| {
+                let brick = &bricks[i];
+                for c in 0..N {
+                    if brick.solid[c] {
+                        next[c] = Gas::default();
+                        continue;
+                    }
+                    let g = &gas[i][c];
+                    let keep = g.d - out[i][c].iter().sum::<f32>();
+                    let (mut d, mut life, mut v) = (keep, g.life * keep, g.v * keep);
+                    for k in 0..6 {
+                        let Some((nb, nc)) = beside(brick, i, c, k) else { continue };
+                        let f = out[nb][nc][k ^ 1];
+                        if f > 0.0 {
+                            let n = &gas[nb][nc];
+                            d += f;
+                            life += n.life * f;
+                            v += n.v * f;
+                        }
+                    }
+                    next[c] = if d > 0.004 { Gas { d, life: life / d, v: v / d } } else { Gas::default() };
+                }
+            });
+        }
+        std::mem::swap(&mut self.gas, &mut self.next);
+
+        // ── Vieillir, reboucher les trous, retrouver sa forme ──
+        let refill = 1.0 - (-STEP / FUMI_REFILL.get().max(0.02)).exp();
+        let settle = 1.0 - (-STEP * 0.5_f32).exp();
+        let full = FUMI_LIFE.get();
+        let vanish = (-STEP * 4.0 / fade).exp();
+        let gas = &mut self.gas;
+        let cell = self.cell;
+        let boxes: Vec<(Vec3, &Body)> = cars.iter().map(|b| (b.pos + b.inv.inverse() * b.mid, b)).collect();
+        for (brick, gas) in self.bricks.iter_mut().zip(gas) {
+            let mut any = false;
+            let base = brick.key.as_vec3() * cell * B as f32;
+            let size = cell * B as f32;
+            let here: Vec<&Body> = boxes.iter().filter(|(m, b)| m.distance(base + size * 0.5) < size + b.half.length()).map(|(_, b)| *b).collect();
+            for c in 0..N {
+                let g = &mut gas[c];
+                let (home, left) = (&mut brick.home[c], &mut brick.home_life[c]);
+                if g.d <= 0.0 && *left <= 0.0 {
+                    continue;
+                }
+                if brick.solid[c] {
+                    *left = (*left - STEP).max(0.0);
+                    continue;
+                }
+                g.life -= STEP;
+                *left = (*left - STEP).max(0.0);
+                // la forme du nuage se fixe pendant qu'il gonfle
+                if g.d > 0.0 && g.life > full - FUMI_SHAPE_TIME.get() && g.d.min(1.0) >= *home {
+                    *home = g.d.min(1.0);
+                    *left = g.life;
+                }
+                if *left > fade {
+                    if g.d < *home {
+                        let blocked = !here.is_empty() && {
+                            let (x, y, z) = xyz(c);
+                            let p = base + (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * cell;
+                            here.iter().any(|b| ((b.inv * (p - b.pos) - b.mid).abs() - b.half).max_element() < 0.0)
+                        };
+                        if !blocked {
+                            let add = (*home - g.d) * refill;
+                            g.life = (g.life.max(0.0) * g.d + *left * add) / (g.d + add).max(1e-6);
+                            g.v *= g.d / (g.d + add).max(1e-6);
+                            g.d += add;
+                        }
+                    } else if g.life < full - FUMI_SHAPE_TIME.get() {
+                        // (poussée hors du nuage : elle se dilue)
+                        g.d += (*home - g.d) * settle;
+                    }
+                } else if g.life > fade {
+                    g.d -= g.d * settle;
+                }
+                if g.life < fade {
+                    g.d *= vanish;
+                }
+                if g.d < 0.01 && *left <= fade {
+                    *g = Gas::default();
+                }
+                any |= g.d > 0.0 || *left > fade;
+            }
+            brick.empty_for = if any { 0.0 } else { brick.empty_for + STEP };
+        }
+
+        // ── Paquets voisins à ouvrir, paquets vides à rendre ──
+        let mut wanted: Vec<IVec3> = Vec::new();
+        for (brick, gas) in self.bricks.iter().zip(&self.gas) {
+            for k in 0..6 {
+                if brick.near[k] != NONE {
+                    continue;
+                }
+                let edge = if k % 2 == 0 { B - 1 } else { 0 };
+                let full = (0..B * B).any(|m| {
+                    let (a, b) = (m % B, m / B);
+                    let c = match k / 2 {
+                        0 => idx(edge, a, b),
+                        1 => idx(a, edge, b),
+                        _ => idx(a, b, edge),
+                    };
+                    gas[c].d > 0.02
+                });
+                if full {
+                    wanted.push(brick.key + DIRS[k]);
+                }
+            }
+        }
+        for key in wanted {
+            self.ensure(key, ground);
+        }
+        for i in (0..self.bricks.len()).rev() {
+            if self.bricks[i].empty_for > LINGER {
+                self.remove(i);
+            }
+        }
+    }
+
+    /// Densités d'un paquet et de ses bords (10 x 10 x 10, de 0 à 255) pour la
+    /// carte graphique. Sous le sol, on recopie la case du dessus : la fumée
+    /// touche bien par terre.
+    pub(crate) fn padded(&self, i: usize, put: &mut impl FnMut(usize, usize, usize, u8)) {
+        let brick = &self.bricks[i];
+        let size = B as i32;
+        let mut around = [NONE; 27];
+        for (k, a) in around.iter_mut().enumerate() {
+            let d = IVec3::new(k as i32 % 3, k as i32 / 3 % 3, k as i32 / 9) - 1;
+            *a = if d == IVec3::ZERO { i as u32 } else { self.map.get(&(brick.key + d)).copied().unwrap_or(NONE) };
+        }
+        // (-1..=8 -> quel paquet, quelle case)
+        let split = |v: i32| if v < 0 { (0, B - 1) } else if v >= size { (2, 0) } else { (1, v as usize) };
+        for z in -1..=size {
+            let (bz, cz) = split(z);
+            for x in -1..=size {
+                let (bx, cx) = split(x);
+                // (une seule case : plus bas, elle ressortirait sous les murets)
+                let mut above = 0.0;
+                for y in (-1..=size).rev() {
+                    let (by, cy) = split(y);
+                    let b = around[bx + 3 * by + 9 * bz];
+                    let c = idx(cx, cy, cz);
+                    let mut d = 0.0;
+                    if b != NONE && self.bricks[b as usize].solid[c] {
+                        d = above;
+                        above = 0.0;
+                    } else if b != NONE {
+                        d = self.gas[b as usize][c].d.min(1.0);
+                        above = d;
+                    }
+                    put((x + 1) as usize, (y + 1) as usize, (z + 1) as usize, (d * 255.0) as u8);
+                }
+            }
+        }
+    }
+}
+
+/// Sol vu par la fumée : la piste et les décors fixes, le dessus des murets,
+/// et l'herbe derrière eux (le camion, qui bouge, est à part : `truck_cells`)
+fn smoke_floor(ground: &Ground, p: Vec2, cell: f32) -> f32 {
+    let lay = &ground.terrain.layout;
+    let Some((edge, _)) = lay.wall_clamp(p, 0.0) else { return ground.fixed_height(p.x, p.y) };
+    // (murets : 0,6 m d'épaisseur et 0,8 m de haut ; au moins une case, sinon
+    // la fumée passerait entre deux)
+    if p.distance(edge) < 0.6_f32.max(cell * 1.5) {
+        let (u, r) = lay.uv(edge);
+        return lay.base_height(u, r) + 0.8;
+    }
+    crate::world::build::outside_height(lay, p)
+}
+
+/// Case voisine dans la direction `k`
+fn beside(brick: &Brick, i: usize, c: usize, k: usize) -> Option<(usize, usize)> {
+    let stride = [1, B, B * B][k / 2];
+    let at = c / stride % B;
+    let (inside, step) = if k % 2 == 0 { (at < B - 1, stride as isize) } else { (at > 0, -(stride as isize)) };
+    if inside {
+        return Some((i, (c as isize + step) as usize));
+    }
+    let n = brick.near[k];
+    (n != NONE).then(|| (n as usize, (c as isize - step * (B as isize - 1)) as usize))
+}
+
+/// Le même travail sur chaque paquet, réparti sur les cœurs du processeur
+fn in_parallel<T: Send>(list: &mut [T], f: impl Fn(usize, &mut T) + Sync) {
+    const SHARE: usize = 24;
+    if list.len() <= SHARE {
+        list.iter_mut().enumerate().for_each(|(i, x)| f(i, x));
+        return;
+    }
+    let f = &f;
+    ComputeTaskPool::get_or_init(Default::default).scope(|s| {
+        for (n, part) in list.chunks_mut(SHARE).enumerate() {
+            s.spawn(async move {
+                for (i, x) in part.iter_mut().enumerate() {
+                    f(n * SHARE + i, x);
+                }
+            });
+        }
+    });
+}
+
+/// Fait vivre la fumée : ce qui en sort, ce qui la traverse
+#[allow(clippy::type_complexity)]
+pub(crate) fn update_smoke_field(
+    time: Res<Time>,
+    ground: Res<Ground>,
+    net: Res<Net>,
+    mut field: ResMut<SmokeField>,
+    mut booms: EventReader<BoomSound>,
+    cars: Query<(Entity, &Transform, &CarModel, &DrivenCar, &VehicleBody, &ActiveEffects), Without<RemoteCar>>,
+    remotes: Query<(Entity, &Transform, &RemoteCar, &RemoteMotion), Without<DrivenCar>>,
+    mut last: Local<HashMap<Entity, Vec3>>,
+) {
+    let size = FUMI_CELL.get().max(0.2);
+    if field.cell != size {
+        field.clear();
+        field.cell = size;
+    }
+    // (place et vitesse de chaque voiture, et si elle lâche de la fumée)
+    let mut all: Vec<(Entity, Body, bool, f32)> = Vec::new();
+    let body = |tf: &Transform, model: u8, vel: Vec3| {
+        let dims = car_dims(model);
+        let (hw, bot, top, front, rear) = dims.body;
+        let roof = dims.roof.1.max(top);
+        let mid = Vec3::new(0.0, (bot + roof) / 2.0, (front + rear) / 2.0);
+        let half = Vec3::new(hw, (roof - bot).abs() / 2.0, (rear - front).abs() / 2.0);
+        (Body { inv: tf.rotation.inverse(), pos: tf.translation, mid, half, vel }, rear)
+    };
+    for (e, tf, model, car, b, effects) in &cars {
+        if !car.out && car.placed_as.is_some() {
+            let (b, rear) = body(tf, model.0, b.vel);
+            all.push((e, b, effects.smoke_time > 0.0, rear));
+        }
+    }
+    for (e, tf, car, motion) in &remotes {
+        let (b, rear) = body(tf, car.model, Vec3::new(motion.vel.x, 0.0, motion.vel.y));
+        all.push((e, b, motion.smoking, rear));
+    }
+    let smoking = all.iter().any(|a| a.2);
+    let blasts: Vec<(Vec3, f32)> = booms.read().map(|BoomSound(p, k)| (*p, *k)).collect();
+    if field.is_empty() && !smoking {
+        last.clear();
+        field.late = 0.0;
+        return;
+    }
+    field.booms.extend(blasts);
+    field.late += time.delta_secs();
+    let steps = ((field.late / STEP) as u32).min(3);
+    if steps == 0 {
+        return;
+    }
+    // (image trop longue : on ne cherche pas à tout rattraper)
+    field.late = if steps == 3 { 0.0 } else { field.late - steps as f32 * STEP };
+    let started = Instant::now();
+    let tail = |b: &Body, rear: f32| b.pos + b.inv.inverse() * Vec3::new(0.0, 0.55, rear + 0.5);
+    let bodies: Vec<Body> = all.iter().map(|(_, b, ..)| Body { ..*b }).collect();
+    for n in 1..=steps {
+        let mut jets = Vec::new();
+        for (e, b, on, rear) in &all {
+            if *on {
+                // (tout le long du chemin parcouru depuis la dernière fois)
+                let now = tail(b, *rear);
+                let from = last.get(e).copied().filter(|p| p.distance(now) < 8.0).unwrap_or(now);
+                jets.push(Jet { pos: from.lerp(now, n as f32 / steps as f32), vel: b.vel * 0.12 });
+            }
+        }
+        // (`net.rockets` : position actuelle ; elles avancent d'un trait)
+        let rockets: Vec<(Vec3, Vec3)> = net
+            .rockets
+            .iter()
+            .map(|r| {
+                let at = Vec3::new(r.pos.x, ground.terrain.height(r.pos.x, r.pos.y) + ROCKET_HOVER.get(), r.pos.y);
+                let back = r.dir * ROCKET_SPEED.get() * STEP * steps as f32;
+                (at - Vec3::new(back.x, 0.0, back.y), at)
+            })
+            .collect();
+        field.step(&ground, &jets, &bodies, &rockets);
+    }
+    last.clear();
+    last.extend(all.iter().filter(|a| a.2).map(|(e, b, _, rear)| (*e, tail(b, *rear))));
+    let ms = started.elapsed().as_secs_f32() * 1000.0 / steps as f32;
+    field.cost_ms += (ms - field.cost_ms) * 0.1;
+    field.version = field.version.wrapping_add(1);
+}

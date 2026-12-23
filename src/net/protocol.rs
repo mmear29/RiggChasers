@@ -279,6 +279,11 @@ pub(crate) fn state_shielded(s: &CarState) -> bool {
     state_flag(s, STATE_SHIELD_FLAG)
 }
 
+/// Lâche-t-elle de la fumée ?
+pub(crate) fn state_smoking(s: &CarState) -> bool {
+    state_flag(s, STATE_SMOKE_FLAG)
+}
+
 /// Ses phares sont-ils allumés ?
 pub(crate) fn state_lights(s: &CarState) -> bool {
     state_flag(s, STATE_LIGHTS_FLAG)

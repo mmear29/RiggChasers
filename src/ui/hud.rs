@@ -144,6 +144,7 @@ pub(crate) fn update_hud(
             ItemKind::Rocket => format!("Roquette x{}", count(inv.rocket)),
             ItemKind::Mine => format!("Mine x{}", count(inv.mine)),
             ItemKind::Shield => format!("Bouclier x{}", count(inv.shield)),
+            ItemKind::Smoke => format!("Fumée x{}", count(inv.smoke)),
         };
         // L'objet sélectionné : curseur devant, police grasse, plus grand.
         if counter.0 == inv.selected {

@@ -230,7 +230,19 @@ pub(crate) fn car_fx(
             let engine = tf.transform_point(Vec3::new(0.0, 1.05, -1.4));
             let rise = if dead { 1.2 } else { 0.7 };
             let wobble = Vec3::new((t * 7.3).sin() * 0.3, rise, (t * 5.1).cos() * 0.3);
-            spawn_smoke(&mut commands, &fx, engine, wobble);
+            if VOLUTE_STYLE.get() == 0 {
+                spawn_smoke(&mut commands, &fx, engine, wobble);
+            } else if !dead || *puff_count % 2 == 0 {
+                // (une volute est bien plus fournie qu'une boule : deux fois moins)
+                let mut v = Volute::puff(engine, wobble, *puff_count ^ (engine.x * 97.0) as i32 as u32);
+                if !dead {
+                    // moteur abîmé : fumée plus claire et plus légère
+                    v.tint = Vec3::splat(0.15);
+                    v.opacity *= 0.7;
+                    v.size.1 *= 0.75;
+                }
+                commands.spawn(v);
+            }
         }
     }
 }

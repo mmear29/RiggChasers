@@ -30,6 +30,11 @@ const LAYERS: [f32; 4] = [0.012, 0.022, 0.032, 0.045];
 /// Au-delà de cette différence de hauteur entre les coins d'une case (bord
 /// d'un tremplin...), la plaque est coupée
 const CLIFF: f32 = 0.4;
+/// Une voiture prend le booster si son avant suit les flèches au moins à ce
+/// point (cosinus de l'angle : 60°). En dessous, elle est de travers ou à l'envers
+pub(crate) const BOOST_PAD_AIM: f32 = 0.5;
+/// Le long du halo, nombre de points dont on retient l'éclat
+const HEAT: usize = 32;
 
 /// Un booster posé sur le circuit
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -126,9 +131,13 @@ pub(crate) fn boost_pad_lift(lay: &TrackLayout, p: Vec2) -> f32 {
 /// poussée. `touching` : ses roues touchent quelque chose. (Sur le plateau du
 /// camion qui passe au-dessus, ça ne compte pas.)
 pub(crate) fn boost_pad_under(ground: &Ground, pos: Vec3, touching: bool) -> Option<Vec2> {
+    if touching { boost_pad_at(ground, pos).map(|b| b.axes().0) } else { None }
+}
+
+fn boost_pad_at(ground: &Ground, pos: Vec3) -> Option<&BoostPadData> {
     let p = pos.xz();
-    let pad = ground.terrain.layout.data.boosters.iter().rev().find(|b| touching && b.contains(p, 0.4))?;
-    ((pos.y - ground.fixed_height(p.x, p.y)).abs() < 0.5).then(|| pad.axes().0)
+    let pad = ground.terrain.layout.data.boosters.iter().rev().find(|b| b.contains(p, 0.4))?;
+    ((pos.y - ground.fixed_height(p.x, p.y)).abs() < 0.5).then_some(pad)
 }
 
 /// Ce que coûte à un PNJ la voie `lane` : un booster à contresens ou en
@@ -165,10 +174,16 @@ pub(crate) struct BoostPadParams {
     edge: Vec4,
     /// Couleur du halo, et sa force
     halo: Vec4,
+    /// Au passage d'une voiture : taille et force du halo (multiplicateurs) ;
+    /// puis sa hauteur au repos et la demi-longueur de la plaque (m)
+    flare: Vec4,
+    /// Éclat du halo (0 à 1) en `HEAT` points, du début à la fin de la plaque
+    heat: [Vec4; HEAT / 4],
 }
 
 /// Sommets : couleur = teinte peinte ; UV_0 = (phase dans la vague, sorte :
-/// 0 plaque, 1 flèche, 2 case jaune, 3 halo) ; UV_1 = (force du halo, -)
+/// 0 plaque, 1 flèche, 2 case jaune, 3 halo) ; UV_1 = (hauteur dans le halo,
+/// place le long de la plaque), en mètres
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
 pub(crate) struct BoostPadExt {
     #[uniform(100)]
@@ -192,6 +207,8 @@ fn pad_params() -> BoostPadParams {
         arrow: c(BOOST_PAD_ARROW_COLOR.col(), BOOST_PAD_WAVES.get()),
         edge: c(BOOST_PAD_EDGE_COLOR.col(), BOOST_PAD_LIGHT.get()),
         halo: c(BOOST_PAD_HALO_COLOR.col(), BOOST_PAD_HALO.get()),
+        flare: Vec4::new(1.0, BOOST_PAD_FLARE_LIGHT.get(), 1.0, 1.0),
+        heat: default(),
     }
 }
 
@@ -202,7 +219,71 @@ pub(crate) fn update_boost_pads(mut materials: ResMut<Assets<BoostPadMaterial>>,
         return;
     }
     for (_, m) in materials.iter_mut() {
-        m.extension.params = params;
+        // (taille, longueur et éclat sont propres à chaque halo)
+        let p = &mut m.extension.params;
+        (p.arrow, p.edge, p.halo, p.flare.y) = (params.arrow, params.edge, params.halo, params.flare.y);
+    }
+}
+
+/// Le halo d'un booster : son éclat le long de la plaque, et où étaient les
+/// voitures dessus à l'image d'avant
+#[derive(Component)]
+pub(crate) struct BoostPadHalo {
+    pad: BoostPadData,
+    pub(crate) heat: [f32; HEAT],
+    pub(crate) last: Vec<(Entity, f32)>,
+}
+
+/// Le halo grandit à hauteur des voitures qui prennent le booster dans le bon
+/// sens, les suit, puis retombe derrière elles. Pareil pour tout le monde :
+/// joueur, PNJ, joueurs distants (rien à envoyer, chacun le voit chez soi).
+pub(crate) fn flare_boost_pads(
+    time: Res<Time>,
+    ground: Res<Ground>,
+    cars: Query<(Entity, &Transform, Option<&ActiveEffects>, Option<&CarStatus>), Or<(With<DrivenCar>, With<RemoteCar>)>>,
+    mut halos: Query<(&mut BoostPadHalo, &MeshMaterial3d<BoostPadMaterial>)>,
+    mut materials: ResMut<Assets<BoostPadMaterial>>,
+) {
+    if halos.is_empty() {
+        return;
+    }
+    let dt = time.delta_secs();
+    let on: Vec<_> = cars
+        .iter()
+        // (en l'air, détruite, assommée : la plaque ne lui fait rien)
+        .filter(|(_, _, fx, hp)| fx.map_or(true, |f| f.on_pad) && hp.map_or(true, |s| s.0 != STATUS_DEAD && s.0 != STATUS_OUT))
+        .filter_map(|(e, tf, ..)| Some((e, tf, boost_pad_at(&ground, tf.translation)?)))
+        .collect();
+    let (reach, decay) = (BOOST_PAD_FLARE_WIDTH.get(), (-dt / BOOST_PAD_FLARE_FADE.get()).exp());
+    for (mut halo, material) in &mut halos {
+        let mut heat = halo.heat.map(|h| if h * decay > 0.004 { h * decay } else { 0.0 });
+        let half = halo.pad.size().0 * 0.5;
+        let mut now = Vec::new();
+        for (e, tf, _) in on.iter().filter(|c| *c.2 == halo.pad) {
+            let u = halo.pad.local(tf.translation.xz()).0;
+            now.push((*e, u));
+            // il faut l'avoir vue avancer : ni posée là, ni en train d'y
+            // reculer à contresens
+            let Some(from) = halo.last.iter().find(|l| l.0 == *e).map(|l| l.1) else { continue };
+            let moved = u - from;
+            let aim = tf.forward().xz().normalize_or_zero().dot(halo.pad.axes().0);
+            if aim <= BOOST_PAD_AIM || moved < -0.3 * dt || moved > 6.0 {
+                continue;
+            }
+            // tout le trajet depuis l'image d'avant : pas de trou à grande vitesse
+            for (k, h) in heat.iter_mut().enumerate() {
+                let x = (k as f32 / (HEAT - 1) as f32 * 2.0 - 1.0) * half;
+                let d = (x - x.clamp(from.min(u), u)) / reach;
+                *h = h.max((-d * d).exp());
+            }
+        }
+        halo.last = now;
+        if heat != halo.heat {
+            halo.heat = heat;
+            if let Some(m) = materials.get_mut(&material.0) {
+                m.extension.params.heat = std::array::from_fn(|i| Vec4::from_slice(&heat[i * 4..]));
+            }
+        }
     }
 }
 
@@ -394,10 +475,10 @@ fn pad_meshes(b: &BoostPadData, height: &dyn Fn(Vec2) -> f32) -> (Mesh, Mesh) {
         }
     }
     // halo : un voile de lumière de chaque côté, qui suit la vague et
-    // s'estompe vers le haut et aux deux bouts
+    // s'estompe vers le haut et aux deux bouts (dans booster.wgsl). Il a la
+    // place de grandir au passage d'une voiture
     let mut halo = PadMesh::default();
-    let tall = BOOST_PAD_HALO_HEIGHT.get();
-    let fade = |j: i32| (j as f32 / 5.0).min((nj - j) as f32 / 5.0).min(1.0);
+    let tall = BOOST_PAD_HALO_HEIGHT.get() * BOOST_PAD_FLARE_SIZE.get();
     for (x, out, i) in [(0.15, -right, 0), (ni as f32 - 0.15, right, ni - 1)] {
         for j in 0..nj {
             if cut(i, j) {
@@ -408,9 +489,10 @@ fn pad_meshes(b: &BoostPadData, height: &dyn Fn(Vec2) -> f32) -> (Mesh, Mesh) {
             // (la phase varie sans à-coup : les 4 coins ont la leur)
             let phase = |j: i32| ((j - pat.first + pat.arm) as f32 - 2.0) / STEP as f32 / WAVE;
             let first = halo.uv.len();
-            halo.quad([a, e, e + lean, a + lean], out, Vec3::ONE, [0.0, 3.0], [fade(j), fade(j + 1), 0.0, 0.0]);
+            halo.quad([a, e, e + lean, a + lean], out, Vec3::ONE, [0.0, 3.0], [0.0, 0.0, tall, tall]);
             for (k, jj) in [j, j + 1, j + 1, j].into_iter().enumerate() {
                 halo.uv[first + k][0] = phase(jj);
+                halo.uv1[first + k][1] = jj as f32 * cl - l * 0.5;
             }
         }
     }
@@ -430,10 +512,6 @@ pub(crate) fn spawn_boost_pads(commands: &mut Commands, ground: &Ground, meshes:
     }
     let extension = BoostPadExt { params: pad_params() };
     let plate = materials.add(ExtendedMaterial { base: StandardMaterial { perceptual_roughness: 0.85, reflectance: 0.2, ..default() }, extension: extension.clone() });
-    let halo = materials.add(ExtendedMaterial {
-        base: StandardMaterial { alpha_mode: AlphaMode::Add, unlit: true, cull_mode: None, double_sided: true, ..default() },
-        extension,
-    });
     // le sol sous la plaque : la piste ou ce qui est posé dessus, sinon
     // l'herbe autour du circuit
     let height = |p: Vec2| {
@@ -446,8 +524,16 @@ pub(crate) fn spawn_boost_pads(commands: &mut Commands, ground: &Ground, meshes:
     };
     for b in &lay.data.boosters {
         let (m, h) = pad_meshes(b, &height);
-        for (mesh, mat) in [(m, &plate), (h, &halo)] {
-            commands.spawn((
+        // (chaque halo a sa matière : il s'éclaire à sa façon)
+        let mut extension = extension.clone();
+        let f = &mut extension.params.flare;
+        (f.x, f.z, f.w) = (BOOST_PAD_FLARE_SIZE.get(), BOOST_PAD_HALO_HEIGHT.get(), b.size().0 * 0.5);
+        let halo = materials.add(ExtendedMaterial {
+            base: StandardMaterial { alpha_mode: AlphaMode::Add, unlit: true, cull_mode: None, double_sided: true, ..default() },
+            extension,
+        });
+        for (mesh, mat, is_halo) in [(m, &plate, false), (h, &halo, true)] {
+            let mut part = commands.spawn((
                 Mesh3d(meshes.add(g.static_mesh(mesh))),
                 MeshMaterial3d(mat.clone()),
                 Transform::from_xyz(b.x, 0.0, b.z),
@@ -455,6 +541,9 @@ pub(crate) fn spawn_boost_pads(commands: &mut Commands, ground: &Ground, meshes:
                 BoostPadEntity,
                 CircuitEntity,
             ));
+            if is_halo {
+                part.insert(BoostPadHalo { pad: b.clone(), heat: [0.0; HEAT], last: Vec::new() });
+            }
         }
     }
 }

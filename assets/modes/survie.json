@@ -14,7 +14,8 @@
       "oil": true,
       "rocket": true,
       "mine": true,
-      "shield": true
+      "shield": true,
+      "smoke": true
     },
     "truck_events": true
   },

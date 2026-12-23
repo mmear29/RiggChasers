@@ -23,6 +23,8 @@ type Junk2 = Or<(
     With<crate::camera::SpeedStreak>,
     With<RegenVoxel>,
     With<RegenFlash>,
+    With<Volute>,
+    With<BoomGlow>,
 )>;
 
 /// Détecte le changement de partie (`MatchSetup::epoch`) et nettoie tout.
@@ -37,6 +39,7 @@ pub(crate) fn reset_world_on_new_match(
     mut net: ResMut<Net>,
     mut booms: ResMut<RecentBooms>,
     mut vanished: ResMut<VanishedRockets>,
+    mut smoke: ResMut<crate::fx::smoke_field::SmokeField>,
     junk1: Query<Entity, (Junk1, Without<Parent>)>,
     junk2: Query<Entity, (Junk2, Without<Parent>)>,
     mut trucks: Query<(&mut Transform, &mut Truck, &mut SpinSpeed), Without<DrivenCar>>,
@@ -62,6 +65,7 @@ pub(crate) fn reset_world_on_new_match(
     net.mines.clear();
     booms.0.clear();
     vanished.0.clear();
+    smoke.clear();
 
     // sol : relief et couleur d'origine (plus d'ornières, de cratères, de sillons)
     let t = &mut ground.terrain;
