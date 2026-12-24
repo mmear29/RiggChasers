@@ -20,9 +20,12 @@ pub(crate) enum PartKind {
     Capot,
     PorteGauche,
     PorteDroite,
+    /// Fabriqué par le code (exhaust.rs), le même pour toutes les voitures
+    Echappement,
 }
 
 impl PartKind {
+    /// Les pièces qui ont chacune leur modèle 3D (.glb)
     pub(crate) const ALL: [PartKind; 8] = [
         PartKind::Carrosserie,
         PartKind::PareBrise,
@@ -50,6 +53,7 @@ impl PartKind {
             PartKind::Capot => "capot",
             PartKind::PorteGauche => "porte_g",
             PartKind::PorteDroite => "porte_d",
+            PartKind::Echappement => "echappement",
         }
     }
 }
@@ -64,25 +68,26 @@ pub(crate) struct CarPart {
 }
 
 /// Bits de l'état des pièces (transmis aux autres joueurs avec l'état de la voiture)
-pub(crate) const DMG_GLASS_CRACKED: u8 = 1;
-pub(crate) const DMG_GLASS_GONE: u8 = 2;
-pub(crate) const DMG_WINDOWS_GONE: u8 = 4;
-pub(crate) const DMG_FRONT_GONE: u8 = 8;
-pub(crate) const DMG_REAR_GONE: u8 = 16;
-pub(crate) const DMG_HOOD_GONE: u8 = 32;
-pub(crate) const DMG_DOOR_L_GONE: u8 = 64;
-pub(crate) const DMG_DOOR_R_GONE: u8 = 128;
+pub(crate) const DMG_GLASS_CRACKED: u16 = 1;
+pub(crate) const DMG_GLASS_GONE: u16 = 2;
+pub(crate) const DMG_WINDOWS_GONE: u16 = 4;
+pub(crate) const DMG_FRONT_GONE: u16 = 8;
+pub(crate) const DMG_REAR_GONE: u16 = 16;
+pub(crate) const DMG_HOOD_GONE: u16 = 32;
+pub(crate) const DMG_DOOR_L_GONE: u16 = 64;
+pub(crate) const DMG_DOOR_R_GONE: u16 = 128;
 /// Capot et portes (voitures voxel seulement)
-pub(crate) const DMG_PANELS: u8 = DMG_HOOD_GONE | DMG_DOOR_L_GONE | DMG_DOOR_R_GONE;
-pub(crate) const DMG_ALL: u8 = 255;
+pub(crate) const DMG_PANELS: u16 = DMG_HOOD_GONE | DMG_DOOR_L_GONE | DMG_DOOR_R_GONE;
+pub(crate) const DMG_EXHAUST_GONE: u16 = 256;
+pub(crate) const DMG_ALL: u16 = 511;
 
 /// État des pièces d'une voiture : `mask` est ce qui doit être (décidé par
 /// les dégâts pour notre voiture, reçu du réseau pour les autres), `applied`
 /// ce qui est déjà fait à l'écran
 #[derive(Component, Default)]
 pub(crate) struct CarDamage {
-    pub(crate) mask: u8,
-    pub(crate) applied: u8,
+    pub(crate) mask: u16,
+    pub(crate) applied: u16,
     /// Voiture réparée (réapparition) : on reconstruit son apparence à neuf
     pub(crate) reset: bool,
 }
@@ -616,11 +621,12 @@ pub(crate) fn local_damage_rules(
         mask |= DMG_REAR_GONE;
     }
     // Capot et portes : sous `CAR_PANELS_HP`, un choc frontal arrache le
-    // capot, un choc sur un flanc la porte de ce côté (au-dessus, ils se
+    // capot, un choc sur un flanc la porte de ce côté, un choc arrière le
+    // pot d'échappement (au-dessus, ils se
     // cabossent et battent sur leurs charnières : voir `panels.rs`)
     if hp < CAR_PANELS_HP.get() && !health.dead && health.shield <= 0.0 {
         let inv_rot = tf.rotation.inverse();
-        let side_hit = |dir: Vec3, mask: &mut u8| {
+        let side_hit = |dir: Vec3, mask: &mut u16| {
             // `dir` : d'où vient le coup, dans le repère de la voiture
             let flat = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero();
             if flat.z < -0.55 {
@@ -629,6 +635,8 @@ pub(crate) fn local_damage_rules(
                 *mask |= DMG_DOOR_L_GONE;
             } else if flat.x > 0.5 {
                 *mask |= DMG_DOOR_R_GONE;
+            } else if flat.z > 0.55 {
+                *mask |= DMG_EXHAUST_GONE;
             }
         };
         for hit in impacts.iter().filter(|h| h.entity == entity) {
@@ -786,13 +794,15 @@ pub(crate) fn apply_damage_mask(
                 | PartKind::PareChocArriere
                 | PartKind::Capot
                 | PartKind::PorteGauche
-                | PartKind::PorteDroite => {
+                | PartKind::PorteDroite
+                | PartKind::Echappement => {
                     let (bit, dir) = match part.kind {
                         PartKind::PareChocAvant => (DMG_FRONT_GONE, Vec3::NEG_Z),
                         PartKind::PareChocArriere => (DMG_REAR_GONE, Vec3::Z),
                         // le capot s'envole vers le haut et l'avant
                         PartKind::Capot => (DMG_HOOD_GONE, Vec3::new(0.0, 1.2, -0.6)),
                         PartKind::PorteGauche => (DMG_DOOR_L_GONE, Vec3::NEG_X),
+                        PartKind::Echappement => (DMG_EXHAUST_GONE, Vec3::Z),
                         _ => (DMG_DOOR_R_GONE, Vec3::X),
                     };
                     if new & bit == 0 {

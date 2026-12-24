@@ -4,9 +4,10 @@
 //! à sa profondeur. Rien n'est dessiné quand il n'y a pas de fumée.
 //!
 //! Deux textures 3D : `table` dit où est rangé chaque paquet de cases autour
-//! de la caméra (0 : pas de fumée), `atlas` contient leurs densités.
+//! de la caméra (0 : pas de fumée), `atlas` contient leurs densités et `tint`
+//! leurs couleurs et leur chaleur.
 
-use crate::fx::smoke_field::{SmokeField, B, MAX_BRICKS};
+use crate::fx::smoke_field::{in_parallel, SmokeField, B, MAX_BRICKS};
 use crate::*;
 use bevy::core_pipeline::core_3d::graph::{Core3d, Node3d};
 use bevy::core_pipeline::fullscreen_vertex_shader::fullscreen_shader_vertex_state;
@@ -27,15 +28,17 @@ const TABLE: UVec3 = UVec3::new(64, 16, 64);
 /// Paquets rangés dans `atlas`, en x et y ; chacun a une case de bord
 const SHELF: usize = 16;
 const PAD: usize = B + 2;
+const EMPTY: u16 = u16::MAX;
 
 #[derive(ShaderType, Clone, Copy, Default)]
 struct SmokeParams {
     /// Direction du soleil ; w : côté d'une case (m)
     sun_dir: Vec4,
-    /// Couleurs ; w : opacité par mètre / finesse / irrégularité des bords
+    /// Couleurs ; w : opacité par mètre / finesse
     sun: Vec4,
     ambient: Vec4,
-    color: Vec4,
+    /// Irrégularité des bords, opacité des fumées légères devant sa voiture
+    more: Vec4,
     /// Boîte qui contient toute la fumée ; w : distance dégagée / relief
     lo: Vec4,
     hi: Vec4,
@@ -47,7 +50,8 @@ pub(crate) struct SmokeFrame {
     version: u32,
     params: SmokeParams,
     table: Arc<Vec<u16>>,
-    atlas: Arc<Vec<u8>>,
+    atlas: Arc<Vec<[u8; 2]>>,
+    tint: Arc<Vec<[u8; 4]>>,
     /// Couches d'atlas utilisées
     layers: u32,
 }
@@ -61,7 +65,9 @@ impl Plugin for SmokeRenderPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SmokeFrame>()
             .add_plugins(ExtractResourcePlugin::<SmokeFrame>::default())
-            .add_systems(Update, (read_depth, prepare_frame.after(crate::fx::smoke_field::update_smoke_field).after(GameSet::Camera)));
+            .add_systems(Update, read_depth)
+            // (tout à la fin : la caméra ne bougera plus)
+            .add_systems(Last, prepare_frame);
         // (chargé dès le départ, pour ne pas hoqueter à la première fumée)
         let shader = app.world().resource::<AssetServer>().load::<Shader>(SHADER);
         app.insert_resource(SmokeShader(shader));
@@ -99,12 +105,13 @@ fn read_depth(mut cams: Query<&mut Camera3d, (Added<Camera3d>, Without<crate::wo
 fn prepare_frame(
     field: Res<SmokeField>,
     mut frame: ResMut<SmokeFrame>,
+    graphics: Res<Graphics>,
     ambient: Res<AmbientLight>,
     suns: Query<(&DirectionalLight, &Transform), Without<Camera3d>>,
     cam: Query<&Transform, (With<Camera3d>, Without<crate::world::station_lights::MirrorCamera>)>,
     me: Query<&Transform, (With<LocalCar>, Without<Camera3d>)>,
 ) {
-    let shown = !field.is_empty();
+    let shown = !field.is_empty() && graphics.smoke == SmokeSystem::Volumes;
     if frame.shown != shown {
         frame.shown = shown;
     }
@@ -116,11 +123,17 @@ fn prepare_frame(
         Vec4::new(c.red * k, c.green * k, c.blue * k, w)
     };
     let side = field.cell * B as f32;
-    let eye = cam.get_single().map_or(Vec3::ZERO, |t| t.translation);
+    let (eye, ahead) = cam.get_single().map_or((Vec3::ZERO, Vec3::NEG_Z), |t| (t.translation, t.forward().as_vec3()));
+    // (hors de la vue, avec une bonne marge : pas la peine de l'envoyer)
+    let in_view = |k: IVec3| {
+        let v = (k.as_vec3() + 0.5) * side - eye;
+        let d = v.dot(ahead);
+        d > -2.0 * side && (v - ahead * d).length() < d.max(0.0) * 1.9 + 2.5 * side
+    };
     let center = (eye / side).floor().as_ivec3();
     let (mut lo, mut hi) = (IVec3::MAX, IVec3::MIN);
     let half = TABLE.as_ivec3() / 2 - 1;
-    let near: Vec<(usize, IVec3)> = field.keys().enumerate().filter(|(_, k)| (*k - center).abs().cmple(half).all()).collect();
+    let near: Vec<(usize, IVec3)> = field.keys().enumerate().filter(|(_, k)| (*k - center).abs().cmple(half).all() && in_view(*k)).collect();
     for (_, k) in &near {
         lo = lo.min(*k);
         hi = hi.max(*k + 1);
@@ -133,7 +146,7 @@ fn prepare_frame(
     let clear = me.get_single().map_or(0.0, |t| (t.translation.distance(eye) + FUMI_CLEAR.get()).clamp(0.0, 16.0));
     let mut p = SmokeParams {
         ambient: color(ambient.color, ambient.brightness / 400.0, FUMI_DETAIL.get() as f32),
-        color: color(FUMI_COLOR.col(), 1.0, FUMI_ROUGH.get()),
+        more: Vec4::new(FUMI_ROUGH.get(), FUMI_NEAR_OPACITY.get(), 0.0, 0.0),
         lo: (lo.as_vec3() * side).extend(clear),
         hi: (hi.as_vec3() * side).extend(FUMI_BEVEL.get()),
         ..default()
@@ -149,19 +162,36 @@ fn prepare_frame(
         return;
     }
     frame.version = field.version;
-    let mut table = vec![0u16; (TABLE.x * TABLE.y * TABLE.z) as usize];
+    // (EMPTY : rien non plus dans tout le bloc de 4 x 4 x 4 paquets, que le
+    // rayon saute d'un coup)
+    let mut table = vec![EMPTY; (TABLE.x * TABLE.y * TABLE.z) as usize];
+    for (_, k) in &near {
+        let g = k.rem_euclid(TABLE.as_ivec3()).as_uvec3() / 4 * 4;
+        for n in 0..64 {
+            let t = g + UVec3::new(n % 4, n / 4 % 4, n / 16);
+            table[(t.x + TABLE.x * (t.y + TABLE.y * t.z)) as usize] = 0;
+        }
+    }
     let row = SHELF * PAD;
     let shelf = row * SHELF * PAD;
     let layers = near.len().div_ceil(SHELF * SHELF);
-    let mut atlas = vec![0u8; shelf * PAD * layers];
-    for (slot, (i, k)) in near.iter().enumerate() {
+    let mut atlas = vec![[0u8; 2]; shelf * PAD * layers];
+    let mut tint = vec![[0u8; 4]; shelf * PAD * layers];
+    let mut packed: Vec<(usize, Vec<[u8; 2]>, Vec<[u8; 4]>)> = near.iter().map(|(i, _)| (*i, Vec::new(), Vec::new())).collect();
+    in_parallel(&mut packed, |_, (i, thin, tint)| field.padded(*i, thin, tint));
+    for (slot, ((_, k), (_, thin, colors))) in near.iter().zip(&packed).enumerate() {
         let t = k.rem_euclid(TABLE.as_ivec3()).as_uvec3();
         table[(t.x + TABLE.x * (t.y + TABLE.y * t.z)) as usize] = slot as u16 + 1;
         let at = (slot % SHELF) * PAD + (slot / SHELF % SHELF) * PAD * row + slot / (SHELF * SHELF) * PAD * shelf;
-        field.padded(*i, &mut |x, y, z, d| atlas[at + x + y * row + z * shelf] = d);
+        for n in 0..PAD * PAD {
+            let (from, to) = (n * PAD, at + n % PAD * row + n / PAD * shelf);
+            atlas[to..to + PAD].copy_from_slice(&thin[from..from + PAD]);
+            tint[to..to + PAD].copy_from_slice(&colors[from..from + PAD]);
+        }
     }
     frame.table = Arc::new(table);
     frame.atlas = Arc::new(atlas);
+    frame.tint = Arc::new(tint);
     frame.layers = (layers * PAD) as u32;
 }
 
@@ -174,8 +204,10 @@ struct SmokeGpu {
     layout_msaa: BindGroupLayout,
     table: Texture,
     atlas: Texture,
+    tint: Texture,
     table_view: TextureView,
     atlas_view: TextureView,
+    tint_view: TextureView,
     sampler: Sampler,
     params: UniformBuffer<SmokeParams>,
     sent: Option<u32>,
@@ -196,6 +228,7 @@ impl SmokeGpu {
                         texture_3d(TextureSampleType::Float { filterable: true }),
                         sampler(SamplerBindingType::Filtering),
                         if msaa { texture_depth_2d_multisampled() } else { texture_depth_2d() },
+                        texture_3d(TextureSampleType::Float { filterable: true }),
                     ),
                 ),
             )
@@ -215,13 +248,17 @@ impl SmokeGpu {
         let table = texture("smoke_table", Extent3d { width: TABLE.x, height: TABLE.y, depth_or_array_layers: TABLE.z }, TextureFormat::R16Uint);
         let wide = (SHELF * PAD) as u32;
         let deep = (MAX_BRICKS.div_ceil(SHELF * SHELF) * PAD) as u32;
-        let atlas = texture("smoke_atlas", Extent3d { width: wide, height: wide, depth_or_array_layers: deep }, TextureFormat::R8Unorm);
+        let room = Extent3d { width: wide, height: wide, depth_or_array_layers: deep };
+        let atlas = texture("smoke_atlas", room, TextureFormat::Rg8Unorm);
+        let tint = texture("smoke_tint", room, TextureFormat::Rgba8Unorm);
         SmokeGpu {
             shader,
             layout: layout(false),
             layout_msaa: layout(true),
             table_view: table.create_view(&default()),
             atlas_view: atlas.create_view(&default()),
+            tint_view: tint.create_view(&default()),
+            tint,
             table,
             atlas,
             sampler: device.create_sampler(&SamplerDescriptor { mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear, ..default() }),
@@ -292,7 +329,9 @@ fn upload(mut gpu: ResMut<SmokeGpu>, frame: Res<SmokeFrame>, device: Res<RenderD
     let table: Vec<u8> = frame.table.iter().flat_map(|v| v.to_le_bytes()).collect();
     send(&gpu.table, &table, Extent3d { width: TABLE.x, height: TABLE.y, depth_or_array_layers: TABLE.z }, 2);
     let wide = (SHELF * PAD) as u32;
-    send(&gpu.atlas, &frame.atlas, Extent3d { width: wide, height: wide, depth_or_array_layers: frame.layers }, 1);
+    let room = Extent3d { width: wide, height: wide, depth_or_array_layers: frame.layers };
+    send(&gpu.atlas, frame.atlas.as_flattened(), room, 2);
+    send(&gpu.tint, frame.tint.as_flattened(), room, 4);
 }
 
 #[derive(Default)]
@@ -323,7 +362,7 @@ impl ViewNode for SmokeNode {
         let group = context.render_device().create_bind_group(
             "smoke_group",
             layout,
-            &BindGroupEntries::sequential((views, params, &gpu.table_view, &gpu.atlas_view, &gpu.sampler, depth.view())),
+            &BindGroupEntries::sequential((views, params, &gpu.table_view, &gpu.atlas_view, &gpu.sampler, depth.view(), &gpu.tint_view)),
         );
         let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("smoke_pass"),

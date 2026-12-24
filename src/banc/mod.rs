@@ -55,8 +55,12 @@ fn windowed() {
     })
     .add_systems(Startup, simulation::sim_circuit)
     .add_systems(Update, bench)
-    .add_systems(PostUpdate, fixed_camera.before(bevy::transform::TransformSystem::TransformPropagate).before(crate::world::station_lights::update_mirror));
+    .add_systems(PostUpdate, (fixed_camera, attached_camera).chain().before(bevy::transform::TransformSystem::TransformPropagate).before(crate::world::station_lights::update_mirror));
     sound(&mut app);
+    // BANC_SANS_HUD=1 : images sans aucune information à l'écran
+    if env_or("BANC_SANS_HUD", 0u8) == 1 {
+        app.add_systems(PostUpdate, no_hud.before(bevy::render::view::VisibilitySystems::VisibilityPropagate));
+    }
     // BANC_MANETTE=1 : manette PlayStation lue directement, et ce qu'elle envoie
     if env_or("BANC_MANETTE", 0u8) == 1 {
         app.add_plugins(crate::config::playstation::PlayStationPlugin).add_systems(Update, show_pad);
@@ -64,6 +68,13 @@ fn windowed() {
     // BANC_BOOSTER=1 : passe sur le premier booster du circuit
     if env_or("BANC_BOOSTER", 0u8) == 1 {
         app.add_systems(Update, over_booster.before(GameSet::Physics));
+    }
+    if std::env::var("BANC_SAUT").is_ok() {
+        app.add_systems(Update, jump_shots.after(GameSet::Truck));
+    }
+    // BANC_TOUCHES="1-4:gaz+frein+droite" : conduite par horaire
+    if ["BANC_TOUCHES", "BANC_PLACE", "BANC_EVENEMENT"].iter().any(|v| std::env::var(v).is_ok()) {
+        app.add_systems(Update, keys.in_set(GameSet::Input).after(keyboard_controls));
     }
     // BANC_EXPLOSIONS="devant,droite[,s]" : une explosion là toutes les s secondes (3)
     if std::env::var("BANC_EXPLOSIONS").is_ok() {
@@ -84,6 +95,7 @@ fn windowed() {
 #[allow(clippy::too_many_arguments)]
 fn bench(
     mut commands: Commands,
+    field: Res<crate::fx::smoke_field::SmokeField>,
     mut frame: Local<u32>,
     mut playing: Local<Option<Instant>>,
     mut times: Local<Vec<f32>>,
@@ -107,6 +119,13 @@ fn bench(
         let mut g = quality.preset();
         g.vsync = false;
         g.parallax = env_or("BANC_PARALLAX", g.parallax as u8) == 1;
+        // BANC_FUMEES : volumes, images ou boules
+        g.smoke = match env_or("BANC_FUMEES", String::new()).as_str() {
+            "volumes" => SmokeSystem::Volumes,
+            "images" => SmokeSystem::Images,
+            "boules" => SmokeSystem::Boules,
+            _ => g.smoke,
+        };
         *graphics = g;
     }
     if *frame == 5 {
@@ -140,7 +159,7 @@ fn bench(
             e.knob.set_value(&crate::config::knobs::KnobVal::Num(v), e.min, e.max);
         }
     }
-    // BANC_VOLUTES : style des fumées (0 boules, 1 réaliste, 2 voxel)
+    // BANC_VOLUTES : style des fumées (1 réaliste, 2 voxel)
     if let Some(style) = std::env::var("BANC_VOLUTES").ok().and_then(|v| v.parse::<i32>().ok()) {
         if VOLUTE_STYLE.get() != style {
             VOLUTE_STYLE.set(style);
@@ -165,6 +184,7 @@ fn bench(
     if t < duration || !shots.is_empty() {
         return;
     }
+    println!("FUMEE {} paquets, {:.2} ms par pas (60 par seconde)", field.brick_count(), field.cost_ms);
     if !times.is_empty() {
         times.sort_by(f32::total_cmp);
         let mean = times.iter().sum::<f32>() / times.len() as f32;
@@ -184,6 +204,118 @@ fn fixed_camera(mut cameras: Query<&mut Transform, (With<Camera3d>, Without<crat
     }
     for mut tf in &mut cameras {
         *tf = Transform::from_xyz(v[0], v[1], v[2]).looking_at(Vec3::new(v[3], v[4], v[5]), Vec3::Y);
+    }
+}
+
+/// BANC_SUIT="x,y,z[,x,y,z][,camion]" : caméra accrochée à notre voiture (ou au
+/// camion), avec le point visé, dans son repère (avant = -z). BANC_PV=n : PV
+/// de notre voiture, tenus pendant tout l'essai.
+fn attached_camera(
+    mut cameras: Query<&mut Transform, (With<Camera3d>, Without<crate::world::station_lights::MirrorCamera>)>,
+    mut me: Query<(&Transform, &mut Health), (With<LocalCar>, Without<Camera3d>)>,
+    truck: Query<&Transform, (With<Truck>, Without<Camera3d>)>,
+    time: Res<Time<Real>>,
+    state: Res<State<AppState>>,
+    mut next: ResMut<NextState<AppState>>,
+    mut tab: ResMut<SettingsTab>,
+) {
+    let hp = env_or("BANC_PV", 0i32);
+    for (_, mut h) in &mut me {
+        if hp > 0 && !h.dead {
+            h.hp = hp;
+        }
+    }
+    // BANC_MENU=1 : page Paramètres > Graphismes à 3 s
+    if env_or("BANC_MENU", 0u8) == 1 && time.elapsed_secs() > 3.0 && *state.get() == AppState::Playing {
+        *tab = SettingsTab::Graphics;
+        next.set(AppState::Settings);
+    }
+    let Ok(s) = std::env::var("BANC_SUIT") else { return };
+    let v: Vec<f32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    let on = if s.ends_with("camion") { truck.get_single().ok() } else { me.get_single().ok().map(|m| m.0) };
+    let (Some(on), true) = (on, v.len() >= 3) else { return };
+    let flat = Transform::from_translation(on.translation).with_rotation(Quat::from_rotation_y(on.rotation.to_euler(EulerRot::YXZ).0));
+    let aim = if v.len() >= 6 { Vec3::new(v[3], v[4], v[5]) } else { Vec3::Y * 0.6 };
+    for mut tf in &mut cameras {
+        *tf = Transform::from_translation(flat.transform_point(Vec3::new(v[0], v[1], v[2]))).looking_at(flat.transform_point(aim), Vec3::Y);
+    }
+}
+
+/// BANC_SAUT=n : n captures, tous les dixièmes de seconde, dès que le camion
+/// attaque une montée (noms : <BANC_NOM>_saut0, 1, 2...)
+fn jump_shots(mut commands: Commands, time: Res<Time>, trucks: Query<&Truck>, mut state: Local<Option<(f32, u32)>>) {
+    let Ok(truck) = trucks.get_single() else { return };
+    if state.is_none() && truck.slope > TRUCK_SOOT_SLOPE.get() {
+        println!("SAUT à {:.1} s", time.elapsed_secs());
+        *state = Some((time.elapsed_secs(), 0));
+    }
+    let Some((start, n)) = state.as_mut() else { return };
+    if *n < env_or("BANC_SAUT", 0u32) && time.elapsed_secs() >= *start + *n as f32 * 0.1 {
+        let file = format!("{SHOTS_DIR}/{}_saut{n}.png", env_or("BANC_NOM", "capture".to_string()));
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+        *n += 1;
+    }
+}
+
+/// BANC_TOUCHES="1-4:gaz+frein+droite 5-6:gaz+boost" : touches tenues entre ces
+/// instants (s) : gaz, arriere, frein (à main), gauche, droite, boost, roquette,
+/// huile. BANC_PLACE=0.45 : posée au départ à cet endroit du circuit (0 à 1).
+/// BANC_EVENEMENT=1 : événement « fumée » du camion à 1 s
+fn keys(
+    mut playing: Local<f32>,
+    time: Res<Time>,
+    state: Res<State<AppState>>,
+    mut me: Query<(&mut VehicleControls, &mut Inventory, &ActiveEffects, &mut Transform), With<LocalCar>>,
+    mut event: ResMut<TruckEvent>,
+    mut rockets: Local<f32>,
+) {
+    if *state.get() != AppState::Playing {
+        return;
+    }
+    let before = *playing;
+    *playing += time.delta_secs();
+    if before < 1.0 && *playing >= 1.0 && env_or("BANC_EVENEMENT", 0u8) == 1 {
+        event.active = Some(TruckEventKind::Fumee);
+        event.time_left = 60.0;
+    }
+    if let Some(at) = std::env::var("BANC_PLACE").ok().and_then(|v| v.parse::<f32>().ok()).filter(|_| before < 0.3) {
+        let lay = layout();
+        let p = lay.point(at * TAU, lay.mid_r);
+        for (.., mut tf) in &mut me {
+            tf.translation = Vec3::new(p.x, tf.translation.y, p.y);
+            tf.rotation = Quat::from_rotation_y(TremplinData::yaw_along(&lay, p));
+        }
+    }
+    for part in env_or("BANC_TOUCHES", String::new()).split_whitespace() {
+        let Some((when, what)) = part.split_once(':') else { continue };
+        let Some((a, b)) = when.split_once('-').and_then(|(a, b)| Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?))) else { continue };
+        if !(a..b).contains(&*playing) {
+            continue;
+        }
+        for (mut c, mut inv, fx, _) in &mut me {
+            for k in what.split('+') {
+                match k {
+                    "gaz" => c.throttle = true,
+                    "arriere" => c.brake = true,
+                    "frein" => c.handbrake = true,
+                    "gauche" => c.steer = 1.0,
+                    "droite" => c.steer = -1.0,
+                    // (une toutes les 0,7 s)
+                    "roquette" | "huile" if *playing - *rockets > 0.7 => {
+                        *rockets = *playing;
+                        (inv.rocket, inv.oil) = (1, 1);
+                        c.select = Some(if k == "huile" { ItemKind::Oil } else { ItemKind::Rocket });
+                        c.use_item = true;
+                    }
+                    "boost" if fx.boost.is_none() => {
+                        inv.booster = inv.booster.max(1);
+                        c.select = Some(ItemKind::Booster);
+                        c.use_item = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 }
 
@@ -288,4 +420,13 @@ fn show_pad(
         actions.steer,
         seen.len()
     );
+}
+
+/// BANC_SANS_HUD=1 : cache tous les textes, la mini-carte et le chat
+fn no_hud(mut roots: Query<&mut Visibility, (With<Node>, Without<Parent>)>, mut settings: ResMut<Settings>) {
+    settings.show_minimap = false;
+    settings.show_chat = false;
+    for mut v in &mut roots {
+        v.set_if_neq(Visibility::Hidden);
+    }
 }

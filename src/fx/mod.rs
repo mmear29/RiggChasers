@@ -5,6 +5,7 @@ pub(crate) mod effects;
 pub(crate) mod skids;
 pub(crate) mod mud;
 pub(crate) mod shield;
+pub(crate) mod smoke;
 pub(crate) mod smoke_field;
 #[allow(dead_code)] // (code produit par les dérivations de Bevy)
 pub(crate) mod smoke_render;
@@ -20,11 +21,22 @@ impl Plugin for FxPlugin {
         app.add_plugins(MaterialPlugin::<volutes::VoluteMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() })
             .init_resource::<smoke_field::SmokeField>()
             .add_plugins(smoke_render::SmokeRenderPlugin)
+            // toutes les sources de fumée, avant le calcul
+            .add_systems(
+                Update,
+                (smoke::car_smokes, smoke::truck_smokes, smoke::rocket_smokes, smoke::boom_clouds, smoke::ram_clouds)
+                    .after(GameSet::ItemVisuals)
+                    .after(GameSet::Physics)
+                    .after(GameSet::Truck)
+                    .before(smoke_field::update_smoke_field)
+                    .run_if(match_running),
+            )
+            .add_systems(Update, smoke::animate_balls)
             .add_systems(Update, smoke_field::update_smoke_field.after(GameSet::ItemVisuals).before(GameSet::Terrain).run_if(match_running))
             .add_systems(Startup, (setup_mud, setup_shield_assets, volutes::setup_volutes))
             // (après la caméra : les volutes sont triées de la plus loin à la plus proche)
             .add_systems(Update, (volutes::fade_boom_glow, volutes::update_volute_material, volutes::update_volutes.after(GameSet::Camera)))
-            .add_systems(Update, (shield_bubbles.after(GameSet::Physics), animate_shield_pops, spawn_shockwaves.after(GameSet::Physics), animate_shockwaves))
+            .add_systems(Update, (shield_bubbles.after(GameSet::Physics), animate_shield_pops, spawn_shockwaves.after(GameSet::Physics).after(smoke::ram_clouds), animate_shockwaves))
             .add_systems(Update, (spray_mud.after(GameSet::Physics), update_mud).chain())
             .add_systems(PostUpdate, keep_voxels_in_play_area.before(bevy::transform::TransformSystem::TransformPropagate))
             .add_systems(Update, (despawn_old_skids, animate_fx, car_fx, animate_sparks, update_debris, spawn_impact_sparks.after(GameSet::Physics), spawn_scrape_sparks.after(GameSet::Physics)));

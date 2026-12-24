@@ -56,6 +56,7 @@ pub(crate) enum MenuAction {
     ToggleSimpleTrees,
     ToggleViewDistance,
     ToggleParallax,
+    CycleSmoke,
     ToggleGpuMeshes,
     ToggleAntialiasing,
     /// Paramètres > Général : liste des configs de jeu (ouvrir / choisir)
@@ -176,15 +177,17 @@ pub(crate) fn rebuild_screen_ui(
                         menu_column(row, f, "Rendu", |c| {
                             let q = g.quality().map_or("Perso", |q| q.label());
                             menu_button(c, f, &format!("Qualité : {q}"), MenuAction::CycleQuality);
-                            menu_note(c, f, "Basse / Moyenne / Haute : règle tout d'un coup");
+                            menu_note(c, f, "Règle toutes les options d'un coup");
                             menu_button(c, f, &format!("{}  Synchro écran", mark(g.vsync)), MenuAction::ToggleVsync);
                             menu_button(c, f, &format!("{}  Anticrénelage", mark(g.antialiasing)), MenuAction::ToggleAntialiasing);
                             menu_button(c, f, &format!("{}  Ombres", mark(g.shadows)), MenuAction::ToggleShadows);
                             menu_button(c, f, &format!("{}  Ombres allégées", mark(g.light_shadows)), MenuAction::ToggleLightShadows);
-                            menu_note(c, f, "2 couches jusqu'à 90 m (sinon 4 jusqu'à 1 km)");
+                            menu_note(c, f, "Jusqu'à 90 m au lieu de 1 km");
                             menu_button(c, f, &format!("{}  Parallax du sol", mark(g.parallax)), MenuAction::ToggleParallax);
                         });
                         menu_column(row, f, "Décor", |c| {
+                            menu_button(c, f, &format!("Fumées : {}", g.smoke.label()), MenuAction::CycleSmoke);
+                            menu_note(c, f, "Volumes : belles ; images : légères ; boules : minimum");
                             menu_button(c, f, &format!("{}  Arbres simplifiés", mark(g.simple_trees)), MenuAction::ToggleSimpleTrees);
                             menu_note(c, f, "Environ 100 triangles au lieu de 850");
                             menu_button(c, f, &format!("{}  Distance d'affichage", mark(g.view_distance)), MenuAction::ToggleViewDistance);
@@ -542,6 +545,7 @@ pub(crate) fn menu_actions(
                 MenuAction::ToggleLightShadows => graphics.light_shadows = !graphics.light_shadows,
                 MenuAction::ToggleSimpleTrees => graphics.simple_trees = !graphics.simple_trees,
                 MenuAction::ToggleViewDistance => graphics.view_distance = !graphics.view_distance,
+                MenuAction::CycleSmoke => graphics.smoke = graphics.smoke.next(),
                 MenuAction::ToggleParallax => graphics.parallax = !graphics.parallax,
                 MenuAction::ToggleGpuMeshes => graphics.gpu_only_meshes = !graphics.gpu_only_meshes,
                 MenuAction::ToggleAntialiasing => graphics.antialiasing = !graphics.antialiasing,

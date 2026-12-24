@@ -98,6 +98,17 @@ impl PanelHinge {
                 -1.0,
                 3.1,
             )),
+            // le pot : accroché devant, il pend un peu quand elle est abîmée
+            PartKind::Echappement => Some(base(
+                Vec3::new(center.x, center.y, center.z - half.z),
+                Vec3::X,
+                Vec3::NEG_Y,
+                -1.0,
+                0.22,
+                PANEL_REST_OPEN.get() * 0.4,
+                -1.0,
+                4.3,
+            )),
             _ => None,
         }
     }
@@ -210,6 +221,10 @@ pub(crate) fn crumple_panels(
     mut mesh_q: Query<(&mut Mesh3d, Option<&DentOriginal>, Option<&MeshMaterial3d<StandardMaterial>>)>,
 ) {
     for (part, mut h, parent) in &mut panels {
+        // (le pot, un tuyau épais, ne se froisse pas)
+        if h.out == Vec3::NEG_Y {
+            continue;
+        }
         let Ok(health) = cars.get(parent.get()) else { continue };
         let f = ((MAX_HP.get() - health.hp) as f32 / MAX_HP.get() as f32).clamp(0.0, 1.0);
         let level = (f + h.knock * 0.35).min(1.0);

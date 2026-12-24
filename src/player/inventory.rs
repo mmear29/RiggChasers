@@ -48,4 +48,6 @@ pub(crate) struct ActiveEffects {
     pub(crate) burn_phase: f32,
     /// Sur un booster posé au sol à l'image précédente
     pub(crate) on_pad: bool,
+    /// Fumée que font les pneus (0 : aucune, 1 : donut)
+    pub(crate) tire_smoke: f32,
 }

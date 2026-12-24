@@ -54,9 +54,6 @@ pub(crate) const TRUCK_CAB_HEIGHT: f32 = 1.8;
 pub(crate) const TRUCK_BED_HEIGHT: f32 = TRUCK_CAB_HEIGHT / 2.0; // le haut du plateau monte jusqu'à mi-hauteur de la cabine
 pub(crate) const TRUCK_BED_BOTTOM: f32 = 0.24; // la base du plateau reste proche du sol, comme avant
 pub(crate) const RAMP_STRIP_LEN: f32 = 4.05; // longueur des planches du modèle voxel
-/// Largeur des planches : celle du modèle voxel (0,75 m) + 15 %
-pub(crate) const RAMP_STRIP_W: f32 = 0.75 * RAMP_WIDTH_SCALE;
-pub(crate) const RAMP_WIDTH_SCALE: f32 = 1.15;
 /// Épaisseur des planches pour la physique (un peu plus que l'affichage,
 /// pour qu'aucun point de voiture ne passe au travers entre deux calculs)
 pub(crate) const RAMP_PHYS_THICK: f32 = 0.25;
@@ -92,8 +89,14 @@ pub(crate) const MENU_BUTTON_BG: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);
 pub(crate) const MENU_BUTTON_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.25);
 pub(crate) const HP_GREEN: Color = Color::srgb(0.2, 0.85, 0.25);
 pub(crate) const HP_RED: Color = Color::srgb(0.75, 0.1, 0.1);
-/// Moteur qui fume (peu de PV) : transmis aux autres joueurs comme un état
+/// Moteur qui fume (peu de PV) : transmis aux autres joueurs comme un état ;
+/// + 0,25 par teinte (clair, foncé, très foncé)
 pub(crate) const STATUS_SMOKING: f32 = 3.0;
+
+/// Teinte de la fumée du moteur d'une voiture dans cet état
+pub(crate) fn smoking_tier(status: f32) -> Option<u8> {
+    (STATUS_SMOKING..STATUS_OUT).contains(&status).then(|| ((status - STATUS_SMOKING) * 4.0) as u8)
+}
 /// Taille d'un voxel des modèles (m)
 pub(crate) const VOXEL_SIZE: f32 = 0.15;
 /// Points de vie récupérés par seconde avec les 4 roues sur le plateau du camion
@@ -553,37 +556,37 @@ crate::knobs! {
         "Rayon (m) du bouton rouge sur la mine (visuel, pour les mines posées ensuite).";
 
     [Gameplay, "Objet : fumée"]
-    FUMI_TIME: KF = KF::new(2.0), [0.1, 10.0], Live,
+    FUMI_TIME: KF = KF::new(1.2), [0.1, 10.0], Live,
         "Durée de la traînée",
         "Temps (s) pendant lequel la voiture lâche de la fumée.";
     FUMI_LIFE: KF = KF::new(15.0), [1.0, 60.0], Live,
         "Durée de vie",
         "Temps (s) avant que la fumée lâchée ait disparu, dispersion comprise.";
-    FUMI_FADE: KF = KF::new(3.0), [0.2, 15.0], Live,
+    FUMI_FADE: KF = KF::new(4.3), [0.2, 15.0], Live,
         "Durée de la dispersion",
         "Pendant ses dernières secondes, la fumée remue, monte et se défait.";
-    FUMI_RATE: KF = KF::new(320.0), [10.0, 2000.0], Live,
+    FUMI_RATE: KF = KF::new(190.0), [10.0, 2000.0], Live,
         "Débit",
         "Volume de fumée (m³) lâché chaque seconde. Plus la voiture va vite, plus la traînée est longue et mince.";
     FUMI_SPREAD: KF = KF::new(7.0), [0.0, 30.0], Live,
         "Vitesse de sortie",
         "Vitesse (m/s) à laquelle la fumée s'écarte en sortant.";
-    FUMI_NOZZLE: KF = KF::new(1.0), [0.3, 4.0], Live,
+    FUMI_NOZZLE: KF = KF::new(1.15), [0.3, 4.0], Live,
         "Largeur de sortie",
         "Rayon (m) de l'endroit d'où sort la fumée, derrière la voiture.";
     FUMI_SHAPE_TIME: KF = KF::new(3.0), [0.2, 10.0], Live,
         "Temps pour prendre sa place",
         "Pendant ce temps (s) après sa sortie, la fumée fixe la forme du nuage, celle qu'elle retrouve ensuite quand on la perce.";
-    FUMI_REFILL: KF = KF::new(1.6), [0.1, 15.0], Live,
+    FUMI_REFILL: KF = KF::new(3.5), [0.1, 15.0], Live,
         "Temps pour se reboucher",
         "Temps (s) qu'un trou met à se refermer (aux deux tiers).";
-    FUMI_CAR_PUSH: KF = KF::new(6.0), [0.0, 30.0], Live,
+    FUMI_CAR_PUSH: KF = KF::new(9.5), [0.0, 30.0], Live,
         "Voiture : poussée",
         "Vitesse (m/s) à laquelle une voiture lancée écarte la fumée.";
-    FUMI_CAR_DRAG: KF = KF::new(0.35), [0.0, 1.0], Live,
+    FUMI_CAR_DRAG: KF = KF::new(0.38), [0.0, 1.0], Live,
         "Voiture : entraînement",
         "Part de la vitesse de la voiture donnée à la fumée qu'elle frôle.";
-    FUMI_CAR_MARGIN: KF = KF::new(0.4), [0.0, 3.0], Live,
+    FUMI_CAR_MARGIN: KF = KF::new(0.57), [0.0, 3.0], Live,
         "Voiture : portée",
         "Distance (m) autour de la carrosserie où la fumée est poussée.";
     FUMI_ROCKET_RADIUS: KF = KF::new(1.3), [0.0, 6.0], Live,
@@ -610,7 +613,7 @@ crate::knobs! {
     FUMI_SOUND_VOLUME: KF = KF::new(0.5), [0.0, 1.5], Live,
         "Volume du son",
         "Volume du souffle pendant qu'une voiture lâche de la fumée.";
-    FUMI_CELL: KF = KF::new(0.5), [0.25, 1.5], Live,
+    FUMI_CELL: KF = KF::new(0.4), [0.25, 1.5], Live,
         "Taille des cases",
         "Côté (m) des cases de calcul (0,5). Plus petit : plus fin, mais beaucoup plus lourd. Changer ce réglage efface la fumée en cours.";
 
@@ -757,6 +760,15 @@ crate::knobs! {
     RAMP_DAMP: KF = KF::new(1.2), [0.0, 10.0], Live,
         "Amortissement des rampes",
         "Freine le balancement des rampes articulées.";
+    RAMP_WIDTH_SCALE: KF = KF::new(1.38), [0.8, 1.45], Next,
+        "Largeur des rampes",
+        "Largeur des deux planches par rapport au modèle 3D (75 cm). 1,38 : 20 % plus larges qu'à l'origine du jeu (1,15). Physique et affichage changent ensemble.";
+    TRUCK_STACK_TOP: KF = KF::new(3.0), [2.3, 5.0], Next,
+        "Cheminées : hauteur",
+        "Hauteur (m) des deux cheminées chromées derrière la cabine ; les voitures les cognent.";
+    TRUCK_SPARKS: KF = KF::new(45.0), [0.0, 200.0], Live,
+        "Étincelles des rampes",
+        "Étincelles quand une rampe tape puis racle le bout d'un tremplin (0 : aucune).";
     TRUCK_OIL_TIME: KF = KF::new(2.5), [0.0, 10.0], Live,
         "Camion dans l'huile : durée",
         "Le camion qui roule sur une flaque patine pendant ce temps (s)...";
@@ -858,6 +870,12 @@ crate::knobs! {
     TRUCK_SMOKE_SIZE: KF = KF::new(5.5), [0.5, 20.0], Live,
         "Fumée : taille",
         "Taille (m) d'une bouffée.";
+    TRUCK_SMOKE_VOLUME: KF = KF::new(170.0), [0.0, 1000.0], Live,
+        "Fumée : quantité",
+        "Fumée lâchée par seconde (m³).";
+    TRUCK_SMOKE_COLOR: KC = KC::color(0.3, 0.3, 0.32), [0.0, 1.0], Live,
+        "Fumée : couleur",
+        "Couleur du nuage lâché par le camion pendant l'événement.";
     TRUCK_SMOKE_LIFE: KF = KF::new(1.6), [0.2, 10.0], Live,
         "Fumée : durée de vie",
         "Durée de vie (s) d'une bouffée (elle se dissipe vite).";
@@ -1350,7 +1368,7 @@ crate::knobs! {
         "Vitesse de glissade latérale (m/s) au-delà de laquelle un dérapage laisse des traces.";
     TIRE_SMOKE_INTERVAL: KF = KF::new(0.07), [0.01, 1.0], Live,
         "Fumée de pneus",
-        "Temps (s) entre deux bouffées de fumée de pneus (dérapage, donut, camion).";
+        "Temps (s) entre deux bouffées de fumée de pneus (dérapage, donut, camion). La quantité par seconde ne change pas.";
     SPARK_SPEED: KF = KF::new(8.0), [0.0, 40.0], Live,
         "Étincelles de choc",
         "Chocs contre le camion ou une voiture plus rapides que ça (m/s) : des étincelles jaillissent.";
@@ -1362,9 +1380,9 @@ crate::knobs! {
         "Durée (s) de l'éclat vert d'une voiture remise à neuf.";
 
     [Graphics, "Fumées et flammes en volutes"]
-    VOLUTE_STYLE: KI = KI::new(2), [0.0, 2.0], Live,
+    VOLUTE_STYLE: KI = KI::new(2), [1.0, 2.0], Live,
         "Style",
-        "0 : anciennes boules ; 1 : réaliste ; 2 : voxel (gros carrés, peu de teintes). Explosions et fumée de moteur.";
+        "1 : réaliste ; 2 : voxel (gros carrés, peu de teintes). Explosions, flammes, et fumées en images. (Volumes, images ou boules : Paramètres > Graphismes.)";
     VOLUTE_BOOM_SIZE: KF = KF::new(9.0), [2.0, 25.0], Live,
         "Explosion : taille",
         "Largeur et hauteur (m) de l'image d'une explosion de roquette ; le nuage en occupe les trois quarts à la fin. Une mine suit sa puissance.";
@@ -1375,12 +1393,9 @@ crate::knobs! {
         "Explosion : lueur",
         "Lumière jetée sur le décor par la boule de feu (millions de lumens ; 0 : aucune).";
     VOLUTE_SMOKE_SIZE: KF = KF::new(3.0), [0.5, 10.0], Live,
-        "Fumée de moteur : taille",
-        "Largeur (m) de l'image d'une bouffée à la fin de sa vie ; la fumée en occupe les deux tiers.";
-    VOLUTE_SMOKE_LIFE: KF = KF::new(1.9), [0.3, 8.0], Live,
-        "Fumée de moteur : durée",
-        "Temps (s) avant qu'une bouffée ait disparu.";
-    VOLUTE_PIXEL: KF = KF::new(0.15), [0.05, 1.0], Live,
+        "Fumée de moteur en images : taille",
+        "Option « images » : largeur (m) de l'image d'une bouffée à la fin de sa vie ; la fumée en occupe les deux tiers.";
+    VOLUTE_PIXEL: KF = KF::new(0.1), [0.05, 1.0], Live,
         "Style voxel : taille des blocs",
         "Côté (m) des gros carrés du style voxel (0,15 : un voxel de voiture).";
 
@@ -1416,20 +1431,152 @@ crate::knobs! {
         "Au sol",
         "Au sol, une motte s'efface en ce temps (s).";
 
+    [Graphics, "Fumées : toutes"]
+    FUMI_RANGE: KF = KF::new(110.0), [10.0, 400.0], Live,
+        "Distance maximale",
+        "Au-delà de cette distance (m) de la caméra, les sources ne fument plus (elles coûteraient pour rien).";
+    FUMI_NEAR_OPACITY: KF = KF::new(0.45), [0.0, 1.0], Live,
+        "Fumée légère devant sa voiture",
+        "Opacité des fumées légères (pneus, pot, moteur...) quand elles passent entre la caméra et sa voiture (1 : pleine).";
+    FUMI_HEAT_RISE: KF = KF::new(11.0), [0.0, 60.0], Live,
+        "Montée de la fumée chaude",
+        "Force qui soulève une fumée brûlante (m/s²) : explosion, moteur, cheminées.";
+    FUMI_HEAT_COOL: KF = KF::new(1.9), [0.1, 10.0], Live,
+        "Refroidissement",
+        "Vitesse à laquelle la fumée chaude refroidit (elle rougeoie d'abord, puis monte moins).";
+
+    [Graphics, "Fumées : moteur abîmé"]
+    ENGINE_SMOKE_COLOR_1: KC = KC::color(0.72, 0.73, 0.75), [0.0, 1.0], Live,
+        "Premier tiers : claire",
+        "Le moteur fume sous « PV sous lesquels le moteur fume » (Vie, dégâts). Ce qui reste est coupé en trois : avec 30 PV, celle-ci va de 30 à 20.";
+    ENGINE_SMOKE_COLOR_2: KC = KC::color(0.33, 0.33, 0.35), [0.0, 1.0], Live,
+        "Deuxième tiers : foncée",
+        "Fumée du deuxième tiers (20 à 10 PV si le moteur fume à partir de 30).";
+    ENGINE_SMOKE_COLOR_3: KC = KC::color(0.05, 0.05, 0.055), [0.0, 1.0], Live,
+        "Dernier tiers : très foncée",
+        "Fumée du dernier tiers (10 à 0 PV), et d'une voiture hors service.";
+    ENGINE_SMOKE_VOLUME: KF = KF::new(9.0), [0.0, 80.0], Live,
+        "Quantité",
+        "Fumée par seconde (m³) au premier tiers ; un peu plus aux suivants, et bien plus hors service.";
+    ENGINE_SMOKE_LIFE: KF = KF::new(1.7), [0.2, 10.0], Live,
+        "Durée",
+        "Temps (s) que met la fumée du moteur à disparaître.";
+    ENGINE_SMOKE_EVERY: KF = KF::new(0.06), [0.02, 1.0], Live,
+        "Temps entre deux bouffées",
+        "En secondes. La quantité par seconde ne change pas.";
+
+    [Graphics, "Fumées : pneus"]
+    TIRE_SMOKE_COLOR: KC = KC::color(0.8, 0.8, 0.8), [0.0, 1.0], Live,
+        "Couleur",
+        "Fumée des donuts, des dérapages et des roues sur l'huile.";
+    TIRE_SMOKE_VOLUME: KF = KF::new(26.0), [0.0, 200.0], Live,
+        "Quantité en donut",
+        "Fumée par seconde (m³) des deux roues arrière qui patinent à fond.";
+    SKID_SMOKE_AMOUNT: KF = KF::new(0.6), [0.0, 2.0], Live,
+        "Part en dérapage",
+        "Fumée d'un dérapage par rapport à un donut (0 : aucune). Seulement sur le béton de la zone grise.";
+    TIRE_SMOKE_LIFE: KF = KF::new(1.5), [0.2, 10.0], Live,
+        "Durée",
+        "Temps (s) que met la fumée des pneus à disparaître.";
+
+    [Graphics, "Pot d'échappement"]
+    ECHAP_COLOR: KC = KC::color(0.5, 0.5, 0.52), [0.0, 1.0], Live,
+        "Fumée : couleur",
+        "Petits nuages qui sortent du pot de toutes les voitures.";
+    ECHAP_RATE: KF = KF::new(9.0), [0.0, 40.0], Live,
+        "Fumée : nuages selon la vitesse",
+        "Nuages par seconde à 20 m/s ; deux fois plus vite, deux fois plus (camion compris).";
+    ECHAP_IDLE: KF = KF::new(1.5), [0.0, 20.0], Live,
+        "Fumée : nuages à l'arrêt",
+        "Nuages par seconde moteur au ralenti ; s'ajoutent aux précédents.";
+    ECHAP_VOLUME: KF = KF::new(1.1), [0.0, 10.0], Live,
+        "Fumée : taille d'un nuage",
+        "Fumée d'un nuage (m³), partagée entre les deux sorties du pot.";
+    ECHAP_LIFE: KF = KF::new(0.8), [0.1, 6.0], Live,
+        "Fumée : durée",
+        "Temps (s) que met un nuage à disparaître.";
+    ECHAP_FLAME_SIZE: KF = KF::new(3.6), [0.0, 10.0], Live,
+        "Flamme : longueur",
+        "Longueur (m) des flammes sous booster (objet ou plaque au sol).";
+    ECHAP_FLAME_WIDTH: KF = KF::new(0.8), [0.2, 2.0], Live,
+        "Flamme : largeur",
+        "Par rapport à la longueur (0,5 : l'image d'origine, plus fine).";
+    ECHAP_FLAME_PIXEL: KF = KF::new(0.05), [0.02, 0.4], Live,
+        "Flamme : taille des carrés",
+        "Côté (m) des carrés de la flamme (style voxel) : plus petit, plus détaillé.";
+    ECHAP_FLAME_TILT: KF = KF::new(22.0), [-20.0, 80.0], Live,
+        "Flamme : inclinaison",
+        "Angle vers le haut (degrés) : plus c'est haut, mieux on la voit derrière sa voiture.";
+    ECHAP_FLAME_FADE: KF = KF::new(0.25), [0.02, 2.0], Live,
+        "Flamme : extinction",
+        "Temps (s) que met la flamme à se rétracter à la fin du booster.";
+    ECHAP_FLAME_LIGHT: KF = KF::new(0.6), [0.0, 10.0], Live,
+        "Flamme : lueur",
+        "Lumière jetée autour par chaque flamme (millions de lumens).";
+
+    [Graphics, "Fumées : camion (cheminées)"]
+    TRUCK_ECHAP_COLOR: KC = KC::color(0.32, 0.32, 0.34), [0.0, 1.0], Live,
+        "Nuages : couleur",
+        "Petits nuages réguliers des cheminées (leur rythme : « Pot d'échappement »).";
+    TRUCK_ECHAP_VOLUME: KF = KF::new(2.2), [0.0, 20.0], Live,
+        "Nuages : taille",
+        "Fumée d'un nuage (m³).";
+    TRUCK_SOOT_COLOR: KC = KC::color(0.03, 0.03, 0.032), [0.0, 1.0], Live,
+        "Montée : couleur",
+        "Gros nuage craché quand le camion attaque une bosse ou un tremplin.";
+    TRUCK_SOOT_VOLUME: KF = KF::new(75.0), [0.0, 500.0], Live,
+        "Montée : quantité",
+        "Fumée par seconde (m³) des deux cheminées.";
+    TRUCK_SOOT_TIME: KF = KF::new(1.0), [0.0, 10.0], Live,
+        "Montée : temps",
+        "Durée (s) pendant laquelle il la crache.";
+    TRUCK_SOOT_LIFE: KF = KF::new(2.4), [0.2, 15.0], Live,
+        "Montée : durée de vie",
+        "Temps (s) que met ce nuage à disparaître.";
+    TRUCK_SOOT_SLOPE: KF = KF::new(0.06), [0.01, 0.6], Live,
+        "Montée : pente",
+        "Pente du camion (0,06 : 6 cm par mètre) à partir de laquelle il force.";
+
+    [Graphics, "Fumées : explosions, roquettes, choc au booster"]
+    BOOM_SMOKE_COLOR: KC = KC::color(0.13, 0.13, 0.14), [0.0, 1.0], Live,
+        "Explosion : couleur",
+        "Nuage qui se mêle aux flammes d'une explosion.";
+    BOOM_SMOKE_VOLUME: KF = KF::new(240.0), [0.0, 1000.0], Live,
+        "Explosion : quantité",
+        "Fumée (m³) d'une explosion de roquette ; une mine en fait selon sa puissance.";
+    BOOM_SMOKE_LIFE: KF = KF::new(3.2), [0.2, 15.0], Live,
+        "Explosion : durée",
+        "Temps (s) que met ce nuage à disparaître.";
+    BOOM_SMOKE_HEAT: KF = KF::new(1.0), [0.0, 1.0], Live,
+        "Explosion : braises",
+        "Chaleur de la fumée à la sortie : elle rougeoie et monte (0 : froide).";
+    ROCKET_SMOKE_COLOR: KC = KC::color(0.86, 0.86, 0.87), [0.0, 1.0], Live,
+        "Roquette : couleur",
+        "Sillage des roquettes (son espacement et sa durée : « Roquettes »).";
+    ROCKET_SMOKE_VOLUME: KF = KF::new(1.6), [0.0, 20.0], Live,
+        "Roquette : quantité",
+        "Fumée par mètre parcouru (m³).";
+    RAM_SMOKE_COLOR: KC = KC::color(0.9, 0.9, 0.92), [0.0, 1.0], Live,
+        "Choc au booster : couleur",
+        "Anneau de fumée d'un choc au booster (rayon et durée : « Bouclier et onde de choc »).";
+    RAM_SMOKE_VOLUME: KF = KF::new(26.0), [0.0, 200.0], Live,
+        "Choc au booster : quantité",
+        "Fumée de l'anneau (m³).";
+
     [Graphics, "Objet : fumée (aspect)"]
-    FUMI_COLOR: KC = KC::color(0.86, 0.87, 0.9), [0.0, 1.0], Live,
+    FUMI_COLOR: KC = KC::color(0.122, 0.125, 0.133), [0.0, 1.0], Live,
         "Couleur",
         "Couleur de la fumée lâchée par les voitures (la lumière du ciel s'y ajoute).";
-    FUMI_OPACITY: KF = KF::new(6.0), [0.2, 30.0], Live,
+    FUMI_OPACITY: KF = KF::new(5.2), [0.2, 30.0], Live,
         "Opacité",
         "Épaisseur de la fumée : plus c'est haut, moins on voit au travers.";
     FUMI_DETAIL: KI = KI::new(2), [1.0, 4.0], Live,
         "Finesse des blocs",
         "Blocs affichés par case de calcul, dans chaque sens (2 : blocs de 25 cm pour des cases de 50 cm). Plus fin : plus lourd à dessiner.";
-    FUMI_ROUGH: KF = KF::new(0.45), [0.0, 0.8], Live,
+    FUMI_ROUGH: KF = KF::new(0.8), [0.0, 0.8], Live,
         "Bords irréguliers",
         "0 : nuage bien lisse ; plus haut : des blocs manquent sur les bords.";
-    FUMI_BEVEL: KF = KF::new(0.35), [0.0, 1.0], Live,
+    FUMI_BEVEL: KF = KF::new(0.0), [0.0, 1.0], Live,
         "Arêtes des blocs",
         "Force du trait sombre qui dessine le bord de chaque bloc (0 : aucun).";
     FUMI_CLEAR: KF = KF::new(1.8), [-20.0, 20.0], Live,
@@ -1519,7 +1666,6 @@ crate::fixed_knobs! {
     TRUCK_BED_HEIGHT, "Hauteur du plateau", "Fixée : correspond au modèle 3D du camion (mi-hauteur de la cabine).";
     TRUCK_BED_BOTTOM, "Bas du plateau", "Fixée : correspond au modèle 3D du camion.";
     RAMP_STRIP_LEN, "Longueur des planches", "Fixée : correspond au modèle 3D des rampes.";
-    RAMP_STRIP_W, "Largeur des planches", "Fixée : correspond au modèle 3D des rampes (+15 %).";
     RAMP_PHYS_THICK, "Épaisseur des planches (physique)", "Fixée : un peu plus que l'affichage, pour qu'aucun point de voiture ne passe au travers entre deux calculs.";
     RAMP_STRIP_X, "Écart des planches", "Fixée : centrées sous les roues des voitures, comme sur le modèle 3D.";
 }

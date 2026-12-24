@@ -43,6 +43,26 @@ pub(crate) struct CarDef {
     /// Phares (absent : placés d'après la carrosserie)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) lights: Option<LightsDef>,
+    /// Pot d'échappement (absent : placé d'après la carrosserie)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) exhaust: Option<ExhaustDef>,
+}
+
+/// Pot d'échappement : une sortie de chaque côté (±x), ou une seule au milieu
+/// (x = 0) ; hauteur, bout (z), rayon (m). La fumée et les flammes en sortent.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub(crate) struct ExhaustDef {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) z: f32,
+    pub(crate) size: f32,
+}
+
+impl ExhaustDef {
+    pub(crate) fn tips(&self) -> Vec<Vec3> {
+        let at = |x: f32| Vec3::new(x, self.y, self.z);
+        if self.x > 0.01 { vec![at(-self.x), at(self.x)] } else { vec![at(0.0)] }
+    }
 }
 
 /// Phares avant et feux arrière ; couleurs propres à la voiture (sRGB, absent :
@@ -183,7 +203,22 @@ impl CarDef {
                 lamp.height = lamp.height.clamp(0.03, 1.0);
             }
         }
+        if let Some(e) = &mut self.exhaust {
+            // (il ne doit presque pas dépasser : il traverserait les murs)
+            e.x = e.x.clamp(0.0, self.body.half_width - 0.1);
+            e.y = e.y.clamp(self.body.bottom, self.roof.top);
+            e.z = e.z.clamp(0.0, self.body.rear + 0.05);
+            e.size = e.size.clamp(0.05, 0.2);
+        }
         self
+    }
+
+    /// Pot d'échappement (à défaut : aux deux coins, en bas)
+    pub(crate) fn exhaust(&self) -> ExhaustDef {
+        self.exhaust.unwrap_or_else(|| {
+            let b = &self.body;
+            ExhaustDef { x: b.half_width * 0.6, y: b.bottom + 0.14, z: b.rear + 0.04, size: 0.11 }
+        })
     }
 
     /// Phares de la voiture (à défaut : aux coins de la carrosserie)
@@ -232,6 +267,7 @@ pub(crate) fn builtin_cars() -> Vec<CarDef> {
         paint,
         rocket_style: rocket,
         lights: builtin_lights(id),
+        exhaust: None,
     };
     let voxel = |prefix: &str, parts: [([f32; 3], [f32; 3]); 8]| CarModelKind::Voxel {
         prefix: prefix.into(),

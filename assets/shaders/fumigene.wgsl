@@ -9,7 +9,7 @@ struct Params {
     sun_dir: vec4<f32>,  // w : côté d'une case
     sun: vec4<f32>,      // w : opacité par mètre
     ambient: vec4<f32>,  // w : blocs affichés par case
-    color: vec4<f32>,    // w : irrégularité des bords
+    more: vec4<f32>,     // irrégularité des bords, opacité des fumées légères devant sa voiture
     lo: vec4<f32>,       // w : distance dégagée devant la caméra
     hi: vec4<f32>,       // w : relief des blocs
 }
@@ -25,6 +25,9 @@ struct Params {
 @group(0) @binding(5) var depth: texture_depth_2d;
 #endif
 
+// couleur et chaleur, multipliées par la densité
+@group(0) @binding(6) var tint: texture_3d<f32>;
+
 const TABLE = vec3<i32>(64, 16, 64);
 
 fn hash(v: vec3<i32>) -> f32 {
@@ -34,14 +37,21 @@ fn hash(v: vec3<i32>) -> f32 {
     return f32((h >> 8u) & 0xffffu) / 65535.0;
 }
 
-// Où est rangé le paquet (-1 : pas de fumée là)
+// Où est rangé le paquet (-1 : pas de fumée là ; -2 : ni dans tout le bloc de
+// 4 x 4 x 4 paquets autour)
 fn slot_of(brick: vec3<i32>) -> i32 {
-    return i32(textureLoad(table, ((brick % TABLE) + TABLE) % TABLE, 0).r) - 1;
+    let n = i32(textureLoad(table, ((brick % TABLE) + TABLE) % TABLE, 0).r);
+    return select(n - 1, -2, n == 65535);
 }
 
-fn density_in(slot: i32, local: vec3<f32>) -> f32 {
+fn place(slot: i32, local: vec3<f32>) -> vec3<f32> {
     let shelf = vec3<f32>(vec3<i32>(slot % 16, (slot / 16) % 16, slot / 256) * 10);
-    return textureSampleLevel(atlas, smooth_sampler, (shelf + 1.0 + local) / vec3<f32>(textureDimensions(atlas)), 0.0).r;
+    return (shelf + 1.0 + local) / vec3<f32>(textureDimensions(atlas));
+}
+
+// Densité, et la part qui est un nuage épais
+fn density_in(slot: i32, local: vec3<f32>) -> vec2<f32> {
+    return textureSampleLevel(atlas, smooth_sampler, place(slot, local), 0.0).rg;
 }
 
 fn density(pos: vec3<f32>) -> f32 {
@@ -51,7 +61,7 @@ fn density(pos: vec3<f32>) -> f32 {
     if slot < 0 {
         return 0.0;
     }
-    return density_in(slot, c - brick * 8.0);
+    return density_in(slot, c - brick * 8.0).r;
 }
 
 @fragment
@@ -101,7 +111,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let brick = floor(pos / brick_size);
         let slot = slot_of(vec3<i32>(brick));
         // rien ici : on saute tout le paquet
-        let size = select(block, brick_size, slot < 0);
+        let size = select(select(block, brick_size, slot < 0), brick_size * 4.0, slot < -1);
         let id = floor(pos / size);
         let away = ((id + ahead) * size - eye) * inv;
         let next = min(away.x, min(away.y, away.z));
@@ -110,16 +120,21 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             let mid = (id + 0.5) * block;
             let r = hash(v);
             let lump = hash(v >> vec3<u32>(1u)) * 0.6 + r * 0.4;
-            let d = density_in(slot, mid / cell - brick * 8.0);
+            let local = mid / cell - brick * 8.0;
+            let dv = density_in(slot, local);
+            let d = dv.x;
             // bords irréguliers : chaque bloc disparaît à sa propre densité
-            let limit = 0.12 + p.color.w * lump;
+            let limit = 0.12 + p.more.x * lump;
             let solid = smoothstep(limit, limit + 0.18, d);
             if solid > 0.0 {
                 let len = min(next, end) - t;
                 // (un bloc entamé d'un coin compte presque comme un bloc entier)
                 var k = 1.0 - exp(-p.sun.w * solid * (len + block * 0.5));
                 // on voit sa voiture dans sa propre fumée
-                k *= mix(0.025, 1.0, smoothstep(clear - 1.0, clear + 0.8, t));
+                // (à travers une fumée légère aussi, mais elle reste visible)
+                let thick = clamp(dv.y / max(d, 0.001), 0.0, 1.0);
+                k *= mix(mix(p.more.y, 0.025, thick), 1.0, smoothstep(clear - 1.0, clear + 0.8, t));
+                k *= mix(smoothstep(1.2, 5.0, t), 1.0, thick);
                 // lumière : face du bloc, et fumée entre lui et le soleil
                 let s = p.sun_dir.xyz;
                 // (pas la peine de l'affiner pour un bloc qu'on devine à peine)
@@ -136,7 +151,12 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
                 let edge = min(on, 1.0 - on) + abs(normal);
                 let rim = smoothstep(0.0, 0.10, min(edge.x, min(edge.y, edge.z)));
                 let ink = 1.0 - p.hi.w * (1.0 - rim) * smoothstep(40.0, 12.0, t);
-                let lit = p.color.rgb * (0.94 + 0.12 * r) * ink * (p.ambient.rgb * 0.75 * sky + p.sun.rgb * 0.62 * sunny);
+                let look = textureSampleLevel(tint, smooth_sampler, place(slot, local), 0.0) / max(d, 0.004);
+                let own = pow(clamp(look.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2));
+                var lit = own * (0.94 + 0.12 * r) * ink * (p.ambient.rgb * 0.75 * sky + p.sun.rgb * 0.62 * sunny);
+                // braises : la fumée encore brûlante rougeoie
+                let glow = clamp((look.a - 0.35 + 0.25 * (r - 0.5)) * 1.6, 0.0, 1.0);
+                lit = mix(lit, pow(clamp(vec3<f32>(glow * 2.4, glow * 1.5 - 0.15, glow * 1.6 - 0.9), vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2)), min(glow * 1.5, 1.0));
                 color += lit * k * seen;
                 seen *= 1.0 - k;
             }

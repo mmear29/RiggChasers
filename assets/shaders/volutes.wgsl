@@ -3,7 +3,7 @@
 //
 // Planche (8 x 8 images) : R = écart de lumière droite - gauche, V = lumière
 // reçue d'en haut, B = chaleur, A = opacité. Une couche par effet :
-// 0 explosion, 1 bouffée.
+// 0 à 3 explosions, 4 bouffée, 5 à 7 flammes d'échappement (en boucle).
 
 #import bevy_pbr::mesh_view_bindings::view
 
@@ -13,6 +13,8 @@ struct VoluteParams {
     sun: vec4<f32>,
     ambient: vec4<f32>,
 };
+
+const PUFF = 4;
 
 @group(2) @binding(0) var<uniform> p: VoluteParams;
 @group(2) @binding(1) var sheets: texture_2d_array<f32>;
@@ -24,9 +26,12 @@ struct Vertex {
     @location(1) corner: vec2<f32>,
     // image (à virgule), couche
     @location(2) frame: vec2<f32>,
-    // côté (négatif : retournée), rotation, nombre de gros carrés
+    // côté (négatif : retournée), rotation, nombre de gros carrés, feu seulement
+    // (pour une flamme : largeur pour une longueur de 1)
     @location(3) shape: vec4<f32>,
     @location(4) tint: vec4<f32>,
+    // flamme : sa direction
+    @location(5) axis: vec3<f32>,
 };
 
 struct Inter {
@@ -36,6 +41,7 @@ struct Inter {
     @location(2) @interpolate(flat) tint: vec4<f32>,
     // soleil vu dans l'image : droite, haut, vers la caméra ; gros carrés
     @location(3) @interpolate(flat) sun: vec4<f32>,
+    @location(4) @interpolate(flat) fire_only: f32,
 };
 
 @vertex
@@ -45,7 +51,16 @@ fn vertex(v: Vertex) -> Inter {
     var right = view.world_from_view[0].xyz;
     var up = view.world_from_view[1].xyz;
     var corner = v.corner;
-    if (v.frame.y < 0.5) {
+    let layer = i32(v.frame.y + 0.5);
+    if (layer > PUFF) {
+        // la flamme suit son pot, tournée le plus possible vers la caméra ;
+        // vue dans l'axe, on lui garde quand même un peu de longueur
+        let flat = v.axis - to_cam * dot(v.axis, to_cam);
+        let long = length(flat);
+        up = flat / max(long, 0.001) * max(long, 0.72);
+        right = normalize(cross(up, to_cam) + vec3(1e-5, 0.0, 0.0));
+        corner = vec2(corner.x * v.shape.w, corner.y + 0.43);
+    } else if (layer < PUFF) {
         // l'explosion reste debout, posée au sol
         up = vec3(0.0, 1.0, 0.0);
         right = normalize(cross(up, to_cam) + vec3(1e-5, 0.0, 0.0));
@@ -63,7 +78,16 @@ fn vertex(v: Vertex) -> Inter {
     out.position = view.clip_from_world * vec4(world, 1.0);
     // un peu en avant dans la profondeur : le volume enveloppe la voiture et
     // n'est pas coupé net par le sol
-    let near = view.clip_from_world * vec4(world + to_cam * min(size * 0.22, 1.6), 1.0);
+    var ahead = min(size * 0.22, 1.6);
+    if (layer < PUFF && v.shape.w > 0.5) {
+        // (le feu perce à travers sa fumée)
+        ahead = size * 0.42;
+    }
+    if (layer > PUFF) {
+        // (une flamme qui vient vers la caméra est vraiment devant le sol)
+        ahead = 0.25 + max(dot(v.axis, to_cam), 0.0) * max(corner.y, 0.0) * size;
+    }
+    let near = view.clip_from_world * vec4(world + to_cam * ahead, 1.0);
     if (near.w > 0.1) {
         out.position.z = near.z / near.w * out.position.w;
     }
@@ -71,6 +95,7 @@ fn vertex(v: Vertex) -> Inter {
     out.uv = vec2(v.corner.x * side + 0.5, 0.5 - v.corner.y);
     out.frame = v.frame;
     out.tint = v.tint;
+    out.fire_only = v.shape.w;
     out.sun = vec4(dot(p.sun_dir.xyz, right) * side, dot(p.sun_dir.xyz, up), dot(p.sun_dir.xyz, to_cam), v.shape.z);
     return out;
 }
@@ -78,26 +103,51 @@ fn vertex(v: Vertex) -> Inter {
 fn image(uv: vec2<f32>, n: f32, layer: i32, lod: f32) -> vec4<f32> {
     let i = clamp(n, 0.0, 63.0);
     // (à un demi-pixel des bords : pas de débordement sur l'image voisine)
-    let e = 0.5 * exp2(lod) / 256.0;
+    // (`lod` compte en images de 256 pixels ; elles peuvent être plus petites)
+    let px = f32(textureDimensions(sheets).x) / 8.0;
+    let l = max(lod - log2(256.0 / px), 0.0);
+    let e = 0.5 * exp2(l) / px;
     let q = (vec2(i % 8.0, floor(i / 8.0)) + clamp(uv, vec2(e), vec2(1.0 - e))) / 8.0;
-    return textureSampleLevel(sheets, sheets_sampler, q, layer, lod);
+    return textureSampleLevel(sheets, sheets_sampler, q, layer, l);
 }
 
 fn linear(c: vec3<f32>) -> vec3<f32> {
     return pow(c, vec3(2.2));
 }
 
+// Une flamme a un cœur clair et des bords orangés, parcourus de langues qui
+// filent vers la pointe ; la droite a des anneaux de tuyère de fusée
+fn jet_heat(uv: vec2<f32>, cells: vec2<f32>, n: f32, layer: i32, g: f32) -> f32 {
+    // flou autour du carré : faible près des bords
+    let i = floor(n);
+    let around = image(uv, i, layer, 4.0).b * 0.5 + image(uv, i, layer, 5.0).b * 0.5;
+    let core = smoothstep(0.10, 0.62, around);
+    // (des tours entiers en 64 images : la boucle ne se voit pas)
+    let turn = n / 64.0 * 6.2832;
+    let x = (uv.x - 0.5) * 34.0;
+    let y = uv.y * 26.0;
+    let tongues = sin(y + turn * 7.0 + 2.2 * sin(x * 0.9 + turn * 2.0)) * sin(x * 1.3 + 1.6 * sin(y * 0.55 + turn * 4.0));
+    var k = g * (0.42 + 0.58 * core) + 0.20 * tongues * (1.0 - 0.55 * core);
+    if (layer == PUFF + 1) {
+        k += 0.16 * sin(uv.y * 44.0) * core;
+    }
+    return clamp(round(k * 10.0) / 10.0, 0.12, 1.0);
+}
+
 @fragment
 fn fragment(in: Inter) -> @location(0) vec4<f32> {
     let voxel = p.sun_dir.w > 1.5;
     let layer = i32(in.frame.y + 0.5);
+    let jet = layer > PUFF;
+    // (gros carrés en largeur et en hauteur : une flamme est étroite)
+    let cells = vec2(select(in.sun.w, max(round(in.sun.w * in.fire_only), 4.0), jet), in.sun.w);
     let texel = max(length(dpdx(in.uv)), length(dpdy(in.uv))) * 256.0;
     var lod = clamp(log2(max(texel, 1e-3)), 0.0, 4.0);
     var uv = in.uv;
     var bevel = 1.0;
     if (voxel) {
-        let q = in.uv * in.sun.w;
-        uv = (floor(q) + 0.5) / in.sun.w;
+        let q = in.uv * cells;
+        uv = (floor(q) + 0.5) / cells;
         lod = clamp(log2(256.0 / in.sun.w), 0.0, 4.0);
         // arête de chaque bloc : claire en haut, sombre en bas (de près)
         let f = fract(q);
@@ -106,7 +156,7 @@ fn fragment(in: Inter) -> @location(0) vec4<f32> {
     }
     let n = floor(in.frame.x);
     let a = image(uv, n, layer, lod);
-    let b = image(uv, n + 1.0, layer, lod);
+    let b = image(uv, select(n + 1.0, (n + 1.0) % 64.0, jet), layer, lod);
     // mélange des deux images voisines, pesé par leur opacité
     let t = in.frame.x - n;
     let w = vec2(a.a * (1.0 - t), b.a * t) + 1e-5;
@@ -117,22 +167,29 @@ fn fragment(in: Inter) -> @location(0) vec4<f32> {
     var heat = c.b;
     if (voxel) {
         // peu de teintes, bords francs ; elle s'efface bloc par bloc
-        let bite = fract(sin(dot(floor(uv * in.sun.w), vec2(12.99, 78.23))) * 43758.5);
+        let bite = fract(sin(dot(floor(uv * cells), vec2(12.99, 78.23))) * 43758.5);
         if (alpha * in.tint.a < 0.18 + 0.30 * bite) {
             discard;
         }
-        alpha = select(0.80, 0.96, layer == 0);
+        alpha = select(0.96, 0.80, layer == PUFF);
         side = round(side * 6.0) / 6.0;
         top = round(top * 5.0) / 5.0;
         heat = round(heat * 9.0) / 9.0;
         // (pas de grands aplats rouge sombre : c'est déjà de la fumée)
         heat = select(0.0, heat, heat > 0.28);
+        // feu seulement : les blocs froids s'en vont (la fumée est ailleurs)
+        if (heat == 0.0 && (jet || in.fire_only > 0.5)) {
+            discard;
+        }
     } else {
         // les parties fines s'en vont les premières : elle s'effiloche
         let gone = 1.0 - in.tint.a;
         alpha = smoothstep(gone * 0.55, 1.0, alpha + gone * 0.05) * in.tint.a;
         if (alpha < 0.004) {
             discard;
+        }
+        if (jet || in.fire_only > 0.5) {
+            alpha *= smoothstep(0.12, 0.35, heat);
         }
     }
     // soleil : de côté, d'en haut ou d'en bas, de face, à contre-jour
@@ -142,10 +199,18 @@ fn fragment(in: Inter) -> @location(0) vec4<f32> {
         + max(s.y, 0.0) * top + max(-s.y, 0.0) * 0.25
         + max(s.z, 0.0) * 0.55 + max(-s.z, 0.0) * (1.0 - alpha) * 0.9;
     var col = in.tint.rgb * bevel * (p.ambient.rgb * (0.35 + 0.65 * top) + p.sun.rgb * lit * 1.5);
-    if (layer == 0) {
+    if (layer != PUFF) {
         // feu : rouge sombre, orange, jaune, blanc
-        let g = clamp((heat - 0.10) * 2.1, 0.0, 1.0);
-        let fire = linear(clamp(vec3(g * 2.6, g * 1.6 - 0.12, g * 1.9 - 0.85), vec3(0.0), vec3(1.0)));
+        var g = clamp((heat - 0.10) * 2.1, 0.0, 1.0);
+        if (jet) {
+            g = jet_heat(uv, cells, in.frame.x, layer, g);
+        }
+        var fire = linear(clamp(vec3(g * 2.6, g * 1.6 - 0.12, g * 1.9 - 0.85), vec3(0.0), vec3(1.0)));
+        if (jet) {
+            // dard bleuté à la sortie du pot, plus long sur la flamme droite
+            let base = select(0.80, 0.66, layer == PUFF + 1);
+            fire = mix(fire, vec3(0.16, 0.42, 1.0) * (0.35 + 0.65 * g), smoothstep(base, 0.93, uv.y) * 0.8);
+        }
         col = max(col * (1.0 - g), fire * mix(bevel, 1.0, 0.5));
         alpha = max(alpha, min(alpha * (1.0 + g), 1.0));
     }

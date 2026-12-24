@@ -301,6 +301,6 @@ pub(crate) fn ramp_grooves(mut ground: ResMut<Ground>, mut last: Local<[Option<V
         if dist < 1e-3 || dist > 3.0 {
             continue;
         }
-        ground.terrain.dig(p.x, p.y, RAMP_STRIP_W * 0.45, dist * RAMP_GROOVE_PER_METER.get(), 0.14, dist * 1.2, 0.0);
+        ground.terrain.dig(p.x, p.y, ramp_strip_w() * 0.45, dist * RAMP_GROOVE_PER_METER.get(), 0.14, dist * 1.2, 0.0);
     }
 }

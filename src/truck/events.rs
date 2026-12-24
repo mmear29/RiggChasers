@@ -69,14 +69,6 @@ pub(crate) struct TowCrate {
 #[derive(Component)]
 pub(crate) struct TowCable(usize);
 
-/// Une bouffée de fumée lourde
-#[derive(Component)]
-pub(crate) struct HeavySmoke {
-    age: f32,
-    vel: Vec3,
-    size: f32,
-}
-
 /// Ce qui appartient à l'événement en cours (retiré à la fin)
 #[derive(Component)]
 pub(crate) struct TruckEventThing;
@@ -566,13 +558,10 @@ fn crate_contact(car: &Transform, dims: &CarDims, p: Vec3, r: f32) -> Option<(Ve
 /// régulièrement, selon l'événement en cours
 pub(crate) fn truck_event_emitters(
     time: Res<Time>,
-    mut commands: Commands,
     mut ev: ResMut<TruckEvent>,
     mut net: ResMut<Net>,
     ground: Res<Ground>,
-    fx: Res<FxAssets>,
-    mut smoke_mat: Local<Option<Handle<StandardMaterial>>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut smoke: SmokeMaker,
     mut seed: Local<u32>,
 ) {
     let dt = time.delta_secs();
@@ -585,16 +574,6 @@ pub(crate) fn truck_event_emitters(
     let right = Vec3::new(obs.right().x, 0.0, obs.right().y);
     match kind {
         TruckEventKind::Fumee => {
-            let mat = smoke_mat
-                .get_or_insert_with(|| {
-                    materials.add(StandardMaterial {
-                        base_color: Color::srgba(0.32, 0.32, 0.34, 0.88),
-                        alpha_mode: AlphaMode::Blend,
-                        perceptual_roughness: 1.0,
-                        ..default()
-                    })
-                })
-                .clone();
             ev.smoke_timer -= dt;
             while ev.smoke_timer <= 0.0 {
                 ev.smoke_timer += TRUCK_SMOKE_EVERY.get();
@@ -607,13 +586,7 @@ pub(crate) fn truck_event_emitters(
                 let vel = -fwd * (1.0 + rand01(&mut seed) * 2.0)
                     + right * ((rand01(&mut seed) - 0.5) * 3.0)
                     - Vec3::Y * (0.3 + rand01(&mut seed) * 0.5);
-                commands.spawn((
-                    Mesh3d(fx.smoke_mesh.clone()),
-                    MeshMaterial3d(mat.clone()),
-                    Transform::from_translation(p).with_scale(Vec3::splat(1.0)),
-                    HeavySmoke { age: 0.0, vel, size: TRUCK_SMOKE_SIZE.get() * (0.8 + rand01(&mut seed) * 0.5) },
-                    bevy::pbr::NotShadowCaster,
-                ));
+                smoke.puff(SmokeKind::TruckCloud, p, vel + fwd * 3.0, 0.8 + rand01(&mut seed) * 0.4);
             }
         }
         TruckEventKind::Huile => {
@@ -628,36 +601,6 @@ pub(crate) fn truck_event_emitters(
             }
         }
         TruckEventKind::Caisse => {}
-    }
-}
-
-/// La fumée lourde s'étale, retombe au sol et se dissipe vite
-pub(crate) fn animate_heavy_smoke(
-    time: Res<Time>,
-    mut commands: Commands,
-    ground: Res<Ground>,
-    mut q: Query<(Entity, &mut HeavySmoke, &mut Transform)>,
-) {
-    let dt = time.delta_secs();
-    for (e, mut s, mut tf) in &mut q {
-        s.age += dt;
-        let k = s.age / TRUCK_SMOKE_LIFE.get();
-        if k >= 1.0 {
-            commands.entity(e).despawn();
-            continue;
-        }
-        let v = s.vel;
-        tf.translation += v * dt;
-        s.vel *= (-1.5 * dt).exp();
-        let floor = ground.terrain.height(tf.translation.x, tf.translation.z) + 0.3;
-        if tf.translation.y < floor {
-            tf.translation.y = floor;
-        }
-        // gonfle vite, puis fond (elle se dissipe rapidement)
-        let grow = (k / 0.25).min(1.0);
-        let fade = if k > 0.6 { 1.0 - (k - 0.6) / 0.4 } else { 1.0 };
-        let sz = s.size * (0.4 + 0.6 * grow) * fade;
-        tf.scale = Vec3::new(sz, sz * 0.6, sz);
     }
 }
 

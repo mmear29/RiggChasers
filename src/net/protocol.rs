@@ -296,6 +296,6 @@ pub(crate) fn status_base(s: f32) -> f32 {
 }
 
 /// État des pièces codé dans le statut réseau d'une voiture
-pub(crate) fn damage_mask_of(s: f32) -> u8 {
-    ((s / 10.0).floor().max(0.0) as u8) & DMG_ALL
+pub(crate) fn damage_mask_of(s: f32) -> u16 {
+    ((s / 10.0).floor().max(0.0) as u16) & DMG_ALL
 }

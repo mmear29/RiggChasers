@@ -351,7 +351,11 @@ pub(crate) fn spawn_shockwaves(
     assets: Res<ShieldAssets>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     requests: Query<(Entity, &ShockwaveRequest)>,
+    graphics: Res<Graphics>,
 ) {
+    if graphics.smoke == SmokeSystem::Volumes {
+        return; // (de la vraie fumée : `ram_clouds`)
+    }
     for (e, r) in &requests {
         commands.entity(e).despawn();
         let axis = r.axis.normalize_or(Vec3::X);

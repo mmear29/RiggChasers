@@ -11,6 +11,11 @@ pub(crate) fn ramp_tip(angle: f32) -> (f32, f32) {
     )
 }
 
+/// Largeur des planches (m) : celle du modèle voxel, élargie
+pub(crate) fn ramp_strip_w() -> f32 {
+    0.75 * RAMP_WIDTH_SCALE.get()
+}
+
 /// Une des deux rampes articulées du camion (côté -1 = gauche, +1 = droite)
 #[derive(Component)]
 pub(crate) struct TruckRamp {
@@ -18,6 +23,8 @@ pub(crate) struct TruckRamp {
     pub(crate) side: f32,
     pub(crate) angle: f32,
     pub(crate) ang_vel: f32,
+    /// Étincelles en attente (elles sortent une par une)
+    pub(crate) sparks: f32,
 }
 
 /// Transform local d'une rampe pour un angle donné : la planche (modèle
@@ -28,7 +35,7 @@ pub(crate) fn ramp_transform(side: f32, angle: f32) -> Transform {
     let hinge = Vec3::new(side * RAMP_STRIP_X, TRUCK_BED_HEIGHT, -TRUCK_RAMP_LEN);
     Transform::from_translation(hinge)
         .with_rotation(Quat::from_rotation_x(angle))
-        .with_scale(Vec3::new(RAMP_WIDTH_SCALE, 1.0, 1.0))
+        .with_scale(Vec3::new(RAMP_WIDTH_SCALE.get(), 1.0, 1.0))
 }
 
 /// Physique propre à chaque rampe : un levier articulé qui tombe sous son
@@ -41,6 +48,9 @@ pub(crate) fn update_truck_ramps(
     mut truck_q: Query<(Entity, &Transform, &mut Truck), Without<TruckRamp>>,
     mut ramps: Query<(&Parent, &mut Transform, &mut TruckRamp)>,
     cars: Query<(&Transform, &CarModel), (Without<TruckRamp>, Without<Truck>)>,
+    mut commands: Commands,
+    fx: Res<FxAssets>,
+    mut seed: Local<u32>,
 ) {
     let Ok((truck_entity, truck_tf, mut truck)) = truck_q.get_single_mut() else { return };
     // Caisses des voitures (dans le repère du camion) qui peuvent se trouver
@@ -103,7 +113,7 @@ pub(crate) fn update_truck_ramps(
                 for i in 1..=8 {
                     let s_len = RAMP_STRIP_LEN * i as f32 / 8.0;
                     for dx in [-0.5_f32, 0.0, 0.5] {
-                        let local = hinge + dir * s_len + Vec3::X * (dx * RAMP_STRIP_W) - nrm * RAMP_PHYS_THICK;
+                        let local = hinge + dir * s_len + Vec3::X * (dx * ramp_strip_w()) - nrm * RAMP_PHYS_THICK;
                         let world = truck_tf.transform_point(local);
                         let q = inv_rot * (world - ctf.translation);
                         let in_body = q.x.abs() < hw && q.y > bot && q.y < top && q.z > zf.min(zr) && q.z < zf.max(zr);
@@ -144,6 +154,33 @@ pub(crate) fn update_truck_ramps(
             ramp.angle = lo;
             // planche lourde : elle se pose et reste posée, sans rebond
             ramp.ang_vel = 0.0;
+        }
+        // Elle racle un tremplin : des étincelles, et une gerbe quand elle
+        // tape le haut de la planche avant de retomber
+        let hinge_w = |s: f32| truck_tf.transform_point(Vec3::new(side * RAMP_STRIP_X, TRUCK_BED_HEIGHT - s * ramp.angle.sin(), -TRUCK_RAMP_LEN + s * ramp.angle.cos()));
+        let touch = (1..=8)
+            .map(|k| hinge_w(RAMP_STRIP_LEN * k as f32 / 8.0))
+            .filter_map(|w| deck_height(&decks, w.xz()).map(|d| (w, d)))
+            .find(|(w, d)| w.y - d < 0.06);
+        match touch {
+            Some((w, d)) if truck.speed > 1.0 => {
+                let back = truck_tf.rotation * Vec3::new(0.0, 1.5, truck.speed * 0.45);
+                // (près du bout du tremplin : il n'y en a plus un mètre devant)
+                let ahead = w + truck_tf.rotation * Vec3::NEG_Z;
+                let edge = deck_height(&decks, ahead.xz()).is_none();
+                if ramp.sparks < 0.0 && edge {
+                    spark_burst(&mut commands, &fx, w.with_y(d + 0.05), back, TRUCK_SPARKS.get() as usize, &mut seed);
+                    ramp.sparks = 0.0;
+                }
+                ramp.sparks = ramp.sparks.min(1.0) + TRUCK_SPARKS.get() * dt * if edge { 4.0 } else { 0.8 };
+                if ramp.sparks >= 1.0 {
+                    let across = truck_tf.rotation * Vec3::X * ((rand01(&mut seed) - 0.5) * ramp_strip_w());
+                    spark_burst(&mut commands, &fx, w.with_y(d + 0.05) + across, back, ramp.sparks as usize, &mut seed);
+                    ramp.sparks = 0.0;
+                }
+            }
+            // (négatif : la prochaine touche au bout fera une gerbe)
+            _ => ramp.sparks = -1.0,
         }
         *tf = ramp_transform(ramp.side, ramp.angle);
         truck.ramp_angles[ramp.index] = ramp.angle;

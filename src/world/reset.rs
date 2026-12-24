@@ -18,13 +18,12 @@ type Junk2 = Or<(
     With<Spark>,
     With<OilVisual>,
     With<RocketVisual>,
-    With<RocketTrail>,
-    With<HeavySmoke>,
     With<crate::camera::SpeedStreak>,
     With<RegenVoxel>,
     With<RegenFlash>,
     With<Volute>,
     With<BoomGlow>,
+    With<BoomCloud>,
 )>;
 
 /// Détecte le changement de partie (`MatchSetup::epoch`) et nettoie tout.

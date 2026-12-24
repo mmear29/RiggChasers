@@ -10,6 +10,7 @@
 //!   traces de pneus)
 //! - E : décor fixe gardé seulement en mémoire graphique
 //! - G : relief du sol en parallax (world/surface.rs)
+//! - H : fumées en volumes, en images ou en boules (fx/smoke.rs)
 //! - F : qualité (Basse / Moyenne / Haute) qui règle tout d'un coup, et
 //!   anticrénelage
 
@@ -42,6 +43,8 @@ pub(crate) struct Graphics {
     pub(crate) antialiasing: bool,
     /// G : relief du sol en parallax (cailloux, boue) près de la caméra
     pub(crate) parallax: bool,
+    /// H : comment les fumées sont faites (fx/smoke.rs)
+    pub(crate) smoke: SmokeSystem,
 }
 
 /// Niveaux de qualité : chacun règle toutes les options
@@ -74,6 +77,7 @@ impl Quality {
                 gpu_only_meshes: true,
                 antialiasing: false,
                 parallax: false,
+                smoke: SmokeSystem::Images,
             },
             Quality::Moyenne => Graphics {
                 vsync: true,
@@ -84,6 +88,7 @@ impl Quality {
                 gpu_only_meshes: true,
                 antialiasing: true,
                 parallax: false,
+                smoke: SmokeSystem::Volumes,
             },
             Quality::Haute => Graphics {
                 vsync: true,
@@ -94,6 +99,7 @@ impl Quality {
                 gpu_only_meshes: true,
                 antialiasing: true,
                 parallax: true,
+                smoke: SmokeSystem::Volumes,
             },
         }
     }

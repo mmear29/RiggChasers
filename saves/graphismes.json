@@ -6,5 +6,6 @@
   "view_distance": false,
   "gpu_only_meshes": true,
   "antialiasing": true,
-  "parallax": true
+  "parallax": true,
+  "smoke": "Volumes"
 }

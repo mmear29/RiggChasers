@@ -78,8 +78,8 @@ pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_ang
         segments.push(ObstacleSegment {
             u_start: u_tip,
             u_end: TRUCK_RAMP_LEN,
-            v_min: c - RAMP_STRIP_W / 2.0,
-            v_max: c + RAMP_STRIP_W / 2.0,
+            v_min: c - ramp_strip_w() / 2.0,
+            v_max: c + ramp_strip_w() / 2.0,
             h_start: h_tip,
             h_end: TRUCK_BED_HEIGHT,
             thickness: RAMP_PHYS_THICK,
@@ -111,6 +111,7 @@ pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_ang
         solid: true,
         inside: false,
     });
+    segments.extend(super::stacks::stack_segments());
     let (anchor, yaw, _, _) = truck_pose(angle);
     let (lin_vel, angular_velocity) = truck_motion(angle, TRUCK_SPEED.get());
     Obstacle {
@@ -136,7 +137,7 @@ pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_ang
 /// direction dans le monde.
 /// Le camion porte-voitures bleu modélisé en voxels dans Blender : la caisse
 /// (plateau + cabine), une roue réutilisée 6 fois et une planche réutilisée 2 fois.
-pub(crate) fn spawn_truck(commands: &mut Commands, asset_server: &AssetServer) {
+pub(crate) fn spawn_truck(commands: &mut Commands, asset_server: &AssetServer, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
     let body_scene: Handle<Scene> = asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/camion_caisse.glb"));
     let wheel_scene: Handle<Scene> = asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/camion_roue.glb"));
     let ramp_scene: Handle<Scene> = asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/camion_rampe.glb"));
@@ -173,13 +174,14 @@ pub(crate) fn spawn_truck(commands: &mut Commands, asset_server: &AssetServer) {
         .with_children(|p| {
             // La caisse : plateau et cabine (origine du modèle = bout arrière, au sol)
             p.spawn((SceneRoot(body_scene), Transform::default()));
+            super::stacks::spawn_stacks(p, meshes, materials);
 
             // Les deux rampes articulées (planches), une par côté
             for (index, side) in [-1.0_f32, 1.0].into_iter().enumerate() {
                 p.spawn((
                     SceneRoot(ramp_scene.clone()),
                     ramp_transform(side, RAMP_REST_ANGLE.get()),
-                    TruckRamp { index, side, angle: RAMP_REST_ANGLE.get(), ang_vel: 0.0 },
+                    TruckRamp { index, side, angle: RAMP_REST_ANGLE.get(), ang_vel: 0.0, sparks: -1.0 },
                 ));
             }
 
@@ -333,9 +335,8 @@ pub(crate) fn update_truck(
     mut ground: ResMut<Ground>,
     net: Res<Net>,
     settings: Res<Settings>,
-    fx: Res<FxAssets>,
+    mut smoke: SmokeMaker,
     event: Res<TruckEvent>,
-    mut commands: Commands,
     mut smoke_timer: Local<f32>,
     mut q: Query<(&mut Transform, &mut Truck, &mut SpinSpeed)>,
 ) {
@@ -473,7 +474,7 @@ pub(crate) fn update_truck(
         for side in [-1.0_f32, 1.0] {
             let p = anchor + fwd * (TRUCK_RAMP_LEN + TRUCK_BED_LEN * 0.5) + right * (side * (TRUCK_HALF_WIDTH + 0.17));
             let pos = Vec3::new(p.x, base_y + 0.3, p.y);
-            spawn_tire_smoke(&mut commands, &fx, pos, Vec3::new(-fwd.x, 0.4, -fwd.y));
+            smoke.puff(SmokeKind::Tire, pos, Vec3::new(-fwd.x, 0.4, -fwd.y), 1.0);
         }
     }
 }

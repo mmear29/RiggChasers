@@ -15,6 +15,7 @@
 //! élément du Workshop = un dossier de fichiers).
 
 pub(crate) mod car;
+pub(crate) mod voxels;
 pub(crate) mod identity;
 pub(crate) mod mode;
 pub(crate) mod profile;

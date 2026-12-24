@@ -8,7 +8,7 @@
 //! plus près. La lumière du soleil et du ciel est dans
 //! assets/shaders/volutes.wgsl.
 //!
-//! Réglage `VOLUTE_STYLE` : 0 = anciennes boules, 1 = réaliste, 2 = voxel.
+//! Réglage `VOLUTE_STYLE` : 1 = réaliste, 2 = voxel.
 
 use crate::world::surface::layered;
 use crate::*;
@@ -19,7 +19,19 @@ use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, Shade
 use bevy::render::view::NoFrustumCulling;
 
 /// Les planches, dans l'ordre de [`Sheet`]
-const SHEETS: [&str; 2] = ["textures/volutes_explosion.png", "textures/volutes_bouffee.png"];
+const SHEETS: [&str; 8] = [
+    "textures/volutes_explosion.png",
+    "textures/volutes_gerbe.png",
+    "textures/volutes_chapelet.png",
+    "textures/volutes_couronne.png",
+    "textures/volutes_bouffee.png",
+    "textures/volutes_jet_droit.png",
+    "textures/volutes_jet_fou.png",
+    "textures/volutes_jet_pulse.png",
+];
+/// Explosions et flammes de pot différentes : une est tirée au sort à chaque fois
+pub(crate) const BOOMS: u8 = 4;
+pub(crate) const JETS: u8 = 3;
 const FRAMES: f32 = 63.0;
 /// Les images d'une planche sont plus serrées au début (comme dans l'outil)
 const PACE: f32 = 1.4;
@@ -28,10 +40,24 @@ const MAX: usize = 400;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Sheet {
-    /// Boule de feu qui monte en champignon, posée au sol (`pos` : le sol)
-    Explosion,
+    /// Une des explosions, posée au sol (`pos` : le sol)
+    Explosion(u8),
     /// Une bouffée de fumée (`pos` : son milieu)
     Puff,
+    /// Flamme en boucle qui sort de `pos` dans la direction `axis`, deux fois
+    /// moins large que longue ; elle ne s'arrête que si on la retire
+    Jet(u8),
+}
+
+impl Sheet {
+    /// Sa couche dans la texture
+    fn layer(self) -> f32 {
+        (match self {
+            Sheet::Explosion(k) => k % BOOMS,
+            Sheet::Puff => BOOMS,
+            Sheet::Jet(k) => BOOMS + 1 + k % JETS,
+        }) as f32
+    }
 }
 
 #[derive(Component, Clone)]
@@ -48,13 +74,17 @@ pub(crate) struct Volute {
     pub(crate) flip: bool,
     pub(crate) tint: Vec3,
     pub(crate) opacity: f32,
+    pub(crate) axis: Vec3,
+    /// Explosion : seulement le feu (la fumée est faite en volume)
+    pub(crate) fire_only: bool,
 }
 
 impl Volute {
-    pub(crate) fn explosion(ground: Vec3, power: f32, seed: u32) -> Self {
+    /// `kind` : laquelle des explosions (0 à `BOOMS` - 1)
+    pub(crate) fn explosion(kind: u8, ground: Vec3, power: f32, seed: u32) -> Self {
         let size = VOLUTE_BOOM_SIZE.get() * power;
         Volute {
-            sheet: Sheet::Explosion,
+            sheet: Sheet::Explosion(kind),
             pos: ground,
             drift: Vec3::ZERO,
             age: 0.0,
@@ -64,7 +94,14 @@ impl Volute {
             flip: seed % 2 == 0,
             tint: Vec3::splat(0.075),
             opacity: 1.0,
+            axis: Vec3::ZERO,
+            fire_only: false,
         }
+    }
+    /// Flamme d'un pot d'échappement ; place, direction et taille sont à
+    /// donner à chaque image
+    pub(crate) fn jet(kind: u8, phase: f32) -> Self {
+        Volute { sheet: Sheet::Jet(kind), age: phase, life: f32::MAX, flip: phase > 0.5, ..Self::explosion(0, Vec3::ZERO, 1.0, 0) }
     }
     /// Une bouffée ; `seed` en change la forme
     pub(crate) fn puff(pos: Vec3, drift: Vec3, seed: u32) -> Self {
@@ -75,12 +112,14 @@ impl Volute {
             pos,
             drift,
             age: 0.0,
-            life: VOLUTE_SMOKE_LIFE.get() * k,
+            life: 1.9 * k,
             size: (1.3 * k, VOLUTE_SMOKE_SIZE.get() * k),
             turn: (r(2) - 0.5) * 1.6,
             flip: r(3) < 0.5,
             tint: Vec3::splat(0.05),
             opacity: 0.85,
+            axis: Vec3::ZERO,
+            fire_only: false,
         }
     }
 }
@@ -92,8 +131,9 @@ pub(crate) struct BoomGlow {
     power: f32,
 }
 
-pub(crate) fn spawn_boom_volute(commands: &mut Commands, ground: Vec3, power: f32, seed: u32) {
-    commands.spawn(Volute::explosion(ground, power, seed));
+pub(crate) fn spawn_boom_volute(commands: &mut Commands, ground: Vec3, power: f32, seed: &mut u32, fire_only: bool) {
+    let kind = (rand01(seed) * BOOMS as f32) as u8 % BOOMS;
+    commands.spawn(Volute { fire_only, ..Volute::explosion(kind, ground, power, *seed >> 8) });
     commands.spawn((
         PointLight { color: Color::srgb(1.0, 0.62, 0.25), intensity: 0.0, range: 24.0 * power, shadows_enabled: false, ..default() },
         Transform::from_translation(ground + Vec3::Y * 2.0 * power),
@@ -123,7 +163,21 @@ pub(crate) struct VoluteParams {
     ambient: Vec4,
 }
 
+/// Style voxel : les blocs sont francs, ils cachent ce qui est derrière eux
+/// (la fumée en volume se mêle ainsi vraiment aux flammes)
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct VoluteKey {
+    solid: bool,
+}
+
+impl From<&VoluteMaterial> for VoluteKey {
+    fn from(m: &VoluteMaterial) -> Self {
+        VoluteKey { solid: m.params.sun_dir.w > 1.5 }
+    }
+}
+
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
+#[bind_group_data(VoluteKey)]
 pub(crate) struct VoluteMaterial {
     #[uniform(0)]
     params: VoluteParams,
@@ -142,14 +196,18 @@ impl Material for VoluteMaterial {
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Blend
     }
-    fn specialize(_: &MaterialPipeline<Self>, d: &mut RenderPipelineDescriptor, layout: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+    fn specialize(_: &MaterialPipeline<Self>, d: &mut RenderPipelineDescriptor, layout: &MeshVertexBufferLayoutRef, key: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         d.vertex.buffers = vec![layout.0.get_layout(&[
             Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
             Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
             Mesh::ATTRIBUTE_UV_1.at_shader_location(2),
             Mesh::ATTRIBUTE_TANGENT.at_shader_location(3),
             Mesh::ATTRIBUTE_COLOR.at_shader_location(4),
+            Mesh::ATTRIBUTE_NORMAL.at_shader_location(5),
         ])?];
+        if let Some(depth) = d.depth_stencil.as_mut().filter(|_| key.bind_group_data.solid) {
+            depth.depth_write_enabled = true;
+        }
         d.primitive.cull_mode = None;
         Ok(())
     }
@@ -174,21 +232,30 @@ fn empty_mesh() -> Mesh {
 /// écarte face à la caméra (chaque caméra a sa vue, le reflet de la vitrine aussi)
 fn fill(mut mesh: Mesh, list: &[&Volute]) -> Mesh {
     let n = list.len().max(1) * 4;
-    let (mut pos, mut corner, mut frame, mut shape, mut tint) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
+    let (mut pos, mut corner, mut frame, mut shape, mut tint, mut axis) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
     let pixel = VOLUTE_PIXEL.get().max(0.02);
     for v in list {
         let k = (v.age / v.life).clamp(0.0, 1.0);
         let size = v.size.0 + (v.size.1 - v.size.0) * (1.0 - (1.0 - k) * (1.0 - k));
         // (nombre de gros carrés fixe pendant toute la vie de la volute : ils
         // ne glissent pas les uns sur les autres)
-        let cells = ((v.size.0 + v.size.1) * 0.5 / pixel).round().clamp(6.0, 96.0);
+        let jet = matches!(v.sheet, Sheet::Jet(_));
+        let cells = if jet {
+            // (d'après sa longueur réglée : elle s'allume sans que ses carrés changent)
+            (ECHAP_FLAME_SIZE.get() / ECHAP_FLAME_PIXEL.get().max(0.01)).round().clamp(8.0, 256.0)
+        } else {
+            ((v.size.0 + v.size.1) * 0.5 / pixel).round().clamp(6.0, 200.0)
+        };
         // apparition et effacement en douceur
         let shown = v.opacity * if v.sheet == Sheet::Puff { (k * 9.0).min(1.0) } else { 1.0 } * ((1.0 - k) / 0.45).min(1.0);
+        // (une flamme tourne en boucle, 60 images par seconde)
+        let image = if jet { v.age * 60.0 % 64.0 } else { k.powf(1.0 / PACE) * FRAMES };
         for c in [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]] {
             pos.push(v.pos.to_array());
             corner.push(c);
-            frame.push([k.powf(1.0 / PACE) * FRAMES, v.sheet as u8 as f32]);
-            shape.push([if v.flip { -size } else { size }, v.turn, cells, 0.0]);
+            frame.push([image, v.sheet.layer()]);
+            shape.push([if v.flip { -size } else { size }, v.turn, cells, if jet { ECHAP_FLAME_WIDTH.get() } else { v.fire_only as u8 as f32 }]);
+            axis.push(v.axis.to_array());
             tint.push([v.tint.x, v.tint.y, v.tint.z, shown]);
         }
     }
@@ -198,6 +265,7 @@ fn fill(mut mesh: Mesh, list: &[&Volute]) -> Mesh {
         frame = vec![[0.0; 2]; 4];
         shape = vec![[0.0; 4]; 4];
         tint = vec![[0.0; 4]; 4];
+        axis = vec![[0.0; 3]; 4];
     }
     let idx: Vec<u32> = (0..pos.len() as u32 / 4).flat_map(|q| [0, 1, 2, 0, 2, 3].map(|i| q * 4 + i)).collect();
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
@@ -205,6 +273,7 @@ fn fill(mut mesh: Mesh, list: &[&Volute]) -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, frame);
     mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, shape);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, tint);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, axis);
     mesh.insert_indices(Indices::U32(idx));
     mesh
 }
@@ -233,6 +302,19 @@ pub(crate) fn setup_volutes(
     commands.insert_resource(VoluteCloud { entity, mesh, material, loading });
 }
 
+/// Des images carrées RGBA de côté `s`, réduites de moitié
+fn halved(data: &[u8], s: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() / 4);
+    for image in data.chunks_exact(s * s * 4) {
+        for (y, x) in (0..s / 2).flat_map(|y| (0..s / 2).map(move |x| (y, x))) {
+            let at = |dy: usize, dx: usize| ((y * 2 + dy) * s + x * 2 + dx) * 4;
+            let four = [at(0, 0), at(0, 1), at(1, 0), at(1, 1)];
+            out.extend((0..4).map(|c| (four.iter().map(|i| image[i + c] as u32).sum::<u32>() / 4) as u8));
+        }
+    }
+    out
+}
+
 /// Planches arrivées, ciel ou réglages changés : la matière suit
 pub(crate) fn update_volute_material(
     mut cloud: ResMut<VoluteCloud>,
@@ -240,6 +322,7 @@ pub(crate) fn update_volute_material(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<VoluteMaterial>>,
     ambient: Res<AmbientLight>,
+    graphics: Res<Graphics>,
     suns: Query<(&DirectionalLight, &Transform)>,
     mut last: Local<Option<VoluteParams>>,
 ) {
@@ -252,7 +335,14 @@ pub(crate) fn update_volute_material(
         let s = all[0].width();
         if s.is_power_of_two() && all.iter().all(|i| i.width() == s && i.data.len() == (s * s * 4) as usize) {
             let data: Vec<u8> = all.iter().flat_map(|i| i.data.iter().copied()).collect();
-            sheets = Some(layered(s, SHEETS.len() as u32, &data));
+            // (petites configurations : images deux fois plus petites, quatre
+            // fois moins de mémoire graphique)
+            sheets = Some(if graphics.smoke == SmokeSystem::Volumes {
+                layered(s, SHEETS.len() as u32, &data)
+            } else {
+                let half = halved(&data, s as usize);
+                layered(s / 2, SHEETS.len() as u32, &half)
+            });
         } else {
             warn!("planches de fumée : taille ou format inattendu");
         }
@@ -310,7 +400,8 @@ pub(crate) fn update_volutes(
         v.pos += step;
         v.drift *= (-1.5 * dt).exp();
         if v.sheet == Sheet::Puff {
-            v.pos.y += 0.8 * dt;
+            // (elle monte de moins en moins)
+            v.pos.y += 0.8 * (-v.age * 0.6).exp() * dt;
         }
     }
     let eye = cam.get_single().map_or(Vec3::ZERO, |t| t.translation);

@@ -16,20 +16,13 @@ pub(crate) struct RocketVisual {
     pub(crate) style: u8,
     dist: f32,
     last: Vec3,
-    last_nozzle: Option<Vec3>,
-    smoke_left: f32,
+    pub(crate) last_nozzle: Option<Vec3>,
+    pub(crate) smoke_left: f32,
 }
 
 /// La flamme d'une roquette : elle vacille
 #[derive(Component)]
 pub(crate) struct RocketFlame;
-
-/// Fine fumée blanche laissée par le propulseur
-#[derive(Component)]
-pub(crate) struct RocketTrail {
-    age: f32,
-    drift: Vec3,
-}
 
 /// Explosions récentes (position, âge en s), pour faire voler en éclats la
 /// roquette qui a explosé là
@@ -105,10 +98,8 @@ pub(crate) fn sync_item_visuals(
     mut rocket_q: Query<(Entity, &mut RocketVisual, &mut Transform), (Without<OilVisual>, Without<RocketFlame>)>,
     mut flames: Query<(&mut Transform, &Parent), (With<RocketFlame>, Without<OilVisual>, Without<RocketVisual>)>,
     time: Res<Time>,
-    fx: Res<FxAssets>,
     rocket_models: Res<RocketModels>,
     mut vanished: ResMut<VanishedRockets>,
-    mut puff_seed: Local<u32>,
 ) {
     let mut seen_oil: HashSet<u32> = HashSet::new();
     for (entity, ov, mut tf) in &mut oil_q {
@@ -152,32 +143,6 @@ pub(crate) fn sync_item_visuals(
                 let roll = rv.dist / ROCKET_ROLL_DISTANCE.get() * TAU;
                 tf.translation = p;
                 tf.rotation = Transform::IDENTITY.looking_to(dir, Vec3::Y).rotation * Quat::from_rotation_z(roll);
-                // Fumée : des bouffées régulières tout le long du chemin
-                // parcouru par la tuyère depuis l'image précédente
-                let Some(model) = rocket_models.models.get(rv.style as usize) else { continue };
-                let nozzle = tf.transform_point(model.nozzle);
-                if let Some(prev) = rv.last_nozzle {
-                    let seg = nozzle - prev;
-                    let len = seg.length();
-                    let mut at = rv.smoke_left;
-                    let mut puffs = 0;
-                    while at <= len && puffs < 40 {
-                        let t = puff_seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                        *puff_seed = t;
-                        let wob = Vec3::new(((t >> 8) & 255) as f32 / 255.0 - 0.5, 0.0, ((t >> 16) & 255) as f32 / 255.0 - 0.5) * 0.3;
-                        commands.spawn((
-                            Mesh3d(fx.smoke_mesh.clone()),
-                            MeshMaterial3d(rocket_models.smoke_mat.clone()),
-                            Transform::from_translation(prev + seg * (at / len.max(1e-4))).with_scale(Vec3::splat(0.15)),
-                            RocketTrail { age: 0.0, drift: Vec3::Y * 0.35 + wob },
-                            bevy::pbr::NotShadowCaster,
-                        ));
-                        at += ROCKET_SMOKE_SPACING.get();
-                        puffs += 1;
-                    }
-                    rv.smoke_left = (at - len).max(0.0);
-                }
-                rv.last_nozzle = Some(nozzle);
             }
             None => {
                 // envolée ou explosée : on retient où elle était, pour ses éclats
@@ -289,23 +254,6 @@ pub(crate) fn rocket_bursts(
     }
     booms.0.retain(|b| b.1 < 0.5);
     vanished.0.retain(|v| v.2 < 0.5);
-}
-
-/// La fumée du propulseur s'élargit, monte un peu et se dissipe
-pub(crate) fn animate_rocket_trails(time: Res<Time>, mut commands: Commands, mut q: Query<(Entity, &mut RocketTrail, &mut Transform)>) {
-    let dt = time.delta_secs();
-    for (e, mut tr, mut tf) in &mut q {
-        tr.age += dt;
-        let k = tr.age / ROCKET_SMOKE_LIFE.get();
-        if k >= 1.0 {
-            commands.entity(e).despawn();
-            continue;
-        }
-        tf.translation += tr.drift * dt;
-        // fine au départ, elle gonfle puis s'amincit en s'effaçant
-        let size = 0.15 + 0.5 * k.sqrt();
-        tf.scale = Vec3::splat(size * (1.0 - k * k).max(0.05));
-    }
 }
 
 /// Une mine posée (affichage) : cylindre noir et petit bouton rouge dessus

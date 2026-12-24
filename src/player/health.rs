@@ -129,8 +129,8 @@ impl Health {
             STATUS_DEAD
         } else if self.immune > 0.0 {
             STATUS_IMMUNE
-        } else if self.hp <= SMOKE_HP.get() {
-            STATUS_SMOKING
+        } else if let Some(tier) = engine_tier(self.hp) {
+            STATUS_SMOKING + tier as f32 * 0.25
         } else {
             STATUS_OK
         }

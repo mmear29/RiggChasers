@@ -119,6 +119,7 @@ pub(crate) fn car_visuals(
             }
         }
     }
+    spawn_car_part(p, meshes, materials, models, model, PartKind::Echappement);
     spawn_car_lights(p, meshes, materials, &def);
     body_mat
 }
@@ -167,6 +168,9 @@ pub(crate) fn spawn_car_part(
     kind: PartKind,
 ) -> Entity {
     let def = car_def(model);
+    if kind == PartKind::Echappement {
+        return super::exhaust::spawn_exhaust_part(p, meshes, materials, &def);
+    }
     if !def.is_voxel() {
         let body_y = CAR_CLEARANCE.get() + 0.3;
         let glass = || StandardMaterial {
@@ -196,7 +200,7 @@ pub(crate) fn spawn_car_part(
                     .id();
             }
             // (pas de capot ni de portes à part sur la voiture d'origine)
-            PartKind::Carrosserie | PartKind::Capot | PartKind::PorteGauche | PartKind::PorteDroite => {
+            PartKind::Carrosserie | PartKind::Capot | PartKind::PorteGauche | PartKind::PorteDroite | PartKind::Echappement => {
                 return p.spawn((Transform::default(), Visibility::default())).id()
             }
         };
@@ -225,6 +229,9 @@ pub(crate) fn spawn_car_part(
 /// Centre d'une pièce dans le repère de la voiture (là où `spawn_car_part` la pose)
 pub(crate) fn part_center(model: u8, kind: PartKind) -> Vec3 {
     let def = car_def(model);
+    if kind == PartKind::Echappement {
+        return super::exhaust::exhaust_box(&def.exhaust()).0;
+    }
     if !def.is_voxel() {
         let body_y = CAR_CLEARANCE.get() + 0.3;
         return match kind {

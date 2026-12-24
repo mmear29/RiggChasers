@@ -1,14 +1,19 @@
-// Simule une bouffée de fumée et une explosion (vrai calcul de fluide en 3D),
-// une fois pour toutes, et range chaque simulation dans une planche de 8 x 8
-// images. Le jeu ne fait que les afficher (src/fx/volutes.rs).
+// Simule des bouffées de fumée, des explosions et des flammes d'échappement
+// (vrai calcul de fluide en 3D), une fois pour toutes, et range chaque
+// simulation dans une planche de 8 x 8 images. Le jeu ne fait que les
+// afficher (src/fx/volutes.rs).
 //
 // Chaque pixel :
 //   R : écart de lumière droite - gauche (0,5 = aucun)
 //   V : lumière reçue d'en haut   B : chaleur (feu)   A : opacité
 //
-//   rustc -O -C target-cpu=native outils/fumees.rs -o fumees.exe
+//   rustc --edition 2021 -O -C target-cpu=native outils/fumees.rs -o fumees.exe
 //   ./fumees.exe explosion 160 256 explosion.png [apercu.png]
 //   ./fumees.exe bouffee   120 256 bouffee.png   [apercu.png]
+//   Autres explosions : gerbe (éclats enflammés), chapelet (détonations
+//   en série), couronne (colonne et anneau au sol).
+//   Flammes en boucle, moitié moins larges que hautes : jet_droit,
+//   jet_fou, jet_pulse.
 //   (160 : finesse du calcul, 256 : taille d'une image)
 //
 // Les PNG écrits ne sont pas compressés : les passer ensuite dans
@@ -282,8 +287,8 @@ impl Sim {
         }
     }
     /// L'image vue de face, `t` pixels de côté (`thick` : opacité de la fumée,
-    /// `shade` : force des ombres dans la fumée)
-    fn image(&self, t: usize, thick: f32, shade: f32) -> Vec<[f32; 4]> {
+    /// `shade` : force des ombres dans la fumée, `wide` : part de la largeur montrée)
+    fn image(&self, t: usize, thick: f32, shade: f32, wide: f32) -> Vec<[f32; 4]> {
         let n = self.n;
         let nn = n * n;
         let h = 1.0 / n as f32;
@@ -305,7 +310,7 @@ impl Sim {
         let mut flat = vec![0.0; t * t * 4];
         slabs(&mut flat, t * 4, |y, row| {
             for x in 0..t {
-                let (px, py) = ((x as f32 + 0.5) / t as f32 * n as f32 - 0.5, (1.0 - (y as f32 + 0.5) / t as f32) * n as f32 - 0.5);
+                let (px, py) = ((0.5 + ((x as f32 + 0.5) / t as f32 - 0.5) * wide) * n as f32 - 0.5, (1.0 - (y as f32 + 0.5) / t as f32) * n as f32 - 0.5);
                 let (mut trans, mut acc) = (1.0f32, [0.0f32; 5]);
                 for s in 0..n {
                     let z = (n - 1 - s) as f32;
@@ -354,32 +359,103 @@ fn png(path: &str, w: usize, h: usize, px: &[u8]) {
     chunk(b"IHDR", &head); chunk(b"IDAT", &z); chunk(b"IEND", &[]);
 }
 
+/// Une source de feu : gonfle (`blow`) et part avec la vitesse `kick` de
+/// `from` à `to` (s) ; son centre suit `path`
+struct Source {
+    c: [f32; 3],
+    path: [f32; 3],
+    r: f32,
+    from: f32,
+    to: f32,
+    blow: f32,
+    kick: f32,
+}
+impl Source {
+    fn at(&self, t: f32) -> Option<[f32; 3]> {
+        let s = t - self.from;
+        // (lancée fort, freinée, et qui retombe un peu)
+        let k = (1.0 - (-s * 4.0).exp()) / 4.0;
+        (s >= 0.0 && t < self.to).then(|| [self.c[0] + self.path[0] * k, self.c[1] + self.path[1] * k - 0.35 * s * s, self.c[2] + self.path[2] * k])
+    }
+}
+
+/// Sources de chaque explosion
+fn sources(kind: &str) -> Vec<Source> {
+    let s = |c: [f32; 3], r: f32, from: f32, long: f32, blow: f32| Source { c, path: [0.0; 3], r, from, to: from + long, blow, kick: 0.0 };
+    match kind {
+        // des éclats enflammés partent en traînées tout autour
+        "gerbe" => {
+            let mut v = vec![s([0.5, 0.07, 0.5], 0.085, 0.0, 0.13, 32.0)];
+            for k in 0..9 {
+                let a = k as f32 * 2.399 + 0.4;
+                let up = 0.75 + 0.55 * hash(k, 3, 1, 9);
+                let out = 0.95 + 0.5 * hash(k, 7, 2, 9);
+                v.push(Source {
+                    c: [0.5, 0.09, 0.5],
+                    path: [a.cos() * out, up * 1.35, a.sin() * out],
+                    r: 0.021 + 0.013 * hash(k, 1, 4, 9),
+                    from: 0.03,
+                    to: 0.42 + 0.22 * hash(k, 5, 5, 9),
+                    blow: 1.5,
+                    kick: 0.55,
+                });
+            }
+            v
+        }
+        // quatre détonations qui se suivent
+        "chapelet" => vec![
+            s([0.47, 0.06, 0.50], 0.080, 0.0, 0.11, 32.0),
+            s([0.33, 0.11, 0.56], 0.058, 0.10, 0.10, 34.0),
+            s([0.65, 0.14, 0.45], 0.066, 0.19, 0.10, 34.0),
+            s([0.49, 0.30, 0.52], 0.070, 0.31, 0.10, 32.0),
+        ],
+        // une colonne qui file vers le haut, un anneau de feu qui court au sol
+        "couronne" => {
+            let mut v = vec![s([0.5, 0.06, 0.5], 0.075, 0.0, 0.09, 26.0)];
+            v.push(Source { c: [0.5, 0.08, 0.5], path: [0.0, 1.1, 0.0], r: 0.058, from: 0.03, to: 0.30, blow: 7.0, kick: 0.7 });
+            for k in 0..14 {
+                let a = k as f32 / 14.0 * 6.2832 + 0.2 * hash(k, 2, 2, 2);
+                v.push(Source { c: [0.5 + 0.06 * a.cos(), 0.055, 0.5 + 0.06 * a.sin()], path: [a.cos() * 1.2, 0.32, a.sin() * 1.2], r: 0.027, from: 0.02, to: 0.36, blow: 2.0, kick: 0.8 });
+            }
+            v
+        }
+        _ => vec![s([0.5, 0.07, 0.5], 0.105, 0.0, 0.14, 34.0)],
+    }
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let (kind, n, t) = (a[1].as_str(), a[2].parse::<usize>().unwrap(), a[3].parse::<usize>().unwrap());
-    let boom = kind == "explosion";
+    let jet = kind.starts_with("jet");
+    let puff = kind == "bouffee";
+    let boom = !jet && !puff;
+    let first = kind == "explosion";
     let mut sim = Sim::new(n, boom);
     let life = if boom { 1.9f32 } else { 1.8 };
-    let dt = 0.0125f32;
+    let dt = if jet { 1.0 / 120.0 } else { 0.0125f32 };
     let ball = |q: [f32; 3], c: [f32; 3], r: f32, rough: f32, w: i32| {
         let d = ((q[0] - c[0]).powi(2) + (q[1] - c[1]).powi(2) + (q[2] - c[2]).powi(2)).sqrt();
+        if d > r * 2.0 { return 0.0; }
         let e = r * (1.0 + rough * (fbm(q, 9.0, 4, w) - 0.5) * 2.0);
         ((e - d) / (r * 0.18) + 0.5).clamp(0.0, 1.0)
     };
     if boom {
         sim.push(|q| { let s = swirl(q, 7.0, 5); let m = 1.3 * ball(q, [0.5, 0.08, 0.5], 0.26, 0.3, 3); [s[0] * m, s[1] * m, s[2] * m] });
-    } else {
+    } else if puff {
         sim.each(|q, d, h| { let m = ball(q, [0.5, 0.42, 0.5], 0.16, 0.5, 11); *d = m; *h = m; });
         sim.push(|q| { let (a, b) = (swirl(q, 6.0, 23), swirl(q, 13.0, 61)); let s = [a[0] + 0.7 * b[0], a[1] + 0.7 * b[1], a[2] + 0.7 * b[2]]; let m = 0.36 * ball(q, [0.5, 0.42, 0.5], 0.3, 0.2, 3); [s[0] * m, s[1] * m + 0.1 * m, s[2] * m] });
     }
-    let mut sheet = vec![0u8; t * t * 64 * 4];
-    let mut shown = vec![0u8; t * t * 8 * 4];
-    let (mut time, mut top) = (0.0f32, 0.0f32);
-    for f in 0..64usize {
+    let list = sources(kind);
+    let mut images: Vec<Vec<[f32; 4]>> = Vec::new();
+    let mut time = 0.0f32;
+    // flammes : 12 images de plus, pour raccorder la fin au début
+    const JOIN: usize = 12;
+    let count = if jet { 64 + JOIN } else { 64 };
+    for f in 0..count {
         // plus d'images au début, où tout va vite (le jeu fait l'inverse)
-        let until = life * (f as f32 / 63.0).powf(1.4);
-        while time < until {
-            if boom {
+        let until = if jet { 0.6 + f as f32 / 60.0 } else { life * (f as f32 / 63.0).powf(1.4) };
+        while time < until - 1e-4 {
+            if first {
                 let blow = if time < 0.14 { 34.0 } else { 0.0 };
                 let on = time < 0.09;
                 sim.each(|q, d, h| {
@@ -389,29 +465,93 @@ fn main() {
                     *d *= 1.0 - dt * 0.30;
                 });
                 sim.step(dt, 3.1, 0.9, 0.35, |q| blow * ball(q, [0.5, 0.07, 0.5], 0.12, 0.6, 40));
-            } else {
+            } else if boom {
+                let on: Vec<(&Source, [f32; 3], i32)> = list.iter().enumerate().filter_map(|(k, s)| s.at(time).filter(|c| c[1] > 0.01).map(|c| (s, c, 40 + k as i32 * 13))).collect();
+                sim.each(|q, d, h| {
+                    for (s, c, w) in &on { let m = ball(q, *c, s.r, 0.7, *w); *d = d.max(m); *h = h.max(m); }
+                    *h *= 1.0 - dt * (0.75 + 0.9 * *h);
+                    *d *= 1.0 - dt * 0.34;
+                });
+                sim.push(|q| {
+                    let mut v = [0.0; 3];
+                    for (s, c, w) in &on {
+                        if s.kick == 0.0 { continue; }
+                        let m = ball(q, *c, s.r, 0.4, *w) * s.kick * dt * 12.0;
+                        for a in 0..3 { v[a] += s.path[a] * m; }
+                    }
+                    v
+                });
+                sim.step(dt, 3.0, 1.1, 0.4, |q| on.iter().map(|(s, c, w)| s.blow * ball(q, *c, s.r * 1.12, 0.6, *w)).sum());
+            } else if puff {
                 sim.each(|_, d, h| { *h *= 1.0 - dt * 1.6; *d *= 1.0 - dt * 0.55; });
                 sim.step(dt, 0.55, 2.2, 0.15, |q| if time < 0.7 { 1.3 * ball(q, [0.5, 0.45, 0.5], 0.24, 0.2, 1) } else { 0.0 });
+            } else {
+                // (rayon, vitesse, remous, refroidissement, battement)
+                let (r, v, wild, cool, beat) = match kind {
+                    "jet_fou" => (0.044, 7.2, 8.0, 2.8, 0.25),
+                    "jet_pulse" => (0.048, 8.2, 4.0, 2.8, 0.92),
+                    _ => (0.036, 7.5, 2.5, 2.6, 0.12),
+                };
+                // (7,5 battements par seconde : 8 pendant la boucle)
+                let wave = 1.0 - beat * (0.5 + 0.5 * (time * 7.5 * 6.2832).sin());
+                let (c, tt) = ([0.5, 0.07, 0.5], time);
+                sim.each(|q, d, h| {
+                    let m = ball(q, c, r, 0.25, 40) * (0.35 + 0.65 * wave);
+                    *d = d.max(m);
+                    *h = h.max(m);
+                    *h *= 1.0 - dt * (cool * 0.5 + cool * *h);
+                    // (refroidie, elle disparaît : une flamme, presque pas de fumée)
+                    *d *= 1.0 - dt * (1.5 + 16.0 * (1.0 - *h * 2.2).max(0.0));
+                });
+                sim.push(|q| {
+                    let m = ball(q, c, r, 0.0, 40);
+                    let up = v * wave * m * dt * 16.0;
+                    // tourbillons qui montent avec la flamme
+                    let near = ((q[0] - 0.5).powi(2) + (q[2] - 0.5).powi(2)).sqrt() < 0.2 && q[1] > 0.08 && q[1] < 0.75;
+                    let s = if near { swirl([q[0], q[1] - tt * v * 0.45, q[2]], 9.0, 5) } else { [0.0; 3] };
+                    let k = wild * dt * 1.4;
+                    [s[0] * k, up + s[1] * k * 0.4, s[2] * k]
+                });
+                sim.step(dt, 1.0, 1.6, 0.25, |q| 3.0 * wave * ball(q, c, r * 1.1, 0.0, 40));
             }
             time += dt;
         }
-        let img = sim.image(t, if boom { 55.0 } else { 26.0 }, if boom { 14.0 } else { 9.0 });
+        images.push(sim.image(t, if boom { 55.0 } else if jet { 90.0 } else { 26.0 }, if boom { 14.0 } else { 9.0 }, if jet { 0.5 } else { 1.0 }));
+        eprintln!("image {f} t {time:.2} fumée {:.0} chaleur max {:.2}", sim.dens.iter().sum::<f32>(), sim.heat.iter().copied().fold(0.0, f32::max));
+    }
+    if jet {
+        // la fin rejoint en fondu les images d'avant la première
+        let head: Vec<_> = images.drain(..JOIN).collect();
+        for (k, h) in head.iter().enumerate() {
+            let w = (k as f32 + 1.0) / (JOIN as f32 + 1.0);
+            for (p, q) in images[64 - JOIN + k].iter_mut().zip(h) {
+                let (x, y) = (p[3] * (1.0 - w), q[3] * w);
+                let s = (x + y).max(1e-4);
+                for c in 0..3 { p[c] = (p[c] * x + q[c] * y) / s; }
+                p[3] = x + y;
+            }
+        }
+    }
+    let mut sheet = vec![0u8; t * t * 64 * 4];
+    let mut shown = vec![0u8; t * t * 8 * 4];
+    let mut top = 0.0f32;
+    for (f, img) in images.iter().enumerate() {
         let edge = (0..t).map(|i| img[i][3].max(img[i * t][3]).max(img[i * t + t - 1][3])).fold(0.0, f32::max);
-        top = top.max(edge);
+        if edge > top { top = edge; eprintln!("image {f} : opacité au bord {edge:.2}"); }
         for y in 0..t { for x in 0..t {
             let p = img[y * t + x];
             // rien ne doit toucher le bord d'une image (sauf le sol)
             let m = [x, t - 1 - x, y].into_iter().min().unwrap() as f32 / (t as f32 * 0.06);
-            let m = if boom { m } else { m.min((t - 1 - y) as f32 / (t as f32 * 0.06)) }.min(1.0);
+            let m = if boom { m } else { m.min((t - 1 - y) as f32 / (t as f32 * if jet { 0.02 } else { 0.06 })) }.min(1.0);
             let al = p[3] * m * m * (3.0 - 2.0 * m);
             let o = ((f / 8 * t + y) * t * 8 + f % 8 * t + x) * 4;
             for (c, v) in [p[0], p[1], p[2], al].into_iter().enumerate() { sheet[o + c] = (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8; }
             if f % 8 == 4 {
                 // aperçu : lumière en haut à droite, sur fond gris
                 let l = 0.35 + 0.5 * p[1] + 0.9 * (p[0] - 0.5);
-                let base = if boom { 0.30 } else { 0.62 };
+                let base = if puff { 0.62 } else { 0.30 };
                 let h = p[2];
-                let g = if boom { ((h - 0.12) * 2.2).clamp(0.0, 1.0) } else { 0.0 };
+                let g = if puff { 0.0 } else { ((h - 0.12) * 2.2).clamp(0.0, 1.0) };
                 let fire = [(g * 2.4).min(1.0), (g * 1.5 - 0.12).clamp(0.0, 1.0), (g * 1.8 - 0.75).clamp(0.0, 1.0)];
                 let q = f / 8;
                 let o = ((q / 4 * t + y) * t * 4 + q % 4 * t + x) * 4;
@@ -419,7 +559,6 @@ fn main() {
                 shown[o + 3] = 255;
             }
         } }
-        eprintln!("image {f} t {time:.2} bord {edge:.2} fumée {:.0} chaleur max {:.2}", sim.dens.iter().sum::<f32>(), sim.heat.iter().copied().fold(0.0, f32::max));
     }
     eprintln!("opacité maximale au bord : {top:.2}");
     png(&a[4], t * 8, t * 8, &sheet);

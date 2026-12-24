@@ -348,18 +348,6 @@ pub(crate) fn setup(
             ..default()
         }),
         smoke_mesh: meshes.add(Sphere::new(0.35)),
-        smoke_mat: materials.add(StandardMaterial {
-            base_color: Color::srgba(0.22, 0.22, 0.22, 0.55),
-            alpha_mode: AlphaMode::Blend,
-            perceptual_roughness: 1.0,
-            ..default()
-        }),
-        tire_smoke_mat: materials.add(StandardMaterial {
-            base_color: Color::srgba(0.92, 0.92, 0.9, 0.25),
-            alpha_mode: AlphaMode::Blend,
-            perceptual_roughness: 1.0,
-            ..default()
-        }),
         cracked_glass_mat: materials.add(StandardMaterial {
             base_color: Color::srgba(0.86, 0.9, 0.95, 0.85),
             alpha_mode: AlphaMode::Blend,
@@ -390,9 +378,9 @@ pub(crate) fn setup(
             ..default()
         }),
         chip_mats: car_chip_mats(&mut materials),
-        spark_mesh: meshes.add(Cuboid::new(0.06, 0.06, 0.22)),
+        spark_mesh: meshes.add(Cuboid::new(0.05, 0.05, 0.22)),
         spark_mat: materials.add(StandardMaterial {
-            base_color: Color::srgb(1.0, 0.8, 0.3),
+            base_color: Color::srgb(1.0, 0.93, 0.62),
             emissive: LinearRgba::rgb(12.0, 6.0, 1.0),
             unlit: true,
             ..default()
@@ -451,7 +439,7 @@ pub(crate) fn setup(
     commands.insert_resource(fonts);
 
     // Camion-PNJ avec rampe, posé dans la zone neutre
-    spawn_truck(&mut commands, &asset_server);
+    spawn_truck(&mut commands, &asset_server, &mut meshes, &mut materials);
     let start_u = layout().truck_u;
     commands.insert_resource(Ground {
         obstacles: vec![build_truck_obstacle(start_u, track_height(start_u), 0.0, [RAMP_REST_ANGLE.get(); 2])],

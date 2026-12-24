@@ -60,7 +60,6 @@ pub(crate) fn drive(
     mut q: Query<DriveItem>,
     remote: Query<(&Transform, &CarStatus, &RemoteMotion, &RemoteCar), Without<DrivenCar>>,
     (settings_return, settings, mut rams): (Res<SettingsReturn>, Res<Settings>, Local<Vec<Ram>>),
-    fx: Res<FxAssets>,
     mut impact_events: EventWriter<VehicleImpact>,
     mut scrape_events: EventWriter<VehicleScrape>,
 ) {
@@ -116,7 +115,7 @@ pub(crate) fn drive(
         let others: Vec<OtherCar> = all.iter().filter(|(e, _)| *e != Some(c.entity)).map(|(_, o)| *o).collect();
         // Option de test « figer les PNJ » : les voitures des PNJ restent sur place
         let frozen = c.local.is_none() && settings.freeze_npcs;
-        drive_one(&mut c, dt, &mut net, &mut materials, &mut commands, &skid, &ground, &fx, &others, &mut out_of_lives, &mut impact_events, &mut scrape_events, &mut heal_slot, frozen, &mut rams);
+        drive_one(&mut c, dt, &mut net, &mut materials, &mut commands, &skid, &ground, &others, &mut out_of_lives, &mut impact_events, &mut scrape_events, &mut heal_slot, frozen, &mut rams);
     }
     // (chocs au boost visant une voiture qui n'existe plus : oubliés)
     rams.retain(|r| q.get(r.victim).is_ok());
@@ -132,7 +131,6 @@ fn drive_one(
     commands: &mut Commands,
     skid: &SkidAssets,
     ground: &Ground,
-    fx: &FxAssets,
     others: &[OtherCar],
     out_of_lives: &mut EventWriter<OutOfLives>,
     impact_events: &mut EventWriter<VehicleImpact>,
@@ -832,16 +830,18 @@ fn drive_one(
     } else {
         0.0
     };
-    trail.smoke_timer -= dt;
-    if (spinning || oil_slip) && trail.smoke_timer <= 0.0 {
-        trail.smoke_timer = if spinning { TIRE_SMOKE_INTERVAL.get() } else { TIRE_SMOKE_INTERVAL.get() * 1.5 };
-        let rear = pos - forward * 1.2;
-        for side in [-1.0_f32, 1.0] {
-            let wheel = rear + right * (0.95 * side) + Vec3::Y * 0.3;
-            let drift = right * (side * 0.6) - forward * 0.8 + Vec3::Y * 0.4;
-            spawn_tire_smoke(commands, fx, wheel, drift);
-        }
-    }
+    // Fumée des pneus (voir fx/smoke.rs) : à fond en donut, moins sur l'huile ;
+    // en dérapage, seulement sur le béton de la zone grise (ailleurs, la
+    // terre part en boue)
+    effects.tire_smoke = if spinning {
+        1.0
+    } else if oil_slip {
+        0.7
+    } else if braking_hard {
+        SKID_SMOKE_AMOUNT.get() * soil_mix_at(pos.xz())[1]
+    } else {
+        0.0
+    };
     trail.timer -= dt;
     if braking_hard {
         // Traînée continue derrière les deux roues arrière : on relie le point

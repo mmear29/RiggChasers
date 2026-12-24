@@ -228,6 +228,7 @@ pub(crate) fn apply_booms(
     mut recent: ResMut<RecentBooms>,
     mut explosions: EventWriter<BoomSound>,
     mut seed: Local<u32>,
+    mut smoke: SmokeMaker,
 ) {
     if net.booms.is_empty() {
         return;
@@ -242,9 +243,15 @@ pub(crate) fn apply_booms(
         // (une mine : explosion moins puissante qu'une roquette)
         let power = if boom.mine.is_some() { MINE_BLAST_POWER.get() } else { 1.0 };
         explosions.send(BoomSound(Vec3::new(b.x, h + 0.5, b.y), power));
-        if VOLUTE_STYLE.get() > 0 {
-            *seed = seed.wrapping_add(1);
-            spawn_boom_volute(&mut commands, Vec3::new(b.x, h, b.y), power, *seed);
+        let volumes = smoke.graphics.smoke == SmokeSystem::Volumes;
+        if smoke.graphics.smoke != SmokeSystem::Boules {
+            // le feu est une image (une des quatre) ; sa fumée, un vrai nuage
+            let ground = Vec3::new(b.x, h, b.y);
+            *seed ^= b.x.to_bits() ^ b.y.to_bits().rotate_left(16);
+            spawn_boom_volute(&mut commands, ground, power, &mut seed, volumes);
+            if volumes {
+                commands.spawn(BoomCloud { ground, power, age: 0.0, done: 0 });
+            }
         } else {
             commands.spawn((
                 Mesh3d(fx.boom_mesh.clone()),
@@ -255,7 +262,7 @@ pub(crate) fn apply_booms(
             for k in 0..8 {
                 let ang = k as f32 * TAU / 8.0;
                 let drift = Vec3::new(ang.cos() * 1.5, 2.5, ang.sin() * 1.5) * power;
-                spawn_smoke(&mut commands, &fx, Vec3::new(b.x, h + 0.5, b.y), drift);
+                smoke.puff(SmokeKind::Boom, Vec3::new(b.x, h + 0.5, b.y), drift, power);
             }
         }
         for (entity, tf, car, mut body, mut health, mut lives, mut effects) in &mut q {

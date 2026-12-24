@@ -8,6 +8,7 @@
 //! origine au milieu du corps. Le corps et la flamme sont deux maillages :
 //! la flamme brille (sans ombrage) et vacille.
 
+use crate::content::voxels::voxels_mesh;
 use crate::*;
 
 /// Nombre de modèles de roquettes
@@ -213,8 +214,6 @@ pub(crate) struct RocketModels {
     pub(crate) models: Vec<RocketModel>,
     pub(crate) body_mat: Handle<StandardMaterial>,
     pub(crate) flame_mat: Handle<StandardMaterial>,
-    /// Fine fumée blanche du propulseur
-    pub(crate) smoke_mat: Handle<StandardMaterial>,
 }
 
 /// Case de la grille Blender (i le long de l'axe, j de côté, k vers le haut)
@@ -223,48 +222,10 @@ fn to_local(i: f32, j: f32, k: f32, mid: f32) -> Vec3 {
     Vec3::new(-j, k, -(i - mid)) * ROCKET_VOXEL.get()
 }
 
-/// Maillage des faces visibles d'un groupe de voxels (corps ou flamme)
-fn voxel_mesh(cells: &Cells, flame: bool, mid: f32, offset: Vec3) -> Mesh {
-    let mut pos: Vec<[f32; 3]> = Vec::new();
-    let mut nrm: Vec<[f32; 3]> = Vec::new();
-    let mut col: Vec<[f32; 4]> = Vec::new();
-    let mut idx: Vec<u32> = Vec::new();
-    let h = ROCKET_VOXEL.get() * 0.5;
-    // voisin dans la grille -> normale dans le repère de la roquette
-    let dirs: [((i32, i32, i32), Vec3); 6] = [
-        ((1, 0, 0), Vec3::NEG_Z),
-        ((-1, 0, 0), Vec3::Z),
-        ((0, 1, 0), Vec3::NEG_X),
-        ((0, -1, 0), Vec3::X),
-        ((0, 0, 1), Vec3::Y),
-        ((0, 0, -1), Vec3::NEG_Y),
-    ];
-    for (&(i, j, k), &(c, is_flame)) in cells {
-        if is_flame != flame {
-            continue;
-        }
-        let center = to_local(i as f32, j as f32, k as f32, mid) - offset;
-        for ((di, dj, dk), n) in dirs {
-            if cells.get(&(i + di, j + dj, k + dk)).is_some_and(|o| o.1 == flame) {
-                continue;
-            }
-            // deux axes de la face, tels que u × v = n (face vue de dehors)
-            let u = if n.x.abs() > 0.5 { Vec3::Y } else if n.y.abs() > 0.5 { Vec3::Z } else { Vec3::X };
-            let v = n.cross(u);
-            let base = pos.len() as u32;
-            for (su, sv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                pos.push((center + n * h + (u * su + v * sv) * h).to_array());
-                nrm.push(n.to_array());
-                col.push([c[0], c[1], c[2], 1.0]);
-            }
-            idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-        }
-    }
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
-        .with_inserted_indices(Indices::U32(idx))
+/// Maillage d'un groupe de voxels (corps ou flamme)
+fn rocket_mesh(cells: &Cells, flame: bool, mid: f32, offset: Vec3) -> Mesh {
+    let shape = cells.iter().filter(|(_, c)| c.1 == flame).map(|(&(i, j, k), c)| (IVec3::new(-j, k, -i), c.0)).collect();
+    voxels_mesh(&shape, ROCKET_VOXEL.get()).translated_by(Vec3::Z * mid * ROCKET_VOXEL.get() - offset)
 }
 
 pub(crate) fn setup_rocket_models(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
@@ -279,8 +240,8 @@ pub(crate) fn setup_rocket_models(mut commands: Commands, mut meshes: ResMut<Ass
             .map(|(&(i, j, k), v)| (to_local(i as f32, j as f32, k as f32, mid), v.0))
             .collect();
         models.push(RocketModel {
-            body: meshes.add(voxel_mesh(&cells, false, mid, Vec3::ZERO)),
-            flame: meshes.add(voxel_mesh(&cells, true, mid, nozzle)),
+            body: meshes.add(rocket_mesh(&cells, false, mid, Vec3::ZERO)),
+            flame: meshes.add(rocket_mesh(&cells, true, mid, nozzle)),
             nozzle,
             cells: body_cells,
         });
@@ -289,11 +250,5 @@ pub(crate) fn setup_rocket_models(mut commands: Commands, mut meshes: ResMut<Ass
         models,
         body_mat: materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.55, ..default() }),
         flame_mat: materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() }),
-        smoke_mat: materials.add(StandardMaterial {
-            base_color: Color::srgba(0.95, 0.95, 0.95, 0.5),
-            alpha_mode: AlphaMode::Blend,
-            perceptual_roughness: 1.0,
-            ..default()
-        }),
     });
 }

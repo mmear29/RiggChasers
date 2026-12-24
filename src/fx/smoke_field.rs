@@ -1,4 +1,6 @@
-//! Fumée volumétrique (objet « fumée ») : le calcul, sans rien dessiner.
+//! Fumée volumétrique : le calcul, sans rien dessiner. Toutes les fumées du
+//! jeu y vivent ensemble ; chaque source y pose des [`Puff`] (voir smoke.rs),
+//! avec leur couleur, leur chaleur et leur durée.
 //!
 //! L'espace est découpé en cases (`FUMI_CELL`), rangées par paquets de
 //! 8 x 8 x 8 : seuls les paquets où il y a de la fumée existent et coûtent
@@ -8,7 +10,7 @@
 //!   sol et contre les blocs (station, tremplins, camion) ;
 //! - voitures, roquettes et explosions la poussent ;
 //! - chaque case se souvient d'avoir été remplie (`home`) : un trou se
-//!   rebouche tout seul, comme dans Counter-Strike 2.
+//!   rebouche tout seul, comme dans Counter-Strike 2 (objet « fumée » seulement).
 //!
 //! Rien ne passe par le réseau, sauf « cette voiture lâche de la fumée »
 //! (`STATE_SMOKE_FLAG`) : chacun calcule la fumée chez lui. Elle ne change
@@ -41,10 +43,55 @@ fn xyz(c: usize) -> (usize, usize, usize) {
 /// Une case remplie de fumée
 #[derive(Clone, Copy, Default)]
 struct Gas {
-    d: f32,
-    /// Temps qu'il lui reste (s)
-    life: f32,
+    /// Couleur (sRGB) et chaleur (elle monte ; au-delà de 0,35 elle rougeoie)
+    look: Vec4,
     v: Vec3,
+    d: f32,
+    /// Temps qu'il lui reste (s), dont celui qu'elle met à se disperser
+    life: f32,
+    fade: f32,
+    /// Voir [`Puff::veil`]
+    veil: f32,
+}
+
+/// Une bouffée à ajouter
+#[derive(Clone, Copy)]
+pub(crate) struct Puff {
+    pub(crate) pos: Vec3,
+    pub(crate) vel: Vec3,
+    /// Rayon de la sortie (m)
+    pub(crate) radius: f32,
+    /// Fumée lâchée (m³)
+    pub(crate) volume: f32,
+    /// Vitesse à laquelle elle s'écarte (m/s)
+    pub(crate) spread: f32,
+    /// Couleur (sRGB) et chaleur
+    pub(crate) look: Vec4,
+    pub(crate) life: f32,
+    pub(crate) fade: f32,
+    /// 0 : fumée légère ; 1 : nuage épais, dégagé entre la caméra et sa
+    /// voiture ; 2 : objet « fumée », qui garde sa forme et cache des PNJ
+    pub(crate) veil: f32,
+}
+
+pub(crate) fn srgb_of(c: Color) -> Vec3 {
+    let c = c.to_srgba();
+    Vec3::new(c.red, c.green, c.blue)
+}
+
+/// L'objet « fumée »
+fn item_puff(pos: Vec3, vel: Vec3) -> Puff {
+    Puff {
+        pos,
+        vel,
+        radius: FUMI_NOZZLE.get(),
+        volume: FUMI_RATE.get() * STEP,
+        spread: FUMI_SPREAD.get(),
+        look: srgb_of(FUMI_COLOR.col()).extend(0.0),
+        life: FUMI_LIFE.get(),
+        fade: FUMI_FADE.get().max(0.05),
+        veil: 2.0,
+    }
 }
 
 struct Brick {
@@ -73,12 +120,6 @@ struct Body {
     vel: Vec3,
 }
 
-/// Fumée qui sort d'une voiture pendant ce pas
-struct Jet {
-    pos: Vec3,
-    vel: Vec3,
-}
-
 #[derive(Resource, Default)]
 pub(crate) struct SmokeField {
     pub(crate) cell: f32,
@@ -94,6 +135,8 @@ pub(crate) struct SmokeField {
     pub(crate) version: u32,
     /// Explosions à appliquer : (place, puissance)
     booms: Vec<(Vec3, f32)>,
+    /// Bouffées à ajouter au prochain pas
+    puffs: Vec<Puff>,
     /// Durée moyenne d'un pas (ms), pour le banc
     pub(crate) cost_ms: f32,
 }
@@ -105,6 +148,12 @@ impl SmokeField {
     }
     pub(crate) fn is_empty(&self) -> bool {
         self.bricks.is_empty()
+    }
+    /// Ajoute une bouffée (les légères s'effacent quand l'écran est déjà plein)
+    pub(crate) fn add(&mut self, p: Puff) {
+        if p.volume > 0.0 && (p.veil > 0.0 || self.bricks.len() < MAX_BRICKS * 3 / 4) {
+            self.puffs.push(p);
+        }
     }
     #[cfg(feature = "banc")]
     pub(crate) fn brick_count(&self) -> usize {
@@ -144,7 +193,7 @@ impl SmokeField {
             for (c, g) in gas.iter().enumerate() {
                 let (x, y, z) = xyz(c);
                 // (la deuxième case au-dessus du sol)
-                if g.d > 0.4 && (y == 0 || !b.solid[c - B]) && (y < 2 || b.solid[c - 2 * B]) {
+                if g.d > 0.4 && g.veil > 1.2 && (y == 0 || !b.solid[c - B]) && (y < 2 || b.solid[c - 2 * B]) {
                     let p = (b.key * B as i32 + IVec3::new(x as i32, y as i32, z as i32)).as_vec3() * self.cell;
                     set.insert(IVec2::new(p.x.floor() as i32, p.z.floor() as i32));
                 }
@@ -240,9 +289,9 @@ impl SmokeField {
         list
     }
 
-    fn emit(&mut self, jet: &Jet, ground: &Ground) {
+    fn emit(&mut self, jet: &Puff, ground: &Ground) {
         // (jamais plus petit que deux cases, sinon rien ne sortirait)
-        let r = FUMI_NOZZLE.get().max(self.cell * 1.5);
+        let r = jet.radius.max(self.cell * 1.5);
         let size = self.cell * B as f32;
         let (a, b) = (((jet.pos - r) / size).floor().as_ivec3(), ((jet.pos + r) / size).floor().as_ivec3());
         for z in a.z..=b.z {
@@ -262,15 +311,17 @@ impl SmokeField {
         if total <= 0.0 {
             return;
         }
-        let amount = FUMI_RATE.get() * STEP / self.cell.powi(3) / total;
-        let (life, push) = (FUMI_LIFE.get(), FUMI_SPREAD.get());
+        let amount = jet.volume / self.cell.powi(3) / total;
         for (b, c, p, w) in cells {
             let add = amount * w;
-            let v = (p - jet.pos).normalize_or_zero() * push + jet.vel;
+            let v = (p - jet.pos).normalize_or_zero() * jet.spread + jet.vel;
             let g = &mut self.gas[b][c];
             let k = add / (g.d + add).max(1e-6);
             g.v = g.v.lerp(v, k);
-            g.life += (life - g.life) * k;
+            g.life += (jet.life - g.life) * k;
+            g.fade += (jet.fade - g.fade) * k;
+            g.veil += (jet.veil - g.veil) * k;
+            g.look = g.look.lerp(jet.look, k);
             g.d += add;
         }
     }
@@ -317,6 +368,10 @@ impl SmokeField {
             let k = 1.0 - off.length() / r;
             if k > 0.0 {
                 let g = &mut self.gas[b][c];
+                // (la fumée légère toute fraîche est son propre sillage)
+                if g.veil < 0.5 && g.life > g.fade * 1.2 {
+                    continue;
+                }
                 g.v = off.normalize_or_zero() * FUMI_ROCKET_PUSH.get() + along.normalize_or_zero() * 3.0;
                 g.d *= 1.0 - (k * 2.0).min(0.9);
             }
@@ -364,7 +419,7 @@ impl SmokeField {
         }
     }
 
-    fn step(&mut self, ground: &Ground, jets: &[Jet], cars: &[Body], rockets: &[(Vec3, Vec3)]) {
+    fn step(&mut self, ground: &Ground, jets: &[Puff], cars: &[Body], rockets: &[(Vec3, Vec3)]) {
         self.clock += STEP;
         self.truck_cells(ground);
         for j in jets {
@@ -387,6 +442,7 @@ impl SmokeField {
         let h = self.cell;
         let slow = (-FUMI_DRAG.get() * STEP).exp();
         let (swirl, rise) = (FUMI_SWIRL.get() * STEP, FUMI_RISE.get() * STEP);
+        let (hot, cool) = (FUMI_HEAT_RISE.get() * STEP, (-FUMI_HEAT_COOL.get() * STEP).exp());
         let fade = FUMI_FADE.get().max(0.05);
         let t = self.clock;
         {
@@ -401,13 +457,14 @@ impl SmokeField {
                     let (x, y, z) = xyz(c);
                     let p = (brick.key * B as i32 + IVec3::new(x as i32, y as i32, z as i32)).as_vec3() * h;
                     // (en se dispersant, la fumée remue et monte davantage)
-                    let end = 1.0 + 3.0 * (1.0 - g.life / fade).clamp(0.0, 1.0);
+                    let end = 1.0 + 3.0 * (1.0 - g.life / g.fade).clamp(0.0, 1.0);
                     let curl = Vec3::new(
                         (p.y * 1.3 + t * 0.9).sin() + (p.z * 0.9 - t * 0.7).cos(),
                         (p.z * 1.1 + t * 0.8).sin() + (p.x * 1.2 + t * 0.6).cos(),
                         (p.x * 1.0 - t * 0.9).sin() + (p.y * 1.4 + t * 0.5).cos(),
                     );
-                    g.v = (g.v + curl * swirl * end + Vec3::Y * rise * end) * slow;
+                    g.v = (g.v + curl * swirl * end + Vec3::Y * (rise * end + hot * g.look.w)) * slow;
+                    g.look.w *= cool;
                 }
             });
             let gas = &self.gas;
@@ -450,18 +507,27 @@ impl SmokeField {
                     }
                     let g = &gas[i][c];
                     let keep = g.d - out[i][c].iter().sum::<f32>();
-                    let (mut d, mut life, mut v) = (keep, g.life * keep, g.v * keep);
+                    let mut d = keep;
+                    let mut sum = Gas { look: g.look * keep, v: g.v * keep, d, life: g.life * keep, fade: g.fade * keep, veil: g.veil * keep };
                     for k in 0..6 {
                         let Some((nb, nc)) = beside(brick, i, c, k) else { continue };
                         let f = out[nb][nc][k ^ 1];
                         if f > 0.0 {
                             let n = &gas[nb][nc];
                             d += f;
-                            life += n.life * f;
-                            v += n.v * f;
+                            sum.look += n.look * f;
+                            sum.v += n.v * f;
+                            sum.life += n.life * f;
+                            sum.fade += n.fade * f;
+                            sum.veil += n.veil * f;
                         }
                     }
-                    next[c] = if d > 0.004 { Gas { d, life: life / d, v: v / d } } else { Gas::default() };
+                    next[c] = if d > 0.004 {
+                        let k = 1.0 / d;
+                        Gas { look: sum.look * k, v: sum.v * k, d, life: sum.life * k, fade: sum.fade * k, veil: sum.veil * k }
+                    } else {
+                        Gas::default()
+                    };
                 }
             });
         }
@@ -471,7 +537,7 @@ impl SmokeField {
         let refill = 1.0 - (-STEP / FUMI_REFILL.get().max(0.02)).exp();
         let settle = 1.0 - (-STEP * 0.5_f32).exp();
         let full = FUMI_LIFE.get();
-        let vanish = (-STEP * 4.0 / fade).exp();
+        let item = item_puff(Vec3::ZERO, Vec3::ZERO);
         let gas = &mut self.gas;
         let cell = self.cell;
         let boxes: Vec<(Vec3, &Body)> = cars.iter().map(|b| (b.pos + b.inv.inverse() * b.mid, b)).collect();
@@ -493,7 +559,7 @@ impl SmokeField {
                 g.life -= STEP;
                 *left = (*left - STEP).max(0.0);
                 // la forme du nuage se fixe pendant qu'il gonfle
-                if g.d > 0.0 && g.life > full - FUMI_SHAPE_TIME.get() && g.d.min(1.0) >= *home {
+                if g.d > 0.0 && g.veil > 1.5 && g.life > full - FUMI_SHAPE_TIME.get() && g.d.min(1.0) >= *home {
                     *home = g.d.min(1.0);
                     *left = g.life;
                 }
@@ -507,18 +573,22 @@ impl SmokeField {
                         if !blocked {
                             let add = (*home - g.d) * refill;
                             g.life = (g.life.max(0.0) * g.d + *left * add) / (g.d + add).max(1e-6);
-                            g.v *= g.d / (g.d + add).max(1e-6);
+                            let k = add / (g.d + add).max(1e-6);
+                            g.v *= 1.0 - k;
+                            g.look = g.look.lerp(item.look, k);
+                            g.fade += (item.fade - g.fade) * k;
+                            g.veil += (item.veil - g.veil) * k;
                             g.d += add;
                         }
                     } else if g.life < full - FUMI_SHAPE_TIME.get() {
                         // (poussée hors du nuage : elle se dilue)
                         g.d += (*home - g.d) * settle;
                     }
-                } else if g.life > fade {
+                } else if g.life > g.fade {
                     g.d -= g.d * settle;
                 }
-                if g.life < fade {
-                    g.d *= vanish;
+                if g.life < g.fade {
+                    g.d *= 1.0 - (STEP * 4.0 / g.fade).min(1.0);
                 }
                 if g.d < 0.01 && *left <= fade {
                     *g = Gas::default();
@@ -560,10 +630,15 @@ impl SmokeField {
         }
     }
 
-    /// Densités d'un paquet et de ses bords (10 x 10 x 10, de 0 à 255) pour la
-    /// carte graphique. Sous le sol, on recopie la case du dessus : la fumée
-    /// touche bien par terre.
-    pub(crate) fn padded(&self, i: usize, put: &mut impl FnMut(usize, usize, usize, u8)) {
+    /// Un paquet et ses bords (10 x 10 x 10 cases, x d'abord) pour la carte
+    /// graphique : densité et voile, puis couleur et chaleur. Sous le sol, on
+    /// recopie la case du dessus : la fumée touche bien par terre.
+    pub(crate) fn padded(&self, i: usize, thin: &mut Vec<[u8; 2]>, tint: &mut Vec<[u8; 4]>) {
+        const P: usize = B + 2;
+        thin.clear();
+        thin.resize(P * P * P, [0; 2]);
+        tint.clear();
+        tint.resize(P * P * P, [0; 4]);
         let brick = &self.bricks[i];
         let size = B as i32;
         let mut around = [NONE; 27];
@@ -578,20 +653,28 @@ impl SmokeField {
             for x in -1..=size {
                 let (bx, cx) = split(x);
                 // (une seule case : plus bas, elle ressortirait sous les murets)
-                let mut above = 0.0;
+                let mut above = Gas::default();
                 for y in (-1..=size).rev() {
                     let (by, cy) = split(y);
                     let b = around[bx + 3 * by + 9 * bz];
                     let c = idx(cx, cy, cz);
-                    let mut d = 0.0;
+                    let mut g = Gas::default();
                     if b != NONE && self.bricks[b as usize].solid[c] {
-                        d = above;
-                        above = 0.0;
+                        g = std::mem::take(&mut above);
                     } else if b != NONE {
-                        d = self.gas[b as usize][c].d.min(1.0);
-                        above = d;
+                        g = self.gas[b as usize][c];
+                        above = g;
                     }
-                    put((x + 1) as usize, (y + 1) as usize, (z + 1) as usize, (d * 255.0) as u8);
+                    if g.d <= 0.0 {
+                        continue;
+                    }
+                    // (tout est multiplié par la densité : les cases voisines
+                    // se mélangent alors correctement)
+                    let d = g.d.min(1.0) * 255.0;
+                    let at = (x + 1) as usize + P * ((y + 1) as usize + P * (z + 1) as usize);
+                    thin[at] = [d as u8, (d * g.veil.min(1.0)) as u8];
+                    let l = (g.look.clamp(Vec4::ZERO, Vec4::ONE) * d + 0.5).to_array();
+                    tint[at] = [l[0] as u8, l[1] as u8, l[2] as u8, l[3] as u8];
                 }
             }
         }
@@ -625,7 +708,7 @@ fn beside(brick: &Brick, i: usize, c: usize, k: usize) -> Option<(usize, usize)>
 }
 
 /// Le même travail sur chaque paquet, réparti sur les cœurs du processeur
-fn in_parallel<T: Send>(list: &mut [T], f: impl Fn(usize, &mut T) + Sync) {
+pub(crate) fn in_parallel<T: Send>(list: &mut [T], f: impl Fn(usize, &mut T) + Sync) {
     const SHARE: usize = 24;
     if list.len() <= SHARE {
         list.iter_mut().enumerate().for_each(|(i, x)| f(i, x));
@@ -682,7 +765,7 @@ pub(crate) fn update_smoke_field(
     }
     let smoking = all.iter().any(|a| a.2);
     let blasts: Vec<(Vec3, f32)> = booms.read().map(|BoomSound(p, k)| (*p, *k)).collect();
-    if field.is_empty() && !smoking {
+    if field.is_empty() && !smoking && field.puffs.is_empty() {
         last.clear();
         field.late = 0.0;
         return;
@@ -699,13 +782,13 @@ pub(crate) fn update_smoke_field(
     let tail = |b: &Body, rear: f32| b.pos + b.inv.inverse() * Vec3::new(0.0, 0.55, rear + 0.5);
     let bodies: Vec<Body> = all.iter().map(|(_, b, ..)| Body { ..*b }).collect();
     for n in 1..=steps {
-        let mut jets = Vec::new();
+        let mut jets = std::mem::take(&mut field.puffs);
         for (e, b, on, rear) in &all {
             if *on {
                 // (tout le long du chemin parcouru depuis la dernière fois)
                 let now = tail(b, *rear);
                 let from = last.get(e).copied().filter(|p| p.distance(now) < 8.0).unwrap_or(now);
-                jets.push(Jet { pos: from.lerp(now, n as f32 / steps as f32), vel: b.vel * 0.12 });
+                jets.push(item_puff(from.lerp(now, n as f32 / steps as f32), b.vel * 0.12));
             }
         }
         // (`net.rockets` : position actuelle ; elles avancent d'un trait)

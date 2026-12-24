@@ -123,6 +123,4 @@ pub(crate) struct SkidTrail {
     pub(crate) timer: f32,
     /// Dernier point posé, roue gauche et droite
     pub(crate) prev: Option<[Vec3; 2]>,
-    /// Décompte avant la prochaine bouffée de fumée des pneus (donut)
-    pub(crate) smoke_timer: f32,
 }

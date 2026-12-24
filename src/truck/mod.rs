@@ -3,6 +3,7 @@
 pub(crate) mod truck;
 pub(crate) mod ramps;
 pub(crate) mod events;
+pub(crate) mod stacks;
 
 use crate::*;
 
@@ -18,6 +19,6 @@ impl Plugin for TruckPlugin {
                     .in_set(GameSet::Truck),
             )
             .add_systems(Update, update_tow_crate.after(GameSet::Physics).before(GameSet::VehicleVisuals))
-            .add_systems(Update, (animate_heavy_smoke, update_truck_event_text));
+            .add_systems(Update, update_truck_event_text);
     }
 }

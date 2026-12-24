@@ -382,7 +382,7 @@ fn sim_trace2(q: Query<(&Transform, &VehicleBody, &VehicleControls, &Bot, &Activ
     }
 }
 
-fn sim_mask(q: Query<(&CarDamage, &Health), With<Bot>>, mut last: Local<u8>, time: Res<Time>) {
+fn sim_mask(q: Query<(&CarDamage, &Health), With<Bot>>, mut last: Local<u16>, time: Res<Time>) {
     for (d, h) in &q {
         if d.mask != *last {
             println!("[{:6.2}] MASK {:08b} -> {:08b} hp={}", time.elapsed_secs(), *last, d.mask, h.hp);
@@ -440,12 +440,12 @@ fn sim_dump(
     println!("DUMPED");
 }
 
-fn sim_rfx(q: Query<&ShortLived>, t: Query<&RocketTrail>, r: Query<(&RocketVisual, &Transform)>, mut f: Local<u32>) {
+fn sim_rfx(q: Query<&ShortLived>, t: Res<crate::fx::smoke_field::SmokeField>, r: Query<(&RocketVisual, &Transform)>, mut f: Local<u32>) {
     if env_or("SIM_SCENARIO", "race".to_string()) != "rocketfx" { return; }
     *f += 1;
     if *f % 5 == 0 && *f > 290 && *f < 700 {
         let rv: Vec<String> = r.iter().map(|(v, tf)| format!("{}:{:.1},{:.1},{:.1}", v.style, tf.translation.x, tf.translation.y, tf.translation.z)).collect();
-        println!("f{} CHIPS {} TRAIL {} R {:?}", *f, q.iter().count(), t.iter().count(), rv);
+        println!("f{} CHIPS {} TRAIL {} R {:?}", *f, q.iter().count(), t.brick_count(), rv);
     }
 }
 
@@ -553,7 +553,7 @@ fn sim_voxrule(
 fn sim_truckev(
     mut ev: ResMut<TruckEvent>,
     crates: Query<&Transform, With<TowCrate>>,
-    smoke: Query<(), With<HeavySmoke>>,
+    smoke: Res<crate::fx::smoke_field::SmokeField>,
     net: Res<Net>,
     ground: Res<Ground>,
     bots: Query<(&Transform, &Health), With<Bot>>,
@@ -589,7 +589,7 @@ fn sim_truckev(
     let b = bots.iter().next().map(|(t, h)| (t.translation.xz(), h.hp));
     let m = me.get_single().ok().map(|(t, h)| (t.translation.xz(), h.hp));
     if *f % 300 == 0 { println!("f{} CABLE pire_ecart_sol={:.3} morceaux={}", *f, *worst, cables.iter().count()); *worst = 9.0; }
-    println!("f{} EV {:?} reste={:.0} prochain={:.0} {} fumee={} huile={} boue={} pnj={:?} moi={:?}", *f, ev.active, ev.time_left, ev.next_in, c.unwrap_or_default(), smoke.iter().count(), net.oil.len(), mud.iter().count(), b, m);
+    println!("f{} EV {:?} reste={:.0} prochain={:.0} {} fumee={} huile={} boue={} pnj={:?} moi={:?}", *f, ev.active, ev.time_left, ev.next_in, c.unwrap_or_default(), smoke.brick_count(), net.oil.len(), mud.iter().count(), b, m);
 }
 
 fn sim_station(
