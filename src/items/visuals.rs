@@ -1,5 +1,6 @@
 //! Affichage des objets posés ou en vol.
 
+use crate::items::mine_model::MineModel;
 use crate::*;
 
 #[derive(Component)]
@@ -256,7 +257,7 @@ pub(crate) fn rocket_bursts(
     vanished.0.retain(|v| v.2 < 0.5);
 }
 
-/// Une mine posée (affichage) : cylindre noir et petit bouton rouge dessus
+/// Une mine posée (affichage) : voir `mine_model.rs`
 #[derive(Component)]
 pub(crate) struct MineVisual {
     pub(crate) id: u32,
@@ -282,20 +283,17 @@ pub(crate) fn sync_mine_visuals(
     mut shown: Query<(Entity, &mut MineVisual, &mut Transform, &Children)>,
     mut buttons: Query<&mut MeshMaterial3d<StandardMaterial>, With<MineButton>>,
     mut mats: Local<Option<(Handle<StandardMaterial>, Handle<StandardMaterial>, Handle<StandardMaterial>)>>,
+    mut model: Local<Option<MineModel>>,
     mut beeps: EventWriter<MineBeep>,
 ) {
     let dt = time.delta_secs();
-    let (black, red, red_off) = mats
+    // (les couleurs sont dans les maillages)
+    let (body_mat, red, red_off) = mats
         .get_or_insert_with(|| {
             (
-                materials.add(StandardMaterial { base_color: Color::srgb(0.05, 0.05, 0.06), metallic: 0.4, perceptual_roughness: 0.45, ..default() }),
-                materials.add(StandardMaterial {
-                    base_color: Color::srgb(1.0, 0.08, 0.05),
-                    emissive: LinearRgba::rgb(2.5, 0.04, 0.02),
-                    perceptual_roughness: 0.3,
-                    ..default()
-                }),
-                materials.add(StandardMaterial { base_color: Color::srgb(0.35, 0.02, 0.02), perceptual_roughness: 0.3, ..default() }),
+                materials.add(StandardMaterial { reflectance: 0.15, perceptual_roughness: 0.8, ..default() }),
+                materials.add(StandardMaterial { emissive: LinearRgba::rgb(2.5, 0.05, 0.05), reflectance: 0.2, perceptual_roughness: 0.6, ..default() }),
+                materials.add(StandardMaterial { reflectance: 0.2, perceptual_roughness: 0.6, ..default() }),
             )
         })
         .clone();
@@ -331,24 +329,18 @@ pub(crate) fn sync_mine_visuals(
     if net.mines.iter().all(|m| seen.contains(&m.id)) {
         return;
     }
-    let (body_r, button_r) = (MINE_BODY_RADIUS.get(), MINE_BUTTON_RADIUS.get());
-    let (body_h, button_h) = (0.12, 0.06);
+    let look = (MINE_BODY_RADIUS.get(), MINE_BUTTON_SHARE.get());
+    if model.as_ref().is_none_or(|m| m.look != look) {
+        *model = Some(MineModel::new(look, &mut meshes));
+    }
+    let Some(model) = model.as_ref() else { return };
     for m in net.mines.iter().filter(|m| !seen.contains(&m.id)) {
         let y = ground.fixed_height(m.pos.x, m.pos.y);
         commands
             .spawn((Transform::from_xyz(m.pos.x, y, m.pos.y), Visibility::default(), MineVisual { id: m.id, age: 0.0, lit: false }))
             .with_children(|p| {
-                p.spawn((
-                    Mesh3d(meshes.add(Cylinder::new(body_r, body_h))),
-                    MeshMaterial3d(black.clone()),
-                    Transform::from_xyz(0.0, body_h / 2.0, 0.0),
-                ));
-                p.spawn((
-                    Mesh3d(meshes.add(Cylinder::new(button_r, button_h))),
-                    MeshMaterial3d(red_off.clone()),
-                    Transform::from_xyz(0.0, body_h + button_h / 2.0, 0.0),
-                    MineButton,
-                ));
+                p.spawn((Mesh3d(model.body.clone()), MeshMaterial3d(body_mat.clone()), Transform::default()));
+                p.spawn((Mesh3d(model.button.clone()), MeshMaterial3d(red_off.clone()), Transform::default(), MineButton));
             });
     }
 }

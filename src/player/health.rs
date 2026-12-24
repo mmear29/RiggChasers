@@ -154,17 +154,6 @@ impl Default for Lives {
     }
 }
 
-impl Lives {
-    /// Les cœurs affichés (« ∞ » si vies illimitées)
-    pub(crate) fn hearts(&self) -> String {
-        let max = active_mode().rules.lives;
-        if self.0 == LIVES_UNLIMITED || max == 0 {
-            return "illimitées".into();
-        }
-        (0..max.max(self.0)).map(|i| if i < self.0 { "♥" } else { "♡" }).collect::<Vec<_>>().join(" ")
-    }
-}
-
 /// Conséquences d'une mise hors service : une vie en moins, boost coupé
 pub(crate) fn knock_out(lives: &mut Lives, effects: &mut ActiveEffects) {
     effects.boost = None;

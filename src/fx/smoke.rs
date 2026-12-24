@@ -62,6 +62,8 @@ pub(crate) enum SmokeKind {
     Item,
     /// Le camion force dans une montée
     TruckSoot,
+    /// Le camion klaxonne : jets en rythme
+    TruckHorn,
 }
 
 struct Look {
@@ -175,6 +177,17 @@ fn look(kind: SmokeKind) -> Look {
             heat: 0.34,
             size: 3.0,
             alpha: 0.9,
+            ..base
+        },
+        SmokeKind::TruckHorn => Look {
+            color: TRUCK_HORN_COLOR.col(),
+            volume: TRUCK_HORN_SMOKE.get() * TRUCK_SOOT_EVERY,
+            radius: 0.45,
+            life: TRUCK_HORN_LIFE.get(),
+            spread: 1.2,
+            heat: 0.34,
+            size: 2.6,
+            alpha: 0.85,
             ..base
         },
     }
@@ -409,6 +422,57 @@ pub(crate) fn ram_clouds(mut smoke: SmokeMaker, requests: Query<(Entity, &Shockw
 
 /// Pas entre deux bouffées noires du camion (s)
 const TRUCK_SOOT_EVERY: f32 = 0.04;
+
+/// Volume d'un son au fil du temps, de 0 à 1, par pas de `HORN_STEP` s : lu
+/// dans le fichier lui-même, donc juste aussi pour le klaxon d'un mode
+fn loudness(sound: &AudioSource) -> Vec<f32> {
+    use bevy::audio::{Decodable, Source};
+    let decoder = sound.decoder();
+    let step = ((decoder.sample_rate() as f32 * HORN_STEP) as usize * decoder.channels() as usize).max(1);
+    let samples: Vec<f32> = decoder.map(|s| (s as f32 / i16::MAX as f32).powi(2)).collect();
+    let steps: Vec<f32> = samples.chunks(step).map(|c| (c.iter().sum::<f32>() / c.len() as f32).sqrt()).collect();
+    let top = steps.iter().copied().fold(0.001, f32::max);
+    steps.iter().map(|v| v / top).collect()
+}
+
+const HORN_STEP: f32 = 0.04;
+
+/// Le camion klaxonne pour annoncer un événement : ses deux cheminées
+/// crachent un jet à chaque coup, au rythme du son
+pub(crate) fn horn_smokes(
+    time: Res<Time>,
+    mut smoke: SmokeMaker,
+    mut ev: ResMut<TruckEvent>,
+    sounds: Res<TruckSounds>,
+    audio: Res<Assets<AudioSource>>,
+    trucks: Query<(&Transform, &Truck)>,
+    mut rhythm: Local<Option<(Handle<AudioSource>, Vec<f32>)>>,
+    mut wait: Local<f32>,
+) {
+    let Some(at) = ev.horn else { return };
+    if rhythm.as_ref().is_none_or(|(h, _)| *h != sounds.horn) {
+        *rhythm = audio.get(&sounds.horn).map(|s| (sounds.horn.clone(), loudness(s)));
+    }
+    let level = rhythm.as_ref().and_then(|(_, steps)| steps.get((at / HORN_STEP) as usize)).copied();
+    let (Some(level), Ok((tf, truck))) = (level, trucks.get_single()) else {
+        ev.horn = None;
+        return;
+    };
+    *wait += time.delta_secs().min(0.05);
+    let vel = (tf.rotation * Vec3::NEG_Z) * truck.speed;
+    // presque droit vers le haut, comme un sifflet de locomotive
+    let out = tf.rotation * Vec3::new(0.0, 1.0, 0.35);
+    while *wait >= TRUCK_SOOT_EVERY {
+        *wait -= TRUCK_SOOT_EVERY;
+        if level < 0.3 {
+            continue;
+        }
+        for tip in crate::truck::stacks::stack_tips().map(|p| tf.transform_point(p)) {
+            let w = Vec3::new(smoke.rnd() - 0.5, smoke.rnd() - 0.5, smoke.rnd() - 0.5);
+            smoke.puff(SmokeKind::TruckHorn, tip, vel * 0.35 + out * TRUCK_HORN_PUSH.get() * level + w * 1.5, 0.5 * level);
+        }
+    }
+}
 
 /// Cheminées du camion : petits nuages réguliers en roulant, et un gros nuage
 /// noir quand il attaque une bosse ou un tremplin

@@ -25,6 +25,9 @@ pub(crate) struct ScoreEntry {
     pub(crate) bot: bool,
     /// Vies restantes (`LIVES_UNLIMITED` : illimitées)
     pub(crate) lives: u8,
+    /// Points de vie (cercles des rivaux dans le HUD)
+    #[serde(default)]
+    pub(crate) hp: u8,
     pub(crate) laps: u32,
     pub(crate) deaths: u32,
     pub(crate) kills: u32,
@@ -166,8 +169,8 @@ pub(crate) fn update_scoreboard(
     mut deaths: EventReader<DeathRecord>,
     (setup, net, mut lobby, identity): (Res<MatchSetup>, Res<Net>, ResMut<Lobby>, Res<PlayerIdentity>),
     (screen, ret): (Res<State<AppState>>, Res<SettingsReturn>),
-    local: Query<(&Lives, &RaceProgress), With<LocalCar>>,
-    bots: Query<(&DrivenCar, &crate::ai::Bot, &Lives, &RaceProgress)>,
+    local: Query<(&Lives, &RaceProgress, &Health), With<LocalCar>>,
+    bots: Query<(&DrivenCar, &crate::ai::Bot, &Lives, &RaceProgress, &Health)>,
 ) {
     let dt = time.delta_secs();
     for (_, age) in board.feed.iter_mut() {
@@ -206,29 +209,33 @@ pub(crate) fn update_scoreboard(
     }
     // lignes du tableau : nous, les PNJ, les joueurs en réseau
     let me = net.my_index.unwrap_or(0);
-    if let Ok((lives, race)) = local.get_single() {
-        let row = board.rows.entry(me).or_insert_with(|| ScoreEntry { key: me, name: identity.pseudo.clone(), bot: false, lives: 0, laps: 0, deaths: 0, kills: 0 });
+    if let Ok((lives, race, health)) = local.get_single() {
+        let row = board.rows.entry(me).or_insert_with(|| ScoreEntry { key: me, name: identity.pseudo.clone(), bot: false, lives: 0, hp: 0, laps: 0, deaths: 0, kills: 0 });
         row.name = identity.pseudo.clone();
         row.lives = lives.0;
         row.laps = race.laps;
+        row.hp = health.hp.clamp(0, 255) as u8;
     }
-    for (car, bot, lives, race) in &bots {
-        let row = board.rows.entry(car.slot).or_insert_with(|| ScoreEntry { key: car.slot, name: bot.name.clone(), bot: true, lives: 0, laps: 0, deaths: 0, kills: 0 });
+    for (car, bot, lives, race, health) in &bots {
+        let row = board.rows.entry(car.slot).or_insert_with(|| ScoreEntry { key: car.slot, name: bot.name.clone(), bot: true, lives: 0, hp: 0, laps: 0, deaths: 0, kills: 0 });
         row.lives = lives.0;
         row.laps = race.laps;
+        row.hp = health.hp.clamp(0, 255) as u8;
     }
     // (un PNJ éliminé quitte la piste : il reste au tableau, sans vie)
     for (key, row) in board.rows.iter_mut() {
         if row.bot && !bots.iter().any(|(c, ..)| c.slot == *key) {
             row.lives = 0;
+            row.hp = 0;
         }
     }
     let mut records: Vec<(u8, u8)> = deaths.read().map(|d| (d.victim, d.killer)).collect();
     for c in lobby.take_reports() {
-        let row = board.rows.entry(c.index).or_insert_with(|| ScoreEntry { key: c.index, name: c.pseudo.clone(), bot: false, lives: 0, laps: 0, deaths: 0, kills: 0 });
+        let row = board.rows.entry(c.index).or_insert_with(|| ScoreEntry { key: c.index, name: c.pseudo.clone(), bot: false, lives: 0, hp: 0, laps: 0, deaths: 0, kills: 0 });
         row.name = c.pseudo.clone();
         row.lives = c.lives;
         row.laps = c.laps;
+        row.hp = c.hp;
         records.extend(c.new_deaths.iter().map(|k| (c.index, *k)));
     }
     for (victim, killer) in records {

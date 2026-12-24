@@ -2,6 +2,7 @@
 
 pub(crate) mod items;
 pub(crate) mod visuals;
+pub(crate) mod mine_model;
 pub(crate) mod rocket_models;
 
 use crate::*;

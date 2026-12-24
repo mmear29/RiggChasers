@@ -1,5 +1,6 @@
 //! Effets visuels.
 
+mod mesh_memory;
 pub(crate) mod debris;
 pub(crate) mod effects;
 pub(crate) mod skids;
@@ -20,11 +21,11 @@ impl Plugin for FxPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(MaterialPlugin::<volutes::VoluteMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() })
             .init_resource::<smoke_field::SmokeField>()
-            .add_plugins(smoke_render::SmokeRenderPlugin)
+            .add_plugins((smoke_render::SmokeRenderPlugin, mesh_memory::MeshMemoryPlugin))
             // toutes les sources de fumée, avant le calcul
             .add_systems(
                 Update,
-                (smoke::car_smokes, smoke::truck_smokes, smoke::rocket_smokes, smoke::boom_clouds, smoke::ram_clouds)
+                (smoke::car_smokes, smoke::truck_smokes, smoke::horn_smokes, smoke::rocket_smokes, smoke::boom_clouds, smoke::ram_clouds)
                     .after(GameSet::ItemVisuals)
                     .after(GameSet::Physics)
                     .after(GameSet::Truck)

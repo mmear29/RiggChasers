@@ -1,15 +1,12 @@
-//! HUD de course : infos, objets, barre de vie, vies.
+//! Texte d'informations en haut à gauche (touche « ² ») et polices des menus.
+//! Le HUD de course est dans `race_hud.rs`.
 
 use crate::*;
 
 #[derive(Component)]
 pub(crate) struct Hud;
 
-/// Un des trois compteurs d'inventaire affichés en bas à droite.
-#[derive(Component)]
-pub(crate) struct InvCounter(pub(crate) ItemKind);
-
-/// Polices du HUD : la grasse sert à mettre en avant l'objet sélectionné.
+/// Polices des menus : normale et grasse.
 /// (Fichiers dans `assets/fonts/`, à côté de Cargo.toml.)
 #[derive(Resource)]
 pub(crate) struct HudFonts {
@@ -21,50 +18,12 @@ pub(crate) fn fmt_time(t: Option<f32>) -> String {
     t.map_or("--".to_string(), |t| format!("{t:.2}s"))
 }
 
-/// Un carré de la barre de vie (son numéro, 0..MAX_HP)
-#[derive(Component)]
-pub(crate) struct HpPip(pub(crate) i32);
-
-/// Texte des vies restantes (cœurs pleins / vides)
-#[derive(Component)]
-pub(crate) struct LivesText;
-
-pub(crate) fn update_hp_bar(
-    car: Query<(Entity, &Health, &Lives), With<LocalCar>>,
-    carried: Query<&LooseVoxel, With<Trailing>>,
-    mut pips: Query<(&HpPip, &mut BackgroundColor)>,
-    mut lives_text: Query<&mut Text, With<LivesText>>,
-) {
-    let Ok((me, health, lives)) = car.get_single() else { return };
-    if let Ok(mut t) = lives_text.get_single_mut() {
-        let hearts = lives.hearts();
-        // voxels ramassés qu'on traîne (à rapporter au camion)
-        let n = carried.iter().filter(|lv| lv.owner == me).count();
-        let mut want = if n > 0 { format!("Vies  {hearts}     Voxels  {n}") } else { format!("Vies  {hearts}") };
-        // garé sur le plateau, mais quelqu'un y était avant nous
-        if health.heal_blocked {
-            want.push_str("     Plateau occupé !");
-        }
-        if t.0 != want {
-            t.0 = want;
-        }
-    }
-    for (pip, mut bg) in &mut pips {
-        let want = if pip.0 < health.hp { HP_GREEN } else { HP_RED };
-        if bg.0 != want {
-            bg.0 = want;
-        }
-    }
-}
-
 pub(crate) fn update_hud(
     net: Res<Net>,
-    car: Query<(&VehicleBody, &Health, &Inventory, &RaceProgress, Option<&PlayerProfile>), With<LocalCar>>,
-    mut hud: Query<&mut Text, (With<Hud>, Without<InvCounter>)>,
-    mut counters: Query<(&InvCounter, &mut Text, &mut TextFont), Without<Hud>>,
+    car: Query<(&VehicleBody, &Health, &RaceProgress, Option<&PlayerProfile>), With<LocalCar>>,
+    mut hud: Query<&mut Text, With<Hud>>,
     mut hud_vis: Query<&mut Visibility, With<Hud>>,
     settings: Res<Settings>,
-    fonts: Res<HudFonts>,
     real: Res<Time<Real>>,
     mut fps_acc: Local<(f32, u32, f32)>,
 ) {
@@ -80,14 +39,14 @@ pub(crate) fn update_hud(
     }
     let fps = *shown;
     // Paramètre "masquer le HUD" : seul le texte blanc en haut à gauche est
-    // concerné (la barre de vie et les objets restent affichés)
+    // concerné (le HUD de course reste affiché)
     if let Ok(mut vis) = hud_vis.get_single_mut() {
         let want = if settings.hide_hud { Visibility::Hidden } else { Visibility::Inherited };
         if *vis != want {
             *vis = want;
         }
     }
-    let (Ok((body, health, inv, race, profile)), Ok(mut text)) = (car.get_single(), hud.get_single_mut()) else {
+    let (Ok((body, health, race, profile)), Ok(mut text)) = (car.get_single(), hud.get_single_mut()) else {
         return;
     };
     let players = net.remote.len() + 1;
@@ -135,28 +94,6 @@ pub(crate) fn update_hud(
         fmt_time(race.best),
         (body.speed.abs() * 3.6) as i32,
     );
-
-    for (counter, mut ctext, mut cfont) in &mut counters {
-        let count = |n: u8| if powers.items_unlimited { "∞".to_string() } else { n.to_string() };
-        let label = match counter.0 {
-            ItemKind::Booster => format!("Booster x{}", count(inv.booster)),
-            ItemKind::Oil => format!("Huile x{}", count(inv.oil)),
-            ItemKind::Rocket => format!("Roquette x{}", count(inv.rocket)),
-            ItemKind::Mine => format!("Mine x{}", count(inv.mine)),
-            ItemKind::Shield => format!("Bouclier x{}", count(inv.shield)),
-            ItemKind::Smoke => format!("Fumée x{}", count(inv.smoke)),
-        };
-        // L'objet sélectionné : curseur devant, police grasse, plus grand.
-        if counter.0 == inv.selected {
-            ctext.0 = format!("▶ {label}");
-            cfont.font = fonts.bold.clone();
-            cfont.font_size = 30.0;
-        } else {
-            ctext.0 = label;
-            cfont.font = fonts.regular.clone();
-            cfont.font_size = 20.0;
-        }
-    }
 }
 
 /// Touche « ² » (sous Échap, à gauche du 1) : affiche ou masque le texte

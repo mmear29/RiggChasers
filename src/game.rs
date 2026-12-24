@@ -248,7 +248,7 @@ pub(crate) fn setup(
         RearWheelSpin::default(),
     ));
 
-    // HUD
+    // Texte d'informations (le HUD de course : ui/race_hud.rs)
     commands.spawn((
         Text::new(""),
         TextFont {
@@ -258,62 +258,13 @@ pub(crate) fn setup(
         TextColor(Color::WHITE),
         Node {
             position_type: PositionType::Absolute,
-            top: Val::Px(10.0),
+            // (sous les cercles des rivaux)
+            top: Val::Vh(13.0),
             left: Val::Px(14.0),
             ..default()
         },
         Hud,
     ));
-
-    // Compteurs d'inventaire, en bas à gauche (en bas à droite : la mini-carte)
-    commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            bottom: Val::Px(14.0),
-            left: Val::Px(16.0),
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Start,
-            row_gap: Val::Px(4.0),
-            ..default()
-        })
-        .with_children(|p| {
-            p.spawn((
-                Text::new("Booster x0"),
-                TextFont { font: fonts.regular.clone(), font_size: 20.0, ..default() },
-                TextColor(Color::srgb(0.25, 0.45, 0.95)), // bleu
-                InvCounter(ItemKind::Booster),
-            ));
-            p.spawn((
-                Text::new("Huile x0"),
-                TextFont { font: fonts.regular.clone(), font_size: 20.0, ..default() },
-                TextColor(Color::srgb(0.65, 0.25, 0.85)), // violet
-                InvCounter(ItemKind::Oil),
-            ));
-            p.spawn((
-                Text::new("Roquette x0"),
-                TextFont { font: fonts.regular.clone(), font_size: 20.0, ..default() },
-                TextColor(Color::srgb(0.85, 0.15, 0.15)), // rouge
-                InvCounter(ItemKind::Rocket),
-            ));
-            p.spawn((
-                Text::new("Mine x0"),
-                TextFont { font: fonts.regular.clone(), font_size: 20.0, ..default() },
-                TextColor(Color::srgb(0.95, 0.55, 0.1)), // orange
-                InvCounter(ItemKind::Mine),
-            ));
-            p.spawn((
-                Text::new("Bouclier x0"),
-                TextFont { font: fonts.regular.clone(), font_size: 20.0, ..default() },
-                TextColor(Color::srgb(0.35, 0.75, 1.0)), // bleu clair
-                InvCounter(ItemKind::Shield),
-            ));
-            p.spawn((
-                Text::new("Fumée x0"),
-                TextFont { font: fonts.regular.clone(), font_size: 20.0, ..default() },
-                TextColor(Color::srgb(0.8, 0.82, 0.86)), // gris clair
-                InvCounter(ItemKind::Smoke),
-            ));
-        });
 
     commands.insert_resource(models);
     // sons : chaque voiture simulée ici a ses propres boucles (moteur...)
@@ -387,55 +338,6 @@ pub(crate) fn setup(
         }),
     });
 
-    // Barre de vie : 100 petits carrés en haut au centre de l'écran
-    commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(8.0),
-            left: Val::Px(0.0),
-            right: Val::Px(0.0),
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            row_gap: Val::Px(4.0),
-            ..default()
-        })
-        .with_children(|p| {
-            p.spawn((
-                Node {
-                    column_gap: Val::Px(1.0),
-                    padding: UiRect::all(Val::Px(3.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
-            ))
-            .with_children(|row| {
-                for i in 0..MAX_HP.get() {
-                    row.spawn((
-                        Node {
-                            width: Val::Px(5.0),
-                            height: Val::Px(14.0),
-                            ..default()
-                        },
-                        BackgroundColor(HP_GREEN),
-                        HpPip(i),
-                    ));
-                }
-            });
-            // Vies restantes, sous la barre de vie
-            p.spawn((
-                Text::new(""),
-                TextFont { font: fonts.bold.clone(), font_size: 20.0, ..default() },
-                TextColor(Color::srgb(0.95, 0.2, 0.25)),
-                LivesText,
-            ));
-            // Événement camion en cours
-            p.spawn((
-                Text::new(""),
-                TextFont { font: fonts.bold.clone(), font_size: 22.0, ..default() },
-                TextColor(Color::srgb(1.0, 0.8, 0.15)),
-                TruckEventText,
-            ));
-        });
     commands.insert_resource(fonts);
 
     // Camion-PNJ avec rampe, posé dans la zone neutre

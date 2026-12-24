@@ -132,14 +132,744 @@
     }
   ],
   "props": {
-    "painted": [],
-    "objects": [
+    "painted": [
       {
-        "model": "arbre",
-        "pos": [58.0, 0.0, 0.0],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
+        "prop": "arbre",
+        "x": -33.19,
+        "z": -0.38,
+        "radius": 9.0,
+        "density": 1.5
       },
+      {
+        "prop": "arbre",
+        "x": -29.34,
+        "z": -0.15,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -25.71,
+        "z": 0.07,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -21.63,
+        "z": 0.07,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -18.0,
+        "z": 0.07,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -13.46,
+        "z": -0.15,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -9.84,
+        "z": -0.38,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -5.3,
+        "z": -0.38,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -1.45,
+        "z": -0.38,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 2.18,
+        "z": -0.15,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 5.81,
+        "z": 0.07,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 10.11,
+        "z": 0.3,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 13.74,
+        "z": 0.3,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 18.28,
+        "z": 0.53,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 21.9,
+        "z": 0.53,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 25.53,
+        "z": 0.53,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 29.16,
+        "z": 0.53,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 32.79,
+        "z": 0.3,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 30.07,
+        "z": -2.19,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 26.44,
+        "z": -0.38,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 22.36,
+        "z": -0.15,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 25.99,
+        "z": -0.61,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 21.22,
+        "z": 1.21,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 17.37,
+        "z": 0.53,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 13.29,
+        "z": 0.53,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 9.43,
+        "z": 0.53,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 3.54,
+        "z": 0.53,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -0.09,
+        "z": 0.3,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 3.99,
+        "z": 0.07,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -0.31,
+        "z": 1.21,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -4.17,
+        "z": 1.21,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -10.52,
+        "z": 0.75,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -14.37,
+        "z": 0.07,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -19.59,
+        "z": 0.07,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -25.71,
+        "z": 0.07,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -31.83,
+        "z": 1.66,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -68.1,
+        "z": -47.54,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -64.7,
+        "z": -50.26,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -60.62,
+        "z": -51.39,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -57.22,
+        "z": -52.75,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -52.91,
+        "z": -53.43,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -48.38,
+        "z": -54.34,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -44.53,
+        "z": -54.57,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -40.9,
+        "z": -55.02,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -37.04,
+        "z": -55.25,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -33.42,
+        "z": -55.25,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -29.56,
+        "z": -55.25,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -25.93,
+        "z": -55.25,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -21.4,
+        "z": -55.25,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -17.55,
+        "z": -55.02,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -13.46,
+        "z": -55.02,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -8.93,
+        "z": -55.02,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -4.85,
+        "z": -55.02,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -0.99,
+        "z": -54.79,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 3.77,
+        "z": -54.79,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 89.47,
+        "z": 15.95,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 87.43,
+        "z": 19.35,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 86.52,
+        "z": 22.97,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 85.16,
+        "z": 26.6,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 83.8,
+        "z": 30.46,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 82.21,
+        "z": 33.86,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 80.17,
+        "z": 37.26,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 78.36,
+        "z": 40.43,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 76.55,
+        "z": 43.61,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 74.28,
+        "z": 46.55,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 71.56,
+        "z": 49.27,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 68.16,
+        "z": 51.31,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 64.98,
+        "z": 53.35,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": 61.58,
+        "z": 55.17,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -88.66,
+        "z": 17.72,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -92.9,
+        "z": 20.33,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -97.46,
+        "z": 24.9,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -99.42,
+        "z": 28.48,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -99.75,
+        "z": 32.07,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -99.42,
+        "z": 38.27,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -98.12,
+        "z": 42.51,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -96.16,
+        "z": 46.09,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -93.88,
+        "z": 49.03,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -90.94,
+        "z": 52.62,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -86.7,
+        "z": 55.88,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -83.77,
+        "z": 58.16,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -80.51,
+        "z": 60.44,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -76.27,
+        "z": 63.05,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -72.03,
+        "z": 65.34,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -68.11,
+        "z": 67.29,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -62.9,
+        "z": 69.58,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -57.35,
+        "z": 71.86,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -51.16,
+        "z": 73.82,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -46.59,
+        "z": 74.47,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -45.29,
+        "z": 70.88,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -46.26,
+        "z": 66.97,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -50.18,
+        "z": 63.71,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -53.11,
+        "z": 61.42,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -55.72,
+        "z": 58.81,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -58.66,
+        "z": 55.55,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -61.92,
+        "z": 52.94,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -65.83,
+        "z": 50.01,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -69.09,
+        "z": 47.73,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -72.35,
+        "z": 45.12,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -76.27,
+        "z": 42.18,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -81.16,
+        "z": 39.25,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -83.11,
+        "z": 35.99,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -85.4,
+        "z": 33.05,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -86.7,
+        "z": 29.46,
+        "radius": 9.0,
+        "density": 1.5
+      },
+      {
+        "prop": "arbre",
+        "x": -87.35,
+        "z": 25.55,
+        "radius": 9.0,
+        "density": 1.5
+      }
+    ],
+    "objects": [
       {
         "model": "arbre",
         "pos": [-6.22, 0.0, 5.69],
@@ -154,18 +884,6 @@
       },
       {
         "model": "arbre",
-        "pos": [12.37, 0.0, 16.14],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "arbre",
-        "pos": [-64.3, 0.0, -11.37],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "arbre",
         "pos": [5.88, 0.0, -3.74],
         "rot": [0.0, 0.0, 0.0],
         "scale": 1.0
@@ -173,18 +891,6 @@
       {
         "model": "arbre",
         "pos": [-22.32, 0.0, 83.04],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "arbre",
-        "pos": [-4.83, 0.0, -9.3],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "arbre",
-        "pos": [67.78, 0.0, 24.75],
         "rot": [0.0, 0.0, 0.0],
         "scale": 1.0
       },
@@ -208,12 +914,6 @@
       },
       {
         "model": "arbre",
-        "pos": [-67.63, 0.0, -39.19],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "arbre",
         "pos": [12.73, 0.0, -2.8],
         "rot": [0.0, 0.0, 0.0],
         "scale": 1.0
@@ -221,18 +921,6 @@
       {
         "model": "arbre",
         "pos": [-44.62, 0.0, 63.46],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "arbre",
-        "pos": [-1.8, 0.0, -13.9],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "arbre",
-        "pos": [63.44, 0.0, 53.46],
         "rot": [0.0, 0.0, 0.0],
         "scale": 1.0
       },
@@ -250,25 +938,7 @@
       },
       {
         "model": "arbre",
-        "pos": [-0.74, 0.0, 15.96],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "arbre",
-        "pos": [-55.27, 0.0, -66.23],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "arbre",
         "pos": [11.22, 0.0, 1.51],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "arbre",
-        "pos": [-52.97, 0.0, 36.86],
         "rot": [0.0, 0.0, 0.0],
         "scale": 1.0
       },
@@ -292,18 +962,6 @@
       },
       {
         "model": "arbre",
-        "pos": [53.36, 0.0, -24.65],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "arbre",
-        "pos": [-3.51, 0.0, 8.38],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "arbre",
         "pos": [-29.67, 0.0, -82.49],
         "rot": [0.0, 0.0, 0.0],
         "scale": 1.0
@@ -311,18 +969,6 @@
       {
         "model": "arbre",
         "pos": [6.95, 0.0, 3.65],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "arbre",
-        "pos": [-63.87, 0.0, 16.84],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "arbre",
-        "pos": [11.62, 0.0, -18.08],
         "rot": [0.0, 0.0, 0.0],
         "scale": 1.0
       },
@@ -340,31 +986,7 @@
       },
       {
         "model": "arbre",
-        "pos": [72.59, 0.0, -6.01],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "arbre",
-        "pos": [-6.59, 0.0, 7.13],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "arbre",
         "pos": [0.4, 0.0, -82.06],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "arbre",
-        "pos": [12.22, 0.0, 13.47],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "arbre",
-        "pos": [-78.4, 0.0, -7.27],
         "rot": [0.0, 0.0, 0.0],
         "scale": 1.0
       },
@@ -395,24 +1017,6 @@
       {
         "model": "props/gasstationpump.glb",
         "pos": [-22.14, 0.0, -12.43],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "props/gasstationpump.glb",
-        "pos": [-23.05, 0.0, 10.8],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "props/gasstationpump.glb",
-        "pos": [-20.33, 0.0, 10.8],
-        "rot": [0.0, 0.0, 0.0],
-        "scale": 1.0
-      },
-      {
-        "model": "props/gasstationpump.glb",
-        "pos": [-17.61, 0.0, 10.8],
         "rot": [0.0, 0.0, 0.0],
         "scale": 1.0
       },
@@ -1631,17 +2235,9 @@
       "height": 4.2
     },
     {
-      "x": 34.37,
-      "z": -30.76,
-      "yaw": -90.79,
-      "length": 5.4,
-      "width": 4.5,
-      "height": 1.8
-    },
-    {
-      "x": -61.98,
-      "z": 3.7,
-      "yaw": 1.46,
+      "x": -61.75,
+      "z": 7.55,
+      "yaw": 10.0,
       "length": 15.5,
       "width": 8.5,
       "height": 3.6
@@ -1663,11 +2259,11 @@
       "width": 20.0
     },
     {
-      "x": -61.98,
-      "z": 4.5,
-      "yaw": -0.01,
-      "length": 14.0,
-      "width": 8.5
+      "x": -61.75,
+      "z": 7.22,
+      "yaw": 10.0,
+      "length": 15.0,
+      "width": 7.7
     }
   ],
   "sky": "nuit"

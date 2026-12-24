@@ -18,7 +18,6 @@ impl Plugin for TruckPlugin {
                     .chain()
                     .in_set(GameSet::Truck),
             )
-            .add_systems(Update, update_tow_crate.after(GameSet::Physics).before(GameSet::VehicleVisuals))
-            .add_systems(Update, update_truck_event_text);
+            .add_systems(Update, update_tow_crate.after(GameSet::Physics).before(GameSet::VehicleVisuals));
     }
 }

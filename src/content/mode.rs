@@ -85,6 +85,19 @@ pub(crate) struct ItemRules {
     pub(crate) smoke: bool,
 }
 
+impl ItemRules {
+    pub(crate) fn allows(&self, kind: ItemKind) -> bool {
+        match kind {
+            ItemKind::Booster => self.booster,
+            ItemKind::Oil => self.oil,
+            ItemKind::Rocket => self.rocket,
+            ItemKind::Mine => self.mine,
+            ItemKind::Shield => self.shield,
+            ItemKind::Smoke => self.smoke,
+        }
+    }
+}
+
 impl Default for ItemRules {
     fn default() -> Self {
         ItemRules { booster: true, oil: true, rocket: true, mine: true, shield: true, smoke: true }

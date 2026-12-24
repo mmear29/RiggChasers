@@ -7,6 +7,8 @@ pub(crate) mod hud;
 pub(crate) mod backdrop;
 pub(crate) mod lobby;
 pub(crate) mod overlay;
+pub(crate) mod pen;
+pub(crate) mod race_hud;
 pub(crate) mod debug_menu;
 pub(crate) mod pad_nav;
 
@@ -30,7 +32,8 @@ impl Plugin for UiPlugin {
             .init_resource::<lobby::JoinAddress>()
             .add_systems(Update, lobby::join_ui.run_if(in_state(AppState::Join)))
             .add_systems(Update, lobby::lobby_ui.run_if(in_state(AppState::Lobby)))
-            .add_systems(Update, overlay::match_overlay.run_if(resource_exists::<bevy_egui::EguiUserTextures>))
+            .add_systems(Startup, race_hud::load_item_icons)
+            .add_systems(Update, race_hud::race_hud.after(GameSet::Hud).run_if(resource_exists::<bevy_egui::EguiUserTextures>))
             // menu de debug (F1 pendant un essai de circuit)
             .init_resource::<debug_menu::DebugMenu>()
             .add_systems(PreUpdate, debug_menu::debug_menu_input_guard.after(bevy_egui::EguiPreUpdateSet::ProcessInput))
@@ -45,7 +48,7 @@ impl Plugin for UiPlugin {
             .add_systems(OnEnter(AppState::Settings), pause_on_settings)
             .add_systems(OnExit(AppState::Settings), resume_after_settings)
             .add_systems(Update, update_hud.in_set(GameSet::Hud))
-            .add_systems(Update, (update_hp_bar, car_menu_buttons, toggle_hud_key))
+            .add_systems(Update, (car_menu_buttons, toggle_hud_key))
             .add_systems(Update, (menu_actions, rebuild_screen_ui).chain());
     }
 }

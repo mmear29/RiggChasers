@@ -63,16 +63,20 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 **Vrai jeu dans une fenêtre** (`BANC_FENETRE=1`) : lance une partie, enregistre des captures dans `target/banc/captures`, affiche `IMAGES/S`, puis se ferme.
 
 - `BANC_DUREE` (12 s), `BANC_CAPTURES` (`4,8` : instants en s), `BANC_NOM` (préfixe des fichiers)
-- `BANC_QUALITE` (`basse`, `moyenne`, `haute`), `BANC_PARALLAX` (0 ou 1), `BANC_PNJ` (0 à 5), `BANC_VOITURE`
+- `BANC_QUALITE` (`basse`, `moyenne`, `haute`), `BANC_PARALLAX` (0 ou 1), `BANC_PNJ` (0 à 7), `BANC_VOITURE`
 - `BANC_CIEL` (0 couleur unie, 1 jour, 2 couchant, 3 nuit, 4 apocalypse, 5 volcan, 6 alien, 7 celui du circuit)
 - `BANC_CAMERA="x,y,z,x,y,z"` (position, puis point visé), `SIM_CIRCUIT`, `SIM_PLAYER=drive`
 - `BANC_EXPLOSIONS="devant,droite[,s]"` : une explosion à cette distance (m) de notre voiture dès 2 s, puis toutes les `s` secondes ; notre voiture fume, un PNJ est hors service. `BANC_VOLUTES` : style des images (1 ou 2)
+- `BANC_MINE="devant,droite[,s]"` : une mine à cette distance (m) de notre voiture, posée à `s` secondes (1)
 - `BANC_FUMEE=1` : l'objet fumée à 1 s, puis dans le nuage une voiture (6 s), une roquette (8 s), une explosion (10 s)
 - `BANC_FUMEES` (`volumes`, `images`, `boules`) ; `BANC_PV=n` : PV de notre voiture, tenus ; `BANC_MENU=1` : page Graphismes à 3 s
 - `BANC_SUIT="x,y,z[,x,y,z][,camion]"` : caméra accrochée à notre voiture ou au camion (puis point visé, dans son repère)
-- `BANC_TOUCHES="1-4:gaz+frein+droite 5-6:gaz+boost"` : conduite par horaire (aussi `arriere`, `gauche`, `roquette`, `huile`) ; `BANC_PLACE=0.42` : départ à cet endroit du circuit ; `BANC_EVENEMENT=1` : événement fumée du camion
+- `BANC_TOUCHES="1-4:gaz+frein+droite 5-6:gaz+boost"` : conduite par horaire (aussi `arriere`, `gauche`, `roquette`, `huile`) ; `BANC_PLACE=0.42` : départ à cet endroit du circuit ; `BANC_EVENEMENT=1` : événement fumée du camion, klaxon compris
 - `BANC_SANS_HUD=1` : images sans aucun texte, mini-carte ni chat
+- **Les captures ne montrent pas le HUD** (ni rien d'egui : dessiné après). Pour le voir : `outils/photo_fenetre.ps1` photographie la fenêtre (1280 × 720 de préférence, une fenêtre plus haute que l'écran est coupée). `BANC_HUD=1` : roquette choisie, chat et éliminations à 4 s, message en cours d'écriture à 7 s
 - `BANC_SAUT=n` : n captures dès que le camion attaque une montée
+- `BANC_PARTIES="nombre,secondes"` : parties à la suite (menu une fois sur deux), avec toutes les 5 s images/s, entités, maillages, matières ; sert à trouver les fuites (regarder aussi la mémoire du programme). Avec `BANC_DUREE=9999`
+- `BANC_JOUEUR=1` : comme chez un joueur (son presque inaudible, texte d'infos, manette, réglages graphiques de `target/banc/saves`)
 - `BANC_REGLAGES="NOM=valeur,..."` : réglages du menu F1 forcés pour l'essai
 - `BANC_BOOSTER=1` : lance la voiture sur le premier booster du circuit, dans le bon sens (2 s), à l'envers (5 s), en travers (8 s)
 - `BANC_MANETTE=1` : lit la manette PlayStation branchée écrit ce que le jeu en reçoit, et la fait vibrer deux fois (à 4 s et 6 s)
@@ -92,6 +96,7 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 - **Camion et tremplins** : il prend ceux que `truck_takes` accepte (centrés sur son chemin, dans le sens de la course) ; saut dans `take_tremplin` (`truck/truck.rs`). Il passe à travers les autres. Essai : scénario `camionsaut` (`SIM_PASSAGER=1` : voiture sur le plateau).
 - **Tremplin** (`world/tremplin.rs`) : modèle fabriqué par le code à la taille voulue. On roule sur UNE planche inclinée ; les blocs dessous (`ObstacleSegment.inside`) n'arrêtent que par les côtés et l'arrière, sinon ils font un effet d'escalier.
 - **Booster au sol** (`world/boost_pad.rs`) : une plaque collée au terrain, sans collision ; effet dans `drive_one` (même boost que l'objet). Flèches et halo : `assets/shaders/booster.wgsl`. Au passage d'une voiture dans le bon sens, le halo grandit et la suit (`flare_boost_pads`) : calculé chez chacun, rien en réseau. Le sol ne se creuse pas dessous (`Terrain::dig`). Pour poser quelque chose par terre, `Ground::fixed_height` (plaque comprise) ; `bare_height` sans elle.
+- **Mémoire vidéo** (`fx/mesh_memory.rs`) : Bevy 0.15 ne libère pas l'ancienne place d'un maillage modifié (sol, bosses, volutes) ; on le fait à sa place. À revoir au changement de version de Bevy.
 - **Sol** : la matière est dans `world/surface.rs` et `assets/shaders/sol.wgsl`. Tout maillage du sol doit fournir UV_0 (asphalte, terre) et UV_1 (boue, usure).
 - **Ciels** : un ciel est un PNG de 6 faces empilées, 1280 × 7680. La lumière associée est dans `world/sky.rs`.
 - **Objet fumée** (`fx/smoke_field.rs` : calcul ; `fx/smoke_render.rs` et `assets/shaders/fumigene.wgsl` : affichage ; réglages `FUMI_...`) : vraie fumée en voxels, 60 pas par seconde. Seuls les paquets de 8 x 8 x 8 cases enfumés existent. Une case trop pleine déborde ; `home` est la forme que le nuage retrouve après un trou. Rien en réseau sauf `STATE_SMOKE_FLAG`. Un nuage épais (`veil`) s'efface devant sa voiture, une fumée légère s'éclaircit. Dessinée en une passe après les objets transparents : un effet transparent placé DEVANT le nuage est donc caché par lui. Pas de fumée dans le reflet de la vitrine. Les PNJ ne visent pas à travers (`Perception::hidden`).
@@ -99,6 +104,10 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 - **Volutes** (`fx/volutes.rs`, `assets/shaders/volutes.wgsl`) : images animées calculées d'avance par `outils/fumees.rs` (planches `assets/textures/volutes_*.png`, 64 images). 4 explosions et 3 flammes de pot, tirées au sort. Nouvel effet : créer un composant `Volute`, tout est dessiné en un seul maillage. En mode volumes, l'explosion n'affiche que son feu ; sa fumée est un `BoomCloud`. `VOLUTE_STYLE` : 1 réaliste, 2 voxel (choix de l'auteur).
 - **Pot d'échappement** (`vehicle/exhaust.rs`) : pièce `PartKind::Echappement` fabriquée par le code, hors de `PartKind::ALL` (les pièces à modèle GLB) ; place dans le champ `exhaust` du fichier de la voiture, sinon d'après le gabarit. Les dégâts tiennent maintenant sur 9 bits (`DMG_...`, u16).
 - **Modèles en voxels faits par le code** : `content/voxels.rs` (`voxels_mesh`, `tube`) ; roquettes, pots, cheminées du camion (`truck/stacks.rs`, avec leur collision).
+- **Mine** (`items/mine_model.rs`) : modèle en voxels d'après son icône ; le bouton est un maillage à part, qui clignote. Sa taille ne change pas le déclenchement (`MINE_TRIGGER_RADIUS`).
+- **HUD de course** (`ui/race_hud.rs`, style « Rétro arcade ») : dessiné avec egui par le crayon de `ui/pen.rs`, aux mesures de la maquette (1920 × 1080), accroché aux bords de l'écran. Réglages « HUD ». Gas et Gold : valeurs fixes, sans effet. Voxels : 100 % = `VOXEL_BAG_MAX`. Les autres voitures ne sont sur la carte que si on les voit à l'écran ; initiales seulement si deux voitures ont la même couleur. PV et vies des rivaux : `Scoreboard`. `ui/hud.rs` n'est plus que le texte d'infos (touche ²).
+- **Icônes des objets** : grilles de lettres dans `outils/icones_objets.py`, qui écrit `assets/textures/objets/*.png`. Nouvel objet : une grille, puis une ligne dans `item_look` (`race_hud.rs`).
+- **Klaxon du camion** : volume et bruits d'événement dans « Événements du camion » ; les cheminées crachent selon le volume du fichier son lui-même (`horn_smokes`, `TruckEvent::horn`).
 - **Images générées** : `outils/ciels.c` (jour, couchant, nuit), `outils/ciels3d.c` (apocalypse, volcan, alien) et `outils/sols.c` dessinent les ciels et les textures du sol. `outils/voxlord_to_car.py` convertit une voiture voxel (GLB + JSON) pour le jeu.
 - **Menus** : ils doivent tenir en 1280 × 720 ; la page Graphismes est presque pleine.
 

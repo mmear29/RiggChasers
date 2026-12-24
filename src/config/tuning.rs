@@ -87,8 +87,6 @@ pub(crate) const CONTACT_SIDE: u8 = 2;
 pub(crate) const CONTACT_BELOW: u8 = 3;
 pub(crate) const MENU_BUTTON_BG: Color = Color::srgba(1.0, 1.0, 1.0, 0.08);
 pub(crate) const MENU_BUTTON_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.25);
-pub(crate) const HP_GREEN: Color = Color::srgb(0.2, 0.85, 0.25);
-pub(crate) const HP_RED: Color = Color::srgb(0.75, 0.1, 0.1);
 /// Moteur qui fume (peu de PV) : transmis aux autres joueurs comme un état ;
 /// + 0,25 par teinte (clair, foncé, très foncé)
 pub(crate) const STATUS_SMOKING: f32 = 3.0;
@@ -550,10 +548,10 @@ crate::knobs! {
         "Distance (m) entre le bas d'une roue et le centre du bouton rouge en dessous de laquelle la mine saute. Plus grand : plus facile à déclencher (et à ne pas éviter).";
     MINE_BODY_RADIUS: KF = KF::new(0.35), [0.1, 1.5], Next,
         "Taille de la mine",
-        "Rayon (m) du cylindre noir de la mine (visuel, pour les mines posées ensuite).";
-    MINE_BUTTON_RADIUS: KF = KF::new(0.12), [0.03, 0.6], Next,
+        "Rayon (m) de la mine ; sa hauteur suit (visuel, pour les mines posées ensuite).";
+    MINE_BUTTON_SHARE: KF = KF::new(0.55), [0.2, 0.7], Next,
         "Taille du bouton",
-        "Rayon (m) du bouton rouge sur la mine (visuel, pour les mines posées ensuite).";
+        "Rayon du bouton rouge par rapport à celui de la mine : 0,55 = un peu plus de la moitié (visuel, pour les mines posées ensuite).";
 
     [Gameplay, "Objet : fumée"]
     FUMI_TIME: KF = KF::new(1.2), [0.1, 10.0], Live,
@@ -816,6 +814,12 @@ crate::knobs! {
     TRUCK_EVENT_HEAL_MULT: KF = KF::new(1.5), [0.0, 5.0], Live,
         "Soins pendant l'événement",
         "Multiplie les soins du plateau pendant un événement.";
+    TRUCK_HORN_VOLUME: KF = KF::new(0.3), [0.0, 1.5], Live,
+        "Volume du klaxon",
+        "Volume du klaxon qui annonce un événement (on l'entend de partout). 0 : muet, mais la fumée du klaxon reste.";
+    TRUCK_EVENT_VOLUME: KF = KF::new(0.5), [0.0, 1.5], Live,
+        "Volume des bruits",
+        "Volume des autres bruits de l'événement : souffle de la fumée, caisse qui racle et qui cogne.";
     TRUCK_EVENT_CRATE_ON: KB = KB::new(true), [0.0, 1.0], Live,
         "Événement : caisse tractée",
         "La caisse tractée par un câble peut être tirée au sort.";
@@ -1060,6 +1064,23 @@ crate::knobs! {
         "Vitesse (m/s) à laquelle il aborde la bosse.";
 
     // ═══════════════ GRAPHISMES ET ÉCLAIRAGE ═══════════════
+
+    [Graphics, "HUD (affichage en course)"]
+    HUD_ON: KB = KB::new(true), [0.0, 1.0], Live,
+        "Afficher le HUD",
+        "Vie, objets, rivaux, vitesse, carte... Le chat garde son propre réglage dans les paramètres.";
+    HUD_SCALE: KF = KF::new(1.0), [0.5, 1.3], Live,
+        "Taille du HUD",
+        "1 = taille de la maquette. Il s'adapte déjà tout seul à la taille de l'écran.";
+    HUD_SPEED_MAX: KF = KF::new(200.0), [80.0, 400.0], Live,
+        "Vitesse en haut du compteur",
+        "Vitesse (km/h) à laquelle toutes les barres du compteur sont allumées. Ne change pas la conduite.";
+    HUD_GAS: KF = KF::new(64.0), [0.0, 100.0], Live,
+        "Essence affichée (%)",
+        "Valeur fixe, sans effet sur le jeu : l'essence n'existe pas encore.";
+    HUD_GOLD: KU = KU::new(1250), [0.0, 99999.0], Live,
+        "Or affiché",
+        "Valeur fixe, sans effet sur le jeu : l'or n'existe pas encore.";
 
     [Graphics, "Station essence : lumières"]
     STATION_SIGN_COLOR: KC = KC::color(1.0, 0.8, 0.12), [0.0, 1.0], Live,
@@ -1536,6 +1557,18 @@ crate::knobs! {
     TRUCK_SOOT_SLOPE: KF = KF::new(0.06), [0.01, 0.6], Live,
         "Montée : pente",
         "Pente du camion (0,06 : 6 cm par mètre) à partir de laquelle il force.";
+    TRUCK_HORN_COLOR: KC = KC::color(0.16, 0.16, 0.17), [0.0, 1.0], Live,
+        "Klaxon : couleur",
+        "Fumée crachée par les cheminées au rythme du klaxon qui annonce un événement.";
+    TRUCK_HORN_SMOKE: KF = KF::new(80.0), [0.0, 500.0], Live,
+        "Klaxon : quantité",
+        "Fumée par seconde (m³) quand le klaxon est au plus fort (0 : pas de fumée). Elle suit le volume du son.";
+    TRUCK_HORN_LIFE: KF = KF::new(1.0), [0.2, 15.0], Live,
+        "Klaxon : durée de vie",
+        "Temps (s) que met cette fumée à disparaître. Court : les coups se voient mieux séparés.";
+    TRUCK_HORN_PUSH: KF = KF::new(9.0), [0.0, 30.0], Live,
+        "Klaxon : force du jet",
+        "Vitesse (m/s) à laquelle la fumée sort des cheminées à chaque coup.";
 
     [Graphics, "Fumées : explosions, roquettes, choc au booster"]
     BOOM_SMOKE_COLOR: KC = KC::color(0.13, 0.13, 0.14), [0.0, 1.0], Live,

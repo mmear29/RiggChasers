@@ -38,6 +38,9 @@ pub(crate) struct TruckEvent {
     pub(crate) next_in: f32,
     /// Nombre d'événements lancés depuis le début de la partie
     pub(crate) count: u32,
+    /// Le klaxon sonne : temps depuis qu'il a commencé (s). Les cheminées
+    /// crachent en rythme (fx/smoke.rs), qui l'efface à la fin du son.
+    pub(crate) horn: Option<f32>,
     epoch: Option<u32>,
     oil_timer: f32,
     smoke_timer: f32,
@@ -72,10 +75,6 @@ pub(crate) struct TowCable(usize);
 /// Ce qui appartient à l'événement en cours (retiré à la fin)
 #[derive(Component)]
 pub(crate) struct TruckEventThing;
-
-/// Texte de l'événement, sous la barre de vie
-#[derive(Component)]
-pub(crate) struct TruckEventText;
 
 /// Point d'attache du câble : sous l'arrière du plateau, entre les rampes
 fn hitch(obs: &Obstacle) -> Vec3 {
@@ -117,6 +116,9 @@ pub(crate) fn run_truck_events(
     let dt = time.delta_secs();
     if *screen.get() != AppState::Playing || dt <= 0.0 {
         return;
+    }
+    if let Some(t) = ev.horn.as_mut() {
+        *t += dt;
     }
     // l'option de test raccourcit l'attente en cours
     ev.next_in = ev.next_in.min(interval(&settings));
@@ -183,7 +185,8 @@ pub(crate) fn run_truck_events(
                 ev.oil_timer = 0.0;
                 ev.smoke_timer = 0.0;
                 // klaxon pour annoncer l'événement (on l'entend de partout)
-                play_at(&mut commands, &sounds.horn, 0.9 * settings.sfx_gain(), 1.0);
+                play_at(&mut commands, &sounds.horn, TRUCK_HORN_VOLUME.get() * settings.sfx_gain(), 1.0);
+                ev.horn = Some(0.0);
                 let Ok(truck_e) = truck.get_single() else { return };
                 match kind {
                     TruckEventKind::Caisse => {
@@ -197,7 +200,7 @@ pub(crate) fn run_truck_events(
                             .spawn((
                                 AudioPlayer::new(sounds.smoke.clone()),
                                 PlaybackSettings::LOOP.with_volume(Volume::new(0.0)),
-                                LoopVoice { base: 0.45 },
+                                LoopVoice { base: 0.45 * TRUCK_EVENT_VOLUME.get() },
                                 TruckEventThing,
                             ))
                             .id();
@@ -258,7 +261,7 @@ fn spawn_crate(
             p.spawn((
                 AudioPlayer::new(sounds.crate_drag.clone()),
                 PlaybackSettings::LOOP.with_volume(Volume::new(0.0)),
-                LoopVoice { base: 0.5 },
+                LoopVoice { base: 0.5 * TRUCK_EVENT_VOLUME.get() },
             ));
         });
     let cable = materials.add(StandardMaterial { base_color: Color::srgb(0.08, 0.08, 0.09), metallic: 0.5, ..default() });
@@ -395,7 +398,7 @@ pub(crate) fn update_tow_crate(
         if closing >= 2.5 && *cd <= 0.0 {
             *cd = CRATE_HIT_COOLDOWN.get();
             let g = settings.sfx_gain() * listener.gain_at(cp);
-            play_at(&mut commands, &sounds.crate_hit, (0.3 + 0.08 * closing).min(1.0) * g, 0.9 + 0.2 * (closing * 0.1).fract());
+            play_at(&mut commands, &sounds.crate_hit, (0.3 + 0.08 * closing).min(1.0) * TRUCK_EVENT_VOLUME.get() * g, 0.9 + 0.2 * (closing * 0.1).fract());
             let point = cp - n * r;
             impacts.send(VehicleImpact { entity: e, position: point, normal: -n, speed: closing, kind: ImpactKind::Truck });
             // un coup franc de caisse : gros dégâts
@@ -601,17 +604,5 @@ pub(crate) fn truck_event_emitters(
             }
         }
         TruckEventKind::Caisse => {}
-    }
-}
-
-/// « Évènement Camion : Caisse (23 s) » sous la barre de vie
-pub(crate) fn update_truck_event_text(ev: Res<TruckEvent>, mut q: Query<&mut Text, With<TruckEventText>>) {
-    let Ok(mut t) = q.get_single_mut() else { return };
-    let want = match ev.active {
-        Some(k) => format!("Évènement Camion : {}  ({:.0} s)", k.label(), ev.time_left.max(0.0).ceil()),
-        None => String::new(),
-    };
-    if t.0 != want {
-        t.0 = want;
     }
 }

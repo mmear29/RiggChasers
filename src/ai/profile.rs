@@ -109,13 +109,4 @@ impl BotProfile {
             },
         }
     }
-
-    /// Nom affiché (HUD)
-    pub(crate) fn label(&self) -> &'static str {
-        match self.difficulty {
-            Difficulty::Easy => "PNJ facile",
-            Difficulty::Average => "PNJ",
-            Difficulty::Hard => "PNJ expert",
-        }
-    }
 }

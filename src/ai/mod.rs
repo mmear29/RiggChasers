@@ -82,8 +82,7 @@ impl Plugin for AiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MatchSetup>()
             .add_systems(Update, manage_bots.before(GameSet::Input))
-            .add_systems(Update, bot_think.in_set(GameSet::Input).after(keyboard_controls))
-            .add_systems(Update, update_bot_hud.in_set(GameSet::Hud));
+            .add_systems(Update, bot_think.in_set(GameSet::Input).after(keyboard_controls));
     }
 }
 
@@ -288,54 +287,5 @@ pub(crate) fn bot_think(
             bot.profile = fresh;
         }
         *controls = bot.brain.update(&bot.profile, &me, &world, dt);
-    }
-}
-
-/// Texte d'état des PNJ (en haut à droite)
-#[derive(Component)]
-pub(crate) struct BotHudText;
-
-pub(crate) fn update_bot_hud(
-    mut commands: Commands,
-    fonts: Option<Res<HudFonts>>,
-    screen: Res<State<AppState>>,
-    setup: Res<MatchSetup>,
-    bots: Query<(&Bot, &Health, &Lives, &CarModel)>,
-    mut text: Query<(Entity, &mut Text, &mut Visibility), With<BotHudText>>,
-) {
-    let Some(fonts) = fonts else { return };
-    let Ok((_, mut t, mut vis)) = text.get_single_mut() else {
-        commands.spawn((
-            Text::new(""),
-            TextFont { font: fonts.regular.clone(), font_size: 19.0, ..default() },
-            TextColor(Color::srgb(1.0, 0.75, 0.7)),
-            Node { position_type: PositionType::Absolute, top: Val::Px(10.0), right: Val::Px(16.0), ..default() },
-            BotHudText,
-        ));
-        return;
-    };
-    let mut lines: Vec<String> = Vec::new();
-    for (bot, health, lives, model) in &bots {
-        let hearts = lives.hearts();
-        let state = if health.dead {
-            "hors service".to_string()
-        } else if health.healing {
-            format!("PV {} (soins)", health.hp)
-        } else {
-            format!("PV {}", health.hp)
-        };
-        lines.push(format!("{} ({}) · {}   {}   {}", bot.name, bot.profile.label(), car_def(model.0).name, hearts, state));
-    }
-    for _ in 0..setup.eliminated {
-        lines.push("PNJ éliminé !".to_string());
-    }
-    let want_visible = *screen.get() == AppState::Playing && !lines.is_empty();
-    let v = if want_visible { Visibility::Inherited } else { Visibility::Hidden };
-    if *vis != v {
-        *vis = v;
-    }
-    let s = lines.join("\n");
-    if t.0 != s {
-        t.0 = s;
     }
 }

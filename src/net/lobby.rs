@@ -27,7 +27,7 @@ use std::sync::Arc;
 pub(crate) const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// À augmenter à chaque changement des messages réseau ou des règles de jeu
 /// partagées : deux versions différentes ne jouent pas ensemble.
-pub(crate) const NET_PROTOCOL: u32 = 13;
+pub(crate) const NET_PROTOCOL: u32 = 14;
 /// Joueurs au plus dans une partie (hôte compris)
 pub(crate) const MAX_PLAYERS: usize = 8;
 /// PNJ au plus dans une partie en réseau (pour l'instant)
@@ -100,6 +100,8 @@ struct MeUpdate {
     #[serde(default)]
     lives: u8,
     #[serde(default)]
+    hp: u8,
+    #[serde(default)]
     laps: u32,
     /// Nos dernières morts (numéro, auteur), jusqu'à ce que l'hôte les ait comptées
     #[serde(default)]
@@ -114,6 +116,7 @@ pub(crate) struct ClientReport {
     pub(crate) index: u8,
     pub(crate) pseudo: String,
     pub(crate) lives: u8,
+    pub(crate) hp: u8,
     pub(crate) laps: u32,
     pub(crate) new_deaths: Vec<u8>,
 }
@@ -148,6 +151,7 @@ struct ClientInfo {
     content: bool,
     epoch: Option<u32>,
     lives: u8,
+    hp: u8,
     laps: u32,
     /// Morts déjà comptées (dernier numéro), et nouvelles morts (auteurs)
     last_death: u32,
@@ -219,7 +223,7 @@ impl Lobby {
         self.clients
             .values_mut()
             .filter(|c| c.epoch == Some(epoch))
-            .map(|c| ClientReport { index: c.index, pseudo: c.pseudo.clone(), lives: c.lives, laps: c.laps, new_deaths: std::mem::take(&mut c.new_deaths) })
+            .map(|c| ClientReport { index: c.index, pseudo: c.pseudo.clone(), lives: c.lives, hp: c.hp, laps: c.laps, new_deaths: std::mem::take(&mut c.new_deaths) })
             .collect()
     }
 
@@ -408,7 +412,7 @@ pub(crate) fn handle_lobby_packet(net: &mut Net, lobby: &mut Lobby, (chat, board
             lobby.notice(&pseudo, true);
             lobby.clients.insert(
                 from,
-                ClientInfo { index, pseudo, car: String::new(), ready: false, content: false, epoch: None, lives: 0, laps: 0, last_death: 0, new_deaths: Vec::new(), last_say: 0 },
+                ClientInfo { index, pseudo, car: String::new(), ready: false, content: false, epoch: None, lives: 0, hp: 0, laps: 0, last_death: 0, new_deaths: Vec::new(), last_say: 0 },
             );
             net.peers.insert(from, Peer { index, last_seen: Instant::now() });
             net.send(&[TAG_JOIN_OK, index], from);
@@ -424,6 +428,7 @@ pub(crate) fn handle_lobby_packet(net: &mut Net, lobby: &mut Lobby, (chat, board
                 c.epoch = me.epoch;
                 c.lives = me.lives;
                 c.laps = me.laps;
+                c.hp = me.hp;
                 // nouvelles morts (une seule fois chacune) ; l'auteur ne peut
                 // être qu'une voiture de la partie, le camion ou soi-même
                 for (n, killer) in me.deaths.iter().take(16) {
@@ -546,7 +551,7 @@ pub(crate) fn lobby_tick(
     identity: Res<PlayerIdentity>,
     mut chat: ResMut<Chat>,
     mut board: ResMut<Scoreboard>,
-    local: Query<(&Lives, &RaceProgress), With<LocalCar>>,
+    local: Query<(&Lives, &RaceProgress, &Health), With<LocalCar>>,
 ) {
     // (à tester avant le `&mut` : lui marque le salon comme modifié)
     if !lobby.active() {
@@ -623,7 +628,7 @@ pub(crate) fn lobby_tick(
                 return;
             }
             let content = lobby.content_ready();
-            let (lives, laps) = local.get_single().map_or((0, 0), |(l, r)| (l.0, r.laps));
+            let (lives, laps, hp) = local.get_single().map_or((0, 0, 0), |(l, r, h)| (l.0, r.laps, h.hp.clamp(0, 255) as u8));
             // nos messages : renvoyés à chaque fois (au plus 8 fois) jusqu'à leur retour
             for m in chat.outbox.iter_mut() {
                 m.2 += 1;
@@ -636,6 +641,7 @@ pub(crate) fn lobby_tick(
                 content,
                 epoch: lobby.started_epoch,
                 lives,
+                hp,
                 laps,
                 deaths: board.my_deaths.clone(),
                 says: chat.outbox.iter().map(|(n, t, _)| (*n, t.clone())).collect(),

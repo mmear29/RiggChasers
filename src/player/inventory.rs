@@ -15,6 +15,19 @@ pub(crate) struct Inventory {
     pub(crate) selected: ItemKind,
 }
 
+impl Inventory {
+    pub(crate) fn count(&self, kind: ItemKind) -> u8 {
+        match kind {
+            ItemKind::Booster => self.booster,
+            ItemKind::Oil => self.oil,
+            ItemKind::Rocket => self.rocket,
+            ItemKind::Mine => self.mine,
+            ItemKind::Shield => self.shield,
+            ItemKind::Smoke => self.smoke,
+        }
+    }
+}
+
 impl Default for Inventory {
     fn default() -> Self {
         Inventory { booster: 0, oil: 0, rocket: 0, mine: 0, shield: 0, smoke: 0, selected: ItemKind::Booster }

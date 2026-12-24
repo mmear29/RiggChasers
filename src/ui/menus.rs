@@ -216,8 +216,8 @@ pub(crate) fn rebuild_screen_ui(
                 } else {
                     menu_columns(p, |row| {
                         menu_column(row, f, "Affichage", |c| {
-                            menu_button(c, f, &format!("{}  Masquer le HUD", mark(settings.hide_hud)), MenuAction::ToggleHud);
-                            menu_note(c, f, "La barre de vie et les objets restent affichés");
+                            menu_button(c, f, &format!("{}  Masquer les infos (²)", mark(settings.hide_hud)), MenuAction::ToggleHud);
+                            menu_note(c, f, "Texte blanc en haut à gauche ; le HUD reste affiché");
                             menu_button(c, f, &format!("{}  Mini-carte", mark(settings.show_minimap)), MenuAction::ToggleMinimap);
                             menu_note(c, f, "En bas à droite pendant les parties");
                             menu_button(c, f, &format!("{}  Chat", mark(settings.show_chat)), MenuAction::ToggleChat);

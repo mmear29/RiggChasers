@@ -6,6 +6,7 @@
 //! - avec `BANC_FENETRE=1` : le vrai jeu dans une fenêtre, qui lance une
 //!   partie, prend des captures, mesure les images par seconde et se ferme.
 
+mod fuites;
 mod simulation;
 
 use crate::ai::{Bot, MatchSetup};
@@ -27,6 +28,12 @@ pub(crate) fn run() {
 
 /// Le banc est muet, sauf avec `BANC_SON=1` (pour vérifier un son)
 fn sound(app: &mut App) {
+    // BANC_JOUEUR=1 : comme chez un joueur (tout le chemin du son, mais presque
+    // inaudible ; texte d'infos ; manette ; réglages graphiques enregistrés)
+    if env_or("BANC_JOUEUR", 0u8) == 1 {
+        app.insert_resource(Settings { sfx_volume: 0.02, music_volume: 0.02, hide_hud: false, ..default() });
+        return;
+    }
     if env_or("BANC_SON", 0u8) != 1 {
         app.insert_resource(Settings { muted: true, ..default() });
         // (et pour un son qui oublierait ce réglage)
@@ -62,7 +69,7 @@ fn windowed() {
         app.add_systems(PostUpdate, no_hud.before(bevy::render::view::VisibilitySystems::VisibilityPropagate));
     }
     // BANC_MANETTE=1 : manette PlayStation lue directement, et ce qu'elle envoie
-    if env_or("BANC_MANETTE", 0u8) == 1 {
+    if env_or("BANC_MANETTE", 0u8) == 1 || env_or("BANC_JOUEUR", 0u8) == 1 {
         app.add_plugins(crate::config::playstation::PlayStationPlugin).add_systems(Update, show_pad);
     }
     // BANC_BOOSTER=1 : passe sur le premier booster du circuit
@@ -79,6 +86,18 @@ fn windowed() {
     // BANC_EXPLOSIONS="devant,droite[,s]" : une explosion là toutes les s secondes (3)
     if std::env::var("BANC_EXPLOSIONS").is_ok() {
         app.add_systems(Update, explosions.before(GameSet::Items));
+    }
+    // BANC_MINE="devant,droite[,s]" : une mine posée là, à s secondes (1)
+    if std::env::var("BANC_MINE").is_ok() {
+        app.add_systems(Update, lay_mine);
+    }
+    // BANC_PARTIES="nombre,secondes" : parties à la suite, pour trouver les fuites
+    if std::env::var("BANC_PARTIES").is_ok() {
+        app.add_systems(Last, fuites::chain_matches);
+    }
+    // BANC_HUD=1 : roquette choisie, messages dans le chat, éliminations
+    if env_or("BANC_HUD", 0u8) == 1 {
+        app.add_systems(Update, fill_hud);
     }
     // BANC_FUMEE=1 : objet fumée, puis une voiture, une roquette et une explosion dedans
     if env_or("BANC_FUMEE", 0u8) == 1 {
@@ -110,7 +129,7 @@ fn bench(
     mut exit: EventWriter<AppExit>,
 ) {
     *frame += 1;
-    if *frame == 3 {
+    if *frame == 3 && env_or("BANC_JOUEUR", 0u8) == 0 {
         let quality = match env_or("BANC_QUALITE", "haute".to_string()).as_str() {
             "basse" => Quality::Basse,
             "moyenne" => Quality::Moyenne,
@@ -134,7 +153,7 @@ fn bench(
         net.enabled = false;
         net.role = Role::Host;
         net.my_index = Some(0);
-        setup.bots = env_or("BANC_PNJ", 1u8).min(5);
+        setup.bots = env_or("BANC_PNJ", 1u8).min(7);
         setup.npc = setup.bots > 0;
         setup.start_match();
         if let Ok((mut car, mut m)) = local.get_single_mut() {
@@ -277,6 +296,7 @@ fn keys(
     if before < 1.0 && *playing >= 1.0 && env_or("BANC_EVENEMENT", 0u8) == 1 {
         event.active = Some(TruckEventKind::Fumee);
         event.time_left = 60.0;
+        event.horn = Some(0.0);
     }
     if let Some(at) = std::env::var("BANC_PLACE").ok().and_then(|v| v.parse::<f32>().ok()).filter(|_| before < 0.3) {
         let lay = layout();
@@ -348,6 +368,47 @@ fn explosions(
         if let Some(mut h) = bots.iter_mut().next() {
             h.hp = 0;
             h.dead = true;
+        }
+    }
+}
+
+/// BANC_MINE="devant,droite[,s]" : une mine à cette distance (m) de notre voiture,
+/// posée après `s` secondes de jeu (1)
+fn lay_mine(mut playing: Local<f32>, time: Res<Time>, state: Res<State<AppState>>, mut net: ResMut<Net>, me: Query<&Transform, (With<LocalCar>, Without<Bot>)>) {
+    if *state.get() != AppState::Playing {
+        return;
+    }
+    let before = *playing;
+    *playing += time.delta_secs();
+    let v: Vec<f32> = env_or("BANC_MINE", String::new()).split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    let at = v.get(2).copied().unwrap_or(1.0);
+    let (true, [ahead, side, ..], Ok(tf)) = (before < at && *playing >= at, v.as_slice(), me.get_single()) else { return };
+    let pos = tf.translation.xz() + tf.forward().xz().normalize_or_zero() * *ahead + tf.right().xz().normalize_or_zero() * *side;
+    net.mines.push(MineObj { id: 900_000, pos, owner: 0 });
+}
+
+/// BANC_HUD=1 : de quoi voir tout le HUD (roquette choisie, chat, éliminations)
+fn fill_hud(mut playing: Local<f32>, time: Res<Time>, state: Res<State<AppState>>, mut chat: ResMut<Chat>, mut board: ResMut<Scoreboard>, mut me: Query<(&mut Inventory, &mut Lives), With<LocalCar>>) {
+    if *state.get() != AppState::Playing {
+        return;
+    }
+    let before = *playing;
+    *playing += time.delta_secs();
+    // (à 7 s : un message en cours d'écriture)
+    if before < 7.0 && *playing >= 7.0 {
+        chat.typing = true;
+        chat.draft = "j'arrive".into();
+    }
+    if before < 4.0 && *playing >= 4.0 {
+        chat.add("Aelig", "le camion fume !");
+        chat.add("Eliaz", "qui a ma portière ? Je la cherche depuis le début du tour");
+        for (killer, victim, kind) in [("Bot Morvan", "Bot Gwenn", DeathKind::Car), ("Bot Izold", "Bot Izold", DeathKind::Truck), ("Bot Malo", "Bot Malo", DeathKind::Alone)] {
+            board.show(FeedEvent { seq: 0, killer: killer.into(), victim: victim.into(), kind });
+        }
+        if let Ok((mut inv, mut lives)) = me.get_single_mut() {
+            inv.selected = ItemKind::Rocket;
+            inv.shield = 0;
+            lives.0 = lives.0.min(2);
         }
     }
 }
@@ -426,6 +487,9 @@ fn show_pad(
 fn no_hud(mut roots: Query<&mut Visibility, (With<Node>, Without<Parent>)>, mut settings: ResMut<Settings>) {
     settings.show_minimap = false;
     settings.show_chat = false;
+    if HUD_ON.get() {
+        HUD_ON.set(false);
+    }
     for mut v in &mut roots {
         v.set_if_neq(Visibility::Hidden);
     }
