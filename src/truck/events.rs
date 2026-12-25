@@ -6,7 +6,9 @@
 //! - Fumée : une fumée épaisse et lourde, larguée derrière le plateau, qui
 //!   masque les rampes (et se dissipe vite) ;
 //! - Huile : il lâche une flaque d'huile toutes les `TRUCK_EVENT_OIL_EVERY`
-//!   secondes (elles sèchent en `TRUCK_EVENT_OIL_LIFE` secondes).
+//!   secondes (elles sèchent en `TRUCK_EVENT_OIL_LIFE` secondes) ;
+//! - Invisible : on ne voit plus le camion, seulement ses fumées, la boue et
+//!   les étincelles de ses rampes ; on l'entend toujours (truck/splash.rs).
 //! Pendant l'événement, les soins du plateau sont multipliés par
 //! `TRUCK_EVENT_HEAL_MULT`. Tout est réglable dans `config/tuning.rs`.
 
@@ -17,6 +19,7 @@ pub(crate) enum TruckEventKind {
     Caisse,
     Fumee,
     Huile,
+    Invisible,
 }
 
 impl TruckEventKind {
@@ -25,6 +28,7 @@ impl TruckEventKind {
             TruckEventKind::Caisse => "Caisse",
             TruckEventKind::Fumee => "Fumée",
             TruckEventKind::Huile => "Huile",
+            TruckEventKind::Invisible => "Invisible",
         }
     }
 }
@@ -47,6 +51,11 @@ pub(crate) struct TruckEvent {
 }
 
 impl TruckEvent {
+    /// Le camion est invisible
+    pub(crate) fn ghost(&self) -> bool {
+        self.active == Some(TruckEventKind::Invisible)
+    }
+
     /// Multiplicateur des effets du camion pendant un événement (soins...)
     pub(crate) fn mult(&self, base: f32) -> f32 {
         if self.active.is_some() { base } else { 1.0 }
@@ -138,7 +147,7 @@ pub(crate) fn run_truck_events(
         }
         None => {
             // raccourcis de debug, pendant un essai de circuit seulement (éditeur) :
-            // pavé numérique 1/2/3, ou 1/2/3 du haut
+            // pavé numérique 1 à 4, ou 1 à 4 du haut
             // du clavier quand l'option « Événements camion rapides » est cochée
             // (sauf si le profil du joueur s'en sert pour changer de voiture).
             // Ils ne marchent que si aucun événement n'est en cours (on est dans `None`).
@@ -152,6 +161,8 @@ pub(crate) fn run_truck_events(
                 Some(TruckEventKind::Fumee)
             } else if pressed(KeyCode::Numpad3, KeyCode::Digit3) {
                 Some(TruckEventKind::Huile)
+            } else if pressed(KeyCode::Numpad4, KeyCode::Digit4) {
+                Some(TruckEventKind::Invisible)
             } else {
                 None
             };
@@ -175,6 +186,7 @@ pub(crate) fn run_truck_events(
                     (TruckEventKind::Caisse, TRUCK_EVENT_CRATE_ON.get()),
                     (TruckEventKind::Fumee, TRUCK_EVENT_SMOKE_ON.get()),
                     (TruckEventKind::Huile, TRUCK_EVENT_OIL_ON.get()),
+                    (TruckEventKind::Invisible, TRUCK_EVENT_GHOST_ON.get()),
                 ]
                 .into_iter()
                 .filter(|(_, on)| *on)
@@ -215,7 +227,7 @@ pub(crate) fn run_truck_events(
                             .id();
                         commands.entity(truck_e).add_child(v);
                     }
-                    TruckEventKind::Huile => {}
+                    TruckEventKind::Huile | TruckEventKind::Invisible => {}
                 }
             }
         }
@@ -612,6 +624,6 @@ pub(crate) fn truck_event_emitters(
                 }
             }
         }
-        TruckEventKind::Caisse => {}
+        TruckEventKind::Caisse | TruckEventKind::Invisible => {}
     }
 }

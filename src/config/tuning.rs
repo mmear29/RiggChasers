@@ -1031,6 +1031,9 @@ crate::knobs! {
     TRUCK_EVENT_OIL_ON: KB = KB::new(true), [0.0, 1.0], Live,
         "Événement : traînée d'huile",
         "La traînée d'huile peut être tirée au sort.";
+    TRUCK_EVENT_GHOST_ON: KB = KB::new(true), [0.0, 1.0], Live,
+        "Événement : camion invisible",
+        "Le camion invisible peut être tiré au sort : on ne voit que ses fumées, la boue et les étincelles de ses rampes.";
     CRATE_SIZE: KF = KF::new(1.0), [0.3, 3.0], Next,
         "Caisse : taille",
         "Côté (m) de la caisse tractée.";
@@ -1762,6 +1765,31 @@ crate::knobs! {
     MUD_SPLAT_TIME: KF = KF::new(10.5), [0.0, 20.0], Live,
         "Au sol",
         "Au sol, une motte s'efface en ce temps (s).";
+
+    [Graphics, "Étincelles des rampes en zone neutre"]
+    RAMP_SCRAPE_EVERY: KP2 = KP2::pair(0.3, 1.5), [0.0, 20.0], Live,
+        "Attente (min, max)",
+        "Les rampes du camion raclent le sol dur de la zone neutre et font une gerbe d'étincelles après une attente (s) tirée au sort entre ces deux valeurs, chacune de son côté.";
+    RAMP_SCRAPE_TIME: KF = KF::new(0.3), [0.0, 5.0], Live,
+        "Durée d'une gerbe",
+        "Durée moyenne (s) d'une gerbe d'étincelles.";
+    RAMP_SCRAPE_SPARKS: KF = KF::new(150.0), [0.0, 500.0], Live,
+        "Quantité",
+        "Étincelles par seconde et par rampe pendant une gerbe (0 = aucune).";
+
+    [Graphics, "Boue des rampes du camion"]
+    RAMP_MUD_AMOUNT: KF = KF::new(1.0), [0.0, 4.0], Live,
+        "Quantité",
+        "Quantité de boue soulevée par les rampes dans la zone rouge (1 = normale, 0 = aucune).";
+    RAMP_MUD_HEIGHT: KF = KF::new(1.0), [0.0, 4.0], Live,
+        "Hauteur",
+        "Hauteur des projections (1 = normale).";
+    RAMP_MUD_SIZE: KF = KF::new(0.13), [0.02, 0.5], Live,
+        "Taille des blocs",
+        "Taille (m) des blocs lancés.";
+    RAMP_MUD_MAX: KU = KU::new(1100), [0.0, 3000.0], Live,
+        "Blocs à l'écran",
+        "Nombre maximal de blocs en même temps.";
 
     [Graphics, "Fumées : toutes"]
     FUMI_RANGE: KF = KF::new(110.0), [10.0, 400.0], Live,

@@ -1,4 +1,5 @@
 {
+  "fullscreen": true,
   "vsync": true,
   "shadows": true,
   "light_shadows": false,

@@ -33,7 +33,7 @@ pub(crate) struct HostNews {
     pub(crate) truck: Option<TruckNews>,
 }
 
-const EVENTS: [TruckEventKind; 3] = [TruckEventKind::Caisse, TruckEventKind::Fumee, TruckEventKind::Huile];
+const EVENTS: [TruckEventKind; 4] = [TruckEventKind::Caisse, TruckEventKind::Fumee, TruckEventKind::Huile, TruckEventKind::Invisible];
 
 pub(crate) fn send_news(net: Res<Net>, lobby: Res<Lobby>, game: Res<TeamGame>, event: Res<TruckEvent>, truck: Query<&Truck>) {
     if !net.enabled || !matches!(net.role, Role::Host) || !net.send_timer.just_finished() {

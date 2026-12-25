@@ -98,6 +98,7 @@ fn windowed() {
     if std::env::var("BANC_SAUT").is_ok() {
         app.add_systems(Update, jump_shots.after(GameSet::Truck));
     }
+    app.add_systems(Update, lap_shots.after(GameSet::Truck));
     // BANC_TOUCHES="1-4:gaz+frein+droite" : conduite par horaire
     if ["BANC_TOUCHES", "BANC_PLACE", "BANC_EVENEMENT"].iter().any(|v| std::env::var(v).is_ok()) {
         app.add_systems(Update, keys.in_set(GameSet::Input).after(keyboard_controls));
@@ -357,10 +358,47 @@ fn jump_shots(time: Res<Time>, trucks: Query<&Truck>, mut state: Local<Option<(f
     }
 }
 
+/// BANC_TOUR="2:0.6 3:0.75" : une capture quand le camion passe à cet endroit
+/// (0 à 1) de son n-ième tour (noms : <BANC_NOM>_tour2_60). BANC_VITE=5 : le
+/// temps va 5 fois plus vite entre-temps, mais normalement 2 s avant chaque photo.
+fn lap_shots(
+    trucks: Query<&Truck>,
+    real: Res<Time<Real>>,
+    mut clock: ResMut<Time<Virtual>>,
+    // (tours et fraction de tour faits, photos prises, instant de la dernière)
+    mut state: Local<Option<(f32, f32, usize, f32)>>,
+    mut exit: EventWriter<AppExit>,
+) {
+    let Ok(wanted) = std::env::var("BANC_TOUR") else { return };
+    let Ok(truck) = trucks.get_single() else { return };
+    let at = truck.angle.rem_euclid(TAU) / TAU;
+    let (done, last, taken, when) = state.get_or_insert((1.0 + at, at, 0, 0.0));
+    *done += (at - *last + 0.5).rem_euclid(1.0) - 0.5;
+    *last = at;
+    let next = wanted.split_whitespace().nth(*taken).and_then(|w| w.split_once(':')).and_then(|(n, u)| Some((n.parse::<u32>().ok()?, u.parse::<f32>().ok()?)));
+    let Some((lap, place)) = next else {
+        // (le temps d'écrire la dernière image)
+        if *taken > 0 && real.elapsed_secs() > *when + 1.5 {
+            exit.send(AppExit::Success);
+        }
+        return;
+    };
+    let left = (lap as f32 + place - *done) * TAU * mid_r();
+    let speed = if left > truck.speed.max(1.0) * 2.0 { env_or("BANC_VITE", 1.0_f32).max(0.1) } else { 1.0 };
+    if clock.relative_speed() != speed {
+        clock.set_relative_speed(speed);
+    }
+    if left <= 0.0 {
+        photo::take(format!("{SHOTS_DIR}/{}_tour{lap}_{:.0}.png", env_or("BANC_NOM", "capture".to_string()), place * 100.0));
+        *taken += 1;
+        *when = real.elapsed_secs();
+    }
+}
+
 /// BANC_TOUCHES="1-4:gaz+frein+droite 5-6:gaz+boost" : touches tenues entre ces
 /// instants (s) : gaz, arriere, frein (à main), gauche, droite, boost, roquette,
 /// huile. BANC_PLACE=0.45 : posée au départ à cet endroit du circuit (0 à 1).
-/// BANC_EVENEMENT=1 : événement « fumée » du camion à 1 s
+/// BANC_EVENEMENT=1 : événement « fumée » du camion à 1 s ; 2 : « invisible »
 fn keys(
     mut playing: Local<f32>,
     time: Res<Time>,
@@ -375,8 +413,8 @@ fn keys(
     }
     let before = *playing;
     *playing += time.delta_secs();
-    if before < 1.0 && *playing >= 1.0 && env_or("BANC_EVENEMENT", 0u8) == 1 {
-        event.active = Some(TruckEventKind::Fumee);
+    if before < 1.0 && *playing >= 1.0 && env_or("BANC_EVENEMENT", 0u8) > 0 {
+        event.active = Some(if env_or("BANC_EVENEMENT", 0u8) == 2 { TruckEventKind::Invisible } else { TruckEventKind::Fumee });
         event.time_left = 60.0;
         event.horn = Some(0.0);
     }

@@ -589,7 +589,8 @@ pub(crate) fn race_hud(
         r => r.map_or(String::new(), |r| short_name(&r.name).to_string()),
     };
     let letters = initials(&cars.iter().map(|c| (c.color, name(c.key))).collect::<Vec<_>>());
-    let truck = truck.get_single().ok().map(|t| t.translation().xz());
+    // (camion invisible : pas sur la carte non plus)
+    let truck = truck.get_single().ok().filter(|_| !event.ghost()).map(|t| t.translation().xz());
     let split = play.views();
     // (seul sur ce PC : le numéro de notre voiture, même éliminée)
     let solo = driven.iter().find(|c| c.2.placed_as.is_some() && local.contains(c.0)).map(|c| c.2.slot);

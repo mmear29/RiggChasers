@@ -104,7 +104,7 @@ pub(crate) struct ModeRules {
     /// Objets reçus dans les zones vertes
     #[serde(default)]
     pub(crate) items: ItemRules,
-    /// Les événements du camion (caisse, fumée, huile)
+    /// Les événements du camion (caisse, fumée, huile, invisible)
     #[serde(default = "yes")]
     pub(crate) truck_events: bool,
 }
