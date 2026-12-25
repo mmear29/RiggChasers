@@ -27,6 +27,7 @@ pub(crate) struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
+        booth::watch_pipelines(app);
         app.add_plugins(scenery::SceneryPlugin)
             .add_plugins(MaterialPlugin::<surface::GroundMaterial>::default())
             .add_plugins(MaterialPlugin::<boost_pad::BoostPadMaterial>::default())

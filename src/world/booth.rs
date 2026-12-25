@@ -7,8 +7,10 @@ use crate::content::voxels::{voxels_mesh, VoxelShape};
 use crate::*;
 use bevy::pbr::NotShadowCaster;
 use bevy::render::camera::RenderTarget;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
+use bevy::render::render_resource::{Extent3d, PipelineCache, TextureDimension, TextureFormat, TextureUsages};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 /// Caméra d'un joueur : 0 pour le premier (et le seul, hors multijoueur
 /// local). Toute recherche de LA caméra du jeu passe par ce composant.
@@ -272,6 +274,23 @@ pub(crate) struct Thumbs {
     job: Option<(Entity, Handle<Image>, u32, f32)>,
     /// Photos déjà prises
     taken: u32,
+    /// Images d'affilée où la carte graphique n'avait plus rien à préparer
+    calm: u32,
+}
+
+/// Programmes que la carte graphique prépare encore (compté par le rendu)
+#[derive(Resource, Clone, Default)]
+pub(crate) struct Preparing(Arc<AtomicUsize>);
+
+/// Branche ce compteur sur le rendu (absent des simulations sans fenêtre)
+pub(crate) fn watch_pipelines(app: &mut App) {
+    let count = Preparing::default();
+    app.insert_resource(count.clone());
+    if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
+        render.insert_resource(count).add_systems(bevy::render::Render, |cache: Res<PipelineCache>, count: Res<Preparing>| {
+            count.0.store(cache.waiting_pipelines().count(), Ordering::Relaxed);
+        });
+    }
 }
 
 impl Thumbs {
@@ -304,7 +323,7 @@ pub(crate) fn take_thumbs(
     models: Res<CarModels>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    (mut cam, time): (Query<&mut Camera, With<ThumbCamera>>, Res<Time<Real>>),
+    (mut cam, time, preparing): (Query<&mut Camera, With<ThumbCamera>>, Res<Time<Real>>, Res<Preparing>),
 ) {
     // (autre liste de voitures : les numéros ne veulent plus dire la même chose)
     if version.is_changed() && !version.is_added() {
@@ -324,6 +343,10 @@ pub(crate) fn take_thumbs(
     };
     let match_on = in_match(screen.get(), &ret);
     let first = thumbs.taken < 2;
+    // (PC lent : on attend que tout soit prêt, sinon la photo reste vide ;
+    // sans dépasser une limite, au cas où un programme n'arriverait jamais)
+    thumbs.calm = if preparing.0.load(Ordering::Relaxed) == 0 { thumbs.calm + 1 } else { 0 };
+    let calm = thumbs.calm >= 8;
     if let Some((car, image, age, since)) = thumbs.job.as_mut() {
         *age += 1;
         *since += time.delta_secs().min(0.1);
@@ -333,7 +356,7 @@ pub(crate) fn take_thumbs(
         if *age == 3 && !match_on {
             cam.target = RenderTarget::Image(image.clone());
             cam.is_active = true;
-        } else if *age > 10 && *since > if first { 1.5 } else { 0.25 } || match_on {
+        } else if *age > 10 && *since > if first { 1.5 } else { 0.25 } && (calm || *since > if first { 20.0 } else { 4.0 }) || match_on {
             cam.is_active = false;
             commands.entity(*car).despawn_recursive();
             thumbs.job = None;

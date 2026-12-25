@@ -8,7 +8,8 @@ use crate::ui::overlay::scoreboard_window;
 use crate::ui::pen::*;
 use crate::ui::team_hud::*;
 use crate::*;
-use bevy::image::{ImageLoaderSettings, ImageSampler};
+use bevy::image::{ImageSampler, ImageType};
+use bevy::render::render_asset::RenderAssetUsages;
 use bevy_egui::egui::{self, Color32};
 use bevy_egui::EguiContexts;
 use std::sync::Arc;
@@ -49,16 +50,37 @@ fn item_look(kind: ItemKind) -> (&'static str, &'static str) {
     }
 }
 
-/// Icônes des objets, dans l'ordre de `ITEM_ORDER` ; puis le baril et la patate
-#[derive(Resource)]
-pub(crate) struct ItemIcons(Vec<Handle<Image>>);
+/// Images des objets, mises dans le programme lui-même : elles ne peuvent ni
+/// manquer dans une copie du jeu, ni échouer à se charger
+const ITEM_FILES: [(&str, &[u8]); 10] = [
+    ("booster", include_bytes!("../../assets/textures/objets/booster.png")),
+    ("huile", include_bytes!("../../assets/textures/objets/huile.png")),
+    ("roquette", include_bytes!("../../assets/textures/objets/roquette.png")),
+    ("mine", include_bytes!("../../assets/textures/objets/mine.png")),
+    ("bouclier", include_bytes!("../../assets/textures/objets/bouclier.png")),
+    ("fumee", include_bytes!("../../assets/textures/objets/fumee.png")),
+    ("fleau", include_bytes!("../../assets/textures/objets/fleau.png")),
+    ("balle", include_bytes!("../../assets/textures/objets/balle.png")),
+    ("baril", include_bytes!("../../assets/textures/objets/baril.png")),
+    ("patate", include_bytes!("../../assets/textures/objets/patate.png")),
+];
 
-pub(crate) fn load_item_icons(mut commands: Commands, assets: Res<AssetServer>) {
-    let load = |name: &str| {
-        // (« au plus proche » : des carrés nets, pas de flou)
-        assets.load_with_settings(format!("textures/objets/{}.png", name), |s: &mut ImageLoaderSettings| s.sampler = ImageSampler::nearest())
-    };
-    commands.insert_resource(ItemIcons(ITEM_ORDER.iter().map(|k| if *k == ItemKind::Ball { "balle" } else { item_look(*k).1 }).chain(["baril", "patate"]).map(load).collect()));
+/// Icônes des objets, dans l'ordre de `ITEM_ORDER` ; puis le baril et la patate.
+/// Données à egui comme les lettres du HUD : si le texte se voit, elles aussi
+pub(crate) struct ItemIcons(Vec<egui::TextureHandle>);
+
+impl ItemIcons {
+    fn new(ctx: &egui::Context) -> ItemIcons {
+        let names = ITEM_ORDER.iter().map(|k| if *k == ItemKind::Ball { "balle" } else { item_look(*k).1 }).chain(["baril", "patate"]);
+        ItemIcons(names.map(|n| ctx.load_texture(format!("objet {n}"), item_image(n), egui::TextureOptions::NEAREST)).collect())
+    }
+}
+
+/// L'image d'un objet, prête pour egui
+fn item_image(name: &str) -> egui::ColorImage {
+    let (_, bytes) = ITEM_FILES.iter().find(|f| f.0 == name).expect("image d'objet absente de ITEM_FILES");
+    let img = Image::from_buffer(bytes, ImageType::Extension("png"), default(), true, ImageSampler::nearest(), RenderAssetUsages::MAIN_WORLD).expect("image d'objet illisible");
+    egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img.data)
 }
 
 /// Tracé de la mini-carte, calculé une fois par circuit
@@ -546,25 +568,25 @@ pub(crate) fn race_hud(
     (screen, settings, play, views): (Res<State<AppState>>, Res<Settings>, Res<LocalPlay>, Res<Views>),
     (keys, actions): (Res<ButtonInput<KeyCode>>, Res<Actions>),
     (mut chat, board, lobby, identity): (ResMut<Chat>, Res<Scoreboard>, Res<Lobby>, Res<PlayerIdentity>),
-    (icons, event, game): (Res<ItemIcons>, Res<TruckEvent>, Res<TeamGame>),
+    (event, game): (Res<TruckEvent>, Res<TeamGame>),
     (driven, local): (Query<CarData>, Query<(), With<LocalCar>>),
     remote: Query<(&GlobalTransform, &RemoteCar, &CarLook)>,
     carried: Query<&LooseVoxel, With<Trailing>>,
     truck: Query<&GlobalTransform, With<Truck>>,
     cams: Query<(&PlayerView, &Camera, &GlobalTransform), With<Camera3d>>,
-    mut geom: Local<Option<MiniGeom>>,
+    (mut geom, mut icons): (Local<Option<MiniGeom>>, Local<Option<ItemIcons>>),
 ) {
     let state = *screen.get();
     if !matches!(state, AppState::Playing | AppState::GameOver) {
         chat.typing = false;
         return;
     }
-    let ids: Vec<egui::TextureId> = icons.0.iter().map(|h| contexts.add_image(h.clone())).collect();
     let Some(ctx) = contexts.try_ctx_mut().cloned() else { return };
     let ctx = &ctx;
     if !hud_fonts_ready(ctx) {
         return;
     }
+    let ids: Vec<egui::TextureId> = icons.get_or_insert_with(|| ItemIcons::new(ctx)).0.iter().map(|t| t.id()).collect();
     let on = HUD_ON.get();
     let playing = state == AppState::Playing;
     let lay = layout();
@@ -810,5 +832,20 @@ mod tests {
         assert_eq!(thousands(1250), "1 250");
         assert_eq!(thousands(64), "64");
         assert_eq!(thousands(1000000), "1 000 000");
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::*;
+
+    /// Chaque objet a son image, carrée et pas vide
+    #[test]
+    fn chaque_objet_a_son_icone() {
+        for name in ITEM_ORDER.iter().map(|k| item_look(*k).1).chain(["baril", "patate"]) {
+            let img = item_image(name);
+            assert_eq!(img.size[0], img.size[1], "{name}");
+            assert!(img.pixels.iter().filter(|p| p.a() > 200).count() > 100, "{name}");
+        }
     }
 }

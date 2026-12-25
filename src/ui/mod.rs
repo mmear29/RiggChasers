@@ -35,7 +35,6 @@ impl Plugin for UiPlugin {
             .init_resource::<lobby::JoinAddress>()
             .add_systems(Update, lobby::join_ui.run_if(in_state(AppState::Join)))
             .add_systems(Update, lobby::lobby_ui.run_if(in_state(AppState::Lobby)))
-            .add_systems(Startup, race_hud::load_item_icons)
             .add_systems(Update, race_hud::race_hud.after(GameSet::Hud).run_if(resource_exists::<bevy_egui::EguiUserTextures>))
             // Garage : personnaliser ses voitures
             .init_resource::<garage::GarageEdit>()
