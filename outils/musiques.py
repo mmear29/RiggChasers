@@ -270,7 +270,7 @@ def choir(f, d):
 CHORDS = {
     "Am": "A C E", "F": "F A C", "C": "C E G", "G": "G B D", "Dm": "D F A", "Em": "E G B", "E": "E G# B",
     "Dmaj": "D F# A C#", "E/D": "D E G# B", "Bm": "B D F# A", "Gmaj": "G B D F#", "A": "A C# E", "D": "D F# A",
-    "G7": "G B D F", "A7": "A C# E G", "D7": "D F# A C",
+    "Bb": "A# D F", "Gm": "G A# D", "G7": "G B D F", "A7": "A C# E G", "D7": "D F# A C",
 }
 
 
@@ -437,6 +437,271 @@ def grenier():
     s.finish(1.1, 5500, "musique_grenier", 0.18)
 
 
+# ───────────── le colisée ─────────────
+
+def tonnerre(d=1.8):
+    """Très grosse caisse, celle qui fait trembler les gradins"""
+    t = tt(d)
+    low = np.sin(2 * np.pi * np.cumsum(41 + 70 * np.exp(-t * 26)) / SR) * np.exp(-t * 3.2)
+    return np.tanh(2.2 * low) + filt(noise(d), 900, 60) * np.exp(-t * 16) * 0.8
+
+
+def cymbale(d=2.6):
+    t = tt(d)
+    return filt(noise(d), 13000, 3200) * np.exp(-t * 2.0) * np.minimum(t * 400, 1) * 0.5
+
+
+def spiccato(f, d):
+    """Cordes nerveuses, archet qui rebondit"""
+    e = env(int(min(d, 0.16) * SR), 0.006, 0.09, 0.25, 0.10)
+    t = np.arange(len(e)) / SR
+    x = sum(saw(f * 2 ** (c / 1200), t, c * 0.013) for c in (-9, 0, 8))
+    return filt(x, 2300, 120) * e * 0.42
+
+
+def trompette(f, d):
+    """Trompettes romaines : plusieurs, droites, qui claquent"""
+    e = env(int(d * SR), 0.03, 0.25, 0.80, 0.14)
+    t = np.arange(len(e)) / SR
+    vib = 1 + 0.005 * np.sin(2 * np.pi * 5.2 * t) * np.minimum(t * 1.5, 1) - 0.02 * np.exp(-t * 30)
+    p = np.cumsum(f * vib) / SR
+    x = sum(np.sin(2 * np.pi * k * p * c + c) / k ** 0.85 for k in range(1, 15) if k * f < 9000 for c in (0.997, 1.0, 1.004))
+    return filt(x, 3600, 200) * e * (0.7 + 0.3 * np.minimum(t * 5, 1)) * 0.20
+
+
+def cor(f, d):
+    """Cors graves et larges"""
+    e = env(int(d * SR), 0.07, 0.5, 0.85, 0.25)
+    t = np.arange(len(e)) / SR
+    x = sum(saw(f * c, t, c) for c in (0.996, 1.0, 1.004))
+    return (filt(x, 620) + 0.5 * filt(x, 1700) * np.minimum(t * 3, 1)) * e * 0.42
+
+
+def homme(f, d, vowel=((620, 130, 1), (1080, 170, 0.6), (2500, 350, 0.25))):
+    """Un groupe d'hommes qui crie une syllabe"""
+    e = env(int(d * SR), 0.02, 0.18, 0.55, 0.10)
+    t = np.arange(len(e)) / SR
+    x = sum(saw(f * c, t, c * 3) for c in (0.97, 0.985, 1.0, 1.012, 1.03, 0.5)) + 0.5 * rng.standard_normal(len(t))
+    fr = np.fft.rfftfreq(len(x), 1 / SR)
+    s = np.fft.rfft(x)
+    return sum(g * np.fft.irfft(s * np.exp(-((fr - c) / w) ** 2), len(x)) for c, w, g in vowel) * e * 0.8
+
+
+def timbale(f, d=1.1):
+    t = tt(d)
+    return (np.sin(2 * np.pi * f * t * (1 + 0.02 * np.exp(-t * 20))) + 0.5 * np.sin(2 * np.pi * f * 1.5 * t) * np.exp(-t * 3)) * np.exp(-t * 4.2) + filt(noise(d), 700, 80) * np.exp(-t * 45) * 0.6
+
+
+def cloche(f, d=4.5):
+    """Grande cloche de bronze"""
+    t = tt(d)
+    return sum(g * np.sin(2 * np.pi * f * r * t) * np.exp(-t * k) for r, g, k in ((0.5, 0.6, 0.7), (1, 1, 1.0), (1.19, 0.6, 1.4), (1.5, 0.4, 1.8), (2, 0.5, 2.2), (2.74, 0.25, 3.5))) * 0.45
+
+
+def colisee():
+    """Colisée : grand péplum. Fanfares, marche des légions, hymne avec chœur
+    et cloches, puis tout remonte d'un ton pour la fin. Ré mineur, 118."""
+    s = Song(118, 60)
+    a = ["Dm", "Dm", "Gm", "Dm", "Bb", "Gm", "A", "Dm"]
+    b = ["F", "C", "Dm", "Bb", "Bb", "F", "Gm", "A"]
+    parts = (  # (partie, accords, demi-tons en plus)
+        ("fanfare", ["Dm", "Am", "Dm", "F"], 0),    # 0-3
+        ("marche", a, 0),                           # 4-11
+        ("legion", a, 0),                           # 12-19
+        ("gloire", b, 0),                           # 20-27
+        ("cris", ["Dm"] * 4, 0),                    # 28-31
+        ("hymne", ["Bb", "Gm", "C", "F", "Bb", "Dm", "A", "D"], 0),  # 32-39
+        ("legion", a, 2),                           # 40-47
+        ("gloire", b, 2),                           # 48-55
+        ("fin", ["Bb", "C", "D", "A"], 0),          # 56-59
+    )
+    march = ((0, 52, 1.0), (0.75, 70, 0.5), (1, 70, 0.65), (1.5, 58, 0.75), (2, 52, 0.95), (2.75, 74, 0.5), (3, 64, 0.8), (3.5, 82, 0.6))
+    bar, starts = 0, []
+    for name, chords, up in parts:
+        starts.append((name, bar * 4, up))
+        full = name in ("legion", "gloire", "fin")
+        for n_, ch in enumerate(chords):
+            at = bar * 4
+            tones = CHORDS[ch].split()
+            root = 38 + (NAMES[tones[0][0]] + ("#" in tones[0]) - 2) % 12
+            root += up - (12 if root > 45 else 0)
+            # percussions
+            if name == "fanfare":
+                for p, g in ((0, 1.0), (1, 0.5), (2, 0.8), (3, 0.5), (3.5, 0.6)):
+                    s.put(timbale(hz(root)), at + p, 0.75 * g, 0.2, 0.4)
+                s.put(tonnerre(), at, 0.70, 0, 0.4)
+            elif name == "hymne":
+                for p, g in ((0, 1.0), (2, 0.7), (3.5, 0.45)):
+                    s.put(taiko(50), at + p, 0.75 * g, 0, 0.5)
+                    s.put(timbale(hz(root)), at + p, 0.45 * g, 0.3, 0.4)
+                s.put(cloche(hz(root + 24)), at, 0.24, 0.45 * (-1) ** n_, 0.8)
+            else:
+                for k, (p, f, g) in enumerate(march):
+                    s.put(taiko(f * rng.uniform(0.98, 1.02)), at + p, g * 0.74, -0.5 + k * 0.14, 0.35)
+                s.put(tonnerre(), at, 0.74, 0, 0.35)
+                if full:
+                    s.put(tonnerre(1.2), at + 2, 0.40, 0, 0.35)
+                    s.put(timbale(hz(root)), at + 1.5, 0.40, 0.3, 0.3)
+                    s.put(timbale(hz(root)), at + 3.5, 0.45, 0.3, 0.3)
+                for b_ in (0, 0.5, 0.75, 1, 1.5, 1.75, 2, 2.5, 2.75, 3, 3.25, 3.5, 3.75):
+                    s.put(snare(0.16, 200), at + b_, 0.17 if b_ % 1 else 0.28, -0.2, 0.25)
+            if n_ == 0 or (full and n_ == 4):
+                s.put(cymbale(), at, 0.46, 0.25, 0.4)
+            if n_ == len(chords) - 1 or n_ % 4 == 3 and name != "hymne":
+                for k in range(12):  # roulement vers la phrase suivante
+                    s.put(taiko(112 - 4 * k, 0.5), at + 2.5 + k / 8, 0.15 + 0.035 * k, 0.6 - 0.1 * k, 0.3)
+            # socle : cors et tuba, cordes obstinées
+            s.put(cor(hz(root - 12), 3.9 * s.beat), at, 0.52, 0.1, 0.25)
+            s.put(cor(hz(root - 5), 3.9 * s.beat), at, 0.26, -0.2, 0.3)
+            notes = [n + up for n in voicing(ch, 57)]
+            low = root + 12
+            if name not in ("fanfare", "hymne"):
+                run = [low, low, notes[1], low, low, notes[2], low, notes[1], low, low, notes[2], low, notes[1], low, notes[2], notes[1]]
+                for k, n in enumerate(run):
+                    s.put(spiccato(hz(n), 0.25 * s.beat), at + k / 4, 0.42 if k in (0, 3, 6, 10, 12) else 0.26, 0.35, 0.18)
+                    if full:
+                        s.put(spiccato(hz(n + 12), 0.25 * s.beat), at + k / 4, 0.17, -0.45, 0.25)
+            # chœur
+            if name in ("legion", "gloire", "hymne", "fin"):
+                for n in voicing(ch, 62):
+                    s.put(choir(hz(n + up), 3.9 * s.beat), at, 0.40 if name == "hymne" else 0.27, 0.35 * np.sin(n), 0.8)
+            if name in ("cris", "fin"):
+                for p, g in ((0, 1.0), (1.5, 0.75), (2, 1.0), (3, 0.6)):
+                    for note, pan in (("D3", -0.3), ("A2", 0.3), ("D2", 0)):
+                        s.put(homme(hz(midi(note) + up), 0.24), at + p, 0.62 * g, pan, 0.5)
+                s.put(anvil(330), at + 2, 0.20, 0.5, 0.6)
+            bar += 1
+    # (la fanfare est écrite en triolets : 12 par mesure)
+    fanfare = "A4:1 A4:1 A4:1 D5:6 D5:1 E5:1 F5:1 | E5:3 C5:3 A4:6 | A4:1 A4:1 A4:1 D5:3 E5:3 F5:3 | A5:9 -:3"
+    theme = ("D4:3 E4:1 F4:2 G4:2 | A4:6 G4:1 F4:1 | G4:3 A4:1 C5:2 Bb4:2 | A4:8 |"
+             "D5:3 C5:1 Bb4:2 A4:2 | G4:3 A4:1 Bb4:4 | A4:2 G4:2 F4:2 E4:2 | D4:8")
+    glory = ("F4:2 A4:2 C5:4 | C5:3 D5:1 C5:2 G4:2 | A4:2 D5:2 F5:4 | F5:3 E5:1 D5:4 |"
+             "D5:2 F5:2 Bb5:4 | A5:3 G5:1 F5:2 C5:2 | D5:4 Bb4:4 | C#5:4 E5:4")
+    high = "A5:8 | A5:8 | Bb5:8 | A5:8 | F5:4 D5:4 | G5:8 | E5:4 C#5:4 | D5:8"
+    hymn = "D5:4 C5:4 | Bb4:4 A4:4 | G4:4 A4:2 Bb4:2 | A4:8 | D5:4 E5:4 | F5:6 E5:2 | D5:4 C#5:4 | D5:8"
+    end = "D5:2 F5:2 Bb5:4 | C6:4 G5:4 | A5:6 F#5:2 | E5:3 C#5:3 A4:2"
+    for name, at, up in starts:
+        if name == "fanfare" or name == "cris":
+            for v, g, k in ((trompette, 0.56, 0), (trompette, 0.34, -5), (cor, 0.50, -12), (trompette, 0.20, 12)):
+                s.line(fanfare, v, at, g, 0.35 - 0.05 * k, 0.6, unit=1 / 3, shift=up + k)
+        elif name == "marche":
+            s.line(theme, cor, at, 0.78, -0.15, 0.4)
+            s.line(theme, cor, at, 0.48, 0.25, 0.4, shift=-12)
+            s.line(theme, trompette, at, 0.20, 0.3, 0.5)
+        elif name == "legion":
+            for v, g, k in ((cor, 0.72, 0), (cor, 0.44, -12), (trompette, 0.48, 0), (trompette, 0.28, -5), (trompette, 0.44 if up else 0.0, 12)):
+                if g:
+                    s.line(theme, v, at, g, 0.15 + 0.02 * k, 0.4, shift=up + k)
+            s.line(high, choir, at, 0.42 if up else 0.30, 0.0, 0.8, shift=up)
+        elif name == "gloire":
+            for v, g, k in ((trompette, 0.60, 0), (cor, 0.66, -12), (trompette, 0.26, -5), (choir, 0.40, 0)):
+                s.line(glory, v, at, g, 0.1 + 0.01 * k, 0.45, shift=up + k)
+        elif name == "hymne":
+            for v, g, k in ((choir, 0.62, 0), (choir, 0.40, -12), (cor, 0.62, -12), (trompette, 0.34, 0)):
+                s.line(hymn, v, at, g, 0.1 + 0.01 * k, 0.7, shift=up + k)
+        else:
+            for v, g, k in ((trompette, 0.58, 0), (cor, 0.66, -12), (trompette, 0.24, -5), (choir, 0.42, 0)):
+                s.line(end, v, at, g, 0.1 + 0.01 * k, 0.5, shift=up + k)
+    s.finish(2.8, 5400, "musique_colisee", 0.21)
+
+
+VOYELLES = {"a": ((750, 150, 1), (1200, 200, 0.7), (2600, 400, 0.25)), "o": ((430, 110, 1), (820, 150, 0.6), (2500, 400, 0.12)), "e": ((520, 120, 1), (1750, 250, 0.55), (2500, 400, 0.3))}
+
+
+def voix(n, count, pitch, vowels, burst, seed=0):
+    """`count` gens qui crient ensemble, en boucle sur `n` échantillons.
+    `pitch(t)` : hauteur relative ; `burst` : durée de chaque cri (s)"""
+    out = np.zeros(n)
+    f = np.fft.rfftfreq(n, 1 / SR)
+    for v in vowels:
+        mix = np.zeros(n)
+        for _ in range(count // len(vowels)):
+            base = rng.choice([rng.uniform(120, 210), rng.uniform(210, 370)])
+            for _ in range(max(1, int(round(n / SR / (burst * 1.6))))):
+                m = min(int(burst * rng.uniform(0.6, 1.3) * SR), n)
+                t = np.arange(m) / SR
+                drift = np.interp(t, np.linspace(0, m / SR, 6), rng.uniform(0.94, 1.06, 6))
+                ph = np.cumsum(base * pitch(t / t[-1]) * drift * (1 + 0.012 * np.sin(2 * np.pi * rng.uniform(4, 7) * t))) / SR
+                x = (2 * ((ph + rng.random()) % 1) - 1) * np.maximum(np.sin(np.pi * t / t[-1]), 0) ** 0.6 * rng.uniform(0.3, 1)
+                mix[(rng.integers(n) + np.arange(m)) % n] += x
+        s = np.fft.rfft(mix + rng.standard_normal(n) * np.std(mix) * 0.5)
+        out += np.fft.irfft(s * sum(g * np.exp(-((f - c) / w) ** 2) for c, w, g in VOYELLES[v]), n)
+    return out / np.sqrt((out ** 2).mean())
+
+
+def claps(n, count):
+    x = np.zeros(n)
+    c = filt(noise(0.05), 3800, 900) * np.exp(-tt(0.05) * 90)
+    for i in rng.integers(n, size=count):
+        x[(i + np.arange(len(c))) % n] += c * rng.uniform(0.2, 1)
+    return x / np.sqrt((x ** 2).mean())
+
+
+def gradins(x, room=1.3):
+    """La résonance de l'arène, en boucle"""
+    n = len(x)
+    t = tt(min(room * 1.4, n / SR))
+    ir = filt(rng.standard_normal(len(t)) * np.exp(-t * 6.9 / room), 3500, 200)
+    ir /= np.sqrt((ir ** 2).sum())
+    return x + 0.8 * np.fft.irfft(np.fft.rfft(x) * np.fft.rfft(ir, n), n)
+
+
+def foule_boucle():
+    """La foule qui gronde sans arrêt (boucle)"""
+    n = int(11 * SR)
+    x = voix(n, 170, lambda k: 1 + 0.10 * np.sin(np.pi * k), "aoe", 1.6) + 0.25 * claps(n, 1500) + 0.30 * filt(rng.standard_normal(n), 900, 200)
+    x = gradins(x)
+    save("foule_boucle", x / np.abs(x).max() * 0.75)
+
+
+def foule_ola():
+    """L'arène entière hurle (boucle) : les cris de l'ola"""
+    n = int(8 * SR)
+    x = 0.8 * voix(n, 260, lambda k: 0.95 + 0.35 * np.sin(np.pi * k), "ae", 1.2) + 0.6 * voix(n, 140, lambda k: 0.8 + 0.3 * k, "o", 1.8)
+    x = gradins(x + 0.35 * claps(n, 2600) + 0.35 * filt(rng.standard_normal(n), 3500, 300), 1.6)
+    x = x / np.sqrt((x ** 2).mean()) * 0.30
+    save("foule_ola", np.tanh(x * 1.4) / 1.4)
+
+
+def montee(n, up, down):
+    t = np.arange(n) / SR
+    return np.minimum(t / up, 1) ** 1.3 * np.where(t > n / SR - down, np.maximum((n / SR - t) / down, 0) ** 1.5, 1)
+
+
+def foule_clameur():
+    """Toute l'arène se lève"""
+    n = int(4.2 * SR)
+    x = voix(n, 200, lambda k: 0.9 + 0.35 * np.sin(np.pi * k ** 0.7), "ae", 1.3) + 0.55 * claps(n, 1800)
+    for _ in range(4):  # sifflets
+        t = tt(rng.uniform(0.35, 0.6))
+        w = np.sin(2 * np.pi * np.cumsum(rng.uniform(1700, 2400) * (1 + 0.25 * np.sin(np.pi * t / t[-1]))) / SR) * np.sin(np.pi * t / t[-1])
+        i = rng.integers(int(0.4 * SR), int(2.6 * SR))
+        x[i:i + len(w)] += w * 0.45
+    x = gradins(x) * montee(n, 0.45, 2.6)
+    save("foule_clameur", fade(x / np.abs(x).max() * 0.85, 0.2))
+
+
+def foule_oh():
+    """« Ooooh ! » : une voiture vient d'être détruite"""
+    n = int(2.8 * SR)
+    x = gradins(voix(n, 190, lambda k: 1.28 - 0.42 * k ** 0.8, "o", 1.9)) * montee(n, 0.18, 1.9)
+    save("foule_oh", fade(x / np.abs(x).max() * 0.85, 0.2))
+
+
+def cornu():
+    """Les trompes romaines annoncent le départ"""
+    x = np.zeros(int(4.4 * SR))
+    for at, n, d in ((0, "D3", 0.5), (0.55, "D3", 0.22), (0.8, "A3", 0.75), (1.6, "D4", 1.7)):
+        for f, g in ((hz(n), 1.0), (hz(n) * 1.4983, 0.55), (hz(n) * 0.5, 0.5)):
+            c = cor(f, d)
+            b = trompette(f, d)
+            for y, h in ((c, 0.8), (b, 0.9)):
+                i = int(at * SR)
+                x[i:i + len(y)] += (y * g * h)[: len(x) - i]
+    x = gradins(x, 2.0)
+    save("cornu", fade(x / np.abs(x).max() * 0.7, 0.5))
+
+
 # ───────────── bruitages ─────────────
 
 def fade(x, end=0.03):
@@ -524,7 +789,7 @@ def manche():
     save("manche", fade(x / np.abs(x).max() * 0.7, 0.2))
 
 
-ALL = {f.__name__: f for f in (nuit, volcan, lune, grenier, fleau_choc, fleau_sol, fleau_roule, fleau_lache, plein, patate_tic, patate_passe, manche)}
+ALL = {f.__name__: f for f in (nuit, volcan, lune, grenier, colisee, foule_boucle, foule_ola, foule_clameur, foule_oh, cornu, fleau_choc, fleau_sol, fleau_roule, fleau_lache, plein, patate_tic, patate_passe, manche)}
 wanted = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else list(ALL)
 for name in wanted:
     ALL[name]()

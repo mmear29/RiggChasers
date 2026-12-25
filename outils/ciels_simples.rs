@@ -1,4 +1,4 @@
-// Dessine les ciels « lune » et « grenier », au même format que ciels.c et
+// Dessine les ciels « lune », « grenier » et « colisee », au même format que ciels.c et
 // ciels3d.c : un cube de 6 faces empilées (+X -X +Y -Y +Z -Z), l'astre peint à
 // l'azimut 0, tout en gros pixels.
 //
@@ -159,6 +159,77 @@ fn grenier(d: V) -> V {
     c
 }
 
+/// Rome antique, fin d'après-midi : grands nuages dorés, collines, temples,
+/// aqueduc et volcan au loin
+fn colisee(d: V) -> V {
+    let sun = dirp(0.0, 44.0);
+    let (az, el) = azel(d);
+    if d[1] < -0.0005 { return rgb(0xb98f58); }
+    let band = (el / 1.5).floor() * 1.5;
+    let mut c = mix(rgb(0xf7dba6), rgb(0x9cc4dc), ss(1.0, 20.0, band));
+    c = mix(c, rgb(0x2f6cb8), ss(14.0, 75.0, band));
+    let g = dot(d, sun).min(1.0).acos().to_degrees();
+    c = add(c, mul(rgb(0xffd890), 0.42 * (-g / 11.0).exp()));
+    if disque(d, sun, 4.2, 7.0).is_some_and(|(i, j)| i * i + j * j < 1.05) { return rgb(0xfffbe6); }
+    // nuages en gros pavés, éclairés du côté du soleil
+    if d[1] > 0.02 {
+        let h = 1.0 / (d[1] + 0.16);
+        let q = |v: f32| (v * h / 0.045).floor() * 0.045;
+        let (x, z) = (q(d[0]), q(d[2]));
+        let at = |x: f32, z: f32| fbm([x * 1.35 + 11.0, z * 1.35 + 4.0, 2.0], 5);
+        let n = at(x, z);
+        if n > 0.53 {
+            let lit = n - at(x + sun[0] * 0.22, z + sun[2] * 0.22);
+            let k = ((lit * 9.0 + 0.55).clamp(0.0, 1.0) * 4.0).floor() / 4.0;
+            let cloud = mix(rgb(0xcf9f86), rgb(0xfff4da), k);
+            c = mix(c, cloud, ss(0.53, 0.58, n) * 0.95 * ss(0.02, 0.16, d[1]));
+        }
+    }
+    // le volcan qui fume
+    let far = |a: f32| (az - a + 540.0).rem_euclid(360.0) - 180.0;
+    let step = 0.5;
+    let (a, e) = ((az / step).floor() * step, (el / step).floor() * step);
+    let v = far(-105.0).abs();
+    let v = (v / step).floor() * step;
+    let cone = if v < 2.0 { 13.0 } else { 14.6 - v * 0.62 - 1.2 * (v * 0.35).min(1.6) };
+    let drift = far(-105.0) - (e - 12.0) * 0.55;
+    if e > 12.0 && e < 34.0 {
+        let puff = noise(drift * 0.35 + 9.0, e * 0.35, 5.0);
+        if drift.abs() < 1.5 + (e - 12.0) * 0.30 * (0.5 + puff) { c = mix(c, mix(rgb(0x8d7b7a), rgb(0xe9c9a2), puff), 0.8 * ss(34.0, 20.0, e)); }
+    }
+    if e < cone { c = mix(rgb(0x7f8aa6), rgb(0xa59aa4), ss(13.0, 0.0, e)); }
+    // collines, de la plus lointaine à la plus proche
+    for (k, (tall, wide, tone)) in [(6.4, 26.0, 0x9aa0a8), (4.6, 17.0, 0x8c8f74), (3.0, 11.0, 0x6d7446)].into_iter().enumerate() {
+        let t = a.to_radians();
+        let r = 360.0 / wide / 6.283;
+        let h = tall * (0.35 + 0.8 * fbm([t.cos() * r + 7.0 * k as f32, t.sin() * r, 3.0 + k as f32], 3));
+        let h = (h / step).floor() * step;
+        if e < h {
+            c = mul(rgb(tone), 0.92 + 0.16 * (rnd((a / step) as i32, (e / step) as i32, 40 + k as i32) - 0.5) + if h - e <= step { 0.10 } else { 0.0 });
+            c = mix(c, rgb(0xf2d3a0), 0.34 - 0.12 * k as f32);
+        }
+        // cyprès sur la crête du milieu
+        if k == 1 && rnd((az / 0.9).floor() as i32, 5, 77) < 0.22 && (az / 0.9).rem_euclid(1.0) < 0.55 && e < h + 1.6 { c = rgb(0x3f4a2c); }
+    }
+    // aqueduc
+    let q = far(110.0);
+    if q.abs() < 34.0 && e < 7.0 && e >= 0.0 {
+        let u = (q + 60.0).rem_euclid(3.4) / 3.4 - 0.5;
+        let hole = |lo: f32, hi: f32| e >= lo && e < hi && u.abs() < 0.32 * (1.0 - ((e - lo) / (hi - lo)).powi(3)).max(0.0).sqrt();
+        if !(hole(0.0, 4.0) || hole(4.5, 6.2)) { c = mul(rgb(0xd3ab78), 0.86 + 0.2 * rnd((q / step) as i32, (e / step) as i32, 60) + if e >= 6.5 { 0.1 } else { 0.0 }); }
+    }
+    // temples
+    for (at, w, h) in [(-38.0_f32, 6.0_f32, 6.0_f32), (52.0, 5.0, 5.0), (-160.0, 7.0, 6.5), (170.0, 4.0, 4.5)] {
+        let q = far(at);
+        if q.abs() > w || e > h + 3.0 { continue; }
+        let q = (q / 0.25).floor() * 0.25;
+        if e < 1.0 || (e < h && (q + 50.0).rem_euclid(1.25) < 0.7) || (e >= h && e < h + 0.8) || (e >= h + 0.8 && q.abs() < (h + 3.0 - e) / 2.2 * w) {
+            c = mul(rgb(0xf0dcb8), if e < h && e >= 1.0 { 0.92 } else { 1.0 });
+        } else if e < h { c = rgb(0x9a7f60); }
+    }
+    c
+}
+
 fn png(path: &str, w: usize, h: usize, px: &[u8]) {
     let mut table = [0u32; 256];
     for (n, t) in table.iter_mut().enumerate() { let mut c = n as u32; for _ in 0..8 { c = if c & 1 != 0 { 0xEDB88320 ^ (c >> 1) } else { c >> 1 }; } *t = c; }
@@ -182,7 +253,7 @@ fn png(path: &str, w: usize, h: usize, px: &[u8]) {
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let shade: fn(V) -> V = if a[1] == "lune" { lune } else { grenier };
+    let shade: fn(V) -> V = match a[1].as_str() { "lune" => lune, "colisee" => colisee, _ => grenier };
     let cube = a[2] == "cube";
     let w: usize = a[3].parse().unwrap();
     let h = if cube { w * 6 } else { a[4].parse().unwrap() };

@@ -1,6 +1,6 @@
 //! Décors en vraie 3D autour du circuit, selon son ciel : la ville la nuit
-//! (`city.rs`), le volcan (`lava.rs`), la lune (`moon.rs`) et le grenier
-//! (`attic.rs`). Les autres ciels gardent l'herbe et le panorama seul.
+//! (`city.rs`), le volcan (`lava.rs`), la lune (`moon.rs`), le grenier
+//! (`attic.rs`) et le Colisée (`colosseum.rs`). Les autres ciels gardent l'herbe et le panorama seul.
 //!
 //! Rien ici ne touche au jeu : pas de collision, pas de changement de
 //! conduite, rien en réseau. L'option graphique « Décor 3D » ne garde que le
@@ -15,6 +15,8 @@ pub(crate) mod city;
 pub(crate) mod lava;
 pub(crate) mod moon;
 pub(crate) mod attic;
+#[allow(dead_code)] // (code produit par les dérivations de Bevy)
+pub(crate) mod colosseum;
 
 use crate::*;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
@@ -30,6 +32,7 @@ pub(crate) enum Theme {
     Lava,
     Moon,
     Attic,
+    Colosseum,
 }
 
 static THEME: AtomicU8 = AtomicU8::new(0);
@@ -41,6 +44,7 @@ pub(crate) fn theme() -> Theme {
         2 => Theme::Lava,
         3 => Theme::Moon,
         4 => Theme::Attic,
+        5 => Theme::Colosseum,
         _ => Theme::None,
     }
 }
@@ -51,6 +55,7 @@ pub(crate) fn refresh_theme() -> Theme {
         Some("volcan") => Theme::Lava,
         Some("lune") => Theme::Moon,
         Some("grenier") => Theme::Attic,
+        Some("colisee") => Theme::Colosseum,
         _ => Theme::None,
     };
     THEME.store(t as u8, Ordering::Relaxed);
@@ -60,7 +65,7 @@ pub(crate) fn refresh_theme() -> Theme {
 impl Theme {
     /// Pas d'herbe ni d'arbres dans ce décor
     pub(crate) fn no_green(self) -> bool {
-        matches!(self, Theme::Lava | Theme::Moon | Theme::Attic)
+        matches!(self, Theme::Lava | Theme::Moon | Theme::Attic | Theme::Colosseum)
     }
 }
 
@@ -76,9 +81,20 @@ pub(crate) fn theme_palette(usual: [Vec3; 7]) -> [Vec3; 7] {
         Theme::Lava => (of(&LAVA_SOIL), of(&LAVA_DIRT), of(&LAVA_RED)),
         Theme::Moon => (of(&MOON_SOIL), of(&MOON_DIRT), of(&MOON_RED)),
         Theme::Attic => (of(&ATTIC_SOIL), of(&ATTIC_DIRT), of(&ATTIC_RED)),
+        Theme::Colosseum => (of(&COLISEE_SOIL), of(&COLISEE_DIRT), of(&COLISEE_RED)),
         _ => return usual,
     };
-    [green, dirt, usual[2], red, usual[4], dirt * 0.42, red * 0.35]
+    let paved = if theme() == Theme::Colosseum { of(&COLISEE_STONE) } else { usual[2] };
+    [green, dirt, paved, red, usual[4], dirt * 0.42, red * 0.35]
+}
+
+/// Couleurs du muret de la piste dans ce décor (briques, fondations)
+pub(crate) fn theme_wall(usual: ([Vec3; 2], Vec3)) -> ([Vec3; 2], Vec3) {
+    match theme() {
+        // marbre et rouge antique
+        Theme::Colosseum => ([rgb(0.62, 0.13, 0.09), rgb(0.93, 0.86, 0.74)], rgb(0.62, 0.50, 0.36)),
+        _ => usual,
+    }
 }
 
 /// Tout ce qui appartient au décor (refait seul quand il change)
@@ -109,6 +125,8 @@ pub(crate) enum Mover {
     /// Étoile filante : une fois par période, à un moment et à un endroit du
     /// ciel tirés au sort ; invisible le reste du temps
     Meteor { center: Vec2, every: f32, seed: i32 },
+    /// Gladiateur : avance, frappe et recule, tourné vers `face`
+    Duel { from: Vec3, face: Vec3, seed: f32 },
 }
 
 pub(crate) fn animate_scenery(time: Res<Time>, mut q: Query<(&Mover, &mut Transform)>) {
@@ -151,6 +169,13 @@ pub(crate) fn animate_scenery(time: Res<Time>, mut q: Query<(&Mover, &mut Transf
             Mover::Hop { from, height, every, seed } => {
                 let k = (t / every + seed).fract();
                 tf.translation = *from + Vec3::Y * (4.0 * k * (1.0 - k) * height);
+            }
+            Mover::Duel { from, face, seed } => {
+                let a = t * 2.6 + seed * TAU;
+                let lunge = a.sin().max(0.0).powi(3);
+                let guard = (t * 0.7 + seed * 9.0).sin();
+                tf.translation = *from + *face * (lunge * 0.55) + face.cross(Vec3::Y) * (guard * 0.25) + Vec3::Y * ((a * 2.0).sin().abs() * 0.06);
+                tf.rotation = Quat::from_rotation_y(face.x.atan2(face.z) + 0.35 * guard) * Quat::from_rotation_x(0.38 * lunge);
             }
             Mover::Meteor { center, every, seed } => {
                 const LAST: f32 = 1.3;
@@ -212,6 +237,7 @@ pub(crate) struct Maker<'a, 'w, 's> {
     pub(crate) commands: &'a mut Commands<'w, 's>,
     pub(crate) meshes: &'a mut Assets<Mesh>,
     pub(crate) lavas: &'a mut Assets<lava::LavaMaterial>,
+    pub(crate) crowds: &'a mut Assets<colosseum::CrowdMaterial>,
     pub(crate) mats: SceneryMats,
     pub(crate) lay: std::sync::Arc<TrackLayout>,
 }
@@ -284,6 +310,7 @@ fn ground_texture(theme: Theme) -> (Image, f32) {
     let tile = match theme {
         Theme::Attic => 48.0,
         Theme::Moon => 26.0,
+        Theme::Colosseum => 22.0,
         _ => 20.0,
     };
     let mut data = Vec::with_capacity((N * N * 4) as usize * 4 / 3 + 16);
@@ -328,6 +355,14 @@ fn ground_texture(theme: Theme) -> (Image, f32) {
                         }
                     }
                     Vec3::new(0.52, 0.52, 0.55) * k
+                }
+                Theme::Colosseum => {
+                    // sable ratissé, cailloux et traces plus sombres
+                    let k = 0.80 + 0.20 * ring(x, y, 8, 1) + 0.12 * ring(x, y, 32, 2) + 0.07 * grain;
+                    let wave = (y as f32 + 7.0 * ring(x, 0, 8, 5)).rem_euclid(8.0) < 1.6;
+                    let pebble = dice(x / 2, y / 2, 6) > 0.985;
+                    let k = if pebble { k * 0.72 } else if wave { k * 0.91 } else { k };
+                    Vec3::new(0.80, 0.63, 0.41) * k
                 }
                 _ => {
                     // dalles de basalte, fissures sombres
@@ -428,7 +463,7 @@ pub(crate) fn update_scenery(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut lavas: ResMut<Assets<lava::LavaMaterial>>,
+    (mut lavas, mut crowds): (ResMut<Assets<lava::LavaMaterial>>, ResMut<Assets<colosseum::CrowdMaterial>>),
     mut images: ResMut<Assets<Image>>,
     asset_server: Res<AssetServer>,
     g: Res<Graphics>,
@@ -469,7 +504,7 @@ pub(crate) fn update_scenery(
             glow: materials.add(flat(AlphaMode::Add)),
         }
     });
-    let mut w = Maker { commands: &mut commands, meshes: &mut meshes, lavas: &mut lavas, mats: mats.clone(), lay: layout() };
+    let mut w = Maker { commands: &mut commands, meshes: &mut meshes, lavas: &mut lavas, crowds: &mut crowds, mats: mats.clone(), lay: layout() };
     spawn_ground(&mut w, theme, &mut materials, &mut images, &g);
     if g.scenery {
         match theme {
@@ -477,6 +512,7 @@ pub(crate) fn update_scenery(
             Theme::Lava => lava::spawn(&mut w),
             Theme::Moon => moon::spawn(&mut w),
             Theme::Attic => attic::spawn(&mut w),
+            Theme::Colosseum => colosseum::spawn(&mut w),
             Theme::None => {}
         }
     }
@@ -489,8 +525,8 @@ pub(crate) struct SceneryPlugin;
 
 impl Plugin for SceneryPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(MaterialPlugin::<lava::LavaMaterial>::default())
-            .add_systems(Update, (update_scenery.after(crate::world::build::apply_circuit), animate_scenery, lava::update_lava));
+        app.init_resource::<colosseum::Roar>().add_plugins((MaterialPlugin::<lava::LavaMaterial>::default(), MaterialPlugin::<colosseum::CrowdMaterial> { prepass_enabled: false, ..default() }))
+            .add_systems(Update, (update_scenery.after(crate::world::build::apply_circuit), animate_scenery, lava::update_lava, colosseum::update_crowd));
     }
 }
 

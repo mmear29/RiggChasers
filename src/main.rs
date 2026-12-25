@@ -66,7 +66,7 @@ pub(crate) use world::border::*;
 pub(crate) use world::build::*;
 pub(crate) use world::paint::*;
 pub(crate) use world::sky::*;
-pub(crate) use world::scenery::{ground_height, refresh_theme, theme, theme_palette, Theme};
+pub(crate) use world::scenery::{ground_height, refresh_theme, theme, theme_palette, theme_wall, Theme};
 pub(crate) use world::station::*;
 pub(crate) use world::tremplin::*;
 pub(crate) use world::boost_pad::*;

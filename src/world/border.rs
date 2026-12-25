@@ -219,6 +219,7 @@ pub(crate) fn spawn_walls(commands: &mut Commands, lay: &TrackLayout, meshes: &m
     };
     let colors = [linear(WALL_RED_COLOR.col()), linear(WALL_WHITE_COLOR.col())];
     let base = linear(WALL_BASE_COLOR.col());
+    let (colors, base) = theme_wall((colors, base));
     let material = materials.add(Color::WHITE);
     let mut all: Vec<Mesh> = Vec::new();
     for side in [-1.0_f32, 1.0] {

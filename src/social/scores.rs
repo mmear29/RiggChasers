@@ -74,6 +74,9 @@ pub(crate) struct Scoreboard {
     pub(crate) feed: VecDeque<(FeedEvent, f32)>,
     /// Hôte : dernières éliminations, envoyées aux joueurs
     pub(crate) recent: VecDeque<FeedEvent>,
+    /// Voitures éliminées par une autre voiture depuis le début de la partie,
+    /// vues d'ici (en réseau aussi) : le Colisée fait une ola à chacune
+    pub(crate) car_kills: u32,
     feed_seq: u32,
     /// Partie suivie (numéro de `MatchSetup::epoch`)
     epoch: Option<u32>,
@@ -129,6 +132,7 @@ impl Scoreboard {
 
     /// Ajoute une élimination au fil affiché (place fixe : la plus vieille part)
     pub(crate) fn show(&mut self, ev: FeedEvent) {
+        self.car_kills += (ev.kind == DeathKind::Car) as u32;
         self.feed.push_back((ev, 0.0));
         while self.feed.len() > FEED_LINES {
             self.feed.pop_front();

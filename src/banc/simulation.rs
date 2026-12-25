@@ -139,7 +139,7 @@ fn sim_control(
     }
     if scenario == "kill" && f > 200 && f % 120 == 0 {
         if let Ok((_, btf, ..)) = bots.get_single() {
-            net.booms.push(Boom { pos: btf.translation.xz() + Vec2::X * 0.5, owner: KILLER_NONE, mine: None });
+            net.booms.push(Boom { pos: btf.translation.xz() + Vec2::X * 0.5, owner: env_or("SIM_AUTEUR", KILLER_NONE), mine: None });
             println!("[{:6.2}s] BOOM", f as f32 / 60.0);
         }
     }

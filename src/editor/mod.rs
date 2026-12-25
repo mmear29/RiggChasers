@@ -33,10 +33,11 @@ impl Plugin for EditorPlugin {
     }
 }
 
-/// Partie lancée depuis l'éditeur (« Tester ») : en la quittant, on revient
-/// dans l'éditeur au lieu du menu principal
+/// Partie lancée depuis l'éditeur (« Jouer ») : en la quittant, on revient
+/// dans l'éditeur au lieu du menu principal, et le choix de PNJ du menu solo
+/// (avec ou sans, combien) redevient ce qu'il était
 #[derive(Resource, Default)]
-pub(crate) struct EditorTest(pub(crate) bool);
+pub(crate) struct EditorTest(pub(crate) bool, pub(crate) (bool, u8));
 
 /// Circuit choisi dans la liste de l'écran de choix de la voiture
 #[derive(Resource)]
@@ -731,8 +732,8 @@ fn editor_ui(
             st.confirm_quit = false;
             next_screen.set(AppState::MainMenu);
         }
-        panels::Action::Test => {
-            // partie solo sur ce circuit, tel qu'il est dans l'éditeur
+        panels::Action::Test(bots) => {
+            // partie sur ce circuit, tel qu'il est dans l'éditeur
             let id = if st.id.is_empty() { "__editeur".to_string() } else { st.id.clone() };
             active.set(&id, st.data.clone());
             net.enabled = false;
@@ -750,11 +751,10 @@ fn editor_ui(
                 profile.0 = ProfileKind::Dieu;
             }
             set_testing(true);
-            // un PNJ par défaut pour essayer les attaques
-            setup.npc = true;
-            setup.bots = setup.bots.max(1);
+            *test = EditorTest(true, (setup.npc, setup.bots));
+            setup.npc = bots > 0;
+            setup.bots = bots;
             setup.start_match();
-            test.0 = true;
             next_screen.set(AppState::Playing);
         }
     }

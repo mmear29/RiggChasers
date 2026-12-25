@@ -5,7 +5,8 @@ use super::*;
 pub(crate) enum Action {
     None,
     Quit,
-    Test,
+    /// Essayer le circuit, avec ce nombre de PNJ
+    Test(u8),
 }
 
 const ZONE_COLORS: [egui::Color32; 3] = [
@@ -28,7 +29,7 @@ pub(crate) fn top_bar(ui: &mut egui::Ui, st: &mut EditorState) -> Action {
         ui.heading("Éditeur de circuit");
         ui.separator();
         ui.label("Nom :");
-        ui.add(egui::TextEdit::singleline(&mut st.data.name).desired_width(180.0));
+        ui.add(egui::TextEdit::singleline(&mut st.data.name).desired_width(120.0));
         ui.separator();
         ui.menu_button("📄 Nouveau", |ui| {
             ui.label("Partir d'une forme de base :");
@@ -85,9 +86,19 @@ pub(crate) fn top_bar(ui: &mut egui::Ui, st: &mut EditorState) -> Action {
         if ui.button("🎯 Recentrer").clicked() {
             st.view.fit_pending = true;
         }
-        if ui.button(egui::RichText::new("▶ Tester").strong()).on_hover_text("Lancer une partie solo sur ce circuit").clicked() {
-            action = Action::Test;
+        if ui.button(egui::RichText::new("▶ Jouer seul").strong()).on_hover_text("Essayer ce circuit sans aucun PNJ").clicked() {
+            action = Action::Test(0);
         }
+        // (on choisit d'abord leur nombre : la partie se lance ensuite)
+        ui.menu_button(egui::RichText::new("▶ Avec PNJ").strong(), |ui| {
+            ui.label("Combien de PNJ ?");
+            for n in 1..=crate::ui::menus::MAX_SOLO_BOTS {
+                if ui.button(format!("{n} PNJ")).clicked() {
+                    action = Action::Test(n);
+                    ui.close_menu();
+                }
+            }
+        });
         if ui.button("Quitter").clicked() {
             if st.unsaved() {
                 st.confirm_quit = true;
@@ -184,7 +195,7 @@ pub(crate) fn tool_panel(ui: &mut egui::Ui, st: &mut EditorState) {
 /// Ciel du circuit : une vignette par panorama. La lumière suit le ciel.
 fn sky_panel(ui: &mut egui::Ui, st: &mut EditorState) {
     ui.label(egui::RichText::new("Ciel du circuit").strong());
-    ui.small("Le soleil, les ombres et la lumière ambiante s'accordent au ciel choisi. « ▶ Tester » pour voir le résultat.");
+    ui.small("Le soleil, les ombres et la lumière ambiante s'accordent au ciel choisi. « ▶ Jouer seul » pour voir le résultat.");
     ui.add_space(6.0);
     let current = circuit_sky(&st.data).map(|s| s.id);
     let mut pick: Option<&'static str> = None;

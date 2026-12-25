@@ -49,7 +49,7 @@ pub(crate) struct Graphics {
     pub(crate) parallax: bool,
     /// H : comment les fumées sont faites (fx/smoke.rs)
     pub(crate) smoke: SmokeSystem,
-    /// I : décor 3D autour du circuit (ville, volcan, lune, grenier)
+    /// I : décor 3D autour du circuit (ville, volcan, lune, grenier, colisée)
     pub(crate) scenery: bool,
 }
 

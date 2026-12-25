@@ -571,7 +571,7 @@ crate::knobs! {
         "Rayon du bouton rouge par rapport à celui de la mine : 0,55 = un peu plus de la moitié (visuel, pour les mines posées ensuite).";
 
     [Gameplay, "Objet : fumée"]
-    FUMI_TIME: KF = KF::new(1.2), [0.1, 10.0], Live,
+    FUMI_TIME: KF = KF::new(1.5), [0.1, 10.0], Live,
         "Durée de la traînée",
         "Temps (s) pendant lequel la voiture lâche de la fumée.";
     FUMI_LIFE: KF = KF::new(15.0), [1.0, 60.0], Live,
@@ -622,7 +622,7 @@ crate::knobs! {
     FUMI_RISE: KF = KF::new(0.1), [-3.0, 8.0], Live,
         "Montée",
         "Force qui fait monter la fumée (négatif : elle s'étale au sol).";
-    FUMI_DRAG: KF = KF::new(2.2), [0.1, 10.0], Live,
+    FUMI_DRAG: KF = KF::new(3.0), [0.1, 10.0], Live,
         "Freinage de l'air",
         "Plus c'est haut, plus vite la fumée poussée s'arrête.";
     FUMI_SOUND_VOLUME: KF = KF::new(0.5), [0.0, 1.5], Live,
@@ -659,16 +659,16 @@ crate::knobs! {
     FLAIL_HOLD: KF = KF::new(1.0), [0.0, 10.0], Live,
         "Délai avant de la lâcher (s)",
         "Temps (s) après la sortie de la boule avant de pouvoir la détacher (clic droit, ou clic sur le stick gauche).";
-    FLAIL_TOW_TIME: KF = KF::new(5.0), [0.0, 120.0], Live,
+    FLAIL_TOW_TIME: KF = KF::new(7.0), [0.0, 120.0], Live,
         "Temps accroché au plus (s)",
         "Au bout de ce temps (s), la boule se détache toute seule. 0 : elle reste tant qu'on ne la lâche pas.";
-    FLAIL_DRAG: KF = KF::new(1.2), [0.0, 10.0], Live,
+    FLAIL_DRAG: KF = KF::new(1.5), [0.0, 10.0], Live,
         "Frottement, accrochée",
         "À quel point le sol freine la boule tirée. Plus haut : elle reste bien derrière ; plus bas : elle balance davantage.";
-    FLAIL_ROLL_DRAG: KF = KF::new(0.55), [0.05, 10.0], Live,
+    FLAIL_ROLL_DRAG: KF = KF::new(0.29), [0.05, 10.0], Live,
         "Frottement, lâchée",
         "À quel point le sol freine la boule lâchée. Plus bas : elle roule plus loin.";
-    FLAIL_BOUNCE: KF = KF::new(0.25), [0.0, 0.9], Live,
+    FLAIL_BOUNCE: KF = KF::new(0.08), [0.0, 0.9], Live,
         "Rebond",
         "Part de sa vitesse gardée quand elle retombe au sol.";
     FLAIL_STOP_SPEED: KF = KF::new(0.8), [0.05, 10.0], Live,
@@ -677,13 +677,13 @@ crate::knobs! {
     FLAIL_FADE: KF = KF::new(0.6), [0.05, 5.0], Live,
         "Disparition (s)",
         "Durée (s) de l'animation : elle tourne sur elle-même en rapetissant, dans une gerbe d'étincelles.";
-    FLAIL_GROOVE: KF = KF::new(0.012), [0.0, 0.2], Live,
+    FLAIL_GROOVE: KF = KF::new(0.04), [0.0, 0.2], Live,
         "Sillon dans la terre",
         "Profondeur (m) creusée par mètre parcouru sur un sol meuble. 0 : aucun sillon.";
     FLAIL_SPARKS: KU = KU::new(28), [0.0, 200.0], Live,
         "Étincelles d'un coup",
         "Nombre d'étincelles projetées par un coup de boule.";
-    FLAIL_VOLUME: KF = KF::new(0.9), [0.0, 1.5], Live,
+    FLAIL_VOLUME: KF = KF::new(0.73), [0.0, 1.5], Live,
         "Volume du fléau",
         "Volume des chocs, des retombées et du grondement de la boule.";
     BOT_FLAIL: KF = KF::new(0.05), [0.0, 1.0], Live,
@@ -1273,7 +1273,7 @@ crate::knobs! {
     [Graphics, "Musique"]
     RACE_MUSIC: KF = KF::new(0.18), [0.0, 1.0], Live,
         "Volume de la musique en course",
-        "Volume de la musique des circuits qui ont la leur (ville de nuit, volcan, lune, grenier), par rapport au volume général. 0 : pas de musique en course.";
+        "Volume de la musique des circuits qui ont la leur (ville de nuit, volcan, lune, grenier, colisée), par rapport au volume général. 0 : pas de musique en course.";
 
     [Graphics, "HUD (affichage en course)"]
     HUD_ON: KB = KB::new(true), [0.0, 1.0], Live,
@@ -1386,7 +1386,7 @@ crate::knobs! {
         "Couleur du ciel uni",
         "Couleur du fond quand le ciel est réglé sur « Couleur unie ».";
 
-    [Graphics, "Décors 3D : ville, volcan, lune, grenier"]
+    [Graphics, "Décors 3D : ville, volcan, lune, grenier, colisée"]
     SCENERY_LIGHT: KF = KF::new(1.0), [0.0, 5.0], Next,
         "Force des lampes du décor",
         "Multiplie toutes les vraies lumières des décors (lampadaires, lave, balises, ampoules) qui éclairent la piste.";
@@ -1483,6 +1483,42 @@ crate::knobs! {
     ATTIC_RED: KC = KC::color(0.45, 0.10, 0.12), [0.0, 1.0], Live,
         "Grenier : zone rouge",
         "Couleur du vieux tapis de la zone rouge.";
+    COLISEE_GAP: KF = KF::new(7.0), [3.0, 40.0], Next,
+        "Colisée : sable autour de la piste (m)",
+        "Distance entre le muret de la piste et le premier mur des gradins.";
+    COLISEE_CROWD: KF = KF::new(0.86), [0.0, 1.0], Next,
+        "Colisée : foule",
+        "Part des places occupées dans les gradins (0 = arène vide). Moins de monde = plus d'images par seconde.";
+    COLISEE_MOOD: KF = KF::new(1.0), [0.0, 3.0], Live,
+        "Colisée : réactions de la foule",
+        "À quel point la foule se lève au passage des voitures, aux chocs et aux explosions (0 = elle reste assise).";
+    COLISEE_OLA: KF = KF::new(26.0), [0.0, 300.0], Live,
+        "Colisée : une ola toutes les (s)",
+        "Temps entre deux petites olas, sans raison particulière. 0 : jamais. (Chaque élimination lance la sienne, bien plus bruyante.)";
+    COLISEE_OLA_TIME: KF = KF::new(9.0), [3.0, 40.0], Live,
+        "Colisée : durée d'une ola (s)",
+        "Temps que met une ola pour faire le tour complet de l'arène. Après une élimination, les cris montent pendant ce temps jusqu'à couvrir la musique.";
+    COLISEE_MUSIC: KF = KF::new(2.4), [0.0, 6.0], Live,
+        "Colisée : force de la musique",
+        "Multiplie le volume de la musique en course, dans ce décor seulement.";
+    COLISEE_CROWD_VOLUME: KF = KF::new(0.8), [0.0, 3.0], Live,
+        "Colisée : volume de la foule",
+        "Grondement, cris et trompes du départ, par rapport au volume des bruitages.";
+    COLISEE_PETALS: KU = KU::new(130), [0.0, 1000.0], Next,
+        "Colisée : pétales",
+        "Nombre de pétales qui tombent des gradins sur la piste.";
+    COLISEE_SOIL: KC = KC::color(0.80, 0.63, 0.41), [0.0, 1.0], Live,
+        "Colisée : sol de la zone verte",
+        "Couleur du sable qui remplace l'herbe de la piste.";
+    COLISEE_DIRT: KC = KC::color(0.60, 0.43, 0.26), [0.0, 1.0], Live,
+        "Colisée : chemin du camion",
+        "Couleur du sable tassé où passe le camion.";
+    COLISEE_STONE: KC = KC::color(0.46, 0.42, 0.37), [0.0, 1.0], Live,
+        "Colisée : zone neutre",
+        "Couleur des pavés romains qui remplacent le béton.";
+    COLISEE_RED: KC = KC::color(0.60, 0.20, 0.12), [0.0, 1.0], Live,
+        "Colisée : zone rouge",
+        "Couleur du sable rouge de la zone rouge.";
 
     [Graphics, "Ombres et distances d'affichage"]
     SHADOW_CASCADES: KU = KU::new(2), [1.0, 4.0], Live,
@@ -1620,7 +1656,7 @@ crate::knobs! {
     SOIL_WET: KF = KF::new(1.0), [0.0, 2.0], Live,
         "Boue mouillée",
         "Humidité de la boue : flaques dans les creux, sol sombre et brillant, surtout là où on a roulé (0 = sec). N'agit pas sur l'adhérence.";
-    SOIL_REFLECT: KF = KF::new(0.8), [0.0, 3.0], Live,
+    SOIL_REFLECT: KF = KF::new(0.0), [0.0, 3.0], Live,
         "Reflet du ciel",
         "Force du reflet du ciel sur la boue mouillée.";
     SOIL_POM_DEPTH: KF = KF::new(1.6), [0.0, 5.0], Live,
@@ -1778,7 +1814,7 @@ crate::knobs! {
         "Étincelles par seconde et par rampe pendant une gerbe (0 = aucune).";
 
     [Graphics, "Boue des rampes du camion"]
-    RAMP_MUD_AMOUNT: KF = KF::new(1.0), [0.0, 4.0], Live,
+    RAMP_MUD_AMOUNT: KF = KF::new(0.6), [0.0, 4.0], Live,
         "Quantité",
         "Quantité de boue soulevée par les rampes dans la zone rouge (1 = normale, 0 = aucune).";
     RAMP_MUD_HEIGHT: KF = KF::new(1.0), [0.0, 4.0], Live,
@@ -1936,7 +1972,7 @@ crate::knobs! {
         "Fumée de l'anneau (m³).";
 
     [Graphics, "Objet : fumée (aspect)"]
-    FUMI_COLOR: KC = KC::color(0.12156863, 0.1254902, 0.13333334), [0.0, 1.0], Live,
+    FUMI_COLOR: KC = KC::color(0.72941178, 0.73333335, 0.74509805), [0.0, 1.0], Live,
         "Couleur",
         "Couleur de la fumée lâchée par les voitures (la lumière du ciel s'y ajoute).";
     FUMI_OPACITY: KF = KF::new(5.2), [0.2, 30.0], Live,

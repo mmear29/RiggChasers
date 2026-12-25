@@ -99,6 +99,9 @@ fn windowed() {
         app.add_systems(Update, jump_shots.after(GameSet::Truck));
     }
     app.add_systems(Update, lap_shots.after(GameSet::Truck));
+    if std::env::var("BANC_CLICS").is_ok() || std::env::var("BANC_EDITEUR").is_ok() {
+        app.add_systems(First, clicks.after(bevy::time::TimeSystem));
+    }
     // BANC_TOUCHES="1-4:gaz+frein+droite" : conduite par horaire
     if ["BANC_TOUCHES", "BANC_PLACE", "BANC_EVENEMENT"].iter().any(|v| std::env::var(v).is_ok()) {
         app.add_systems(Update, keys.in_set(GameSet::Input).after(keyboard_controls));
@@ -118,6 +121,10 @@ fn windowed() {
     // BANC_PARTIES="nombre,secondes" : parties à la suite, pour trouver les fuites
     if std::env::var("BANC_PARTIES").is_ok() {
         app.add_systems(Last, fuites::chain_matches);
+    }
+    // BANC_FOULE=1 : force des cris du Colisée et volumes joués, deux fois par seconde
+    if env_or("BANC_FOULE", 0u8) == 1 {
+        app.add_systems(Update, crowd_log);
     }
     // BANC_HUD=1 : roquette choisie, messages dans le chat, éliminations
     if env_or("BANC_HUD", 0u8) == 1 {
@@ -180,7 +187,10 @@ fn bench(
         };
         *graphics = g;
     }
-    if *frame == 5 && ["BANC_GARAGE", "BANC_LOCAL", "BANC_RESEAU"].iter().all(|v| std::env::var(v).is_err()) {
+    if *frame == 5 && std::env::var("BANC_EDITEUR").is_ok() {
+        next.set(AppState::Editor);
+    }
+    if *frame == 5 && ["BANC_EDITEUR", "BANC_GARAGE", "BANC_LOCAL", "BANC_RESEAU"].iter().all(|v| std::env::var(v).is_err()) {
         let model = env_or("BANC_VOITURE", 1u8).min(car_count().saturating_sub(1));
         choice.0 = Some(model);
         net.enabled = false;
@@ -355,6 +365,48 @@ fn jump_shots(time: Res<Time>, trucks: Query<&Truck>, mut state: Local<Option<(f
         let file = format!("{SHOTS_DIR}/{}_saut{n}.png", env_or("BANC_NOM", "capture".to_string()));
         photo::take(file);
         *n += 1;
+    }
+}
+
+/// BANC_CLICS="4:900,20 5:910,60" : clics de souris (instant depuis le
+/// lancement, place dans la fenêtre) pour les écrans faits avec egui (éditeur,
+/// salon...) ; la vraie souris ne bouge pas. Écrit l'écran et le nombre de PNJ.
+/// BANC_EDITEUR=1 : ouvre l'éditeur au lieu de lancer une partie.
+fn clicks(
+    real: Res<Time<Real>>,
+    window: Query<Entity, With<bevy::window::PrimaryWindow>>,
+    state: Res<State<AppState>>,
+    bots: Query<(), With<crate::ai::Bot>>,
+    mut moves: EventWriter<CursorMoved>,
+    mut buttons: EventWriter<bevy::input::mouse::MouseButtonInput>,
+    // (clics faits, étape du clic en cours, dernière ligne écrite)
+    mut local: Local<(usize, u8, String)>,
+) {
+    let line = format!("ECRAN {:?} pnj={}", state.get(), bots.iter().count());
+    if line != local.2 {
+        println!("{line}");
+        local.2 = line;
+    }
+    let all = env_or("BANC_CLICS", String::new());
+    let Some((at, place)) = all.split_whitespace().nth(local.0).and_then(|c| c.split_once(':')) else { return };
+    let (Ok(at), Some((x, y)), Ok(window)) = (at.parse::<f32>(), place.split_once(','), window.get_single()) else { return };
+    if real.elapsed_secs() < at {
+        return;
+    }
+    // une étape par image : la souris arrive, appuie, relâche
+    use bevy::input::ButtonState::{Pressed, Released};
+    let position = Vec2::new(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0));
+    match local.1 {
+        0 => {
+            moves.send(CursorMoved { window, position, delta: None });
+        }
+        n => {
+            buttons.send(bevy::input::mouse::MouseButtonInput { button: MouseButton::Left, state: if n == 1 { Pressed } else { Released }, window });
+        }
+    }
+    local.1 += 1;
+    if local.1 > 2 {
+        (local.0, local.1) = (local.0 + 1, 0);
     }
 }
 
@@ -546,6 +598,23 @@ fn lay_mine(mut playing: Local<f32>, time: Res<Time>, state: Res<State<AppState>
     let (true, [ahead, side, ..], Ok(tf)) = (before < at && *playing >= at, v.as_slice(), me.get_single()) else { return };
     let pos = tf.translation.xz() + tf.forward().xz().normalize_or_zero() * *ahead + tf.right().xz().normalize_or_zero() * *side;
     net.mines.push(MineObj { id: 900_000, pos, owner: 0 });
+}
+
+/// BANC_FOULE=1 : ce que la foule du Colisée fait entendre
+fn crowd_log(
+    real: Res<Time<Real>>,
+    roar: Res<crate::world::scenery::colosseum::Roar>,
+    music: Query<&AudioSink, With<RaceMusic>>,
+    crowd: Query<(&crate::world::scenery::colosseum::CrowdNoise, &AudioSink)>,
+    mut next: Local<f32>,
+) {
+    if real.elapsed_secs() < *next {
+        return;
+    }
+    *next = real.elapsed_secs() + 0.5;
+    let of = |ola: bool| crowd.iter().filter(|c| c.0.0 == ola).map(|c| c.1.volume()).sum::<f32>();
+    let music: f32 = music.iter().map(|s| s.volume()).sum();
+    println!("FOULE t={:.1} cris={:.2} musique={music:.4} grondement={:.4} ola={:.4}", real.elapsed_secs(), roar.0, of(false), of(true));
 }
 
 /// BANC_HUD=1 : de quoi voir tout le HUD (roquette choisie, chat, éliminations)

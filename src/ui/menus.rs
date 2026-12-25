@@ -656,6 +656,7 @@ pub(crate) fn menu_actions(
                     // (partie de test lancée depuis l'éditeur : on y retourne)
                     if editor_test.0 {
                         editor_test.0 = false;
+                        (setup.npc, setup.bots) = editor_test.1;
                         set_testing(false);
                         next_screen.set(AppState::Editor);
                     } else {
