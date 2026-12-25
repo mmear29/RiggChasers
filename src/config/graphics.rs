@@ -252,18 +252,31 @@ pub(crate) fn sun_transform() -> Transform {
 /// Soleil, lumière ambiante et ciel : suivent leurs réglages (menu de debug,
 /// config de la partie)
 pub(crate) fn apply_lighting(
-    mut seen: Local<Option<(u64, Option<&'static str>)>>,
+    mut seen: Local<Option<(u64, Option<&'static str>, bool)>>,
     mut sun: Query<(&mut DirectionalLight, &mut Transform)>,
     mut ambient: ResMut<AmbientLight>,
     mut sky: ResMut<ClearColor>,
+    (screen, ret): (Res<State<AppState>>, Res<SettingsReturn>),
 ) {
+    // hors partie : la lumière du studio (Garage, vignettes), toujours la même
+    let studio = !in_match(screen.get(), &ret);
     // (le ciel change aussi avec le circuit)
-    let generation = (knobs_generation(), sky_light().map(|s| s.id));
+    let generation = (knobs_generation(), sky_light().map(|s| s.id), studio);
     let new_sun = sun.iter_mut().any(|(l, _)| l.is_added());
     if *seen == Some(generation) && !new_sun {
         return;
     }
     *seen = Some(generation);
+    if studio {
+        for (mut light, mut tf) in &mut sun {
+            light.illuminance = GARAGE_LIGHT.get();
+            light.color = Color::srgb(1.0, 0.96, 0.9);
+            *tf = Transform::from_xyz(4.0, 9.0, 7.0).looking_at(Vec3::ZERO, Vec3::Y);
+        }
+        ambient.color = Color::srgb(0.85, 0.9, 1.0);
+        ambient.brightness = GARAGE_AMBIENT.get();
+        return;
+    }
     // ciel choisi : sa lumière se multiplie aux réglages
     let sky_def = sky_light();
     let tint = |c: Color, t: Option<[f32; 3]>| {

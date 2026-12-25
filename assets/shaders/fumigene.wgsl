@@ -28,7 +28,7 @@ struct Params {
 // couleur et chaleur, multipliées par la densité
 @group(0) @binding(6) var tint: texture_3d<f32>;
 
-const TABLE = vec3<i32>(64, 16, 64);
+const TABLE = vec3<i32>(128, 16, 128);
 
 fn hash(v: vec3<i32>) -> f32 {
     var h = u32(v.x) * 374761393u + u32(v.y) * 668265263u + u32(v.z) * 2147483647u;

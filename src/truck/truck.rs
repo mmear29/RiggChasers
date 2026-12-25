@@ -68,6 +68,19 @@ pub(crate) fn truck_motion(u: f32, speed: f32) -> (Vec2, f32) {
     ((a2 - a1) / dt, -wrap_pi_f(y2 - y1) / dt)
 }
 
+/// Peut-on monter sur le camion là où il est ? Non s'il est perché sur une
+/// bosse : trop penché, rampes trop raides ou qui ne touchent pas le sol
+fn can_climb(truck: &Truck, ground: &Ground) -> bool {
+    let Some(o) = ground.obstacles.first() else { return true };
+    truck.slope.abs() < 0.2
+        && truck.ramp_angles.iter().zip([-1.0, 1.0]).all(|(angle, side)| {
+            let (u, h) = ramp_tip(*angle);
+            let p = o.anchor + o.forward() * u + o.right() * (side * RAMP_STRIP_X);
+            let gap = o.base_y + o.slope * u + h - ground.terrain.height(p.x, p.y);
+            gap.abs() < 0.2 && angle + o.slope.atan() < 0.42
+        })
+}
+
 pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_angles: [f32; 2]) -> Obstacle {
     let hw = TRUCK_HALF_WIDTH;
     let mut segments = Vec::new();
@@ -337,6 +350,7 @@ pub(crate) fn update_truck(
     settings: Res<Settings>,
     mut smoke: SmokeMaker,
     event: Res<TruckEvent>,
+    (news, game): (Res<crate::teams::sync::HostNews>, Res<TeamGame>),
     mut smoke_timer: Local<f32>,
     mut q: Query<(&mut Transform, &mut Truck, &mut SpinSpeed)>,
 ) {
@@ -366,22 +380,47 @@ pub(crate) fn update_truck(
             truck.oil_time = TRUCK_OIL_TIME.get();
         }
     }
+    // (en réseau, tout ça se décide chez l'hôte)
+    let news = news.truck;
+    if let Some(n) = news {
+        truck.oil_time = n.oil_time + dt;
+        truck.wobble_phase = n.wobble_phase - dt * TRUCK_WOBBLE_RATE;
+    }
     truck.oil_time = (truck.oil_time - dt).max(0.0);
     let oily = truck.oil_time > 0.0;
     // (il accélère un peu pendant un événement)
-    let cruise = TRUCK_SPEED.get() * event.mult(TRUCK_EVENT_SPEED_MULT.get());
+    // (mode Chariot : il ne roule que poussé par une équipe)
+    let mut convoy = (active_mode().rules.win == WinRule::Convoy).then(|| convoy::truck_wish(&game));
+    if let Some(c) = convoy.as_mut().filter(|_| game.riders == [0, 0] && !can_climb(&truck, &ground)) {
+        c.0 = CONVOY_CREEP.get();
+    }
+    let cruise = convoy.map_or(TRUCK_SPEED.get(), |c| c.0) * event.mult(TRUCK_EVENT_SPEED_MULT.get());
     let target_speed = if oily { cruise * TRUCK_OIL_SPEED_FACTOR.get() } else { cruise };
     // perd vite sa vitesse sur l'huile, la reprend doucement ensuite
-    let rate = if oily { 3.0 } else { 0.8 };
-    truck.speed += (target_speed - truck.speed) * (1.0 - (-rate * dt).exp());
-    truck.wobble_phase += dt * 5.5;
+    let rate = if oily { 3.0 } else { convoy.map_or(0.8, |c| c.1) };
+    match news {
+        // chez un joueur en réseau : on rejoint en douceur le camion de l'hôte
+        // (trop loin : on saute à sa place)
+        Some(n) => {
+            let gap = wrap_pi_f(n.angle - truck.angle) * mid_r();
+            if gap.abs() > 12.0 {
+                truck.angle = normalize_angle(n.angle);
+                truck.speed = n.speed;
+            } else {
+                let wish = n.speed + (gap * 2.0).clamp(-6.0, 6.0);
+                truck.speed += (wish - truck.speed) * (1.0 - (-8.0 * dt).exp());
+            }
+        }
+        None => truck.speed += (target_speed - truck.speed) * (1.0 - (-rate * dt).exp()),
+    }
+    truck.wobble_phase += dt * TRUCK_WOBBLE_RATE;
     // Chasse de l'arrière : oscillation qui s'éteint avec le temps d'huile
     let wobble = TRUCK_OIL_WOBBLE.get() * (truck.oil_time / TRUCK_OIL_TIME.get()) * truck.wobble_phase.sin();
     // les roues patinent : elles tournent plus vite que le camion n'avance
-    spin.0 = if oily { TRUCK_SPEED.get() * 1.6 } else { truck.speed };
+    spin.0 = if oily && truck.speed > 0.5 { TRUCK_SPEED.get() * 1.6 } else { truck.speed };
     // Option de test « figer les PNJ » : camion figé sur place (il repart en
     // douceur ensuite)
-    if settings.freeze_npcs {
+    if settings.freeze_npcs && testing() {
         truck.speed = 0.0;
         truck.oil_time = 0.0;
         spin.0 = 0.0;

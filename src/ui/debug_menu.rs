@@ -672,6 +672,8 @@ fn rocket_name(s: u8) -> &'static str {
     }
 }
 
+const WIN_RULES: [(WinRule, &str); 4] = [(WinRule::LastStanding, "Dernier debout"), (WinRule::Laps, "Tours"), (WinRule::Goals, "Foot"), (WinRule::Convoy, "Chariot")];
+
 fn mode_panel(ui: &mut egui::Ui, menu: &mut DebugMenu) {
     let m0 = active_mode();
     let mut m = (*m0).clone();
@@ -687,12 +689,13 @@ fn mode_panel(ui: &mut egui::Ui, menu: &mut DebugMenu) {
     ui.add_space(4.0);
     ui.spacing_mut().slider_width = 210.0;
     egui::Grid::new("debug_mode_grid").num_columns(2).striped(true).spacing([10.0, 6.0]).show(ui, |ui| {
-        ui.label("Comment on gagne").on_hover_text("Dernier debout : le dernier joueur encore en vie gagne. Tours : le premier à boucler les tours gagne.");
+        ui.label("Comment on gagne").on_hover_text("Dernier debout : le dernier joueur encore en vie gagne. Tours : le premier à boucler les tours gagne. Foot et Chariot : en équipes.");
         egui::ComboBox::from_id_salt("debug_win")
-            .selected_text(if m.rules.win == WinRule::Laps { "Tours" } else { "Dernier debout" })
+            .selected_text(WIN_RULES.iter().find(|w| w.0 == m.rules.win).map_or("?", |w| w.1))
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut m.rules.win, WinRule::LastStanding, "Dernier debout");
-                ui.selectable_value(&mut m.rules.win, WinRule::Laps, "Tours");
+                for (rule, name) in WIN_RULES {
+                    ui.selectable_value(&mut m.rules.win, rule, name);
+                }
             });
         ui.end_row();
         ui.label("Vies au départ").on_hover_text("Nombre de vies (0 = illimitées)");
@@ -701,6 +704,16 @@ fn mode_panel(ui: &mut egui::Ui, menu: &mut DebugMenu) {
         if m.rules.win == WinRule::Laps {
             ui.label("Tours à faire").on_hover_text("Le premier à boucler ce nombre de tours gagne");
             ui.add(egui::Slider::new(&mut m.rules.laps, 1..=99));
+            ui.end_row();
+        }
+        if m.rules.win == WinRule::Goals {
+            ui.label("Points à marquer").on_hover_text("La première équipe à ce nombre de points gagne");
+            ui.add(egui::Slider::new(&mut m.rules.goals, 1..=50));
+            ui.end_row();
+        }
+        if m.rules.win == WinRule::Convoy {
+            ui.label("Tours de camion").on_hover_text("La première équipe à faire faire ce nombre de tours de piste au camion gagne");
+            ui.add(egui::Slider::new(&mut m.rules.convoy_laps, 0.1..=20.0).max_decimals(1));
             ui.end_row();
         }
         ui.label("Objets permis").on_hover_text("Objets reçus dans les zones vertes");

@@ -82,11 +82,13 @@ pub(crate) fn reset_world_on_new_match(
         truck.ramp_angles = [RAMP_REST_ANGLE.get(); 2];
         truck.base_y = base;
         truck.slope = 0.0;
-        truck.speed = TRUCK_SPEED.get();
+        // (mode Chariot : il attend qu'on monte dessus)
+        let speed = if active_mode().rules.win == WinRule::Convoy { 0.0 } else { TRUCK_SPEED.get() };
+        truck.speed = speed;
         truck.oil_time = 0.0;
         truck.wobble_phase = 0.0;
         truck.jump = None;
-        spin.0 = TRUCK_SPEED.get();
+        spin.0 = speed;
     }
     for mut ramp in &mut ramps {
         ramp.angle = RAMP_REST_ANGLE.get();

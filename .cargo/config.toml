@@ -1,0 +1,4 @@
+# La bibliothèque de Visual C++ (vcruntime140.dll) est mise dans le jeu : sans
+# cela, il ne démarre pas sur un PC où elle n'est pas installée.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

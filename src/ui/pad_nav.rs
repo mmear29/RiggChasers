@@ -18,7 +18,7 @@ pub(crate) struct PadFocus {
 /// Écrans faits de boutons (les autres : la partie, l'éditeur, les écrans
 /// egui du réseau)
 fn menu_screen(s: AppState) -> bool {
-    !matches!(s, AppState::Playing | AppState::Editor | AppState::Join | AppState::Lobby)
+    !matches!(s, AppState::Playing | AppState::Editor | AppState::Join | AppState::Lobby | AppState::LocalLobby)
 }
 
 #[allow(clippy::too_many_arguments)]

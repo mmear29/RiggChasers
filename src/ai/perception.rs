@@ -7,6 +7,9 @@ use crate::*;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CarView {
     pub(crate) entity: Entity,
+    /// Modes en équipe : son équipe, et si elle porte la balle
+    pub(crate) team: Option<u8>,
+    pub(crate) has_ball: bool,
     pub(crate) pos2: Vec2,
     pub(crate) vel2: Vec2,
     /// Avant de la voiture (vu de dessus)
@@ -24,6 +27,13 @@ pub(crate) struct CarView {
     pub(crate) on_truck: bool,
     /// Garée sur le plateau (en train de se soigner)
     pub(crate) on_bed: bool,
+}
+
+impl CarView {
+    /// Un adversaire : une autre voiture, sauf celles de son équipe
+    pub(crate) fn foe_of(&self, me: &CarView) -> bool {
+        self.entity != me.entity && !(me.team.is_some() && self.team == me.team)
+    }
 }
 
 /// Le camion, dans son propre repère : u le long de son avant (0 = arrière
@@ -100,6 +110,10 @@ pub(crate) struct Perception {
     pub(crate) oil: Vec<Vec2>,
     /// Mines posées sur la piste
     pub(crate) mines: Vec<Vec2>,
+    /// Règle de victoire du mode
+    pub(crate) win: Option<WinRule>,
+    /// La balle, quand elle est libre
+    pub(crate) ball: Option<Vec2>,
     /// Cases de 1 m bouchées par la fumée (objet)
     pub(crate) smoke: HashSet<IVec2>,
 }

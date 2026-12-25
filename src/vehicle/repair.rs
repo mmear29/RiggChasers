@@ -188,7 +188,7 @@ pub(crate) fn repair_parts(
     models: Res<CarModels>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut cars: Query<(Entity, &Transform, &Health, &CarModel, &mut CarDamage), With<DrivenCar>>,
+    mut cars: Query<(Entity, &Transform, &Health, (&CarModel, &CarLook), &mut CarDamage), With<DrivenCar>>,
     parts: Query<(Entity, &CarPart, &Parent)>,
     children: Query<&Children>,
     trailing: Query<&LooseVoxel, With<Trailing>>,
@@ -200,7 +200,7 @@ pub(crate) fn repair_parts(
     if dt <= 0.0 {
         return;
     }
-    for (car, car_tf, health, model, mut dmg) in &mut cars {
+    for (car, car_tf, health, (model, look), mut dmg) in &mut cars {
     if !health.healing {
         continue;
     }
@@ -269,7 +269,7 @@ pub(crate) fn repair_parts(
     let from = to + out;
     let mut part_e = Entity::PLACEHOLDER;
     commands.entity(car).with_children(|p| {
-        part_e = spawn_car_part(p, &mut meshes, &mut materials, &models, model.0, kind);
+        part_e = spawn_car_part(p, &mut meshes, &mut materials, &models, model.0, look, kind);
     });
     let half = match kind {
         PartKind::PareChocAvant | PartKind::PareChocArriere | PartKind::Echappement => Vec3::new(0.85, 0.2, 0.15),

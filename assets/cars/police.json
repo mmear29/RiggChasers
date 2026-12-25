@@ -1,0 +1,157 @@
+{
+  "format": "ring_racers_car",
+  "version": 1,
+  "id": "police",
+  "name": "Police",
+  "author": "Ring Racers",
+  "icon": "icons/voiture_police.png",
+  "model": {
+    "kind": "voxel",
+    "prefix": "models/police",
+    "parts": {
+      "capot": {
+        "center": [
+          0.0,
+          0.825,
+          -1.275
+        ],
+        "half": [
+          0.6,
+          0.075,
+          0.525
+        ]
+      },
+      "carrosserie": {
+        "center": [
+          0.0,
+          0.9,
+          0.0
+        ],
+        "half": [
+          0.75,
+          0.75,
+          1.95
+        ]
+      },
+      "parebrise": {
+        "center": [
+          0.0,
+          1.125,
+          -0.525
+        ],
+        "half": [
+          0.45,
+          0.225,
+          0.225
+        ]
+      },
+      "parechoc_ar": {
+        "center": [
+          0.0,
+          0.3,
+          2.025
+        ],
+        "half": [
+          0.75,
+          0.15,
+          0.075
+        ]
+      },
+      "parechoc_av": {
+        "center": [
+          0.0,
+          0.525,
+          -2.025
+        ],
+        "half": [
+          0.75,
+          0.375,
+          0.075
+        ]
+      },
+      "porte_d": {
+        "center": [
+          0.6,
+          0.6,
+          0.0
+        ],
+        "half": [
+          0.15,
+          0.3,
+          0.6
+        ]
+      },
+      "porte_g": {
+        "center": [
+          -0.6,
+          0.6,
+          0.0
+        ],
+        "half": [
+          0.15,
+          0.3,
+          0.6
+        ]
+      },
+      "vitres": {
+        "center": [
+          0.0,
+          1.125,
+          0.3
+        ],
+        "half": [
+          0.6,
+          0.225,
+          0.9
+        ]
+      }
+    }
+  },
+  "wheels": {
+    "radius": 0.45,
+    "x": 0.75,
+    "front_z": -1.35,
+    "rear_z": 1.35
+  },
+  "body": {
+    "half_width": 0.75,
+    "bottom": 0.15,
+    "top": 0.9,
+    "front": -2.1,
+    "rear": 2.1
+  },
+  "roof": {
+    "half_width": 0.6,
+    "top": 1.6,
+    "front": -0.6,
+    "rear": 1.05
+  },
+  "com_y": 0.6,
+  "paint": [
+    0.011,
+    0.011,
+    0.013
+  ],
+  "rocket_style": 0,
+  "hat": [
+    0.0,
+    1.65,
+    0.15
+  ],
+  "lights": {
+    "front": {
+      "x": 0.6,
+      "y": 0.675,
+      "z": -1.95,
+      "width": 0.3,
+      "height": 0.15
+    },
+    "rear": {
+      "x": 0.6,
+      "y": 0.675,
+      "z": 1.95,
+      "width": 0.3,
+      "height": 0.15
+    }
+  }
+}

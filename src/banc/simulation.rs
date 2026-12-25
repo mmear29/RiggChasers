@@ -33,7 +33,7 @@ pub(super) fn run() {
         .add_systems(Update, sim_god)
         .add_systems(Update, sim_killbot.after(GameSet::Physics))
         .add_systems(Update, sim_bot_idle.after(crate::ai::bot_think).before(GameSet::Physics))
-        .add_systems(Last, sim_census);
+        .add_systems(Last, (sim_census, sim_teams));
     super::sound(&mut app);
     app.run();
 }
@@ -79,12 +79,15 @@ fn sim_control(
         net.role = Role::Host;
         net.my_index = Some(0);
         setup.npc = true;
+        setup.bots = env_or("SIM_PNJ", 1u8).clamp(1, 7);
         setup.seed = std::env::var("SIM_SEED").ok().and_then(|v| v.parse().ok());
         setup.difficulty = match env_or("SIM_LEVEL", 1u8) { 0 => Difficulty::Easy, 2 => Difficulty::Hard, _ => Difficulty::Average };
         setup.start_match();
         if scenario == "panels" { setup.difficulty = Difficulty::Hard; }
         settings.freeze_npcs = env_or("SIM_FREEZE", 0u8) == 1;
         settings.fast_truck_events = env_or("SIM_TRUCKEV", 0u8) == 1;
+        // (ces options ne marchent que dans une partie de test)
+        set_testing(settings.freeze_npcs || settings.fast_truck_events);
         next.set(AppState::Playing);
         if let Ok((mut d, mut m, ..)) = local.get_single_mut() {
             d.placed_as = None;
@@ -1053,6 +1056,45 @@ fn sim_watch_end(
 }
 
 
+/// Modes en équipe : ce qui change (balle, points), et un point toutes les 10 s
+fn sim_teams(mut f: Local<u32>, game: Res<TeamGame>, ground: Res<Ground>, truck: Query<&Truck>, bots: Query<(&DrivenCar, &Bot)>, cars: Query<(&DrivenCar, &Transform, &VehicleBody, &Health, &CarModel)>, mut last: Local<Option<(u8, Option<u8>, [u32; 2], Option<u8>, Option<u8>)>>) {
+    *f += 1;
+    if !active_mode().rules.teams() {
+        return;
+    }
+    // SIM_AUTOUR=1 : place de chaque voiture dans le repère du camion (u, v, hauteur, vitesse)
+    if *f % 60 == 0 && env_or("SIM_AUTOUR", 0u8) == 1 {
+        let Some(t) = ground.obstacles.first().map(crate::ai::perception::TruckView::from_obstacle) else { return };
+        let at: Vec<String> = cars.iter().filter(|c| t.anchor.distance(c.1.translation.xz()) < 25.0).map(|(d, tf, b, h, m)| {
+            let (u, v) = t.local(tf.translation.xz());
+            format!("{}m{}:({u:.1} {v:.1} h{:.2} {:.1}m/s cap{:.0}{}{})", d.slot, m.0, tf.translation.y - ground.terrain.height(tf.translation.x, tf.translation.z), b.speed, crate::ai::steering::signed_angle(t.fwd, b.forward().xz()).to_degrees(), if h.dead { " HS" } else { "" }, if b.flipped { " RETOURNEE" } else { "" })
+        }).collect();
+        // (bout de chaque rampe : hauteur au-dessus du sol)
+        let tips = truck.single().ramp_angles.iter().zip([-1.0, 1.0]).map(|(a, side)| {
+            let (tu, th) = crate::truck::ramps::ramp_tip(*a);
+            let o = &ground.obstacles[0];
+            let w = o.anchor + o.forward() * tu + o.right() * (side * RAMP_STRIP_X);
+            o.base_y + o.slope * tu + th - ground.terrain.height(w.x, w.y)
+        }).map(|h| format!("{h:.2}")).collect::<Vec<_>>().join("/");
+        if *f == 300 {
+            let (t, o) = (truck.single(), &ground.obstacles[0]);
+            println!("CAMION angle {:.4} base {:.2}/{:.2} pente {:.3}/{:.3} rampes {:?} ancre {:?}", t.angle, t.base_y, o.base_y, t.slope, o.slope, t.ramp_angles, o.anchor);
+            for k in 0..=22 {
+                let w = o.anchor + o.forward() * (k as f32 * 0.5);
+                print!("{:.2} ", ground.terrain.height(w.x, w.y));
+            }
+            println!();
+        }
+        println!("[{:6.1}s] AUTOUR rampes {tips} {}", *f as f32 / 60.0, at.join(" "));
+    }
+    let now = (game.ball.phase as u8, game.carrier(), game.goals, game.pusher(), game.winner);
+    if *last != Some(now) || *f % 600 == 0 {
+        *last = Some(now);
+        let goals: Vec<String> = bots.iter().map(|(d, b)| format!("{}{}:{:?}/{}", d.slot, if game.team(d.slot) == Some(0) { "B" } else { "R" }, b.brain.goal, b.brain.note)).collect();
+        println!("[{:6.1}s] EQUIPES {:?} porteur={:?} points={:?} tours=[{:.2}, {:.2}] dessus={:?} camion={:.1} m/s gagnant={:?} | {}", *f as f32 / 60.0, game.ball.phase, game.carrier(), game.goals, game.laps[0], game.laps[1], game.riders, truck.single().speed, game.winner, goals.join("  "));
+    }
+}
+
 /// SIM_CENSUS=N : toutes les N images, inventaire de ce qui serait dessiné
 fn sim_census(
     q: Query<(Entity, &Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>, Has<bevy::pbr::NotShadowCaster>, Option<&Parent>)>,
@@ -1137,6 +1179,7 @@ pub(crate) fn smoke_script(
         return;
     }
     settings.freeze_npcs = true;
+    set_testing(true);
     let before = *t;
     *t += time.delta_secs();
     let now = *t;

@@ -94,15 +94,37 @@ impl Pen {
         Pen { painter, screen, s, origin: screen.min, fade: 1.0 }
     }
 
+    /// Même crayon, dans une part de l'écran (multijoueur local)
+    pub(crate) fn in_view(ctx: &egui::Context, part: Rect, zoom: f32) -> Self {
+        let mut pen = Pen::new(ctx);
+        let (at, size) = (pen.screen.min, pen.screen.size());
+        let corner = |p: Vec2| at + size * V2::new(p.x, p.y);
+        pen.screen = egui::Rect::from_min_max(corner(part.min), corner(part.max));
+        pen.painter = pen.painter.with_clip_rect(pen.screen);
+        pen.s = (pen.screen.width() / 1920.0).min(pen.screen.height() / 1080.0) * zoom;
+        pen.origin = pen.screen.min;
+        pen
+    }
+
     /// S'accroche à un coin ou un bord : 0 à gauche (en haut), 0,5 au
     /// milieu, 1 à droite (en bas)
     pub(crate) fn at(&mut self, x: f32, y: f32) {
         self.origin = self.screen.min + self.screen.size() * V2::new(x, y) - V2::new(1920.0 * x, 1080.0 * y) * self.s;
     }
 
+    /// Décale ce qu'on dessine ensuite (points de maquette)
+    pub(crate) fn shift(&mut self, x: f32, y: f32) {
+        self.origin += V2::new(x, y) * self.s;
+    }
+
     /// Point de la maquette -> point de l'écran
     pub(crate) fn p(&self, x: f32, y: f32) -> Pos2 {
         self.origin + V2::new(x, y) * self.s
+    }
+
+    /// Largeur de l'écran, en points de maquette
+    pub(crate) fn view_width(&self) -> f32 {
+        self.screen.width() / self.s
     }
 
     /// Hauteur de l'écran -> hauteur dans la maquette
@@ -238,6 +260,12 @@ impl Pen {
 
     /// Icône en pixels (18 cases de côté) : sa taille est arrondie pour que
     /// toutes les cases aient la même largeur à l'écran
+    /// Une image posée dans ce rectangle (coin haut gauche, taille)
+    pub(crate) fn picture(&self, (x, y, w, h): (f32, f32, f32, f32), id: egui::TextureId) {
+        let rect = egui::Rect::from_min_max(self.p(x, y), self.p(x + w, y + h));
+        self.painter.image(id, rect, egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), self.c(WHITE));
+    }
+
     pub(crate) fn icon(&self, x: f32, y: f32, size: f32, id: egui::TextureId) {
         let ppp = self.painter.ctx().pixels_per_point();
         let px = (size * self.s * ppp / 18.0).round().max(1.0) * 18.0;

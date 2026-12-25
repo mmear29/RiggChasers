@@ -67,35 +67,36 @@ pub(crate) fn load_car_sounds(asset_server: &AssetServer) -> CarSounds {
     }
 }
 
-/// Position du joueur local : les sons des autres voitures baissent avec la
-/// distance qui les en sépare
+/// Les voitures des joueurs assis devant cet écran (une seule, sauf en
+/// multijoueur local) : les sons baissent avec la distance à la plus proche
 #[derive(Resource, Default)]
-pub(crate) struct Listener(pub(crate) Option<Vec3>, pub(crate) Option<Entity>);
+pub(crate) struct Listener(Vec<(Entity, Vec3)>);
 
 impl Listener {
     /// Les sons des soins (réparation, voxels ramassés ou rapportés) ne
     /// s'entendent que pour sa propre voiture : gain 0 pour les autres
     pub(crate) fn heal_gain(&self, car: Entity) -> f32 {
-        if self.1 == Some(car) { 1.0 } else { 0.0 }
+        if self.0.iter().any(|(e, _)| *e == car) { 1.0 } else { 0.0 }
+    }
+
+    /// Distance au joueur le plus proche (None : aucun)
+    pub(crate) fn distance(&self, pos: Vec3) -> Option<f32> {
+        self.0.iter().map(|(_, p)| p.distance(pos)).min_by(f32::total_cmp)
     }
 
     /// Gain d'un son joué en `pos` (1 tout près du joueur, moitié à
     /// `VOICE_HALF_DIST` mètres, de plus en plus faible au-delà)
     pub(crate) fn gain_at(&self, pos: Vec3) -> f32 {
-        match self.0 {
-            None => 1.0,
-            Some(l) => {
-                let d = (l.distance(pos) - 2.0).max(0.0) / VOICE_HALF_DIST;
-                1.0 / (1.0 + d * d)
-            }
-        }
+        self.distance(pos).map_or(1.0, |d| {
+            let d = (d - 2.0).max(0.0) / VOICE_HALF_DIST;
+            1.0 / (1.0 + d * d)
+        })
     }
 }
 
-pub(crate) fn update_listener(mut listener: ResMut<Listener>, car: Query<(Entity, &Transform), With<LocalCar>>) {
-    let me = car.get_single().ok();
-    listener.0 = me.map(|(_, t)| t.translation);
-    listener.1 = me.map(|(e, _)| e);
+pub(crate) fn update_listener(mut listener: ResMut<Listener>, cars: Query<(Entity, &Transform, &DrivenCar), With<Seat>>) {
+    listener.0.clear();
+    listener.0.extend(cars.iter().filter(|(.., c)| !c.out).map(|(e, t, _)| (e, t.translation)));
 }
 
 /// Les boucles sonores d'une voiture (entités à part : la voiture peut

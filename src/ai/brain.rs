@@ -20,6 +20,14 @@ pub(crate) enum Goal {
     Heal,
     /// Chasser un adversaire qui squatte le camion
     Evict(Entity),
+    /// Foot : aller prendre la balle libre
+    Ball,
+    /// Foot : porter la balle sur le camion
+    Score,
+    /// Foot : poursuivre l'adversaire qui a la balle
+    Chase(Entity),
+    /// Chariot : monter sur le camion pour le faire avancer
+    Push,
 }
 
 /// Ce que le PNJ sait de lui-même
@@ -66,6 +74,11 @@ pub(crate) struct BotBrain {
     clear_truck: f32,
     // approche des rampes ratée : on recule un peu et on recommence
     retry: f32,
+    /// Calé en montant sur le camion depuis (s)
+    stall: f32,
+    /// Adversaire qui tient bon sur le camion : on redescend prendre de
+    /// l'élan (temps restant pour le faire)
+    runup: f32,
     // voiture coincée : petite marche arrière
     stuck_time: f32,
     unstuck_time: f32,
@@ -109,6 +122,8 @@ impl BotBrain {
             leaving: false,
             clear_truck: 0.0,
             retry: 0.0,
+            stall: 0.0,
+            runup: 0.0,
             stuck_time: 0.0,
             unstuck_time: 0.0,
             unstuck_steer: 0.0,
@@ -178,6 +193,9 @@ impl BotBrain {
             Goal::Evict(target) => self.drive_evict(p, me, world, target, dt),
             Goal::Collect => self.drive_collect(p, me, world, dt),
             Goal::Race => self.drive_race(p, me, world, dt),
+            Goal::Ball => self.drive_ball(p, me, world, dt),
+            Goal::Score | Goal::Push => self.drive_truck(p, me, world, false, dt),
+            Goal::Chase(target) => self.drive_chase(p, me, world, target, dt),
         };
         out.steer = steer;
         out.throttle = throttle;
@@ -265,7 +283,7 @@ impl BotBrain {
         let squatter = world
             .cars
             .iter()
-            .filter(|c| c.entity != me.car.entity && !c.dead && c.on_truck)
+            .filter(|c| c.foe_of(me.car) && !c.dead && c.on_truck)
             .min_by(|a, b| a.pos2.distance(me.car.pos2).partial_cmp(&b.pos2.distance(me.car.pos2)).unwrap_or(std::cmp::Ordering::Equal));
         match (squatter, self.squat) {
             (Some(s), Some((e, _))) if s.entity == e => {}
@@ -274,6 +292,10 @@ impl BotBrain {
         }
         if let Some((_, t)) = self.squat.as_mut() {
             *t += p.think_interval;
+        }
+
+        if self.think_team(p, me, world, squatter.map(|s| s.entity)) {
+            return;
         }
 
         // Déjà sur le camion pour se soigner : on y reste tant que ça soigne
@@ -296,10 +318,13 @@ impl BotBrain {
             return;
         }
 
+        // (Chariot : c'est décidé plus haut, et le plateau est à celui qui pousse)
+        let convoy = world.win == Some(WinRule::Convoy);
+        let taken = convoy && world.cars.iter().any(|c| c.entity != me.car.entity && c.on_truck);
         // Chasser le squatteur (s'il est là depuis un moment et qu'on a du cran)
         if let Some((e, t)) = self.squat {
             let brave = p.aggression > 0.2 && (hp > 25 || me.inv.rocket > 0);
-            if t > p.reaction && brave && !on_truck {
+            if t > p.reaction && brave && !on_truck && !convoy {
                 if self.goal != Goal::Evict(e) {
                     self.note = "un squatteur sur le camion !";
                 }
@@ -310,7 +335,7 @@ impl BotBrain {
 
         let collectable = me.health.voxels_lost > 0 && Self::nearest_loose(p, me).is_some();
         let wants_heal = hp < p.heal_below || (self.goal == Goal::Heal && hp < p.heal_until);
-        if wants_heal && potential >= 8.0 && (!collectable || hp < 25) && world.truck.is_some() {
+        if wants_heal && !taken && potential >= 8.0 && (!collectable || hp < 25) && world.truck.is_some() {
             if self.goal != Goal::Heal {
                 self.note = "je vais me soigner";
                 self.retry = 0.0;
@@ -320,6 +345,66 @@ impl BotBrain {
             self.goal = Goal::Collect;
             self.note = "je ramasse mes voxels";
         } else {
+            self.goal = Goal::Race;
+        }
+    }
+
+    /// Modes en équipe : ce que la partie demande d'abord. Rend vrai si le but
+    /// est choisi ; sinon il fait comme d'habitude (se soigner, attaquer...)
+    fn think_team(&mut self, p: &BotProfile, me: &SelfView, world: &Perception, squatter: Option<Entity>) -> bool {
+        // (une descente commencée se finit)
+        if self.leaving && me.car.on_truck {
+            return self.goal != Goal::Heal;
+        }
+        let mate = |c: &&CarView| c.entity != me.car.entity && !c.foe_of(me.car) && !c.dead;
+        // Un seul de l'équipe monte sur le camion à la fois : le mieux placé
+        // (les autres le défendent ; à plusieurs, ils se coinceraient)
+        let my_turn = || {
+            let way = |p: Vec2| world.truck.map_or(0.0, |t| arc_ahead(p, t.world(t.u_tip, 0.0)));
+            me.car.on_truck || !world.cars.iter().filter(mate).any(|c| c.on_truck || way(c.pos2) + 6.0 < way(me.car.pos2))
+        };
+        let goal = match world.win {
+            Some(WinRule::Goals) => {
+                if me.car.has_ball {
+                    self.note = "je porte la balle au camion";
+                    Goal::Score
+                } else if let Some(c) = world.cars.iter().find(|c| c.has_ball && c.foe_of(me.car)) {
+                    self.note = "il a la balle !";
+                    Goal::Chase(c.entity)
+                } else if world.ball.is_some() && me.health.hp > p.heal_below / 2 {
+                    self.note = "à moi la balle";
+                    Goal::Ball
+                } else {
+                    // (les nôtres l'ont : on attaque ceux qui les gênent)
+                    self.forget_team_goal();
+                    return false;
+                }
+            }
+            Some(WinRule::Convoy) => {
+                if let Some(foe) = squatter.filter(|_| my_turn()) {
+                    self.note = "ils sont sur le camion !";
+                    Goal::Evict(foe)
+                } else if squatter.is_none() && my_turn() {
+                    self.note = "je fais avancer le camion";
+                    Goal::Push
+                } else {
+                    // (un équipier s'en occupe : on le défend)
+                    self.forget_team_goal();
+                    return false;
+                }
+            }
+            _ => return false,
+        };
+        if goal != self.goal {
+            self.leaving = false;
+            self.retry = 0.0;
+        }
+        self.goal = goal;
+        true
+    }
+
+    fn forget_team_goal(&mut self) {
+        if matches!(self.goal, Goal::Ball | Goal::Score | Goal::Chase(_) | Goal::Push) {
             self.goal = Goal::Race;
         }
     }
@@ -472,6 +557,65 @@ impl BotBrain {
         (steer, th, br, arc < 14.0)
     }
 
+    /// Rouler sur la balle
+    fn drive_ball(&mut self, p: &BotProfile, me: &SelfView, world: &Perception, dt: f32) -> (f32, bool, bool, bool) {
+        let Some(ball) = world.ball else { return self.drive_race(p, me, world, dt) };
+        let d = me.car.pos2.distance(ball);
+        let gap = arc_signed(me.car.pos2, ball);
+        let off = signed_angle(me.car.fwd, (ball - me.car.pos2).normalize_or_zero()).abs();
+        if d < 16.0 && off < 1.2 {
+            let steer = steer_towards(me.car.pos2, me.car.fwd, ball, 2.4, false);
+            // (de travers : doucement, sinon on tourne autour)
+            let (th, br) = speed_control(me.speed, if off > 0.5 { 9.0 } else { 18.0 }, 0.5);
+            return (steer, th, br, true);
+        }
+        // tout près derrière nous : marche arrière dessus ; sinon, un tour
+        if d < 9.0 && gap < 0.0 && off > 2.2 {
+            let steer = steer_towards(me.car.pos2, me.car.fwd, ball, 2.0, true);
+            let (th, br) = speed_control(me.speed, -6.0, 0.5);
+            return (steer, th, br, true);
+        }
+        let lane = if (0.0..45.0).contains(&gap) { track_r(ball).clamp(lane_r(-0.8), lane_r(0.8)) } else { self.choose_lane(me, world, lane_r(-0.15), None) };
+        let steer = self.follow_lane(me, lane, dt);
+        let (limit, _) = self.bump_limit(p, me);
+        let (th, br) = speed_control(me.speed, (p.cruise * MAX_SPEED.get()).min(limit), 0.5);
+        (steer, th, br, false)
+    }
+
+    /// Coller au porteur de la balle (les roquettes : voir `use_items`)
+    fn drive_chase(&mut self, p: &BotProfile, me: &SelfView, world: &Perception, target: Entity, dt: f32) -> (f32, bool, bool, bool) {
+        let Some(tc) = world.car(target).copied().filter(|c| !c.dead) else { return self.drive_race(p, me, world, dt) };
+        if tc.on_truck {
+            return self.drive_evict(p, me, world, target, dt);
+        }
+        let d = tc.pos2.distance(me.car.pos2);
+        if (0.0..30.0).contains(&arc_signed(me.car.pos2, tc.pos2)) && d < 30.0 {
+            let aim = tc.pos2 + tc.vel2 * (d / 30.0).min(0.5);
+            let steer = steer_towards(me.car.pos2, me.car.fwd, aim, 2.6, false);
+            let (th, br) = speed_control(me.speed, MAX_SPEED.get(), 0.5);
+            return (steer, th, br, true);
+        }
+        self.drive_race(p, me, world, dt)
+    }
+
+    /// Faire une passe : un équipier devant, bien dans l'axe, qui est plus
+    /// près du camion que nous ou qui nous débarrasse d'un poursuivant
+    fn wants_pass(&mut self, me: &SelfView, world: &Perception) -> bool {
+        if !me.car.has_ball || me.car.on_truck {
+            return false;
+        }
+        let pos = me.car.pos2;
+        let to_truck = |p: Vec2| world.truck.map_or(0.0, |t| arc_ahead(p, t.world(t.u_tip, 0.0)));
+        let chased = world.cars.iter().any(|c| c.foe_of(me.car) && !c.dead && c.pos2.distance(pos) < 10.0);
+        let good = world.cars.iter().any(|c| {
+            let to = c.pos2 - pos;
+            let mate = c.entity != me.car.entity && !c.foe_of(me.car) && !c.dead;
+            let placed = (9.0..26.0).contains(&to.length()) && signed_angle(me.car.fwd, to.normalize_or_zero()).abs() < 0.14;
+            mate && placed && (chased || c.on_truck || to_truck(c.pos2) + 12.0 < to_truck(pos))
+        });
+        good && self.rand() < BOT_PASS.get()
+    }
+
     /// Monter sur le camion (par les rampes, bien dans l'axe), s'y garer au
     /// milieu du plateau, puis en redescendre en marche arrière.
     /// `charge` : monter vite pour pousser un squatteur.
@@ -527,18 +671,28 @@ impl BotBrain {
         }
         // ── Dans l'axe, sur les rampes ou juste derrière : on monte, bien droit ──
         let in_line = u > t.u_tip - 2.0 && u < t.bed_start + 0.5 && v.abs() < t.half_width + 0.4;
-        if (in_line || me.car.on_truck) && self.retry <= 0.0 {
-            let aim = t.world(u + 6.0, 0.0);
+        // (monté de travers, une roue dans le vide : il ne bouge plus ; il
+        // redescend un peu et recommence)
+        let climbing = (in_line || me.car.on_truck) && self.retry <= 0.0;
+        self.stall = if climbing && rel.abs() < 0.6 { self.stall + dt } else { 0.0 };
+        if self.stall > 1.1 {
+            self.stall = 0.0;
+            self.retry = if truck_speed < 3.0 { 2.4 } else { 1.4 } + self.rand() * 0.8;
+            self.note = "calé sur la rampe, je recule";
+        }
+        if climbing && self.retry <= 0.0 {
+            let aim = t.world(u + 4.5, 0.0);
             let ff = Self::ring_feedforward(me.speed, pos) * 0.8;
             let steer = (steer_towards(pos, me.car.fwd, aim, 2.6, false) + ff).clamp(-1.0, 1.0);
-            let (th, br) = speed_control(rel, if charge { 8.0 } else { 5.5 }, 0.4);
+            let (th, br) = speed_control(rel, if charge { 11.0 } else { 5.5 }, 0.4);
             return (steer, th, br, true);
         }
         // On est à côté de lui ou devant : on le laisse passer par le côté
         // (s'il est loin derrière, il revient plus vite en faisant un tour)
         let front_gap = arc_signed(t.world(t.u_end, 0.0), pos);
         if u > t.u_tip - 1.0 && self.retry <= 0.0 {
-            if front_gap > 40.0 {
+            // (camion arrêté : inutile de l'attendre, on refait un tour)
+            if front_gap > 40.0 || truck_speed < 5.0 {
                 let lane = self.choose_lane(me, world, lane_r(-0.15), None);
                 let steer = self.follow_lane(me, lane, dt);
                 let (th, br) = speed_control(me.speed, p.cruise * MAX_SPEED.get(), 0.5);
@@ -556,25 +710,30 @@ impl BotBrain {
         let misaligned = v.abs() > p.ramp_tolerance + 0.1 || signed_angle(t.fwd, me.car.fwd).abs() > 0.25;
         if near_ramp && misaligned && self.retry <= 0.0 {
             // trop de travers pour monter : on recule un peu et on recommence
-            self.retry = 1.0 + self.rand() * 0.6;
+            self.retry = if truck_speed < 3.0 { 2.0 } else { 1.0 } + self.rand() * 0.6;
             self.note = "raté, je me réaligne";
         }
         let look = (5.0 + (u - t.u_tip).abs().min(20.0) * 0.25).clamp(4.0, 9.0);
         let aim = t.world(u + look, 0.0);
         let ff = Self::ring_feedforward(me.speed, pos) * 0.8;
-        let steer = (steer_towards(pos, me.car.fwd, aim, 2.6, false) + ff).clamp(-1.0, 1.0);
+        let steer = if self.retry > 0.0 && me.speed < 0.0 {
+            // en reculant, on se remet dans l'axe
+            steer_towards(pos, me.car.fwd, t.world(u - 7.0, 0.0), 2.0, true)
+        } else {
+            (steer_towards(pos, me.car.fwd, aim, 2.6, false) + ff).clamp(-1.0, 1.0)
+        };
         let rel_target = if self.retry > 0.0 {
             -4.0
         } else if u < t.u_tip - 16.0 {
             11.0
         } else if u < t.u_tip - 2.5 {
             if charge {
-                9.0
+                12.0
             } else {
                 6.5
             }
         } else if charge {
-            8.0
+            10.0
         } else {
             5.5
         };
@@ -590,6 +749,39 @@ impl BotBrain {
         if !tc.on_truck {
             self.goal = Goal::Race;
             return self.drive_race(p, me, world, dt);
+        }
+        // Tous les deux dessus, ou élan à prendre
+        if let Some(t) = world.truck {
+            let (u, v) = t.local(me.car.pos2);
+            let rel = (me.car.vel2 - t.vel_at(me.car.pos2)).dot(t.fwd);
+            self.runup = (self.runup - dt).max(0.0);
+            let back = |speed: f32| {
+                let steer = steer_towards(me.car.pos2, me.car.fwd, t.world(u - 7.0, 0.0), 2.0, true);
+                let (th, br) = speed_control(rel, speed, 0.4);
+                (steer, th, br, true)
+            };
+            if self.runup > 0.0 {
+                if u > t.u_tip - 7.0 && v.abs() < 5.0 {
+                    return back(-8.0);
+                }
+                self.runup = 0.0;
+            }
+            if me.car.on_truck && u > t.bed_start - 0.5 {
+                let foe_u = t.local(tc.pos2).0;
+                if foe_u < u {
+                    // il est derrière nous : on le pousse en marche arrière
+                    self.stall = 0.0;
+                    self.note = "je le pousse dehors";
+                    return if u > t.bed_start + 0.8 { back(-7.0) } else { (0.0, false, false, true) };
+                }
+                // il est devant, contre la cabine : inutile de forcer longtemps
+                self.stall = if rel.abs() < 0.8 { self.stall + dt } else { 0.0 };
+                if self.stall > 0.9 {
+                    self.stall = 0.0;
+                    self.runup = 5.0;
+                    self.note = "je prends de l'élan";
+                }
+            }
         }
         // Une roquette prête : on se place pour tirer (voir `use_items`)
         if me.inv.rocket > 0 && me.race.zone == Zone::Use {
@@ -634,6 +826,12 @@ impl BotBrain {
         } else {
             self.ram_target = None;
         }
+        if self.wants_pass(me, world) {
+            out.select = Some(ItemKind::Ball);
+            out.use_item = true;
+            self.note = "passe !";
+            return;
+        }
         let can_use = me.race.zone == Zone::Use;
         if !can_use {
             self.pending_item = None;
@@ -656,11 +854,15 @@ impl BotBrain {
         }
         let pos = me.car.pos2;
         let fwd = me.car.fwd;
-        let opponents: Vec<&CarView> = world.cars.iter().filter(|c| c.entity != me.car.entity && !c.dead).collect();
+        let opponents: Vec<&CarView> = world.cars.iter().filter(|c| c.foe_of(me.car) && !c.dead).collect();
         let squatter = match self.goal {
             Goal::Evict(e) => Some(e),
+            // (le porteur de la balle est une cible de choix ; sur le camion,
+            // on le chasse comme un squatteur)
+            Goal::Chase(e) => Some(e),
             _ => None,
         };
+        let blocking = squatter.filter(|e| world.car(*e).is_some_and(|c| c.on_truck));
         let angle_now = (track_angle(pos)).rem_euclid(TAU);
         let zone_ending = zone_at(angle_now) == Zone::Use && layout().zone_remaining(angle_now) < 7.0;
 
@@ -729,7 +931,7 @@ impl BotBrain {
                 }
                 // pas encore dans l'axe : on tourne pour viser (si l'envie y est)
                 let off = signed_angle(fwd, to.normalize_or_zero()).abs();
-                if !(clear && miss < p.fire_tolerance) && off < 0.6 && self.hunt.is_none() && self.goal != Goal::Heal && self.goal != Goal::Collect {
+                if !(clear && miss < p.fire_tolerance) && off < 0.6 && self.hunt.is_none() && !matches!(self.goal, Goal::Heal | Goal::Collect | Goal::Ball | Goal::Score | Goal::Push) {
                     let roll = self.rand();
                     if roll < p.aggression * 0.08 || Some(c.entity) == squatter {
                         self.hunt = Some(c.entity);
@@ -781,7 +983,7 @@ impl BotBrain {
                 }
             }
             // monter en force sur le camion occupé
-            if let (Some(_), Some(t)) = (squatter, world.truck) {
+            if let (Some(_), Some(t)) = (blocking, world.truck) {
                 let (u, v) = t.local(pos);
                 let aligned = v.abs() < p.ramp_tolerance && signed_angle(t.fwd, fwd).abs() < 0.15;
                 if u > t.u_tip - 7.0 && u < t.u_tip - 2.0 && aligned {
@@ -796,7 +998,7 @@ impl BotBrain {
         // (jamais sur la route du camion, sauf exprès : il glisserait et
         // secouerait ceux qui se soignent dessus... dont nous, bientôt)
         let on_truck_path = (track_r(pos) - mid_r()).abs() < TRUCK_HALF_WIDTH + OIL_RADIUS.get() + 0.5;
-        if me.inv.oil > 0 && (!on_truck_path || squatter.is_some()) {
+        if me.inv.oil > 0 && (!on_truck_path || blocking.is_some()) {
             for c in &opponents {
                 let behind = arc_signed(c.pos2, pos);
                 let same_lane = (track_r(c.pos2) - track_r(pos)).abs() < 2.3;
@@ -806,7 +1008,7 @@ impl BotBrain {
                     return;
                 }
             }
-            if let (Some(_), Some(t)) = (squatter, world.truck) {
+            if let (Some(_), Some(t)) = (blocking, world.truck) {
                 let behind = arc_signed(t.world(t.u_end, 0.0), pos);
                 if (4.0..24.0).contains(&behind) && (track_r(pos) - mid_r()).abs() < 1.6 {
                     self.pending_item = Some((ItemKind::Oil, p.reaction * 0.3));
@@ -935,7 +1137,7 @@ impl BotBrain {
                 obstacles.push((*m, Vec2::ZERO, 1.5));
             }
         }
-        let climbing = matches!(self.goal, Goal::Heal | Goal::Evict(_));
+        let climbing = matches!(self.goal, Goal::Heal | Goal::Evict(_) | Goal::Score | Goal::Push);
         if let (Some(t), false) = (&world.truck, climbing) {
             let mut u = t.u_tip;
             while u <= t.u_end {

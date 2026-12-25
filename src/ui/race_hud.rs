@@ -6,6 +6,7 @@
 
 use crate::ui::overlay::scoreboard_window;
 use crate::ui::pen::*;
+use crate::ui::team_hud::*;
 use crate::*;
 use bevy::image::{ImageLoaderSettings, ImageSampler};
 use bevy_egui::egui::{self, Color32};
@@ -42,6 +43,7 @@ fn item_look(kind: ItemKind) -> (&'static str, &'static str) {
         ItemKind::Mine => ("MINE", "mine"),
         ItemKind::Shield => ("BOUCLIER", "bouclier"),
         ItemKind::Smoke => ("FUMÉE", "fumee"),
+        ItemKind::Ball => ("BALLE", "balle"),
     }
 }
 
@@ -67,10 +69,17 @@ pub(crate) struct MiniGeom {
     start: (Vec2, Vec2),
     middle: Vec2,
     scale: f32,
+    /// Circuit retouché au pinceau : image de la vraie piste, avec les routes
+    /// ajoutées et sans les parties effacées
+    picture: Option<egui::TextureHandle>,
 }
 
+/// Côté de cette image, et marge autour de la piste (points de maquette)
+const PICTURE_PX: usize = 512;
+const PICTURE_MARGIN: f32 = 12.0;
+
 impl MiniGeom {
-    fn new(layout: Arc<TrackLayout>) -> Self {
+    fn new(layout: Arc<TrackLayout>, ctx: &egui::Context) -> Self {
         let n = 256;
         let angle = |k: usize| k as f32 / n as f32 * TAU;
         let loop_line: Vec<Vec2> = (0..n).map(|k| layout.point(angle(k), layout.mid_r)).collect();
@@ -88,9 +97,52 @@ impl MiniGeom {
             min = min.min(*p);
             max = max.max(*p);
         }
+        if layout.mask.is_some() {
+            // la vraie piste : on la parcourt mètre par mètre
+            (min, max) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+            let (lo, hi) = layout.bounds;
+            let steps = ((hi - lo) / 2.0).ceil().as_uvec2();
+            for j in 0..=steps.y {
+                for i in 0..=steps.x {
+                    let p = lo + Vec2::new(i as f32, j as f32) * 2.0;
+                    if layout.map_point(p).0 <= 0.0 {
+                        min = min.min(p);
+                        max = max.max(p);
+                    }
+                }
+            }
+        }
         let size = (max - min).max(Vec2::splat(1.0));
         let start = (layout.point(layout.start_u, layout.inner_r()), layout.point(layout.start_u, layout.outer_r()));
-        MiniGeom { layout, loop_line, runs, start, middle: (min + max) * 0.5, scale: MAP_SIZE / size.x.max(size.y) }
+        let mut geom = MiniGeom { layout, loop_line, runs, start, middle: (min + max) * 0.5, scale: MAP_SIZE / size.x.max(size.y), picture: None };
+        if geom.layout.mask.is_some() {
+            geom.picture = Some(ctx.load_texture("mini_carte", geom.paint_picture(), egui::TextureOptions::LINEAR));
+        }
+        geom
+    }
+
+    /// La piste vue de haut, une couleur par zone et un bord blanc
+    fn paint_picture(&self) -> egui::ColorImage {
+        let side = MAP_SIZE + 2.0 * PICTURE_MARGIN;
+        let px = side / PICTURE_PX as f32;
+        // (une piste étroite est un peu épaissie, pour rester lisible)
+        let grow = ((7.0 - self.layout.half_w * 2.0 * self.scale) * 0.5).max(0.0);
+        let mut image = egui::ColorImage::new([PICTURE_PX; 2], Color32::TRANSPARENT);
+        for j in 0..PICTURE_PX {
+            for i in 0..PICTURE_PX {
+                let at = Vec2::new(i as f32 + 0.5, j as f32 + 0.5) * px - Vec2::splat(side * 0.5);
+                let (d, zone) = self.layout.map_point(at / self.scale + self.middle);
+                let d = d * self.scale - grow;
+                let cover = |edge: f32| ((edge - d) / px + 0.5).clamp(0.0, 1.0);
+                let (white, track) = (cover(4.5), cover(0.0));
+                if white > 0.0 {
+                    let c = zone_look(zone).1;
+                    let mix = |v: u8| 255.0 + (v as f32 - 255.0) * track;
+                    image.pixels[j * PICTURE_PX + i] = Color32::from_rgba_unmultiplied(mix(c.r()) as u8, mix(c.g()) as u8, mix(c.b()) as u8, (white * 255.0) as u8);
+                }
+            }
+        }
+        image
     }
 
     fn to_map(&self, p: Vec2) -> (f32, f32) {
@@ -117,10 +169,8 @@ fn on_screen(cam: &Camera, cam_tf: &GlobalTransform, p: Vec3) -> bool {
 }
 
 /// Couleur dominante d'une voiture (celle de sa place pour une voiture simple)
-fn car_color(model: u8, slot: u8) -> Color32 {
-    let def = car_def(model);
-    let c = if def.prefix().is_some() { Color::linear_rgb(def.paint[0], def.paint[1], def.paint[2]) } else { color_for(slot) };
-    let c = c.to_srgba();
+fn car_color(model: u8, look: &CarLook, slot: u8) -> Color32 {
+    let c = look.paint(model, slot).to_srgba();
     // (peintures très sombres : un peu éclaircies, pour rester lisibles en petit)
     let lift = |v: f32| (v.clamp(0.0, 1.0).powf(0.8) * 255.0) as u8;
     Color32::from_rgb(lift(c.red), lift(c.green), lift(c.blue))
@@ -177,11 +227,14 @@ fn hearts(pen: &Pen, x: f32, y: f32, k: f32, step: f32, centered: bool, lives: u
 }
 
 /// Un rival : cercle de PV, point de sa couleur, pseudo, cœurs
-fn draw_rival(pen: &mut Pen, x: f32, row: &ScoreEntry, color: Color32) {
+fn draw_rival(pen: &mut Pen, x: f32, row: &ScoreEntry, color: Color32, team: Option<Color32>) {
     let y = 74.0;
     // (éliminé : estompé)
     pen.fade = if row.lives == 0 { 0.4 } else { 1.0 };
-    pen.disc(x, y, 44.0, PLATE);
+    if let Some(c) = team {
+        pen.disc(x, y, 48.5, c);
+    }
+    pen.disc(x, y, 44.0, if team.is_some() { NAVY } else { PLATE });
     pen.ring(x, y, 40.0, 7.0, NAVY);
     let share = row.hp as f32 / MAX_HP.get().max(1) as f32;
     pen.arc(x, y, 40.0, 7.0, share.min(1.0), if share > 0.5 { CYAN } else { PINK });
@@ -214,7 +267,7 @@ fn draw_life(pen: &Pen, health: &Health, lives: &Lives) {
 /// grossi dans un cercle, avec son nom dessous
 fn draw_items(pen: &mut Pen, inv: &Inventory, unlimited: bool, icons: &[egui::TextureId]) {
     let rules = &active_mode().rules.items;
-    let shown: Vec<(usize, ItemKind)> = ITEM_ORDER.iter().copied().enumerate().filter(|(_, k)| unlimited || rules.allows(*k)).collect();
+    let shown: Vec<(usize, ItemKind)> = ITEM_ORDER.iter().copied().enumerate().filter(|(_, k)| if *k == ItemKind::Ball { inv.ball > 0 } else { unlimited || rules.allows(*k) }).collect();
     if shown.is_empty() {
         return;
     }
@@ -226,7 +279,7 @@ fn draw_items(pen: &mut Pen, inv: &Inventory, unlimited: bool, icons: &[egui::Te
             x += gap(shown[i - 1].1, *kind);
         }
         let n = inv.count(*kind);
-        let count = if unlimited { "∞".to_string() } else { n.to_string() };
+        let count = if *kind == ItemKind::Ball { String::new() } else if unlimited { "∞".to_string() } else { n.to_string() };
         let empty = n == 0 && !unlimited;
         let id = icons[*index];
         if *kind == inv.selected {
@@ -247,11 +300,11 @@ fn draw_items(pen: &mut Pen, inv: &Inventory, unlimited: bool, icons: &[egui::Te
 }
 
 /// Éliminations, en haut à droite : la plus récente en bas
-fn draw_feed(pen: &mut Pen, board: &Scoreboard) {
+fn draw_feed(pen: &mut Pen, board: &Scoreboard, top: f32) {
     for (i, (ev, age)) in board.feed.iter().enumerate() {
         // (la ligne s'efface pendant sa dernière seconde)
         pen.fade = (FEED_TIME - age).clamp(0.0, 1.0);
-        let y = 67.0 + 34.0 * i as f32;
+        let y = top + 67.0 + 34.0 * i as f32;
         let big = ink(22.0, WHITE).end();
         let red = ink(20.0, Color32::from_rgb(0xFF, 0x5C, 0x8E)).end();
         let (who, verb, color) = match ev.kind {
@@ -337,12 +390,17 @@ struct Dot {
     letters: String,
 }
 
-fn draw_map(pen: &Pen, g: &MiniGeom, truck: Option<Vec2>, dots: &[Dot], me: Option<(Vec2, Color32)>) {
+fn draw_map(pen: &Pen, g: &MiniGeom, truck: Option<Vec2>, dots: &[Dot], me: Option<(Vec2, Color32)>, ball: Option<(Vec2, egui::TextureId)>) {
     let line = |pts: &[Vec2]| pts.iter().map(|p| g.to_map(*p)).collect::<Vec<_>>();
-    let width = (g.layout.half_w * 2.0 * g.scale).clamp(7.0, 9.9);
-    pen.line(&line(&g.loop_line), width + 9.0, WHITE, true);
-    for (zone, pts) in &g.runs {
-        pen.line(&line(pts), width, zone_look(*zone).1, false);
+    if let Some(picture) = &g.picture {
+        let side = MAP_SIZE + 2.0 * PICTURE_MARGIN;
+        pen.picture((MAP_CENTER.x - side * 0.5, MAP_CENTER.y - side * 0.5, side, side), picture.id());
+    } else {
+        let width = (g.layout.half_w * 2.0 * g.scale).clamp(7.0, 9.9);
+        pen.line(&line(&g.loop_line), width + 9.0, WHITE, true);
+        for (zone, pts) in &g.runs {
+            pen.line(&line(pts), width, zone_look(*zone).1, false);
+        }
     }
     // ligne de départ : une barre qui dépasse de la piste
     let (a, b) = (Vec2::from(g.to_map(g.start.0)), Vec2::from(g.to_map(g.start.1)));
@@ -368,6 +426,11 @@ fn draw_map(pen: &Pen, g: &MiniGeom, truck: Option<Vec2>, dots: &[Dot], me: Opti
         pen.ring(x, y, 16.0, 2.8, CYAN);
         pen.disc(x, y, 12.2, WHITE);
         pen.disc(x, y, 9.8, color);
+    }
+    if let Some((p, icon)) = ball {
+        // (juste au-dessus du point, pour voir aussi qui la porte)
+        let (x, y) = g.to_map(p);
+        pen.icon(x, y - 15.0, 34.0, icon);
     }
 }
 
@@ -440,36 +503,39 @@ fn alert(body: &VehicleBody, health: &Health) -> Option<String> {
     }
 }
 
-type LocalData = (
+/// Une voiture simulée ici (joueurs, PNJ)
+type CarData = (
     Entity,
     &'static GlobalTransform,
+    &'static DrivenCar,
     &'static VehicleBody,
     &'static Health,
     &'static Lives,
     &'static Inventory,
     &'static RaceProgress,
-    &'static CarModel,
+    (&'static CarModel, &'static CarLook),
     Option<&'static PlayerProfile>,
 );
 
-/// Voitures des autres : PNJ simulés ici, joueurs (et PNJ) en réseau
-type Others<'w, 's> = (
-    Query<'w, 's, (&'static GlobalTransform, &'static DrivenCar, &'static CarModel), Without<LocalCar>>,
-    Query<'w, 's, (&'static GlobalTransform, &'static RemoteCar)>,
-);
+/// Une voiture sur la carte : numéro, couleur, place
+struct Shown {
+    key: u8,
+    color: Color32,
+    at: Vec3,
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn race_hud(
     mut contexts: EguiContexts,
-    (screen, settings, net): (Res<State<AppState>>, Res<Settings>, Res<Net>),
+    (screen, settings, play, views): (Res<State<AppState>>, Res<Settings>, Res<LocalPlay>, Res<Views>),
     (keys, actions): (Res<ButtonInput<KeyCode>>, Res<Actions>),
     (mut chat, board, lobby, identity): (ResMut<Chat>, Res<Scoreboard>, Res<Lobby>, Res<PlayerIdentity>),
-    (icons, event): (Res<ItemIcons>, Res<TruckEvent>),
-    local: Query<LocalData, With<LocalCar>>,
-    (driven, remote): Others,
+    (icons, event, game): (Res<ItemIcons>, Res<TruckEvent>, Res<TeamGame>),
+    driven: Query<CarData>,
+    remote: Query<(&GlobalTransform, &RemoteCar, &CarLook)>,
     carried: Query<&LooseVoxel, With<Trailing>>,
     truck: Query<&GlobalTransform, With<Truck>>,
-    cam: Query<(&Camera, &GlobalTransform), (With<Camera3d>, Without<crate::world::station_lights::MirrorCamera>)>,
+    cams: Query<(&PlayerView, &Camera, &GlobalTransform), With<Camera3d>>,
     mut geom: Local<Option<MiniGeom>>,
 ) {
     let state = *screen.get();
@@ -483,96 +549,191 @@ pub(crate) fn race_hud(
     if !hud_fonts_ready(ctx) {
         return;
     }
-    let mut pen = Pen::new(ctx);
     let on = HUD_ON.get();
+    let playing = state == AppState::Playing;
+    let lay = layout();
+    if geom.as_ref().is_none_or(|g| !Arc::ptr_eq(&g.layout, &lay)) {
+        let t = Instant::now();
+        *geom = Some(MiniGeom::new(lay, ctx));
+        debug!("Mini-carte dessinée en {:.0?}", t.elapsed());
+    }
+    let geom = geom.as_ref().unwrap();
 
     // ── Les voitures : couleur, place, initiales ──
-    let Ok((me, my_tf, body, health, lives, inv, race, model, profile)) = local.get_single() else { return };
-    let my_index = net.my_index.unwrap_or(0);
-    let my_color = car_color(model.0, my_index);
-    let mut cars: Vec<(u8, Color32, Vec3)> = driven.iter().filter(|(_, d, _)| !d.out).map(|(t, d, m)| (d.slot, car_color(m.0, d.slot), t.translation())).collect();
-    cars.extend(remote.iter().map(|(t, r)| (r.index, car_color(r.model, r.index), t.translation())));
-    cars.sort_by_key(|c| c.0);
+    let mut cars: Vec<Shown> = driven
+        .iter()
+        .filter(|c| !c.2.out)
+        .map(|(_, tf, car, .., (model, look), _)| Shown { key: car.slot, color: car_color(model.0, look, car.slot), at: tf.translation() })
+        .collect();
+    cars.extend(remote.iter().map(|(tf, r, look)| Shown { key: r.index, color: car_color(r.model, look, r.index), at: tf.translation() }));
+    cars.sort_by_key(|c| c.key);
+    let name = |key: u8| match board.rows.get(&key) {
+        // (joueurs locaux : leur numéro)
+        Some(r) if play.on() && !r.bot => (key + 1).to_string(),
+        r => r.map_or(String::new(), |r| short_name(&r.name).to_string()),
+    };
+    let letters = initials(&cars.iter().map(|c| (c.color, name(c.key))).collect::<Vec<_>>());
+    let truck = truck.get_single().ok().map(|t| t.translation().xz());
+    let split = play.views();
+    let mut chat_top = None;
+    // (en équipes, la carte montre la couleur des équipes)
+    let teams = active_mode().rules.teams();
+    let shade = |key: u8, color: Color32| game.team(key).filter(|_| teams).map_or(color, team_ink);
 
-    if on && state == AppState::Playing {
-        // ── En haut à gauche : les rivaux ──
-        pen.at(0.0, 0.0);
-        for (i, row) in board.rows.values().filter(|r| r.key != my_index).enumerate() {
-            let color = cars.iter().find(|c| c.0 == row.key).map_or(Color32::GRAY, |c| c.1);
-            draw_rival(&mut pen, 84.0 + 94.0 * i as f32, row, color);
+    for n in 0..split {
+        let mut pen = if play.on() { Pen::in_view(ctx, view_rect(split, n), LOCAL_HUD_SCALE.get()) } else { Pen::new(ctx) };
+        let watched = match views.0[n] {
+            Watch::Car(e, _) => driven.get(e).ok(),
+            _ => None,
+        };
+        if watched.is_none() && !play.on() {
+            return;
         }
-        // ── En haut au milieu : notre vie, les objets ──
-        pen.at(0.5, 0.0);
-        draw_life(&pen, health, lives);
-        let unlimited = profile.map(|p| p.powers()).unwrap_or_default().items_unlimited;
-        draw_items(&mut pen, inv, unlimited, &ids);
-        if let Some(text) = alert(body, health) {
-            pen.text(960.0, 268.0, &text, ink(26.0, GOLD).mid());
+        let me = watched.as_ref().map(|c| c.2.slot);
+        // les autres voitures : seulement celles qu'on voit à l'écran (toutes
+        // sur la grande carte de la vue du camion)
+        let cam = cams.iter().find(|c| c.0 .0 as usize == n);
+        let dots: Vec<Dot> = cars
+            .iter()
+            .zip(&letters)
+            .filter(|(c, _)| Some(c.key) != me)
+            .filter(|(c, _)| watched.is_none() || me.is_some_and(|m| game.mates(m, c.key)) || cam.is_some_and(|(_, cam, tf)| on_screen(cam, tf, c.at + Vec3::Y * 0.6)))
+            .map(|(c, letters)| Dot { at: c.at.xz(), color: shade(c.key, c.color), letters: letters.clone() })
+            .collect();
+
+        if let Some((e, _, _, body, health, lives, inv, .., profile)) = watched.as_ref().filter(|_| on && playing) {
+            // ── En haut à gauche : les rivaux ──
+            // (nombreux sur une petite part d'écran : plus petits, pour ne pas
+            // passer sous les objets)
+            let (zoom, others) = (pen.s, board.rows.values().filter(|r| Some(r.key) != me).count());
+            let room = pen.view_width() * 0.5 - 215.0;
+            pen.s *= (room / (130.0 + 94.0 * others.saturating_sub(1) as f32)).min(1.0);
+            pen.at(0.0, 0.0);
+            for (i, row) in board.rows.values().filter(|r| Some(r.key) != me).enumerate() {
+                let color = cars.iter().find(|c| c.key == row.key).map_or(Color32::GRAY, |c| c.color);
+                draw_rival(&mut pen, 84.0 + 94.0 * i as f32, row, color, game.team(row.key).filter(|_| teams).map(team_ink));
+            }
+            // ── En haut au milieu : notre vie, les objets ──
+            pen.s = zoom;
+            pen.at(0.5, 0.0);
+            draw_life(&pen, health, lives);
+            let unlimited = profile.map(|p| p.powers()).unwrap_or_default().items_unlimited;
+            draw_items(&mut pen, inv, unlimited, &ids);
+            if let Some(text) = alert(body, health) {
+                pen.text(960.0, 268.0, &text, ink(26.0, GOLD).mid());
+            }
+            // ── À gauche en bas : essence, voxels, or, vitesse ──
+            pen.at(0.0, 1.0);
+            draw_gauges(&pen, carried.iter().filter(|lv| lv.owner == *e).count());
+            draw_speed(&pen, body.speed.abs() * 3.6);
         }
-        // ── À gauche en bas : essence, voxels, or, vitesse ──
-        pen.at(0.0, 1.0);
-        draw_gauges(&pen, carried.iter().filter(|lv| lv.owner == me).count());
-        draw_speed(&pen, body.speed.abs() * 3.6);
-    }
-    if on {
         // ── En haut à droite : les éliminations ──
-        pen.at(1.0, 0.0);
-        draw_feed(&mut pen, &board);
-    }
+        if on {
+            pen.at(1.0, 0.0);
+            if teams {
+                draw_teams(&pen, &game, me);
+            }
+            draw_feed(&mut pen, &board, if teams { TEAM_PANEL } else { 0.0 });
+            if teams {
+                pen.at(0.5, 0.0);
+                draw_flash(&mut pen, &game, me);
+            }
+        }
 
-    // ── En bas à droite : carte, tour, zone, chat, camion ──
-    pen.at(1.0, 1.0);
-    if on && settings.show_minimap {
-        let lay = layout();
-        if geom.as_ref().is_none_or(|g| !Arc::ptr_eq(&g.layout, &lay)) {
-            *geom = Some(MiniGeom::new(lay));
+        // ── En bas à droite : carte, tour, zone, chat, camion ──
+        pen.at(1.0, 1.0);
+        if on && settings.show_minimap {
+            let mine = watched.as_ref().and_then(|c| Some((c.1.translation().xz(), shade(c.2.slot, cars.iter().find(|s| s.key == c.2.slot)?.color))));
+            // la balle, où qu'elle soit
+            let ball = (teams && game.ball.out()).then(|| (game.ball.pos.xz(), ids[ids.len() - 1]));
+            if watched.is_none() {
+                // vue du camion : la même carte, en grand
+                let zoom = pen.s;
+                pen.s *= LOCAL_MAP_SCALE.get();
+                pen.at(1.0, 1.0);
+                pen.shift(0.0, 95.0);
+                draw_map(&pen, geom, truck, &dots, mine, ball);
+                pen.s = zoom;
+                pen.at(1.0, 1.0);
+            } else {
+                draw_map(&pen, geom, truck, &dots, mine, ball);
+            }
         }
-        let name = |key: u8| board.rows.get(&key).map_or(String::new(), |r| short_name(&r.name).to_string());
-        // (nous comptons aussi : un rival de notre couleur a son initiale)
-        let mut known: Vec<(Color32, String)> = cars.iter().map(|c| (c.1, name(c.0))).collect();
-        known.push((my_color, name(my_index)));
-        let letters = initials(&known);
-        // les autres voitures : seulement celles qu'on voit à l'écran
-        let dots: Vec<Dot> = cam.get_single().map_or(Vec::new(), |(camera, cam_tf)| {
-            cars.iter()
-                .zip(letters)
-                .filter(|(c, _)| on_screen(camera, cam_tf, c.2 + Vec3::Y * 0.6))
-                .map(|(c, letters)| Dot { at: c.2.xz(), color: c.1, letters })
-                .collect()
-        });
-        draw_map(&pen, geom.as_ref().unwrap(), truck.get_single().ok().map(|t| t.translation().xz()), &dots, Some((my_tf.translation().xz(), my_color)));
-    }
-    if on && state == AppState::Playing {
-        let rules = &active_mode().rules;
-        let laps = if rules.win == WinRule::Laps { format!("{}/{}", (race.laps + 1).min(rules.laps.max(1)), rules.laps) } else { (race.laps + 1).to_string() };
-        let w = pen.text(1863.0, 990.0, &laps, ink(29.0, WHITE).end());
-        pen.text(1863.0 - w - 14.0, 987.0, "Tour", ink(18.0, WHITE).end());
-        let (zone, _, color) = zone_look(race.zone);
-        pen.text(1735.0, 1042.0, zone, Ink { spacing: 1.0, ..ink(34.0, color).mid().edge(3.5) });
-    }
-    let bottom = if settings.show_minimap { 734.0 } else { 930.0 };
-    let mut top = bottom - 94.0;
-    if settings.show_chat {
-        // Entrée ouvre le chat (cette même touche n'envoie rien)
-        let opened = !chat.typing && keys.just_pressed(KeyCode::Enter) && state == AppState::Playing;
-        if opened {
-            chat.typing = true;
+        if let Some((.., race, _, _)) = watched.as_ref().filter(|_| on && playing) {
+            let rules = &active_mode().rules;
+            let laps = if rules.win == WinRule::Laps { format!("{}/{}", (race.laps + 1).min(rules.laps.max(1)), rules.laps) } else { (race.laps + 1).to_string() };
+            let w = pen.text(1863.0, 990.0, &laps, ink(29.0, WHITE).end());
+            pen.text(1863.0 - w - 14.0, 987.0, "Tour", ink(18.0, WHITE).end());
+            let (zone, _, color) = zone_look(race.zone);
+            pen.text(1735.0, 1042.0, zone, Ink { spacing: 1.0, ..ink(34.0, color).mid().edge(3.5) });
         }
-        let authority = matches!(lobby.role, LobbyRole::None | LobbyRole::Host);
-        if let Some(y) = draw_chat(ctx, &pen, bottom, &mut chat, opened, |chat, text| chat.say(authority, &identity.pseudo, &text)) {
+        let bottom = if settings.show_minimap { 734.0 } else { 930.0 };
+        let mut top = bottom - 94.0;
+        if settings.show_chat && !play.on() {
+            // Entrée ouvre le chat (cette même touche n'envoie rien)
+            let opened = !chat.typing && keys.just_pressed(KeyCode::Enter) && playing;
+            if opened {
+                chat.typing = true;
+            }
+            let authority = matches!(lobby.role, LobbyRole::None | LobbyRole::Host);
+            chat_top = draw_chat(ctx, &pen, bottom, &mut chat, opened, |chat, text| chat.say(authority, &identity.pseudo, &text));
+        } else {
+            chat.typing = false;
+        }
+        if let Some(y) = chat_top {
             top = top.min(y);
         }
-    } else {
-        chat.typing = false;
+        if let Some(kind) = event.active.filter(|_| on && playing && watched.is_some()) {
+            let text = format!("Camion : {}, {:.0} s", kind.label().to_lowercase(), event.time_left.max(0.0).ceil());
+            pen.text(1735.0, top - 34.0, &text, ink(22.0, GOLD).mid());
+        }
+        if play.on() && playing {
+            seat_notes(&mut pen, &play, n, views.0[n]);
+        }
     }
-    if let Some(kind) = event.active.filter(|_| on && state == AppState::Playing) {
-        let text = format!("Camion : {}, {:.0} s", kind.label().to_lowercase(), event.time_left.max(0.0).ceil());
-        pen.text(1735.0, top - 34.0, &text, ink(22.0, GOLD).mid());
+    if split > 1 && playing {
+        // (traits entre les joueurs)
+        let screen = ctx.screen_rect();
+        let line = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("hud")));
+        let stroke = egui::Stroke::new(4.0_f32, NAVY);
+        line.hline(screen.x_range(), screen.center().y, stroke);
+        if split == 4 {
+            line.vline(screen.center().x, screen.y_range(), stroke);
+        }
     }
 
     // ── Tableau des scores (tant que Tab est enfoncé) ──
-    if actions.held(Action::Scores) && !chat.typing {
-        scoreboard_window(ctx, &board);
+    let asked = actions.held(Action::Scores) || play.seats.iter().any(|s| s.actions.held(Action::Scores));
+    if asked && !chat.typing {
+        scoreboard_window(ctx, &board, &game);
+    }
+}
+
+/// Multijoueur local : numéro du joueur, ce qu'il regarde une fois éliminé,
+/// manette débranchée
+fn seat_notes(pen: &mut Pen, play: &LocalPlay, n: usize, watch: Watch) {
+    pen.at(0.5, 1.0);
+    let Some(seat) = play.seats.get(n) else {
+        pen.text(960.0, 1040.0, "Le camion", ink(26.0, WHITE).mid());
+        return;
+    };
+    match watch {
+        Watch::Car(_, s) if s as usize == n => {
+            pen.text(960.0, 1048.0, &seat_name(n as u8), ink(24.0, WHITE).mid());
+        }
+        _ => {
+            let who = match watch {
+                Watch::Car(_, s) => seat_name(s),
+                _ => "le camion".into(),
+            };
+            pen.text(960.0, 970.0, &format!("{} : éliminé", seat_name(n as u8)), ink(40.0, GOLD).mid().edge(3.5));
+            pen.text(960.0, 1020.0, &format!("Tu regardes {who}  -  gauche / droite pour changer"), ink(24.0, WHITE).mid());
+        }
+    }
+    if seat.lost {
+        pen.at(0.5, 0.5);
+        pen.text(960.0, 520.0, "Manette débranchée", ink(48.0, GOLD).mid().edge(3.5));
+        pen.text(960.0, 575.0, "Appuie sur un bouton d'une manette libre (ou Entrée)", ink(26.0, WHITE).mid());
     }
 }
 

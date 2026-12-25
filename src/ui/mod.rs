@@ -4,11 +4,14 @@ pub(crate) mod widgets;
 pub(crate) mod menus;
 pub(crate) mod car_select;
 pub(crate) mod hud;
+pub(crate) mod garage;
+pub(crate) mod couch;
 pub(crate) mod backdrop;
 pub(crate) mod lobby;
 pub(crate) mod overlay;
 pub(crate) mod pen;
 pub(crate) mod race_hud;
+pub(crate) mod team_hud;
 pub(crate) mod debug_menu;
 pub(crate) mod pad_nav;
 
@@ -34,6 +37,25 @@ impl Plugin for UiPlugin {
             .add_systems(Update, lobby::lobby_ui.run_if(in_state(AppState::Lobby)))
             .add_systems(Startup, race_hud::load_item_icons)
             .add_systems(Update, race_hud::race_hud.after(GameSet::Hud).run_if(resource_exists::<bevy_egui::EguiUserTextures>))
+            // Garage : personnaliser ses voitures
+            .init_resource::<garage::GarageEdit>()
+            .add_systems(OnEnter(AppState::Garage), garage::open_garage)
+            .add_systems(OnExit(AppState::Garage), garage::close_garage)
+            .add_systems(
+                Update,
+                (garage::garage_actions, garage::garage_turn, garage::garage_ui.after(rebuild_screen_ui)).chain().before(booth::update_booths).run_if(in_state(AppState::Garage)),
+            )
+            // Multijoueur local : le salon
+            .add_systems(OnEnter(AppState::LocalLobby), couch::open_couch_lobby)
+            .add_systems(OnExit(AppState::LocalLobby), couch::close_couch_lobby)
+            .add_systems(
+                Update,
+                couch::couch_lobby
+                    .before(booth::update_booths)
+                    .before(crate::ai::manage_bots)
+                    .run_if(in_state(AppState::LocalLobby))
+                    .run_if(resource_exists::<bevy_egui::EguiUserTextures>),
+            )
             // menu de debug (F1 pendant un essai de circuit)
             .init_resource::<debug_menu::DebugMenu>()
             .add_systems(PreUpdate, debug_menu::debug_menu_input_guard.after(bevy_egui::EguiPreUpdateSet::ProcessInput))

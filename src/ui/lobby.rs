@@ -39,7 +39,7 @@ pub(crate) fn join_ui(
         ui.add_space(14.0);
         ui.label(big("Adresse de l'hôte (il la voit dans sa salle d'attente) :", 17.0));
         let busy = lobby.role == LobbyRole::Joining;
-        let field = ui.add_enabled(!busy, egui::TextEdit::singleline(addr).hint_text("ex. 192.168.1.20").font(egui::TextStyle::Heading).desired_width(f32::INFINITY));
+        let field = ui.add_enabled(!busy, egui::TextEdit::singleline(addr).hint_text("ex. 192.168.1.20 ou 100.101.102.103").font(egui::TextStyle::Heading).desired_width(f32::INFINITY));
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.add_space(10.0);
         if busy {
@@ -67,7 +67,7 @@ pub(crate) fn join_ui(
             }
         });
         ui.add_space(8.0);
-        ui.label(big(format!("Par Internet, l'hôte doit ouvrir le port UDP {PORT} de sa box (en attendant les salons Steam)."), 14.0).weak());
+        ui.label(big("À distance : installez tous Tailscale (gratuit, tailscale.com) dans le même réseau. L'adresse de l'hôte commence alors par 100, et il n'y a rien à ouvrir sur sa box.", 14.0).weak());
     });
 }
 
@@ -77,8 +77,8 @@ pub(crate) fn lobby_ui(
     mut net: ResMut<Net>,
     mut lobby: ResMut<Lobby>,
     sel: Res<crate::editor::SelectedCircuit>,
-    identity: Res<PlayerIdentity>,
-    mut host_ip: Local<Option<String>>,
+    (identity, garage): (Res<PlayerIdentity>, Res<Garage>),
+    mut host_ip: Local<Option<(f64, String, Option<String>)>>,
     (mut chat, settings): (ResMut<Chat>, Res<Settings>),
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else { return };
@@ -87,12 +87,35 @@ pub(crate) fn lobby_ui(
     if !matches!(lobby.role, LobbyRole::Host | LobbyRole::Client) {
         return;
     }
-    let ip = host_ip.get_or_insert_with(|| local_ip().map(|i| i.to_string()).unwrap_or_else(|| "?".into())).clone();
+    // (relues toutes les 3 s : Tailscale peut être connecté après coup)
+    let now = ctx.input(|i| i.time);
+    if is_host && host_ip.as_ref().is_none_or(|h| now - h.0 > 3.0) {
+        let ip = local_ip().map(|i| i.to_string()).unwrap_or_else(|| "?".into());
+        let vpn = vpn_ip().map(|i| i.to_string()).filter(|v| *v != ip);
+        *host_ip = Some((now, ip, vpn));
+    }
+    let (_, ip, vpn) = host_ip.clone().unwrap_or_default();
     panel(ctx, "lobby_panel", 760.0, |ui| {
         ui.vertical_centered(|ui| {
             ui.label(big("Salle d'attente", 30.0).strong());
             if is_host {
-                ui.label(big(format!("Tes amis rejoignent avec l'adresse  {ip}  (port UDP {PORT})"), 18.0).color(egui::Color32::from_rgb(150, 220, 255)));
+                let blue = egui::Color32::from_rgb(150, 220, 255);
+                let mut line = |what: &str, address: &str| {
+                    ui.horizontal(|ui| {
+                        ui.label(big(format!("{what} :"), 17.0));
+                        ui.label(big(address, 19.0).strong().color(blue));
+                        if ui.button(big("Copier", 15.0)).clicked() {
+                            ui.ctx().copy_text(address.to_string());
+                        }
+                    });
+                };
+                if let Some(vpn) = &vpn {
+                    line("Amis à distance (Tailscale)", vpn);
+                }
+                line("Même maison (réseau local)", &ip);
+                if vpn.is_none() {
+                    ui.label(big("Amis à distance : installez tous Tailscale (gratuit) et connectez-le, ton adresse s'affichera ici.", 14.0).weak());
+                }
             } else {
                 ui.label(big(format!("Version du jeu {GAME_VERSION}"), 14.0).weak());
             }
@@ -178,7 +201,7 @@ pub(crate) fn lobby_ui(
             let ui = &mut cols[1];
             ui.label(big(format!("Joueurs ({}/{MAX_PLAYERS})", lobby.info.players.len()), 20.0).strong());
             for p in &lobby.info.players {
-                let car = cars().iter().find(|c| c.id == p.car).map_or("?".to_string(), |c| c.name.clone());
+                let car = car_index(&p.car).map_or("?".to_string(), |m| look_name(m, &CarLook::unpack(p.look)));
                 let state = if p.index == 0 {
                     "hôte"
                 } else if !p.content {
@@ -189,7 +212,8 @@ pub(crate) fn lobby_ui(
                     "pas prêt"
                 };
                 let me = Some(p.index) == net.my_index;
-                let text = big(format!("{}{}  —  {car}  —  {state}", p.pseudo, if me { " (toi)" } else { "" }), 16.0);
+                let team = if lobby.info.teams { format!("  —  équipe {}", team_wish_name(p.team)) } else { String::new() };
+                let text = big(format!("{}{}  —  {car}{team}  —  {state}", p.pseudo, if me { " (toi)" } else { "" }), 16.0);
                 ui.label(if me { text.strong() } else { text });
             }
         });
@@ -199,15 +223,30 @@ pub(crate) fn lobby_ui(
         ui.horizontal(|ui| {
             ui.label(big(format!("{} — ta voiture :", identity.pseudo), 18.0));
             let all = cars();
-            let current = all.iter().find(|c| c.id == lobby.my_car).map_or("?".to_string(), |c| c.name.clone());
+            // (celles du jeu, puis celles du garage)
+            let choices = garage.choices();
+            let current = car_index(&lobby.my_car).map_or("?".to_string(), |m| look_name(m, &lobby.my_look));
             let enabled = !lobby.info.playing || is_host;
             ui.add_enabled_ui(enabled && lobby.content_ready(), |ui| {
-                egui::ComboBox::from_id_salt("lobby_car").width(160.0).selected_text(big(current, 18.0)).show_ui(ui, |ui| {
-                    for c in all.iter() {
-                        ui.selectable_value(&mut lobby.my_car, c.id.clone(), &c.name);
+                egui::ComboBox::from_id_salt("lobby_car").width(260.0).selected_text(big(current, 18.0)).show_ui(ui, |ui| {
+                    for (m, look) in choices {
+                        let Some(c) = all.get(m as usize) else { continue };
+                        if ui.selectable_label(lobby.my_car == c.id && lobby.my_look == look, look_name(m, &look)).clicked() {
+                            (lobby.my_car, lobby.my_look) = (c.id.clone(), look);
+                        }
                     }
                 });
             });
+            if lobby.info.teams {
+                ui.label(big("Équipe :", 18.0));
+                ui.add_enabled_ui(!lobby.info.playing, |ui| {
+                    egui::ComboBox::from_id_salt("lobby_team").width(130.0).selected_text(big(team_wish_name(lobby.my_team), 18.0)).show_ui(ui, |ui| {
+                        for wish in 0..=2 {
+                            ui.selectable_value(&mut lobby.my_team, wish, team_wish_name(wish));
+                        }
+                    });
+                });
+            }
             if !is_host {
                 let label = if lobby.my_ready { "☑ Prêt" } else { "☐ Prêt" };
                 if ui.add_enabled(lobby.content_ready(), egui::Button::new(big(label, 20.0))).clicked() {

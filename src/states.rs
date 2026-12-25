@@ -27,4 +27,8 @@ pub(crate) enum AppState {
     Join,
     /// Salle d'attente d'une partie en réseau
     Lobby,
+    /// Garage : personnaliser ses voitures
+    Garage,
+    /// Multijoueur local : nombre de joueurs, manettes, voitures, réglages
+    LocalLobby,
 }

@@ -202,7 +202,7 @@ pub(crate) struct SmokeMaker<'w, 's> {
     fx: Res<'w, FxAssets>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
     balls: Local<'s, HashMap<[u8; 4], Handle<StandardMaterial>>>,
-    eyes: Query<'w, 's, &'static GlobalTransform, (With<Camera3d>, Without<crate::world::station_lights::MirrorCamera>)>,
+    eyes: Query<'w, 's, &'static GlobalTransform, (With<Camera3d>, With<PlayerView>)>,
     pub(crate) seed: Local<'s, u32>,
 }
 
@@ -211,7 +211,7 @@ impl SmokeMaker<'_, '_> {
     pub(crate) fn puff(&mut self, kind: SmokeKind, pos: Vec3, vel: Vec3, power: f32) {
         let l = look(kind);
         // (trop loin pour qu'on la voie : on s'épargne le calcul)
-        if power <= 0.0 || self.eyes.iter().next().is_some_and(|e| e.translation().distance(pos) > FUMI_RANGE.get()) {
+        if power <= 0.0 || (!self.eyes.is_empty() && self.eyes.iter().all(|e| e.translation().distance(pos) > FUMI_RANGE.get())) {
             return;
         }
         match self.graphics.smoke {

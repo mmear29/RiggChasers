@@ -197,7 +197,7 @@ pub(crate) enum PadStyle {
 
 impl PadStyle {
     /// Devine la famille d'après le nom et le fabricant annoncés par la manette
-    fn guess(name: &str, vendor: Option<u16>) -> PadStyle {
+    pub(crate) fn guess(name: &str, vendor: Option<u16>) -> PadStyle {
         let n = name.to_lowercase();
         if vendor == Some(0x054C) || ["dualsense", "dualshock", "playstation", "ps4", "ps5", "ps3", "sony"].iter().any(|w| n.contains(w)) {
             PadStyle::PlayStation
@@ -547,6 +547,8 @@ pub(crate) struct Actions {
     pub(crate) pad_back: bool,
     /// Menus : direction choisie à la croix ou au stick (une fois, puis en répétition)
     pub(crate) pad_nav: IVec2,
+    /// Répétition de cette direction : laquelle, et prochaine fois (s)
+    repeat: (IVec2, f32),
 }
 
 impl Actions {
@@ -567,6 +569,103 @@ fn shape(v: f32, dead: f32, curve: f32) -> f32 {
     (((a - dead) / (1.0 - dead).max(0.01)).min(1.0)).powf(curve) * v.signum()
 }
 
+impl Actions {
+    fn clear(&mut self) {
+        *self = Actions { held: self.held, repeat: self.repeat, ..default() };
+    }
+
+    /// Clavier et souris (`scroll` : molette de cette image)
+    pub(crate) fn read_keyboard(&mut self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>, scroll: f32, controls: &Controls) {
+        self.clear();
+        self.held = [false; ACTIONS.len()];
+        for (i, slots) in controls.keyboard.iter().enumerate() {
+            for s in slots.iter().flatten() {
+                let (h, j) = match s {
+                    KbInput::Key(k) => (keys.pressed(*k), keys.just_pressed(*k)),
+                    KbInput::Mouse(m) => (mouse.pressed(*m), mouse.just_pressed(*m)),
+                    KbInput::WheelUp => (scroll > 0.0, scroll > 0.0),
+                    KbInput::WheelDown => (scroll < 0.0, scroll < 0.0),
+                };
+                self.held[i] |= h;
+                self.just[i] |= j;
+            }
+        }
+        self.steer = self.held(Action::SteerLeft) as i32 as f32 - self.held(Action::SteerRight) as i32 as f32;
+    }
+
+    /// Une manette (absente : tout est relâché)
+    pub(crate) fn read_pad(&mut self, pad: Option<&Gamepad>, controls: &Controls, now: f32) {
+        self.clear();
+        let prev = std::mem::replace(&mut self.held, [false; ACTIONS.len()]);
+        let Some(pad) = pad else { return };
+        let thr = controls.trigger_threshold;
+        let down = |b: GamepadButton| pad.pressed(b) || pad.get(b).unwrap_or(0.0) >= thr;
+        for (i, slots) in controls.pad.iter().enumerate() {
+            let mut tapped = false;
+            for b in slots.iter().flatten() {
+                self.held[i] |= down(*b);
+                // (appui et relâchement dans la même image : compte quand même)
+                tapped |= pad.just_pressed(*b);
+            }
+            self.just[i] = (self.held[i] && !prev[i]) || tapped;
+        }
+        let stick = shape(pad.get(GamepadAxis::LeftStickX).unwrap_or(0.0), controls.deadzone, controls.steer_curve);
+        let digital = self.held(Action::SteerLeft) as i32 as f32 - self.held(Action::SteerRight) as i32 as f32;
+        // (stick vers la droite = x positif = direction négative)
+        self.steer = (digital - stick).clamp(-1.0, 1.0);
+        let cx = shape(pad.get(GamepadAxis::RightStickX).unwrap_or(0.0), controls.deadzone, 1.0);
+        let cy = shape(pad.get(GamepadAxis::RightStickY).unwrap_or(0.0), controls.deadzone, 1.0);
+        self.camera = Vec2::new(cx, if controls.invert_camera_y { -cy } else { cy });
+        self.pad_menu = pad.just_pressed(GamepadButton::Start);
+        self.pad_confirm = pad.just_pressed(GamepadButton::South);
+        self.pad_back = pad.just_pressed(GamepadButton::East);
+        // navigation dans les menus : croix ou stick gauche, avec répétition
+        let ls = pad.left_stick();
+        let mut dir = IVec2::ZERO;
+        if pad.pressed(GamepadButton::DPadUp) || ls.y > 0.6 {
+            dir.y = 1;
+        } else if pad.pressed(GamepadButton::DPadDown) || ls.y < -0.6 {
+            dir.y = -1;
+        } else if pad.pressed(GamepadButton::DPadLeft) || ls.x < -0.6 {
+            dir.x = -1;
+        } else if pad.pressed(GamepadButton::DPadRight) || ls.x > 0.6 {
+            dir.x = 1;
+        }
+        // (un appui bref sur la croix compte même s'il est déjà relâché)
+        let tap = [(GamepadButton::DPadUp, IVec2::Y), (GamepadButton::DPadDown, IVec2::NEG_Y), (GamepadButton::DPadLeft, IVec2::NEG_X), (GamepadButton::DPadRight, IVec2::X)]
+            .into_iter()
+            .find(|(b, _)| pad.just_pressed(*b))
+            .map(|(_, d)| d);
+        if let Some(d) = tap {
+            self.pad_nav = d;
+            self.repeat = (d, now + 0.35);
+        } else if dir == IVec2::ZERO {
+            self.repeat = (IVec2::ZERO, 0.0);
+        } else if dir != self.repeat.0 {
+            self.pad_nav = dir;
+            self.repeat = (dir, now + 0.35);
+        } else if now >= self.repeat.1 {
+            self.pad_nav = dir;
+            self.repeat.1 = now + 0.12;
+        }
+    }
+
+    /// Menus : oublie les boutons de cette image
+    pub(crate) fn forget_menu(&mut self) {
+        (self.pad_menu, self.pad_confirm, self.pad_back, self.pad_nav) = (false, false, false, IVec2::ZERO);
+    }
+
+    /// Menus : ajoute les boutons d'une autre manette (multijoueur local)
+    pub(crate) fn borrow_menu(&mut self, other: &Actions) {
+        self.pad_menu |= other.pad_menu;
+        self.pad_confirm |= other.pad_confirm;
+        self.pad_back |= other.pad_back;
+        if self.pad_nav == IVec2::ZERO {
+            self.pad_nav = other.pad_nav;
+        }
+    }
+}
+
 /// Lit l'appareil choisi et remplit les actions
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn read_actions(
@@ -578,93 +677,12 @@ pub(crate) fn read_actions(
     controls: Res<Controls>,
     mut out: ResMut<Actions>,
     time: Res<Time<Real>>,
-    mut nav_repeat: Local<(IVec2, f32)>,
 ) {
     let scroll: f32 = wheel.read().map(|e| e.y).sum();
-    let prev = out.held;
-    let mut held = [false; ACTIONS.len()];
-    let mut just = [false; ACTIONS.len()];
-    out.steer = 0.0;
-    out.camera = Vec2::ZERO;
-    out.pad_menu = false;
-    out.pad_confirm = false;
-    out.pad_back = false;
-    out.pad_nav = IVec2::ZERO;
-    let pad = active.entity.and_then(|e| pads.get(e).ok());
     match controls.device {
-        InputDevice::KeyboardMouse => {
-            for (i, slots) in controls.keyboard.iter().enumerate() {
-                for s in slots.iter().flatten() {
-                    let (h, j) = match s {
-                        KbInput::Key(k) => (keys.pressed(*k), keys.just_pressed(*k)),
-                        KbInput::Mouse(m) => (mouse.pressed(*m), mouse.just_pressed(*m)),
-                        KbInput::WheelUp => (scroll > 0.0, scroll > 0.0),
-                        KbInput::WheelDown => (scroll < 0.0, scroll < 0.0),
-                    };
-                    held[i] |= h;
-                    just[i] |= j;
-                }
-            }
-            out.steer = held[Action::SteerLeft.index()] as i32 as f32 - held[Action::SteerRight.index()] as i32 as f32;
-        }
-        InputDevice::Gamepad => {
-            if let Some(pad) = pad {
-                let thr = controls.trigger_threshold;
-                let down = |b: GamepadButton| pad.pressed(b) || pad.get(b).unwrap_or(0.0) >= thr;
-                for (i, slots) in controls.pad.iter().enumerate() {
-                    let mut tapped = false;
-                    for b in slots.iter().flatten() {
-                        held[i] |= down(*b);
-                        // (appui et relâchement dans la même image : compte quand même)
-                        tapped |= pad.just_pressed(*b);
-                    }
-                    just[i] = (held[i] && !prev[i]) || tapped;
-                }
-                let stick = shape(pad.get(GamepadAxis::LeftStickX).unwrap_or(0.0), controls.deadzone, controls.steer_curve);
-                let digital = held[Action::SteerLeft.index()] as i32 as f32 - held[Action::SteerRight.index()] as i32 as f32;
-                // (stick vers la droite = x positif = direction négative)
-                out.steer = (digital - stick).clamp(-1.0, 1.0);
-                let cx = shape(pad.get(GamepadAxis::RightStickX).unwrap_or(0.0), controls.deadzone, 1.0);
-                let cy = shape(pad.get(GamepadAxis::RightStickY).unwrap_or(0.0), controls.deadzone, 1.0);
-                out.camera = Vec2::new(cx, if controls.invert_camera_y { -cy } else { cy });
-                out.pad_menu = pad.just_pressed(GamepadButton::Start);
-                out.pad_confirm = pad.just_pressed(GamepadButton::South);
-                out.pad_back = pad.just_pressed(GamepadButton::East);
-                // navigation dans les menus : croix ou stick gauche, avec répétition
-                let ls = pad.left_stick();
-                let mut dir = IVec2::ZERO;
-                if pad.pressed(GamepadButton::DPadUp) || ls.y > 0.6 {
-                    dir.y = 1;
-                } else if pad.pressed(GamepadButton::DPadDown) || ls.y < -0.6 {
-                    dir.y = -1;
-                } else if pad.pressed(GamepadButton::DPadLeft) || ls.x < -0.6 {
-                    dir.x = -1;
-                } else if pad.pressed(GamepadButton::DPadRight) || ls.x > 0.6 {
-                    dir.x = 1;
-                }
-                // (un appui bref sur la croix compte même s'il est déjà relâché)
-                let tap = [(GamepadButton::DPadUp, IVec2::Y), (GamepadButton::DPadDown, IVec2::NEG_Y), (GamepadButton::DPadLeft, IVec2::NEG_X), (GamepadButton::DPadRight, IVec2::X)]
-                    .into_iter()
-                    .find(|(b, _)| pad.just_pressed(*b))
-                    .map(|(_, d)| d);
-                let now = time.elapsed_secs();
-                if let Some(d) = tap {
-                    out.pad_nav = d;
-                    *nav_repeat = (d, now + 0.35);
-                } else if dir == IVec2::ZERO {
-                    *nav_repeat = (IVec2::ZERO, 0.0);
-                } else if dir != nav_repeat.0 {
-                    out.pad_nav = dir;
-                    *nav_repeat = (dir, now + 0.35);
-                } else if now >= nav_repeat.1 {
-                    out.pad_nav = dir;
-                    nav_repeat.1 = now + 0.12;
-                }
-            }
-        }
+        InputDevice::KeyboardMouse => out.read_keyboard(&keys, &mouse, scroll, &controls),
+        InputDevice::Gamepad => out.read_pad(active.entity.and_then(|e| pads.get(e).ok()), &controls, time.elapsed_secs()),
     }
-    out.held = held;
-    out.just = just;
 }
 
 // ───────────── Vibrations ─────────────
@@ -674,34 +692,41 @@ pub(crate) fn read_actions(
 pub(crate) fn rumble_on_damage(
     controls: Res<Controls>,
     active: Res<ActivePad>,
+    play: Res<LocalPlay>,
     direct: Query<(), With<DirectPad>>,
-    cars: Query<&Health, With<LocalCar>>,
-    mut last: Local<Option<i32>>,
+    cars: Query<(&Seat, &Health)>,
+    mut last: Local<[Option<i32>; MAX_SEATS]>,
     mut rumble: EventWriter<GamepadRumbleRequest>,
     mut sony: EventWriter<PadRumble>,
 ) {
-    let Ok(health) = cars.get_single() else {
-        *last = None;
-        return;
-    };
-    let hp = health.hp;
-    let lost = last.map_or(0, |l| l - hp);
-    *last = Some(hp);
-    if lost <= 0 || !controls.rumble || controls.device != InputDevice::Gamepad {
-        return;
-    }
-    let Some(gamepad) = active.entity else { return };
-    let k = (lost as f32 / 20.0).clamp(0.2, 1.0) * controls.rumble_strength;
-    let (strong, weak) = (k, (k * 1.3).min(1.0));
-    let duration = Duration::from_millis((120.0 + 280.0 * k) as u64);
-    // les manettes PlayStation ont leur propre système, les autres celui de Bevy
-    sony.send(PadRumble { gamepad, duration, strong, weak });
-    if !direct.contains(gamepad) {
-        rumble.send(GamepadRumbleRequest::Add {
-            gamepad,
-            duration,
-            intensity: GamepadRumbleIntensity { strong_motor: strong, weak_motor: weak },
-        });
+    for (n, last) in last.iter_mut().enumerate() {
+        let hp = cars.iter().find(|(s, _)| s.0 as usize == n).map(|(_, h)| h.hp);
+        let lost = last.zip(hp).map_or(0, |(l, hp)| l - hp);
+        *last = hp;
+        let controls = play.seats.get(n).map_or(&*controls, |s| &s.controls);
+        if lost <= 0 || !controls.rumble {
+            continue;
+        }
+        let pad = match play.seats.get(n) {
+            Some(seat) => match seat.device {
+                Some(LocalDevice::Pad(e)) => Some(e),
+                _ => None,
+            },
+            None => active.entity.filter(|_| controls.device == InputDevice::Gamepad),
+        };
+        let Some(gamepad) = pad else { continue };
+        let k = (lost as f32 / 20.0).clamp(0.2, 1.0) * controls.rumble_strength;
+        let (strong, weak) = (k, (k * 1.3).min(1.0));
+        let duration = Duration::from_millis((120.0 + 280.0 * k) as u64);
+        // les manettes PlayStation ont leur propre système, les autres celui de Bevy
+        sony.send(PadRumble { gamepad, duration, strong, weak });
+        if !direct.contains(gamepad) {
+            rumble.send(GamepadRumbleRequest::Add {
+                gamepad,
+                duration,
+                intensity: GamepadRumbleIntensity { strong_motor: strong, weak_motor: weak },
+            });
+        }
     }
 }
 
@@ -738,6 +763,7 @@ impl Rebinding {
 pub(crate) fn capture_rebinding(
     mut rebinding: ResMut<Rebinding>,
     mut controls: ResMut<Controls>,
+    mut play: ResMut<LocalPlay>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut wheel: EventReader<MouseWheel>,
@@ -757,12 +783,18 @@ pub(crate) fn capture_rebinding(
         return;
     }
     if !pad && (keys.just_pressed(KeyCode::Backspace) || keys.just_pressed(KeyCode::Delete)) {
-        controls.bind_keyboard(action, slot, None);
-        controls.save();
+        play.edit_controls(&mut controls, |c| c.bind_keyboard(action, slot, None));
         rebinding.waiting = None;
         return;
     }
-    let gp = active.entity.and_then(|e| pads.get(e).ok());
+    let own = match play.editing() {
+        Some(seat) => match seat.device {
+            Some(LocalDevice::Pad(e)) => Some(e),
+            _ => None,
+        },
+        None => active.entity,
+    };
+    let gp = own.and_then(|e| pads.get(e).ok());
     if pad && gp.is_some_and(|g| g.just_pressed(GamepadButton::Start)) {
         rebinding.waiting = None;
         return;
@@ -777,9 +809,9 @@ pub(crate) fn capture_rebinding(
     }
     if pad {
         if keys.just_pressed(KeyCode::Backspace) || keys.just_pressed(KeyCode::Delete) {
-            controls.bind_pad(action, slot, None);
+            play.edit_controls(&mut controls, |c| c.bind_pad(action, slot, None));
         } else if let Some(b) = gp.and_then(|g| g.digital().get_just_pressed().copied().find(|b| pad_assignable(*b))) {
-            controls.bind_pad(action, slot, Some(b));
+            play.edit_controls(&mut controls, |c| c.bind_pad(action, slot, Some(b)));
         } else {
             return;
         }
@@ -798,9 +830,8 @@ pub(crate) fn capture_rebinding(
                 None
             });
         let Some(input) = input else { return };
-        controls.bind_keyboard(action, slot, Some(input));
+        play.edit_controls(&mut controls, |c| c.bind_keyboard(action, slot, Some(input)));
     }
-    controls.save();
     rebinding.waiting = None;
 }
 

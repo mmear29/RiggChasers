@@ -1,7 +1,8 @@
 //! Fichiers de config : un jeu de valeurs pour les réglages (voir
 //! `config/tuning.rs`), enregistré dans `assets/configs/<nom>.json`.
 //!
-//! - La config « Par défaut » est celle du code : elle n'est pas un fichier,
+//! - La config « Par défaut » est celle du code (depuis le 24/12/2026, les
+//!   valeurs de « CT3 Smokes ; roquettes ») : elle n'est pas un fichier,
 //!   on ne peut ni la modifier ni la supprimer.
 //! - Un fichier ne garde que les valeurs qui diffèrent de la config par
 //!   défaut : un réglage ajouté plus tard au jeu prend sa valeur par défaut.
@@ -16,13 +17,14 @@ use crate::config::tuning::knob_list;
 use crate::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 pub(crate) const CONFIG_FORMAT: &str = "ring_racers_config";
 pub(crate) const CONFIG_VERSION: u32 = 1;
 pub(crate) const CONFIGS_DIR: &str = "assets/configs";
 /// Nom affiché de la config du code
-pub(crate) const DEFAULT_CONFIG: &str = "Par défaut";
+pub(crate) const DEFAULT_CONFIG: &str = "Par défaut (CT3)";
 /// Config choisie pour les parties (gardée d'un lancement à l'autre)
 const CHOICE_FILE: &str = saves!("config_jeu.json");
 /// Taille maximale d'un fichier de config (aussi celle reçue de l'hôte)
@@ -288,6 +290,15 @@ pub(crate) fn selected_config_file() -> ConfigFile {
 /// Essai de circuit (éditeur) commencé ou fini
 pub(crate) fn set_testing(on: bool) {
     state().testing = on;
+    TESTING.store(on, Relaxed);
+}
+
+static TESTING: AtomicBool = AtomicBool::new(false);
+
+/// Partie de test (essai de circuit lancé de l'éditeur) ? Les touches et les
+/// options de test ne marchent que là.
+pub(crate) fn testing() -> bool {
+    TESTING.load(Relaxed)
 }
 
 /// Partie en réseau (joueur) : la config de l'hôte remplace la nôtre

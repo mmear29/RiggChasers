@@ -7,11 +7,13 @@
 //!   partie, prend des captures, mesure les images par seconde et se ferme.
 
 mod fuites;
+mod local;
+mod photo;
+mod reseau;
 mod simulation;
 
 use crate::ai::{Bot, MatchSetup};
 use crate::*;
-use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use simulation::env_or;
 
 /// Dossier des captures
@@ -49,6 +51,12 @@ fn windowed() {
             title: "Ring Racers (banc d'essai)".into(),
             present_mode: bevy::window::PresentMode::AutoNoVsync,
             resolution: (env_or("BANC_LARGEUR", 1280.0_f32), env_or("BANC_HAUTEUR", 720.0_f32)).into(),
+            // BANC_POSITION="x,y" : deux fenêtres côte à côte (cachée derrière
+            // une autre, écran éteint, une fenêtre tombe à une image par seconde)
+            position: std::env::var("BANC_POSITION")
+                .ok()
+                .and_then(|p| p.split_once(',').and_then(|(x, y)| Some(IVec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))))
+                .map_or(WindowPosition::Automatic, WindowPosition::At),
             ..default()
         }),
         ..default()
@@ -64,6 +72,14 @@ fn windowed() {
     .add_systems(Update, bench)
     .add_systems(PostUpdate, (fixed_camera, attached_camera).chain().before(bevy::transform::TransformSystem::TransformPropagate).before(crate::world::station_lights::update_mirror));
     sound(&mut app);
+    photo::plug(&mut app);
+    // BANC_RESEAU=hote ou joueur : partie en réseau entre deux jeux de ce PC
+    if std::env::var("BANC_RESEAU").is_ok() {
+        app.add_systems(Update, reseau::network_match);
+    }
+    if std::env::var("BANC_PHOTOS").is_ok() {
+        app.add_systems(Update, photo::timed);
+    }
     // BANC_SANS_HUD=1 : images sans aucune information à l'écran
     if env_or("BANC_SANS_HUD", 0u8) == 1 {
         app.add_systems(PostUpdate, no_hud.before(bevy::render::view::VisibilitySystems::VisibilityPropagate));
@@ -103,6 +119,14 @@ fn windowed() {
     if env_or("BANC_FUMEE", 0u8) == 1 {
         app.add_systems(Update, simulation::smoke_script.after(GameSet::NetReceive).before(GameSet::Items));
     }
+    // BANC_LOCAL="joueurs[,PNJ]" : multijoueur local avec de fausses manettes
+    if std::env::var("BANC_LOCAL").is_ok() {
+        app.add_systems(Update, local::local_match);
+    }
+    // BANC_GARAGE="modèle,couleurs(9),vitres,chapeau" : écran Garage avec cette voiture
+    if std::env::var("BANC_GARAGE").is_ok() {
+        app.add_systems(Update, garage_screen);
+    }
     // SIM_PLAYER=drive : la voiture du joueur roule toute seule
     if std::env::var("SIM_PLAYER").is_ok() {
         app.add_systems(Update, simulation::sim_player.in_set(GameSet::Input).after(keyboard_controls));
@@ -113,7 +137,6 @@ fn windowed() {
 /// Lance la partie, mesure et capture, puis quitte
 #[allow(clippy::too_many_arguments)]
 fn bench(
-    mut commands: Commands,
     field: Res<crate::fx::smoke_field::SmokeField>,
     mut frame: Local<u32>,
     mut playing: Local<Option<Instant>>,
@@ -147,7 +170,7 @@ fn bench(
         };
         *graphics = g;
     }
-    if *frame == 5 {
+    if *frame == 5 && ["BANC_GARAGE", "BANC_LOCAL", "BANC_RESEAU"].iter().all(|v| std::env::var(v).is_err()) {
         let model = env_or("BANC_VOITURE", 1u8).min(car_count().saturating_sub(1));
         choice.0 = Some(model);
         net.enabled = false;
@@ -192,8 +215,7 @@ fn bench(
     if let Some(i) = shots.iter().position(|s| t >= *s) {
         let at = shots.remove(i);
         let file = format!("{SHOTS_DIR}/{}_{at}s.png", env_or("BANC_NOM", "capture".to_string()));
-        println!("CAPTURE {file}");
-        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+        photo::take(file);
         return;
     }
     // (les premières secondes, le jeu charge et compile ses shaders)
@@ -214,8 +236,58 @@ fn bench(
     }
 }
 
+/// BANC_GARAGE="modèle,caisse,capot,porte g,porte d,pare-chocs av,ar,pare-brise,vitres,pot,vitres pleines,chapeau"
+/// (0 pour ce qui ne change pas ; plusieurs voitures séparées par « ; » :
+/// toutes enregistrées dans le garage du banc, la première affichée)
+/// BANC_GARAGE_TOUR=s : passe à la voiture suivante toutes les s secondes
+fn garage_screen(
+    mut frame: Local<u32>,
+    mut garage: ResMut<Garage>,
+    mut next: ResMut<NextState<AppState>>,
+    (time, mut edit): (Res<Time<Real>>, ResMut<crate::ui::garage::GarageEdit>),
+    mut buttons: Query<(&crate::ui::garage::GarageAction, &mut Interaction)>,
+) {
+    *frame += 1;
+    // BANC_GARAGE_CLIC=1 : peint en turquoise, met la couronne, enregistre, puis relit le fichier
+    if env_or("BANC_GARAGE_CLIC", 0u8) == 1 {
+        use crate::ui::garage::GarageAction as A;
+        let wanted = match *frame {
+            200 => Some(A::Color(5)),
+            220 => Some(A::Hat(6)),
+            240 => Some(A::Save),
+            _ => None,
+        };
+        for (action, mut state) in &mut buttons {
+            if wanted == Some(*action) {
+                *state = Interaction::Pressed;
+            }
+        }
+        if *frame == 260 {
+            println!("GARAGE enregistré : {:?}", Garage::load().cars[0]);
+        }
+    }
+    let tour: f32 = env_or("BANC_GARAGE_TOUR", 0.0);
+    if *frame > 20 && tour > 0.0 {
+        let slot = ((time.elapsed_secs() - 5.0).max(0.0) / tour) as usize % GARAGE_SLOTS;
+        if slot != edit.slot {
+            edit.open(&garage, slot);
+        }
+    }
+    if *frame != 8 {
+        return;
+    }
+    *garage = Garage::load();
+    for (slot, text) in env_or("BANC_GARAGE", String::new()).split(';').enumerate().take(GARAGE_SLOTS) {
+        let v: Vec<u8> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        let Ok(look) = <PackedLook>::try_from(v.get(1..).unwrap_or(&[])) else { continue };
+        garage.cars[slot] = Some(SavedCar::new(v[0], CarLook::unpack(look)));
+    }
+    // (BANC_ECRAN=voitures : l'écran de choix à la place)
+    next.set(if env_or("BANC_ECRAN", String::new()) == "voitures" { AppState::CarSelect } else { AppState::Garage });
+}
+
 /// BANC_CAMERA="x,y,z,x,y,z" : caméra fixe (position, puis point visé)
-fn fixed_camera(mut cameras: Query<&mut Transform, (With<Camera3d>, Without<crate::world::station_lights::MirrorCamera>)>) {
+fn fixed_camera(mut cameras: Query<&mut Transform, (With<Camera3d>, With<PlayerView>)>) {
     let Ok(s) = std::env::var("BANC_CAMERA") else { return };
     let v: Vec<f32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
     if v.len() != 6 {
@@ -230,7 +302,7 @@ fn fixed_camera(mut cameras: Query<&mut Transform, (With<Camera3d>, Without<crat
 /// camion), avec le point visé, dans son repère (avant = -z). BANC_PV=n : PV
 /// de notre voiture, tenus pendant tout l'essai.
 fn attached_camera(
-    mut cameras: Query<&mut Transform, (With<Camera3d>, Without<crate::world::station_lights::MirrorCamera>)>,
+    mut cameras: Query<&mut Transform, (With<Camera3d>, With<PlayerView>)>,
     mut me: Query<(&Transform, &mut Health), (With<LocalCar>, Without<Camera3d>)>,
     truck: Query<&Transform, (With<Truck>, Without<Camera3d>)>,
     time: Res<Time<Real>>,
@@ -262,7 +334,7 @@ fn attached_camera(
 
 /// BANC_SAUT=n : n captures, tous les dixièmes de seconde, dès que le camion
 /// attaque une montée (noms : <BANC_NOM>_saut0, 1, 2...)
-fn jump_shots(mut commands: Commands, time: Res<Time>, trucks: Query<&Truck>, mut state: Local<Option<(f32, u32)>>) {
+fn jump_shots(time: Res<Time>, trucks: Query<&Truck>, mut state: Local<Option<(f32, u32)>>) {
     let Ok(truck) = trucks.get_single() else { return };
     if state.is_none() && truck.slope > TRUCK_SOOT_SLOPE.get() {
         println!("SAUT à {:.1} s", time.elapsed_secs());
@@ -271,7 +343,7 @@ fn jump_shots(mut commands: Commands, time: Res<Time>, trucks: Query<&Truck>, mu
     let Some((start, n)) = state.as_mut() else { return };
     if *n < env_or("BANC_SAUT", 0u32) && time.elapsed_secs() >= *start + *n as f32 * 0.1 {
         let file = format!("{SHOTS_DIR}/{}_saut{n}.png", env_or("BANC_NOM", "capture".to_string()));
-        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+        photo::take(file);
         *n += 1;
     }
 }
@@ -287,6 +359,7 @@ fn keys(
     mut me: Query<(&mut VehicleControls, &mut Inventory, &ActiveEffects, &mut Transform), With<LocalCar>>,
     mut event: ResMut<TruckEvent>,
     mut rockets: Local<f32>,
+    mut game: ResMut<TeamGame>,
 ) {
     if *state.get() != AppState::Playing {
         return;
@@ -327,6 +400,13 @@ fn keys(
                         c.select = Some(if k == "huile" { ItemKind::Oil } else { ItemKind::Rocket });
                         c.use_item = true;
                     }
+                    // foot : la balle arrive dans notre sac ; puis on la choisit ; puis on tire
+                    "balle" => {
+                        game.ball.phase = crate::teams::ball::BallPhase::Carried;
+                        game.ball.holder = 0;
+                    }
+                    "choisirballe" => c.select = Some(ItemKind::Ball),
+                    "tirballe" => c.use_item = true,
                     "boost" if fx.boost.is_none() => {
                         inv.booster = inv.booster.max(1);
                         c.select = Some(ItemKind::Booster);

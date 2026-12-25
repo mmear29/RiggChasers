@@ -86,12 +86,45 @@ impl Plugin for AiPlugin {
     }
 }
 
-fn seed_from_clock() -> u32 {
+pub(crate) fn seed_from_clock() -> u32 {
     let n = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.subsec_nanos() ^ (d.as_secs() as u32).wrapping_mul(2_654_435_761))
         .unwrap_or(12345);
     n | 1
+}
+
+/// Une voiture simulée ici (PNJ, joueur local 2 à 4), à sa place sur la grille
+#[allow(clippy::too_many_arguments)]
+fn spawn_racer(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    models: &CarModels,
+    sounds: &CarSounds,
+    model: u8,
+    look: CarLook,
+    slot: u8,
+) -> Entity {
+    let (pos, yaw) = start_slot(slot);
+    let at = Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(yaw));
+    let (entity, body) = spawn_car(commands, meshes, materials, models, model, (look, slot), at, true);
+    let voice = CarVoice::spawn(commands, sounds);
+    commands.entity(entity).insert((
+        DrivenCar::new(slot, body),
+        VehicleBody::new(yaw),
+        VehicleControls::default(),
+        Health::default(),
+        Lives::default(),
+        Inventory::default(),
+        ActiveEffects::default(),
+        RaceProgress::default(),
+        SkidTrail::default(),
+        CarAudioState::default(),
+        RearWheelSpin::default(),
+        voice,
+    ));
+    entity
 }
 
 /// Crée et retire les PNJ : à chaque nouvelle partie (et quand un PNJ n'a
@@ -100,18 +133,19 @@ fn seed_from_clock() -> u32 {
 pub(crate) fn manage_bots(
     mut commands: Commands,
     mut setup: ResMut<MatchSetup>,
-    mut net: ResMut<Net>,
+    (mut net, play): (ResMut<Net>, Res<LocalPlay>),
     models: Res<CarModels>,
     sounds: Res<CarSounds>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    bots: Query<(Entity, &DrivenCar, &CarVoice), With<Bot>>,
+    bots: Query<(Entity, &DrivenCar, &CarVoice, Has<Guest>), Or<(With<Bot>, With<Guest>)>>,
     leftovers: Query<(Entity, Option<&DebrisOwner>, Option<&LooseVoxel>)>,
     mut last_epoch: Local<u32>,
 ) {
     let new_match = setup.epoch != *last_epoch;
-    for (e, driven, voice) in &bots {
-        if new_match || driven.out {
+    for (e, driven, voice, guest) in &bots {
+        // (un joueur local éliminé garde sa voiture, cachée : il a encore sa place)
+        if new_match || (driven.out && !guest) {
             if driven.out && !new_match {
                 setup.eliminated += 1;
             }
@@ -130,6 +164,13 @@ pub(crate) fn manage_bots(
         return;
     }
     *last_epoch = setup.epoch;
+    // les invités du multijoueur local, à côté du joueur 1
+    if setup.in_match {
+        for (k, seat) in play.seats.iter().enumerate().skip(1) {
+            let e = spawn_racer(&mut commands, &mut meshes, &mut materials, &models, &sounds, seat.model, seat.look, k as u8);
+            commands.entity(e).insert((Guest, Seat(k as u8)));
+        }
+    }
     // PNJ en solo, ou chez l'hôte d'une partie en réseau (il les simule et
     // envoie leurs positions à tous, comme pour un joueur)
     if !(setup.in_match && setup.npc) || (net.enabled && !matches!(net.role, Role::Host)) {
@@ -139,39 +180,14 @@ pub(crate) fn manage_bots(
     let mut seed = (setup.seed.unwrap_or_else(seed_from_clock) | 1).wrapping_mul(2_654_435_761) | 1;
     bot_rand(&mut seed);
     // (en réseau, après les places des joueurs)
-    let first_slot = if net.enabled { MAX_PLAYERS as u8 } else { net.my_index.unwrap_or(0) + 1 };
+    let first_slot = if net.enabled { MAX_PLAYERS as u8 } else if play.on() { play.seats.len() as u8 } else { net.my_index.unwrap_or(0) + 1 };
     // prénoms tirés au sort, tous différents
     let mut names: Vec<&str> = BOT_NAMES.to_vec();
     for k in 0..setup.bots {
         let slot = first_slot + k;
         // voiture tirée au sort
         let model = (bot_rand(&mut seed) * car_count() as f32) as u8 % car_count().max(1);
-        let (pos, yaw) = start_slot(slot);
-        let (entity, body) = spawn_car(
-            &mut commands,
-            &mut meshes,
-            &mut materials,
-            &models,
-            model,
-            color_for(slot),
-            Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(yaw)),
-            true,
-        );
-        let voice = CarVoice::spawn(&mut commands, &sounds);
-        commands.entity(entity).insert((
-            DrivenCar::new(slot, body),
-            VehicleBody::new(yaw),
-            VehicleControls::default(),
-            Health::default(),
-            Lives::default(),
-            Inventory::default(),
-            ActiveEffects::default(),
-            RaceProgress::default(),
-            SkidTrail::default(),
-            CarAudioState::default(),
-            RearWheelSpin::default(),
-            voice,
-        ));
+        let entity = spawn_racer(&mut commands, &mut meshes, &mut materials, &models, &sounds, model, CarLook::default(), slot);
         commands.entity(entity).insert(Bot {
             profile: BotProfile::new(setup.difficulty),
             brain: BotBrain::new(seed.wrapping_add(k as u32 * 7919)),
@@ -190,12 +206,12 @@ pub(crate) fn bot_think(
     screen: Res<State<AppState>>,
     settings_return: Res<SettingsReturn>,
     cars: Query<(Entity, &Transform, &VehicleBody, &Health, &DrivenCar, Option<&ActiveEffects>)>,
-    remote: Query<(Entity, &Transform, &RemoteMotion, &CarStatus), With<RemoteCar>>,
+    remote: Query<(Entity, &Transform, &RemoteMotion, &CarStatus, &RemoteCar)>,
     loose: Query<(&Transform, &LooseVoxel), Without<Trailing>>,
     trailing: Query<&LooseVoxel, With<Trailing>>,
     mut bots: Query<(Entity, &mut Bot, &mut VehicleControls, &Inventory, &RaceProgress, &ActiveEffects)>,
     settings: Res<Settings>,
-    smoke: Res<crate::fx::smoke_field::SmokeField>,
+    (smoke, game): (Res<crate::fx::smoke_field::SmokeField>, Res<TeamGame>),
 ) {
     if bots.is_empty() {
         return;
@@ -207,7 +223,9 @@ pub(crate) fn bot_think(
     }
     // ── La photo du monde ──
     let truck = ground.obstacles.first().map(TruckView::from_obstacle);
-    let mut world = Perception { truck, ..default() };
+    let win = active_mode().rules.win;
+    let ball = (win == WinRule::Goals && game.ball.phase == crate::teams::ball::BallPhase::Free).then(|| game.ball.pos.xz());
+    let mut world = Perception { truck, win: Some(win), ball, ..default() };
     for (entity, tf, body, health, driven, effects) in &cars {
         if driven.out || driven.placed_as.is_none() {
             continue;
@@ -215,6 +233,8 @@ pub(crate) fn bot_think(
         let (on_truck, on_bed) = truck_contact(truck.as_ref(), &ground, tf.translation);
         world.cars.push(CarView {
             entity,
+            team: game.team(driven.slot),
+            has_ball: game.carrier() == Some(driven.slot),
             pos2: tf.translation.xz(),
             vel2: body.vel.xz(),
             fwd: body.forward().xz().normalize_or_zero(),
@@ -228,11 +248,13 @@ pub(crate) fn bot_think(
             on_bed,
         });
     }
-    for (entity, tf, motion, status) in &remote {
+    for (entity, tf, motion, status, car) in &remote {
         let (on_truck, on_bed) = truck_contact(truck.as_ref(), &ground, tf.translation);
         let fwd = (tf.rotation * Vec3::NEG_Z).xz().normalize_or_zero();
         world.cars.push(CarView {
             entity,
+            team: game.team(car.index),
+            has_ball: game.carrier() == Some(car.index),
             pos2: tf.translation.xz(),
             vel2: motion.vel,
             fwd,
@@ -254,7 +276,7 @@ pub(crate) fn bot_think(
     // ── Chaque PNJ décide ──
     for (entity, mut bot, mut controls, inv, race, effects) in &mut bots {
         // Option de test « figer les PNJ » : il ne fait plus rien
-        if settings.freeze_npcs {
+        if settings.freeze_npcs && testing() {
             *controls = VehicleControls { handbrake: true, ..default() };
             continue;
         }

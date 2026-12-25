@@ -46,6 +46,9 @@ pub(crate) struct CarDef {
     /// Pot d'échappement (absent : placé d'après la carrosserie)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) exhaust: Option<ExhaustDef>,
+    /// Où se pose le chapeau (absent : au milieu du toit)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) hat: Option<[f32; 3]>,
 }
 
 /// Pot d'échappement : une sortie de chaque côté (±x), ou une seule au milieu
@@ -210,7 +213,15 @@ impl CarDef {
             e.z = e.z.clamp(0.0, self.body.rear + 0.05);
             e.size = e.size.clamp(0.05, 0.2);
         }
+        if let Some(h) = &mut self.hat {
+            *h = [h[0].clamp(-1.0, 1.0), h[1].clamp(0.3, 2.5), h[2].clamp(-2.5, 2.5)];
+        }
         self
+    }
+
+    /// Dessous du chapeau (repère de la voiture)
+    pub(crate) fn hat_place(&self) -> Vec3 {
+        self.hat.map_or(Vec3::new(0.0, self.roof.top, (self.roof.front + self.roof.rear) * 0.5), Vec3::from)
     }
 
     /// Pot d'échappement (à défaut : aux deux coins, en bas)
@@ -268,6 +279,7 @@ pub(crate) fn builtin_cars() -> Vec<CarDef> {
         rocket_style: rocket,
         lights: builtin_lights(id),
         exhaust: None,
+        hat: None,
     };
     let voxel = |prefix: &str, parts: [([f32; 3], [f32; 3]); 8]| CarModelKind::Voxel {
         prefix: prefix.into(),

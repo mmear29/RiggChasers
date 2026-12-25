@@ -380,7 +380,7 @@ pub(crate) fn light_stations(
 pub(crate) fn update_station_lamps(
     time: Res<Time<Real>>,
     graphics: Res<Graphics>,
-    cam: Query<&GlobalTransform, (With<Camera3d>, Without<MirrorCamera>)>,
+    cam: Query<&GlobalTransform, (With<Camera3d>, With<PlayerView>, Without<MirrorCamera>)>,
     mut lamps: Query<(&StationLamp, &GlobalTransform, &mut Visibility, Option<&mut PointLight>, Option<&mut SpotLight>)>,
     (mut glows, mut last): (ResMut<Assets<GlowMaterial>>, Local<Option<GlowParams>>),
 ) {
@@ -390,7 +390,7 @@ pub(crate) fn update_station_lamps(
             m.extension.params = params;
         }
     }
-    let Ok(cam) = cam.get_single() else { return };
+    let eyes: Vec<Vec3> = cam.iter().map(|t| t.translation()).collect();
     let low = graphics.quality() == Some(Quality::Basse);
     let t = time.elapsed_secs() * STATION_TWINKLE_SPEED.get();
     for (lamp, at, mut vis, point, spot) in &mut lamps {
@@ -408,7 +408,7 @@ pub(crate) fn update_station_lamps(
             LampKind::Window => (STATION_WINDOW_POWER.get(), STATION_WINDOW_COLOR.col()),
         };
         // qualité basse : seulement les néons et la vitrine
-        let on = power > 0.0 && pos.distance(cam.translation()) < STATION_LIGHT_DISTANCE.get() && (!low || matches!(lamp.0, LampKind::Neon | LampKind::Window));
+        let on = power > 0.0 && eyes.iter().any(|e| pos.distance(*e) < STATION_LIGHT_DISTANCE.get()) && (!low || matches!(lamp.0, LampKind::Neon | LampKind::Window));
         vis.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
         // (réglage en millions de lumens, comme les phares)
         if let Some(mut l) = point {
@@ -464,7 +464,7 @@ pub(crate) fn update_mirror(
     mut commands: Commands,
     time: Res<Time<Real>>,
     graphics: Res<Graphics>,
-    main: Query<(Entity, &Camera, &Transform, Has<RenderLayers>), (With<Camera3d>, Without<MirrorCamera>)>,
+    main: Query<(Entity, &Camera, &Transform, Has<RenderLayers>), (With<Camera3d>, With<PlayerView>, Without<MirrorCamera>)>,
     mut mirror: Query<(&mut Camera, &mut Transform, &mut Projection), With<MirrorCamera>>,
     stations: Query<&Transform, (With<StationEntity>, Without<MirrorCamera>, Without<Camera3d>)>,
     glasses: Query<(&Parent, &MeshMaterial3d<GlassMaterial>, &ViewVisibility), With<StationGlass>>,
@@ -472,26 +472,27 @@ pub(crate) fn update_mirror(
     mut wait: Local<f32>,
 ) {
     let (Some(mut materials), Some(mut images)) = (materials, images) else { return };
-    let Ok((main_e, main_cam, main_tf, layered)) = main.get_single() else { return };
     if glasses.is_empty() {
         for (mut cam, ..) in &mut mirror {
             cam.is_active = false;
         }
         return;
     }
-    // la caméra du joueur voit aussi les vitrines
-    if !layered {
-        commands.entity(main_e).insert(RenderLayers::from_layers(&[0, GLASS_LAYER]));
+    // les caméras des joueurs voient aussi les vitrines
+    for (e, ..) in main.iter().filter(|m| !m.3) {
+        commands.entity(e).insert(RenderLayers::from_layers(&[0, GLASS_LAYER]));
     }
     let Ok((mut cam, mut tf, mut proj)) = mirror.get_single_mut() else {
         commands.spawn((Camera3d::default(), Camera { is_active: false, order: -1, ..default() }, RenderLayers::layer(0), MirrorCamera));
         return;
     };
-    let wanted = main_cam.is_active && STATION_MIRROR.get() > 0.0 && graphics.quality() != Some(Quality::Basse);
+    let wanted = main.iter().any(|m| m.1.is_active) && STATION_MIRROR.get() > 0.0 && graphics.quality() != Some(Quality::Basse);
     let best = glasses
         .iter()
         .filter(|(.., seen)| wanted && seen.get())
-        .filter_map(|(parent, mat, _)| {
+        // (un seul reflet à la fois : pour le joueur le plus près d'une vitrine)
+        .flat_map(|(parent, mat, _)| main.iter().map(move |m| (parent, mat, m.2)))
+        .filter_map(|(parent, mat, main_tf)| {
             let station = *stations.get(parent.get()).ok()?;
             let eye = station.compute_affine().inverse().transform_point3(main_tf.translation);
             let far = eye.distance(Vec3::new(-1.0, 1.7, GLASS_Z));

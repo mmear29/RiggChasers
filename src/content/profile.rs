@@ -102,9 +102,9 @@ pub(crate) fn swap_car_keys(
     mut choice: ResMut<CarChoice>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut local: Query<(Entity, &PlayerProfile, &mut DrivenCar, &mut CarModel, &mut CarDamage, &mut Health), With<LocalCar>>,
+    mut local: Query<(Entity, &PlayerProfile, &mut DrivenCar, &mut CarModel, &mut CarDamage, &mut Health, &CarLook), With<LocalCar>>,
 ) {
-    let Ok((entity, profile, mut car, mut car_model, mut damage, mut health)) = local.get_single_mut() else { return };
+    let Ok((entity, profile, mut car, mut car_model, mut damage, mut health, look)) = local.get_single_mut() else { return };
     if !profile.powers().car_swap || health.dead || car.out {
         return;
     }
@@ -117,10 +117,10 @@ pub(crate) fn swap_car_keys(
     choice.0 = Some(model);
     *damage = CarDamage::default();
     *health = Health { immune: health.immune, ..Health::default() };
-    let color = color_for(net.my_index.unwrap_or(0));
+    let paint = (*look, net.my_index.unwrap_or(0));
     let mut body = Handle::default();
     commands.entity(entity).despawn_descendants().with_children(|p| {
-        body = car_visuals(p, &mut meshes, &mut materials, &models, model, color, true);
+        body = car_visuals(p, &mut meshes, &mut materials, &models, model, paint, true);
     });
     car.body = body;
     info!("Profil {} : voiture {}", profile.0.name(), car_def(model).name);

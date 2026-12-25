@@ -38,8 +38,6 @@ pub(crate) struct FxAssets {
     /// Réparation : éclair et étincelles quand un voxel se remet en place
     pub(crate) regen_flash_mat: Handle<StandardMaterial>,
     pub(crate) regen_spark_mat: Handle<StandardMaterial>,
-    /// Peinture de chaque modèle (0 = voiture d'origine, puis voxel)
-    pub(crate) chip_mats: Vec<Handle<StandardMaterial>>,
 }
 
 /// Une étincelle : petit éclat lumineux projeté, qui retombe et s'éteint

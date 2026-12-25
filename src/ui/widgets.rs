@@ -64,14 +64,23 @@ pub(crate) fn menu_title(p: &mut ChildBuilder, fonts: &HudFonts, text: &str, siz
     ));
 }
 
+/// Phrase sous toute la page (hors des colonnes) : sur une seule ligne
+pub(crate) fn menu_line(p: &mut ChildBuilder, fonts: &HudFonts, text: &str) {
+    note_of_width(p, fonts, text, 1100.0);
+}
+
 pub(crate) fn menu_note(p: &mut ChildBuilder, fonts: &HudFonts, text: &str) {
+    note_of_width(p, fonts, text, MENU_WIDTH + 20.0);
+}
+
+fn note_of_width(p: &mut ChildBuilder, fonts: &HudFonts, text: &str, width: f32) {
     p.spawn((
         Text::new(text),
         TextFont { font: fonts.regular.clone(), font_size: 17.0, ..default() },
         TextColor(Color::srgba(1.0, 1.0, 1.0, 0.65)),
         TextLayout::new_with_justify(JustifyText::Center),
         // (les longues notes passent à la ligne au lieu de déborder des colonnes)
-        Node { max_width: Val::Px(MENU_WIDTH + 20.0), ..default() },
+        Node { max_width: Val::Px(width), ..default() },
     ));
 }
 

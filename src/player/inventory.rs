@@ -11,6 +11,9 @@ pub(crate) struct Inventory {
     pub(crate) mine: u8,
     pub(crate) shield: u8,
     pub(crate) smoke: u8,
+    /// La balle (mode Foot), et l'objet qu'on avait choisi avant elle
+    pub(crate) ball: u8,
+    pub(crate) before_ball: ItemKind,
     /// Objet actuellement sélectionné (molette), utilisé au clic gauche
     pub(crate) selected: ItemKind,
 }
@@ -24,13 +27,14 @@ impl Inventory {
             ItemKind::Mine => self.mine,
             ItemKind::Shield => self.shield,
             ItemKind::Smoke => self.smoke,
+            ItemKind::Ball => self.ball,
         }
     }
 }
 
 impl Default for Inventory {
     fn default() -> Self {
-        Inventory { booster: 0, oil: 0, rocket: 0, mine: 0, shield: 0, smoke: 0, selected: ItemKind::Booster }
+        Inventory { booster: 0, oil: 0, rocket: 0, mine: 0, shield: 0, smoke: 0, ball: 0, before_ball: ItemKind::Booster, selected: ItemKind::Booster }
     }
 }
 

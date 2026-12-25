@@ -78,7 +78,7 @@ pub(crate) fn apply_sky(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     images: Option<ResMut<Assets<Image>>>,
-    cams: Query<(Entity, Option<&Skybox>), With<Camera3d>>,
+    cams: Query<(Entity, Option<&Skybox>), (With<Camera3d>, Without<booth::ThumbCamera>)>,
     mut shown: Local<Option<(&'static str, Handle<Image>)>>,
 ) {
     let Some(mut images) = images else { return };

@@ -1,0 +1,29 @@
+{
+  "format": "ring_racers_mode",
+  "version": 1,
+  "id": "chariot",
+  "name": "Chariot",
+  "description": "En équipes. Le camion n'avance que si ton équipe est seule dessus ; le chemin fait remplit votre barre.",
+  "author": "Ring Racers",
+  "rules": {
+    "win": "chariot",
+    "lives": 0,
+    "laps": 0,
+    "convoy_laps": 3.0,
+    "items": {
+      "booster": true,
+      "oil": true,
+      "rocket": true,
+      "mine": true,
+      "shield": true,
+      "smoke": true
+    },
+    "truck_events": false
+  },
+  "tuning": {
+    "rocket_damage": 30,
+    "damage_mult": 1.0,
+    "heal_per_sec": 10.0
+  },
+  "assets": {}
+}

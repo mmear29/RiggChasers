@@ -1,0 +1,139 @@
+//! Réseau : l'hôte envoie, 30 fois par seconde, l'état du camion (place,
+//! vitesse, huile, événement) et celui de la partie en équipes. Les joueurs
+//! font rouler leur camion comme avant, mais se recalent sur ces nouvelles.
+//!
+//! Le message est une simple liste de nombres, dans l'ordre de `send_news`.
+
+use super::ball::{Ball, BallPhase};
+use super::TeamGame;
+use crate::*;
+
+/// Nouvelles plus vieilles que ça (s) : on continue tout seul
+const STALE: f32 = 1.5;
+
+/// Prévision la plus longue (s) : si l'hôte ralentit, son camion aussi
+const AHEAD: f32 = 0.3;
+
+/// Le camion de l'hôte, vu par un joueur
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TruckNews {
+    pub(crate) angle: f32,
+    pub(crate) speed: f32,
+    pub(crate) oil_time: f32,
+    pub(crate) wobble_phase: f32,
+    pub(crate) event: Option<TruckEventKind>,
+    pub(crate) time_left: f32,
+    pub(crate) next_in: f32,
+    pub(crate) count: u32,
+}
+
+/// Dernières nouvelles de l'hôte (vide chez l'hôte et hors réseau)
+#[derive(Resource, Default)]
+pub(crate) struct HostNews {
+    pub(crate) truck: Option<TruckNews>,
+}
+
+const EVENTS: [TruckEventKind; 3] = [TruckEventKind::Caisse, TruckEventKind::Fumee, TruckEventKind::Huile];
+
+pub(crate) fn send_news(net: Res<Net>, lobby: Res<Lobby>, game: Res<TeamGame>, event: Res<TruckEvent>, truck: Query<&Truck>) {
+    if !net.enabled || !matches!(net.role, Role::Host) || !net.send_timer.just_finished() {
+        return;
+    }
+    let Ok(t) = truck.get_single() else { return };
+    let kind = event.active.map_or(0, |k| 1 + EVENTS.iter().position(|e| *e == k).unwrap_or(0));
+    let mut n = vec![lobby.info.epoch as f32, t.angle, t.speed, t.oil_time, t.wobble_phase, kind as f32, event.time_left, event.next_in, event.count as f32];
+    n.extend(pack_game(&game));
+    let mut msg = vec![TAG_NEWS];
+    n.iter().for_each(|v| msg.extend_from_slice(&v.to_le_bytes()));
+    for addr in net.peers.keys() {
+        net.send(&msg, *addr);
+    }
+}
+
+fn pack_game(g: &TeamGame) -> Vec<f32> {
+    let b = &g.ball;
+    let mut n = vec![
+        g.goals[0] as f32,
+        g.goals[1] as f32,
+        g.laps[0],
+        g.laps[1],
+        g.riders[0] as f32,
+        g.riders[1] as f32,
+        g.winner.map_or(-1.0, |w| w as f32),
+        b.phase as u8 as f32,
+        b.timer,
+        b.holder as f32,
+    ];
+    n.extend(b.pos.to_array());
+    n.extend(b.vel.to_array());
+    n.extend(g.teams.iter().flat_map(|(slot, team)| [*slot as f32, *team as f32]));
+    n
+}
+
+fn unpack_game(n: &[f32], g: &mut TeamGame) {
+    if n.len() < 16 || n.iter().any(|v| !v.is_finite()) {
+        return;
+    }
+    g.goals = [n[0] as u32, n[1] as u32];
+    g.laps = [n[2], n[3]];
+    g.riders = [n[4] as u8, n[5] as u8];
+    g.winner = (n[6] >= 0.0).then_some((n[6] as u8).min(1));
+    let phase = match n[7] as u8 {
+        1 => BallPhase::Free,
+        2 => BallPhase::Carried,
+        _ => BallPhase::Waiting,
+    };
+    g.ball = Ball { phase, timer: n[8], holder: n[9] as u8, pos: Vec3::from_slice(&n[10..13]), vel: Vec3::from_slice(&n[13..16]), lock: g.ball.lock };
+    g.teams = n[16..].chunks_exact(2).map(|p| (p[0] as u8, (p[1] as u8).min(1))).collect();
+}
+
+/// Joueur : range les nouvelles reçues
+pub(crate) fn read_news(mut net: ResMut<Net>, lobby: Res<Lobby>, setup: Res<MatchSetup>, mut news: ResMut<HostNews>, mut game: ResMut<TeamGame>) {
+    let guest = net.enabled && matches!(net.role, Role::Client(_));
+    let (fresh, age) = match &net.news {
+        Some((n, at)) if guest && n.len() >= 9 && lobby.started_epoch == Some(n[0] as u32) => (n, at.elapsed().as_secs_f32()),
+        _ => {
+            net.news = None;
+            *news = HostNews::default();
+            return;
+        }
+    };
+    if age > STALE || fresh[1..9].iter().any(|v| !v.is_finite()) {
+        news.truck = None;
+        return;
+    }
+    // (là où il est maintenant, d'après la vitesse qu'il avait)
+    news.truck = Some(TruckNews {
+        angle: fresh[1] + fresh[2] * age.min(AHEAD) / mid_r(),
+        speed: fresh[2],
+        oil_time: (fresh[3] - age).max(0.0),
+        wobble_phase: fresh[4] + age * TRUCK_WOBBLE_RATE,
+        event: (fresh[5] as usize).checked_sub(1).and_then(|k| EVENTS.get(k)).copied(),
+        time_left: fresh[6] - age,
+        next_in: fresh[7] - age,
+        count: fresh[8] as u32,
+    });
+    // (l'état de la partie repart de zéro avec elle : `run_team_game`)
+    if game.epoch == Some(setup.epoch) {
+        unpack_game(&fresh[9..], &mut game);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn la_partie_voyage_en_entier() {
+        let mut a = TeamGame { goals: [2, 1], laps: [0.5, 1.25], riders: [1, 0], winner: Some(1), ..default() };
+        a.assign(&[(0, 1), (3, 2)], &[8, 9]);
+        a.ball = Ball { phase: BallPhase::Carried, timer: 0.4, pos: Vec3::new(1.0, 2.0, 3.0), vel: Vec3::X, holder: 3, ..default() };
+        let mut b = TeamGame::default();
+        unpack_game(&pack_game(&a), &mut b);
+        assert_eq!((b.goals, b.laps, b.riders, b.winner, &b.teams), (a.goals, a.laps, a.riders, a.winner, &a.teams));
+        assert_eq!((b.carrier(), b.ball.pos, b.ball.timer), (Some(3), a.ball.pos, 0.4));
+        // un message abîmé ne change rien
+        unpack_game(&[f32::NAN; 20], &mut b);
+        assert_eq!(b.goals, [2, 1]);
+    }
+}

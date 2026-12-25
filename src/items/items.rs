@@ -11,10 +11,12 @@ pub(crate) enum ItemKind {
     Mine,
     Shield,
     Smoke,
+    /// La balle du mode Foot : présente seulement quand on la porte
+    Ball,
 }
 
 /// Ordre de sélection des objets (molette, boutons de la manette)
-pub(crate) const ITEM_ORDER: [ItemKind; 6] = [ItemKind::Booster, ItemKind::Oil, ItemKind::Rocket, ItemKind::Mine, ItemKind::Shield, ItemKind::Smoke];
+pub(crate) const ITEM_ORDER: [ItemKind; 7] = [ItemKind::Booster, ItemKind::Oil, ItemKind::Rocket, ItemKind::Mine, ItemKind::Shield, ItemKind::Smoke, ItemKind::Ball];
 
 /// Une mine posée : elle reste là jusqu'à ce qu'une roue touche son bouton
 /// (ou que la partie soit relancée)
@@ -56,7 +58,7 @@ pub(crate) struct RocketObj {
 }
 
 /// Crée une flaque d'huile (subtype 1), une roquette (subtype 2) ou une mine
-/// (subtype 3). Appelée
+/// (subtype 3), ou lance la balle (subtype 4 : `dir` est son élan). Appelée
 /// par l'hôte, que la demande vienne du réseau ou de son propre joueur.
 /// `style` : modèle de roquette.
 pub(crate) fn spawn_item(net: &mut Net, subtype: u8, pos: Vec2, dir: Vec2, style: u8, owner: u8) {
@@ -73,6 +75,7 @@ pub(crate) fn spawn_item(net: &mut Net, subtype: u8, pos: Vec2, dir: Vec2, style
             owner,
         }),
         3 => net.mines.push(MineObj { id, pos, owner }),
+        4 => net.throws.push((owner, pos, dir.clamp_length_max(120.0))),
         _ => {}
     }
 }
@@ -188,7 +191,7 @@ pub(crate) fn test_rocket_launcher(
     mut timer: Local<f32>,
     mut shot: Local<u8>,
 ) {
-    if !settings.test_rockets || !matches!(net.role, Role::Host) {
+    if !(settings.test_rockets && testing()) || !matches!(net.role, Role::Host) {
         // la première roquette part une seconde après avoir coché l'option
         *timer = TEST_ROCKET_INTERVAL.get() - 1.0;
         return;

@@ -133,7 +133,7 @@ pub(crate) fn item_audio(
         }
     }
     for MineBeep(p) in beeps.read() {
-        let d = listener.0.map_or(f32::INFINITY, |l| l.distance(*p));
+        let d = listener.distance(*p).unwrap_or(f32::INFINITY);
         let k = (1.0 - d / MINE_BEEP_RANGE.get().max(0.1)).max(0.0);
         play_at(&mut commands, &sounds.mine_beep, MINE_BEEP_VOLUME.get() * sfx * k * k, 1.0);
     }

@@ -1357,6 +1357,17 @@ impl TrackLayout {
         runs
     }
 
+    /// Distance signée (m) au bord de la piste, retouches au pinceau
+    /// comprises (négative sur la piste), et zone de ce point
+    pub(crate) fn map_point(&self, p: Vec2) -> (f32, Zone) {
+        let (u, r) = self.uv(p);
+        match self.mask.as_ref().filter(|k| k.touched(p)) {
+            Some(mask) if mask.added(p) => (mask.sd(p), Zone::Neutral),
+            Some(mask) => (mask.sd(p), self.zone_kind(u)),
+            None => ((r - self.mid_r).abs() - self.half_w, self.zone_kind(u)),
+        }
+    }
+
     /// Si `p` dépasse les murs (en gardant une marge `m`) : le point le plus
     /// proche dans la piste, et la normale du mur touché (vers l'extérieur
     /// de la piste)

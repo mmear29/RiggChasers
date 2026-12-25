@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 const SHADER: &str = "shaders/fumigene.wgsl";
 /// Paquets rangés dans `table`, en x, y, z (au-delà : trop loin pour être vu)
-const TABLE: UVec3 = UVec3::new(64, 16, 64);
+const TABLE: UVec3 = UVec3::new(128, 16, 128);
 /// Paquets rangés dans `atlas`, en x et y ; chacun a une case de bord
 const SHELF: usize = 16;
 const PAD: usize = B + 2;
@@ -94,7 +94,7 @@ struct SmokeShader(Handle<Shader>);
 
 /// La caméra du jeu laisse lire sa profondeur (pas celle du reflet de la
 /// vitrine : pas de fumée dans le miroir)
-fn read_depth(mut cams: Query<&mut Camera3d, (Added<Camera3d>, Without<crate::world::station_lights::MirrorCamera>)>) {
+fn read_depth(mut cams: Query<&mut Camera3d, (Added<Camera3d>, With<PlayerView>)>) {
     for mut cam in &mut cams {
         let usages: TextureUsages = cam.depth_texture_usages.into();
         cam.depth_texture_usages = (usages | TextureUsages::TEXTURE_BINDING).into();
@@ -108,8 +108,8 @@ fn prepare_frame(
     graphics: Res<Graphics>,
     ambient: Res<AmbientLight>,
     suns: Query<(&DirectionalLight, &Transform), Without<Camera3d>>,
-    cam: Query<&Transform, (With<Camera3d>, Without<crate::world::station_lights::MirrorCamera>)>,
-    me: Query<&Transform, (With<LocalCar>, Without<Camera3d>)>,
+    cams: Query<(&PlayerView, &Transform), With<Camera3d>>,
+    (views, cars): (Res<Views>, Query<&Transform, (With<Seat>, Without<Camera3d>)>),
 ) {
     let shown = !field.is_empty() && graphics.smoke == SmokeSystem::Volumes;
     if frame.shown != shown {
@@ -123,17 +123,33 @@ fn prepare_frame(
         Vec4::new(c.red * k, c.green * k, c.blue * k, w)
     };
     let side = field.cell * B as f32;
-    let (eye, ahead) = cam.get_single().map_or((Vec3::ZERO, Vec3::NEG_Z), |t| (t.translation, t.forward().as_vec3()));
-    // (hors de la vue, avec une bonne marge : pas la peine de l'envoyer)
+    // (hors de toutes les vues, avec une bonne marge : pas la peine de l'envoyer)
+    let half = IVec3::new(31, TABLE.y as i32 / 2 - 1, 31);
+    let eyes: Vec<(Vec3, Vec3, IVec3)> = cams.iter().map(|(_, t)| (t.translation, t.forward().as_vec3(), (t.translation / side).floor().as_ivec3())).collect();
     let in_view = |k: IVec3| {
-        let v = (k.as_vec3() + 0.5) * side - eye;
-        let d = v.dot(ahead);
-        d > -2.0 * side && (v - ahead * d).length() < d.max(0.0) * 1.9 + 2.5 * side
+        eyes.iter().any(|(eye, ahead, center)| {
+            let v = (k.as_vec3() + 0.5) * side - eye;
+            let d = v.dot(*ahead);
+            (k - center).abs().cmple(half).all() && d > -2.0 * side && (v - ahead * d).length() < d.max(0.0) * 1.9 + 2.5 * side
+        })
     };
-    let center = (eye / side).floor().as_ivec3();
     let (mut lo, mut hi) = (IVec3::MAX, IVec3::MIN);
-    let half = TABLE.as_ivec3() / 2 - 1;
-    let near: Vec<(usize, IVec3)> = field.keys().enumerate().filter(|(_, k)| (*k - center).abs().cmple(half).all() && in_view(*k)).collect();
+    let mut near: Vec<(usize, IVec3)> = field.keys().enumerate().filter(|(_, k)| in_view(*k)).collect();
+    if eyes.len() > 1 {
+        // plusieurs joueurs loin les uns des autres : la table ne couvre que
+        // TABLE paquets de large, on garde les plus proches des caméras
+        let far = |k: IVec3| eyes.iter().map(|(_, _, c)| k.distance_squared(*c)).min().unwrap_or(0);
+        near.sort_by_key(|(_, k)| far(*k));
+        let (mut a, mut b) = (IVec3::MAX, IVec3::MIN);
+        near.retain(|(_, k)| {
+            let (na, nb) = (a.min(*k), b.max(*k));
+            let fits = (nb - na).cmplt(TABLE.as_ivec3()).all();
+            if fits {
+                (a, b) = (na, nb);
+            }
+            fits
+        });
+    }
     for (_, k) in &near {
         lo = lo.min(*k);
         hi = hi.max(*k + 1);
@@ -143,7 +159,14 @@ fn prepare_frame(
         return;
     }
     // (jamais plus de 16 m : la caméra peut être loin de la voiture)
-    let clear = me.get_single().map_or(0.0, |t| (t.translation.distance(eye) + FUMI_CLEAR.get()).clamp(0.0, 16.0));
+    let clear = cams
+        .iter()
+        .filter_map(|(v, cam)| match views.0[v.0 as usize % MAX_SEATS] {
+            Watch::Car(e, _) => Some(cars.get(e).ok()?.translation.distance(cam.translation)),
+            _ => None,
+        })
+        .min_by(f32::total_cmp)
+        .map_or(0.0, |d| (d + FUMI_CLEAR.get()).clamp(0.0, 16.0));
     let mut p = SmokeParams {
         ambient: color(ambient.color, ambient.brightness / 400.0, FUMI_DETAIL.get() as f32),
         more: Vec4::new(FUMI_ROUGH.get(), FUMI_NEAR_OPACITY.get(), 0.0, 0.0),

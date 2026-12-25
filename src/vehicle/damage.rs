@@ -408,7 +408,7 @@ pub(crate) fn apply_dents(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut chip_mats: ResMut<VoxelChipMaterials>,
     fx: Res<FxAssets>,
-    mut cars: Query<(Entity, &Transform, &VehicleBody, &CarModel, &mut Health), With<DrivenCar>>,
+    mut cars: Query<(Entity, &Transform, &VehicleBody, &CarModel, &CarLook, &DrivenCar, &mut Health)>,
     parts: Query<(Entity, &CarPart, &Parent)>,
     children: Query<&Children>,
     mut mesh_q: Query<(
@@ -433,7 +433,7 @@ pub(crate) fn apply_dents(
         .map(|h| (h.entity, (h.position, h.normal, h.speed, None)))
         .collect();
     let rocket_hits: Vec<(Entity, Vec3)> = rockets.read().map(|r| (r.entity, r.blast)).collect();
-    for (car, car_tf, body, model, mut health) in &mut cars {
+    for (car, car_tf, body, model, look, driven, mut health) in &mut cars {
     // Règle : chaque PV perdu fait tomber un voxel au sol (voir `Health::damage`)
     let to_drop = std::mem::take(&mut health.drop_pending) as usize;
     let mut hits: Vec<(Vec3, Vec3, f32, Option<Vec3>)> =
@@ -534,7 +534,7 @@ pub(crate) fn apply_dents(
     if left > 0 {
         let (at, n, speed) = drop_at.unwrap_or((car_tf.translation + Vec3::Y * 0.8, Vec3::NEG_Y, SMALL_IMPACT_SPEED.get()));
         let violence = ((speed - VOXEL_LOSS_SPEED.get()) / BIG_IMPACT_SPEED.get()).clamp(0.0, 1.5);
-        let chip = fx.chip_mats.get(model.0 as usize).cloned().unwrap_or_else(|| fx.chip_mats[0].clone());
+        let chip = chip_material(&mut chip_mats, &mut materials, look.paint_rgb(model.0, driven.slot));
         let from = car_tf.translation + Vec3::Y * 0.7 + (at - car_tf.translation).normalize_or_zero() * 0.8;
         for _ in 0..left {
             let jitter = Vec3::new(rand01(&mut seed) - 0.5, rand01(&mut seed) - 0.5, rand01(&mut seed) - 0.5) * 0.8;
@@ -710,11 +710,11 @@ pub(crate) fn apply_damage_mask(
     models: Res<CarModels>,
     net: Res<Net>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    (mut materials, mut chip_mats): (ResMut<Assets<StandardMaterial>>, ResMut<VoxelChipMaterials>),
     mut cars: Query<(
         Entity,
         &mut CarDamage,
-        &CarModel,
+        (&CarModel, &CarLook),
         Option<&mut DrivenCar>,
         Option<&RemoteCar>,
         Option<&VehicleBody>,
@@ -726,7 +726,8 @@ pub(crate) fn apply_damage_mask(
     leftovers: Query<(Entity, Option<&DebrisOwner>, Option<&LooseVoxel>)>,
     mut seed: Local<u32>,
 ) {
-    for (car, mut dmg, model, local, remote, body, motion) in &mut cars {
+    for (car, mut dmg, (model, look), local, remote, body, motion) in &mut cars {
+        let index = remote.map(|r| r.index).or(local.as_ref().map(|d| d.slot)).unwrap_or(net.my_index.unwrap_or(0));
         // Voiture éliminée (plus aucune vie) : tout ce qu'elle avait semé
         // disparaît aussi
         if local.as_ref().is_some_and(|d| d.out) {
@@ -747,11 +748,10 @@ pub(crate) fn apply_damage_mask(
                 }
             }
             // à neuf : on reconstruit toute l'apparence (pièces et bosses)
-            let index = remote.map(|r| r.index).or(local.as_ref().map(|d| d.slot)).unwrap_or(net.my_index.unwrap_or(0));
             let simulated = local.is_some();
             let mut new_body = Handle::default();
             commands.entity(car).despawn_descendants().with_children(|p| {
-                new_body = car_visuals(p, &mut meshes, &mut materials, &models, model.0, color_for(index), simulated);
+                new_body = car_visuals(p, &mut meshes, &mut materials, &models, model.0, (*look, index), simulated);
             });
             if let Some(mut l) = local {
                 l.body = new_body;
@@ -819,7 +819,9 @@ pub(crate) fn apply_damage_mask(
                         half_h: part.half.y.max(0.05),
                         resting: false,
                     }).insert(DebrisOwner(car));
-                    let chip = model_chip_material(&fx, model.0);
+                    // (éclats de la couleur de la pièce)
+                    let own = garage_color(look.part(part.kind)).map(|c| c.1.to_linear().to_f32_array_no_alpha());
+                    let chip = chip_material(&mut chip_mats, &mut materials, own.unwrap_or(look.paint_rgb(model.0, index)));
                     spawn_chips(&mut commands, &fx, chip, tr.translation, car_vel, 6, car, &mut seed);
                 }
                 _ => {}
@@ -838,20 +840,17 @@ pub(crate) fn impact_chips(
     mut commands: Commands,
     fx: Res<FxAssets>,
     mut impacts: EventReader<VehicleImpact>,
-    cars: Query<(&CarModel, &VehicleBody, &Health), With<DrivenCar>>,
+    (mut materials, mut chip_mats): (ResMut<Assets<StandardMaterial>>, ResMut<VoxelChipMaterials>),
+    cars: Query<(&CarModel, &CarLook, &DrivenCar, &VehicleBody, &Health)>,
     mut seed: Local<u32>,
 ) {
     for hit in impacts.read() {
-        let Ok((model, body, health)) = cars.get(hit.entity) else { continue };
+        let Ok((model, look, driven, body, health)) = cars.get(hit.entity) else { continue };
         if health.immune > 0.0 || health.shield > 0.0 || hit.kind == ImpactKind::Ground || hit.speed < SMALL_IMPACT_SPEED.get() * 1.5 {
             continue;
         }
         let count = ((hit.speed / BIG_IMPACT_SPEED.get()) * 6.0).clamp(2.0, 12.0) as u32;
-        let chip = model_chip_material(&fx, model.0);
+        let chip = chip_material(&mut chip_mats, &mut materials, look.paint_rgb(model.0, driven.slot));
         spawn_chips(&mut commands, &fx, chip, hit.position, body.vel * 0.5, count, hit.entity, &mut seed);
     }
-}
-
-fn model_chip_material(fx: &FxAssets, model: u8) -> Handle<StandardMaterial> {
-    fx.chip_mats.get(model as usize).cloned().unwrap_or_else(|| fx.chip_mats[0].clone())
 }

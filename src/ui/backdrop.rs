@@ -38,7 +38,7 @@ pub(crate) fn match_running(screen: Res<State<AppState>>, ret: Res<SettingsRetur
 pub(crate) fn setup_backdrop(mut commands: Commands, asset_server: Res<AssetServer>) {
     commands.spawn((
         Camera2d,
-        Camera { order: 1, clear_color: ClearColorConfig::Default, ..default() },
+        Camera { order: 10, clear_color: ClearColorConfig::Default, ..default() },
         IsDefaultUiCamera,
         UiCamera,
     ));
@@ -79,22 +79,26 @@ pub(crate) fn setup_backdrop(mut commands: Commands, asset_server: Res<AssetServ
 pub(crate) fn scene_presence(
     screen: Res<State<AppState>>,
     ret: Res<SettingsReturn>,
-    mut cam3d: Query<&mut Camera, (With<Camera3d>, Without<UiCamera>, Without<crate::world::station_lights::MirrorCamera>)>,
+    mut cam3d: Query<&mut Camera, (With<PlayerView>, Without<UiCamera>)>,
     mut ui_cam: Query<&mut Camera, With<UiCamera>>,
     mut backdrop: Query<&mut Visibility, With<MenuBackdrop>>,
     winit: Option<ResMut<WinitSettings>>,
     mut menus: Query<&mut BackgroundColor, Added<ScreenUi>>,
     mut game_ui: Query<(Entity, &mut Visibility), (With<Node>, Without<Parent>, Without<ScreenUi>, Without<MenuBackdrop>)>,
     mut hidden: Local<Vec<(Entity, Visibility)>>,
-    mut last: Local<Option<(bool, bool)>>,
+    mut last: Local<Option<(bool, bool, bool)>>,
     lobby: Res<Lobby>,
 ) {
     let on = in_match(screen.get(), &ret);
+    // (Garage : la 3D aussi, mais sans l'interface de partie)
+    let studio = in_studio(screen.get());
     let online = lobby.active();
     if !on {
         // menus sur la photo : voile plus léger que sur la partie en pause
         for mut bg in &mut menus {
-            bg.0.set_alpha(0.45);
+            if bg.0.alpha() > 0.0 {
+                bg.0.set_alpha(0.45);
+            }
         }
         // interface de partie masquée (on garde sa visibilité pour la rendre)
         for (e, mut vis) in &mut game_ui {
@@ -104,10 +108,10 @@ pub(crate) fn scene_presence(
             }
         }
     }
-    if *last == Some((on, online)) {
+    if *last == Some((on, studio, online)) {
         return;
     }
-    *last = Some((on, online));
+    *last = Some((on, studio, online));
     if on {
         for (e, vis) in hidden.drain(..) {
             if let Ok((_, mut v)) = game_ui.get_mut(e) {
@@ -115,6 +119,7 @@ pub(crate) fn scene_presence(
             }
         }
     }
+    let on = on || studio;
     for mut c in &mut cam3d {
         c.is_active = on;
     }

@@ -27,6 +27,7 @@ pub(crate) struct DriveItem {
     car: &'static mut DrivenCar,
     local: Option<&'static LocalCar>,
     model: &'static CarModel,
+    look: &'static CarLook,
     body: &'static mut VehicleBody,
     controls: &'static VehicleControls,
     car_steer: &'static mut CarSteer,
@@ -114,7 +115,7 @@ pub(crate) fn drive(
         }
         let others: Vec<OtherCar> = all.iter().filter(|(e, _)| *e != Some(c.entity)).map(|(_, o)| *o).collect();
         // Option de test « figer les PNJ » : les voitures des PNJ restent sur place
-        let frozen = c.local.is_none() && settings.freeze_npcs;
+        let frozen = c.local.is_none() && settings.freeze_npcs && testing();
         drive_one(&mut c, dt, &mut net, &mut materials, &mut commands, &skid, &ground, &others, &mut out_of_lives, &mut impact_events, &mut scrape_events, &mut heal_slot, frozen, &mut rams);
     }
     // (chocs au boost visant une voiture qui n'existe plus : oubliés)
@@ -186,7 +187,7 @@ fn drive_one(
         *health = Health::default();
         *lives = Lives::default();
         if let Some(m) = materials.get_mut(&car.body) {
-            m.base_color = color_for(index);
+            m.base_color = c.look.paint(model, index);
         }
         return;
     }
@@ -258,8 +259,10 @@ fn drive_one(
     // Sélection de l'objet, n'importe où sur la piste : molette (haut =
     // précédent, bas = suivant)
     {
-        let n = ITEM_ORDER.len();
+        // (la balle n'est dans la liste que si on la porte)
+        let n = ITEM_ORDER.len() - (inv.ball == 0) as usize;
         let cur = ITEM_ORDER.iter().position(|k| *k == inv.selected).unwrap_or(0);
+        let before = inv.selected;
         if controls.select_step > 0 {
             inv.selected = ITEM_ORDER[(cur + 1) % n];
         } else if controls.select_step < 0 {
@@ -267,6 +270,9 @@ fn drive_one(
         }
         if let Some(kind) = controls.select {
             inv.selected = kind;
+        }
+        if inv.selected == ItemKind::Ball && before != ItemKind::Ball {
+            inv.before_ball = before;
         }
     }
     if race.zone == Zone::Pickup {
@@ -292,7 +298,8 @@ fn drive_one(
     }
     // Utilisation : clic gauche sur l'objet sélectionné, dans la zone rouge
     // (armée depuis la zone grise), ou n'importe où avec le profil qui le permet
-    let can_use = powers.items_anywhere || race.zone == Zone::Use;
+    // (la balle, elle, se passe n'importe où)
+    let can_use = powers.items_anywhere || race.zone == Zone::Use || inv.selected == ItemKind::Ball;
     if can_use && !health.dead && !frozen && controls.use_item {
         match inv.selected {
             ItemKind::Booster if inv.booster > 0 => {
@@ -325,6 +332,11 @@ fn drive_one(
             ItemKind::Smoke if inv.smoke > 0 => {
                 inv.smoke -= 1;
                 effects.smoke_time = FUMI_TIME.get();
+            }
+            ItemKind::Ball if inv.ball > 0 => {
+                let ahead = Vec2::new(forward.x, forward.z);
+                let push = ahead * BALL_THROW_SPEED.get() + body.vel.xz();
+                request_item_use(net, 4, pos2 + ahead * 1.5, push, 0, index);
             }
             _ => {} // rien en stock pour cet objet
         }

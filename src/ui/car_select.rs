@@ -8,9 +8,9 @@ use crate::*;
 pub(crate) struct CarMenu;
 
 #[derive(Component)]
-pub(crate) struct CarButton(pub(crate) u8);
+pub(crate) struct CarButton(pub(crate) u8, pub(crate) CarLook);
 
-pub(crate) fn spawn_car_menu(commands: &mut Commands, asset_server: &AssetServer, fonts: &HudFonts, setup: &MatchSetup, online: bool, npc_list_open: bool) {
+pub(crate) fn spawn_car_menu(commands: &mut Commands, asset_server: &AssetServer, fonts: &HudFonts, setup: &MatchSetup, online: bool, npc_list_open: bool, mine: &[(u8, CarLook, Handle<Image>)]) {
     commands
         .spawn((
             Node {
@@ -20,7 +20,7 @@ pub(crate) fn spawn_car_menu(commands: &mut Commands, asset_server: &AssetServer
                 flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
-                row_gap: Val::Px(28.0),
+                row_gap: Val::Px(if mine.is_empty() { 28.0 } else { 14.0 }),
                 // (place en haut pour le choix du circuit, du mode et du pseudo)
                 padding: UiRect::top(Val::Px(120.0)),
                 ..default()
@@ -38,7 +38,7 @@ pub(crate) fn spawn_car_menu(commands: &mut Commands, asset_server: &AssetServer
             ));
             // une carte par voiture du registre de contenu (plus petites s'il y en a beaucoup)
             let all = cars();
-            let big = all.len() <= 5;
+            let big = all.len() <= 5 && mine.is_empty();
             let (card_w, icon) = if big { (210.0, 180.0) } else { (150.0, 120.0) };
             root.spawn(Node {
                 flex_direction: FlexDirection::Row,
@@ -64,7 +64,7 @@ pub(crate) fn spawn_car_menu(commands: &mut Commands, asset_server: &AssetServer
                         BorderColor(Color::srgba(1.0, 1.0, 1.0, 0.3)),
                         BorderRadius::all(Val::Px(14.0)),
                         BackgroundColor(MENU_BUTTON_BG),
-                        CarButton(m as u8),
+                        CarButton(m as u8, CarLook::default()),
                     ))
                     .with_children(|b| {
                         if def.icon.is_empty() {
@@ -89,6 +89,38 @@ pub(crate) fn spawn_car_menu(commands: &mut Commands, asset_server: &AssetServer
                     });
                 }
             });
+            // celles du garage
+            if !mine.is_empty() {
+                menu_note(root, fonts, "Mes voitures (Garage)");
+                root.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(12.0), ..default() }).with_children(|row| {
+                    for (m, look, photo) in mine {
+                        row.spawn((
+                            Button,
+                            Node {
+                                width: Val::Px(150.0),
+                                flex_direction: FlexDirection::Column,
+                                align_items: AlignItems::Center,
+                                padding: UiRect::all(Val::Px(6.0)),
+                                border: UiRect::all(Val::Px(3.0)),
+                                ..default()
+                            },
+                            BorderColor(Color::srgba(1.0, 1.0, 1.0, 0.3)),
+                            BorderRadius::all(Val::Px(14.0)),
+                            BackgroundColor(MENU_BUTTON_BG),
+                            CarButton(*m, *look),
+                        ))
+                        .with_children(|b| {
+                            b.spawn((ImageNode::new(photo.clone()), Node { width: Val::Px(124.0), height: Val::Px(85.0), ..default() }));
+                            b.spawn((
+                                Text::new(look_name(*m, look)),
+                                TextFont { font: fonts.regular.clone(), font_size: 13.0, ..default() },
+                                TextColor(Color::WHITE),
+                                TextLayout::new_with_justify(JustifyText::Center),
+                            ));
+                        });
+                    }
+                });
+            }
             // Solo : affronter des PNJ (liste déroulante, 0 à 5), qui partent à
             // côté de nous sur la ligne
             if !online {
@@ -139,11 +171,13 @@ pub(crate) fn spawn_car_menu(commands: &mut Commands, asset_server: &AssetServer
                     }
                 });
             }
-            root.spawn((
+            if mine.is_empty() {
+                root.spawn((
                 Text::new("Clique sur une voiture pour lancer la partie"),
                 TextFont { font: fonts.regular.clone(), font_size: 20.0, ..default() },
                 TextColor(Color::srgba(1.0, 1.0, 1.0, 0.7)),
-            ));
+                ));
+            }
             menu_button(root, fonts, "Retour", MenuAction::BackToModes);
         });
 }
@@ -195,8 +229,7 @@ pub(crate) fn car_menu_buttons(
                 // Le menu disparaît avec le changement d'écran ; la partie démarre
                 next_screen.set(AppState::Playing);
                 if let Ok((entity, mut car, mut car_model, mut damage, mut profile)) = local.get_single_mut() {
-                    let color = color_for(net.my_index.unwrap_or(0));
-                    prepare_local_car(&mut commands, entity, (&mut car, &mut car_model, &mut damage, &mut profile), &models, &mut meshes, &mut materials, button.0, color);
+                    prepare_local_car(&mut commands, entity, (&mut car, &mut car_model, &mut damage, &mut profile), &models, &mut meshes, &mut materials, button.0, button.1, net.my_index.unwrap_or(0));
                 }
             }
         }
@@ -214,7 +247,8 @@ pub(crate) fn prepare_local_car(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     model: u8,
-    color: Color,
+    look: CarLook,
+    slot: u8,
 ) {
     // partie normale : profil Joueur
     profile.0 = ProfileKind::Joueur;
@@ -224,8 +258,8 @@ pub(crate) fn prepare_local_car(
     car.out = false;
     car_model.0 = model;
     let mut body = Handle::default();
-    commands.entity(entity).despawn_descendants().with_children(|p| {
-        body = car_visuals(p, meshes, materials, models, model, color, true);
+    commands.entity(entity).insert(look).despawn_descendants().with_children(|p| {
+        body = car_visuals(p, meshes, materials, models, model, (look, slot), true);
     });
     car.body = body;
 }

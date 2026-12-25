@@ -31,18 +31,19 @@ pub(crate) fn start_slot(index: u8) -> (Vec3, f32) {
 }
 
 /// Construit les parties visibles d'une voiture (enfants de son entité).
-/// Renvoie le matériau de la caisse (utilisé pour la colorer selon le joueur).
+/// `look` : son allure (Garage) ; `slot` : sa place, qui colore la voiture
+/// d'origine non peinte. Renvoie le matériau de la caisse.
 pub(crate) fn car_visuals(
     p: &mut ChildBuilder,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     models: &CarModels,
     model: u8,
-    color: Color,
+    (look, slot): (CarLook, u8),
     is_local: bool,
 ) -> Handle<StandardMaterial> {
     let body_mat = materials.add(StandardMaterial {
-        base_color: color,
+        base_color: look.paint(model, slot),
         perceptual_roughness: 0.4,
         ..default()
     });
@@ -68,7 +69,7 @@ pub(crate) fn car_visuals(
         });
         // Pare-brise, vitres latérales et pare-chocs : pièces qui peuvent casser ou tomber
         for kind in [PartKind::PareBrise, PartKind::Vitres, PartKind::PareChocAvant, PartKind::PareChocArriere] {
-            spawn_car_part(p, meshes, materials, models, model, kind);
+            spawn_car_part(p, meshes, materials, models, model, &look, kind);
         }
         p.spawn((
             Mesh3d(meshes.add(Cuboid::new(1.4, 0.5, 1.6))),
@@ -101,7 +102,7 @@ pub(crate) fn car_visuals(
         // centre (son modèle décalé d'autant), pour pouvoir tomber et tourner
         // sur elle-même une fois arrachée
         for kind in PartKind::ALL {
-            spawn_car_part(p, meshes, materials, models, model, kind);
+            spawn_car_part(p, meshes, materials, models, model, &look, kind);
         }
         let wheel_scene = models.wheels.get(k).cloned().flatten().unwrap_or_default();
         for (sx, z) in [(-1.0, w.front_z), (1.0, w.front_z), (-1.0, w.rear_z), (1.0, w.rear_z)] {
@@ -119,8 +120,9 @@ pub(crate) fn car_visuals(
             }
         }
     }
-    spawn_car_part(p, meshes, materials, models, model, PartKind::Echappement);
+    spawn_car_part(p, meshes, materials, models, model, &look, PartKind::Echappement);
     spawn_car_lights(p, meshes, materials, &def);
+    spawn_hat(p, meshes, materials, &def, look.hat);
     body_mat
 }
 
@@ -130,7 +132,7 @@ pub(crate) fn spawn_car(
     materials: &mut Assets<StandardMaterial>,
     models: &CarModels,
     model: u8,
-    color: Color,
+    (look, slot): (CarLook, u8),
     transform: Transform,
     is_local: bool,
 ) -> (Entity, Handle<StandardMaterial>) {
@@ -148,9 +150,10 @@ pub(crate) fn spawn_car(
             PlayerProfile::default(),
             CarLights::default(),
             HeadlightColors::default(),
+            look,
         ))
         .with_children(|p| {
-            body_mat = car_visuals(p, meshes, materials, models, model, color, is_local);
+            body_mat = car_visuals(p, meshes, materials, models, model, (look, slot), is_local);
         })
         .id();
     (entity, body_mat)
@@ -165,21 +168,26 @@ pub(crate) fn spawn_car_part(
     materials: &mut Assets<StandardMaterial>,
     models: &CarModels,
     model: u8,
+    look: &CarLook,
     kind: PartKind,
 ) -> Entity {
     let def = car_def(model);
     if kind == PartKind::Echappement {
-        return super::exhaust::spawn_exhaust_part(p, meshes, materials, &def);
+        return super::exhaust::spawn_exhaust_part(p, meshes, materials, &def, garage_color(look.part(kind)).map(|c| c.1));
     }
     if !def.is_voxel() {
         let body_y = CAR_CLEARANCE.get() + 0.3;
-        let glass = || StandardMaterial {
-            base_color: Color::srgba(0.55, 0.75, 0.9, 0.55),
-            alpha_mode: AlphaMode::Blend,
-            perceptual_roughness: 0.1,
-            ..default()
+        let own = garage_color(look.part(kind)).map(|c| c.1);
+        let glass = || match own {
+            Some(c) if look.solid_glass => StandardMaterial { base_color: c, perceptual_roughness: 0.4, ..default() },
+            _ => StandardMaterial {
+                base_color: own.map_or(Color::srgba(0.55, 0.75, 0.9, 0.55), |c| c.with_alpha(0.6)),
+                alpha_mode: AlphaMode::Blend,
+                perceptual_roughness: 0.1,
+                ..default()
+            },
         };
-        let bumper = || StandardMaterial::from(Color::srgb(0.15, 0.15, 0.17));
+        let bumper = || StandardMaterial::from(own.unwrap_or(Color::srgb(0.15, 0.15, 0.17)));
         let (center, size, mat) = match kind {
             PartKind::PareBrise => (Vec3::new(0.0, body_y + 0.5, -0.62), Vec3::new(1.3, 0.42, 0.04), glass()),
             PartKind::PareChocAvant => (Vec3::new(0.0, body_y - 0.15, -1.88), Vec3::new(1.7, 0.22, 0.18), bumper()),
@@ -219,6 +227,9 @@ pub(crate) fn spawn_car_part(
     e.with_children(|b| {
         b.spawn((SceneRoot(scene), Transform::from_translation(-center)));
     });
+    if let Some(paint) = PartPaint::new(model, kind, look) {
+        e.insert(paint);
+    }
     // capot et portes : montés sur charnières
     if let Some(hinge) = PanelHinge::for_part(kind, center, half) {
         e.insert(hinge);

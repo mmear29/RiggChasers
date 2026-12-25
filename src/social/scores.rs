@@ -171,6 +171,7 @@ pub(crate) fn update_scoreboard(
     (screen, ret): (Res<State<AppState>>, Res<SettingsReturn>),
     local: Query<(&Lives, &RaceProgress, &Health), With<LocalCar>>,
     bots: Query<(&DrivenCar, &crate::ai::Bot, &Lives, &RaceProgress, &Health)>,
+    (play, guests): (Res<LocalPlay>, Query<(&Seat, &Lives, &RaceProgress, &Health), With<Guest>>),
 ) {
     let dt = time.delta_secs();
     for (_, age) in board.feed.iter_mut() {
@@ -211,7 +212,14 @@ pub(crate) fn update_scoreboard(
     let me = net.my_index.unwrap_or(0);
     if let Ok((lives, race, health)) = local.get_single() {
         let row = board.rows.entry(me).or_insert_with(|| ScoreEntry { key: me, name: identity.pseudo.clone(), bot: false, lives: 0, hp: 0, laps: 0, deaths: 0, kills: 0 });
-        row.name = identity.pseudo.clone();
+        row.name = if play.on() { seat_name(0) } else { identity.pseudo.clone() };
+        row.lives = lives.0;
+        row.laps = race.laps;
+        row.hp = health.hp.clamp(0, 255) as u8;
+    }
+    for (seat, lives, race, health) in &guests {
+        let key = seat.0;
+        let row = board.rows.entry(key).or_insert_with(|| ScoreEntry { key, name: seat_name(key), bot: false, lives: 0, hp: 0, laps: 0, deaths: 0, kills: 0 });
         row.lives = lives.0;
         row.laps = race.laps;
         row.hp = health.hp.clamp(0, 255) as u8;

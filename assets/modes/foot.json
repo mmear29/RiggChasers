@@ -1,0 +1,29 @@
+{
+  "format": "ring_racers_mode",
+  "version": 1,
+  "id": "foot",
+  "name": "Foot",
+  "description": "En équipes. Ramasse la balle et garde-la une seconde sur le camion pour marquer. Tire-la pour faire une passe ; une explosion la fait lâcher.",
+  "author": "Ring Racers",
+  "rules": {
+    "win": "buts",
+    "lives": 0,
+    "laps": 0,
+    "goals": 5,
+    "items": {
+      "booster": true,
+      "oil": true,
+      "rocket": true,
+      "mine": true,
+      "shield": true,
+      "smoke": true
+    },
+    "truck_events": true
+  },
+  "tuning": {
+    "rocket_damage": 30,
+    "damage_mult": 1.0,
+    "heal_per_sec": 10.0
+  },
+  "assets": {}
+}

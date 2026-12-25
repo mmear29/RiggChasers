@@ -82,12 +82,14 @@ pub(crate) fn spawn_car_lights(p: &mut ChildBuilder, meshes: &mut Assets<Mesh>, 
 }
 
 /// Touche « Phares » : allume ou éteint ceux du joueur local
-pub(crate) fn toggle_lights(actions: Res<Actions>, screen: Res<State<AppState>>, chat: Res<Chat>, mut q: Query<&mut CarLights, With<LocalCar>>) {
-    if *screen.get() != AppState::Playing || chat.typing || !actions.just(Action::Lights) {
+pub(crate) fn toggle_lights((usual, play): (Res<Actions>, Res<LocalPlay>), screen: Res<State<AppState>>, chat: Res<Chat>, mut q: Query<(&Seat, &mut CarLights)>) {
+    if *screen.get() != AppState::Playing || chat.typing {
         return;
     }
-    for mut l in &mut q {
-        l.wanted = Some(!l.on());
+    for (seat, mut l) in &mut q {
+        if play.actions(&usual, seat.0).just(Action::Lights) {
+            l.wanted = Some(!l.on());
+        }
     }
 }
 
@@ -95,7 +97,7 @@ pub(crate) fn toggle_lights(actions: Res<Actions>, screen: Res<State<AppState>>,
 #[allow(clippy::type_complexity)]
 pub(crate) fn update_car_lights(
     graphics: Res<Graphics>,
-    cars: Query<(&CarLights, &HeadlightColors, &CarModel, Has<LocalCar>)>,
+    cars: Query<(&CarLights, &HeadlightColors, &CarModel, Has<Seat>)>,
     mut lenses: Query<(&mut CarLens, &Parent, &MeshMaterial3d<StandardMaterial>)>,
     mut spots: Query<(&CarBeam, &mut SpotLight, &Parent, &mut Transform, &mut Visibility)>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,

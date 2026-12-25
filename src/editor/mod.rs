@@ -27,6 +27,7 @@ impl Plugin for EditorPlugin {
             .add_systems(OnEnter(AppState::Editor), enter_editor)
             .add_systems(Update, editor_ui.run_if(in_state(AppState::Editor)))
             .add_systems(OnEnter(AppState::CarSelect), refresh_circuit_list)
+            .add_systems(OnEnter(AppState::LocalLobby), refresh_circuit_list)
             .add_systems(OnEnter(AppState::ModeSelect), refresh_circuit_list)
             .add_systems(Update, circuit_picker_ui.run_if(in_state(AppState::CarSelect)));
     }

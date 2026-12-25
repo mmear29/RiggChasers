@@ -84,7 +84,7 @@ fn hitch(obs: &Obstacle) -> Vec3 {
 }
 
 fn interval(settings: &Settings) -> f32 {
-    if settings.fast_truck_events { TRUCK_EVENT_TEST_INTERVAL.get() } else { TRUCK_EVENT_INTERVAL.get() }
+    if settings.fast_truck_events && testing() { TRUCK_EVENT_TEST_INTERVAL.get() } else { TRUCK_EVENT_INTERVAL.get() }
 }
 
 /// Décompte, tirage au sort, début et fin des événements
@@ -94,8 +94,8 @@ pub(crate) fn run_truck_events(
     mut commands: Commands,
     mut ev: ResMut<TruckEvent>,
     mut heal: ResMut<HealSlot>,
-    setup: Res<MatchSetup>,
-    screen: Res<State<AppState>>,
+    (setup, news): (Res<MatchSetup>, Res<crate::teams::sync::HostNews>),
+    (screen, ret): (Res<State<AppState>>, Res<SettingsReturn>),
     settings: Res<Settings>,
     sounds: Res<TruckSounds>,
     ground: Res<Ground>,
@@ -114,9 +114,12 @@ pub(crate) fn run_truck_events(
         *ev = TruckEvent { epoch: Some(setup.epoch), next_in: interval(&settings), ..default() };
     }
     let dt = time.delta_secs();
-    if *screen.get() != AppState::Playing || dt <= 0.0 {
+    // (en réseau, la partie continue pendant qu'on est dans les paramètres)
+    if *screen.get() == AppState::GameOver || !in_match(screen.get(), &ret) || dt <= 0.0 {
         return;
     }
+    // chez un joueur en réseau, c'est l'hôte qui décide de tout
+    let news = news.truck;
     if let Some(t) = ev.horn.as_mut() {
         *t += dt;
     }
@@ -124,8 +127,8 @@ pub(crate) fn run_truck_events(
     ev.next_in = ev.next_in.min(interval(&settings));
     match ev.active {
         Some(_) => {
-            ev.time_left -= dt;
-            if ev.time_left <= 0.0 {
+            ev.time_left = news.map_or(ev.time_left - dt, |n| n.time_left);
+            if news.map_or(ev.time_left <= 0.0, |n| n.event != ev.active) {
                 ev.active = None;
                 ev.next_in = interval(&settings);
                 for e in &things {
@@ -134,13 +137,16 @@ pub(crate) fn run_truck_events(
             }
         }
         None => {
-            // raccourcis de debug : pavé numérique 1/2/3 (toujours), ou 1/2/3 du haut
+            // raccourcis de debug, pendant un essai de circuit seulement (éditeur) :
+            // pavé numérique 1/2/3, ou 1/2/3 du haut
             // du clavier quand l'option « Événements camion rapides » est cochée
             // (sauf si le profil du joueur s'en sert pour changer de voiture).
             // Ils ne marchent que si aucun événement n'est en cours (on est dans `None`).
             let top_row = settings.fast_truck_events && !local_profile.get_single().is_ok_and(|p| p.powers().car_swap);
-            let pressed = |pad: KeyCode, top: KeyCode| keys.just_pressed(pad) || (top_row && keys.just_pressed(top));
-            let forced = if pressed(KeyCode::Numpad1, KeyCode::Digit1) {
+            let pressed = |pad: KeyCode, top: KeyCode| testing() && (keys.just_pressed(pad) || (top_row && keys.just_pressed(top)));
+            let forced = if let Some(n) = news {
+                n.event
+            } else if pressed(KeyCode::Numpad1, KeyCode::Digit1) {
                 Some(TruckEventKind::Caisse)
             } else if pressed(KeyCode::Numpad2, KeyCode::Digit2) {
                 Some(TruckEventKind::Fumee)
@@ -149,7 +155,10 @@ pub(crate) fn run_truck_events(
             } else {
                 None
             };
-            ev.next_in -= dt;
+            ev.next_in = news.map_or(ev.next_in - dt, |n| n.next_in);
+            if news.is_some() && forced.is_none() {
+                return;
+            }
             // (le mode en cours peut couper les événements, sauf raccourci de debug)
             if !active_mode().rules.truck_events && forced.is_none() {
                 ev.next_in = ev.next_in.max(1.0);
@@ -179,9 +188,9 @@ pub(crate) fn run_truck_events(
                     }
                     None => kinds[((r * kinds.len() as f32) as usize).min(kinds.len() - 1)],
                 };
-                ev.count += 1;
+                ev.count = news.map_or(ev.count + 1, |n| n.count);
                 ev.active = Some(kind);
-                ev.time_left = TRUCK_EVENT_DURATION.get();
+                ev.time_left = news.map_or(TRUCK_EVENT_DURATION.get(), |n| n.time_left);
                 ev.oil_timer = 0.0;
                 ev.smoke_timer = 0.0;
                 // klaxon pour annoncer l'événement (on l'entend de partout)

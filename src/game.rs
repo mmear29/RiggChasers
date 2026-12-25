@@ -83,11 +83,12 @@ impl Plugin for GamePlugin {
                 crate::truck::TruckPlugin,
                 crate::items::ItemsPlugin,
                 crate::physics::PhysicsPlugin,
-                crate::player::PlayerPlugin,
+                (crate::player::PlayerPlugin, crate::player::couch::CouchPlugin),
                 crate::camera::CameraPlugin,
                 crate::fx::FxPlugin,
                 crate::audio::SoundPlugin,
                 crate::ai::AiPlugin,
+                crate::teams::TeamPlugin,
             ))
             .add_plugins(crate::content::ContentPlugin)
             .add_plugins(crate::social::SocialPlugin)
@@ -106,6 +107,10 @@ pub(crate) struct MatchOutcome {
     /// (seul sur la piste, on ne gagne pas d'office)
     peak: usize,
     epoch: Option<u32>,
+    /// Multijoueur local : la phrase de l'écran de fin
+    pub(crate) text: Option<String>,
+    /// Mode en équipes : l'équipe qui gagne
+    pub(crate) team: Option<u8>,
 }
 
 /// Enchaînement des écrans déclenché par la partie elle-même, selon la règle
@@ -114,6 +119,7 @@ pub(crate) struct MatchOutcome {
 ///   dernier joueur en vie (PNJ et joueurs en réseau comptent)
 /// - tours : le premier à boucler le nombre de tours gagne (PNJ et joueurs
 ///   en réseau comptent)
+/// - en équipes : quand l'hôte annonce l'équipe gagnante (teams/mod.rs)
 #[allow(clippy::too_many_arguments)]
 fn game_flow(
     mut out_of_lives: EventReader<OutOfLives>,
@@ -123,12 +129,34 @@ fn game_flow(
     net: Res<Net>,
     mut outcome: ResMut<MatchOutcome>,
     local: Query<(&DrivenCar, &RaceProgress), With<LocalCar>>,
+    (play, seats): (Res<LocalPlay>, Query<(&Seat, &DrivenCar, &RaceProgress)>),
     bots: Query<(&DrivenCar, &RaceProgress), With<crate::ai::Bot>>,
+    game: Res<TeamGame>,
 ) {
     if outcome.epoch != Some(setup.epoch) {
-        *outcome = MatchOutcome { won: false, peak: 0, epoch: Some(setup.epoch) };
+        *outcome = MatchOutcome { epoch: Some(setup.epoch), ..default() };
     }
-    if out_of_lives.read().count() > 0 {
+    let eliminated = out_of_lives.read().count() > 0;
+    if active_mode().rules.teams() {
+        if let Some(team) = game.winner.filter(|_| *screen.get() == AppState::Playing && game.epoch == Some(setup.epoch)) {
+            outcome.team = Some(team);
+            outcome.won = game.team(net.my_index.unwrap_or(0)) == Some(team);
+            next_screen.set(AppState::GameOver);
+        }
+        return;
+    }
+    if play.on() {
+        if *screen.get() == AppState::Playing && seats.iter().count() == play.seats.len() && seats.iter().all(|(_, c, _)| c.placed_as.is_some()) {
+            let humans: Vec<_> = seats.iter().map(|(s, c, r)| (s.0, !c.out, r.laps)).collect();
+            let bots: Vec<_> = bots.iter().map(|(c, r)| (!c.out, r.laps)).collect();
+            if let Some(text) = local_result(&humans, &bots, &active_mode().rules, &mut outcome.peak) {
+                outcome.text = Some(text);
+                next_screen.set(AppState::GameOver);
+            }
+        }
+        return;
+    }
+    if eliminated {
         outcome.won = false;
         next_screen.set(AppState::GameOver);
         return;
@@ -166,6 +194,31 @@ fn game_flow(
     }
 }
 
+/// Multijoueur local : la partie est finie quand quelqu'un gagne selon le
+/// mode, ou quand plus aucun joueur n'est en course. Joueurs : (place, en
+/// course, tours) ; PNJ : (en course, tours). `peak` : voir `MatchOutcome`.
+fn local_result(humans: &[(u8, bool, u32)], bots: &[(bool, u32)], rules: &ModeRules, peak: &mut usize) -> Option<String> {
+    let won = |s: u8| Some(format!("{} a gagné !", seat_name(s)));
+    if rules.win == WinRule::Laps {
+        let goal = rules.laps.max(1);
+        if let Some(h) = humans.iter().filter(|h| h.1 && h.2 >= goal).max_by_key(|h| h.2) {
+            return won(h.0);
+        }
+        if bots.iter().any(|b| b.1 >= goal) {
+            return Some("Un PNJ a gagné !".into());
+        }
+    }
+    let racing: Vec<u8> = humans.iter().filter(|h| h.1).map(|h| h.0).collect();
+    let alive = racing.len() + bots.iter().filter(|b| b.0).count();
+    *peak = (*peak).max(alive);
+    match racing[..] {
+        [] if alive > 0 => Some("Les PNJ ont gagné !".into()),
+        [] => Some("Égalité !".into()),
+        [last] if alive == 1 && *peak >= 2 && rules.win != WinRule::Laps => won(last),
+        _ => None,
+    }
+}
+
 /// Journal de la partie dans la console (utile pour déboguer)
 fn log_vehicle_events(
     mut damaged: EventReader<VehicleDamaged>,
@@ -196,6 +249,7 @@ pub(crate) fn setup(
     // Caméra, lumière
     commands.spawn((
         Camera3d::default(),
+        PlayerView(0),
         Transform::from_xyz(40.0, 6.0, -12.0).looking_at(Vec3::new(40.0, 1.0, 0.0), Vec3::Y),
     ));
     // (couleur, force et direction : réglages SUN_*, AMBIENT_*, appliqués
@@ -229,12 +283,12 @@ pub(crate) fn setup(
         &mut materials,
         &models,
         0,
-        color_for(0),
+        (CarLook::default(), 0),
         Transform::from_translation(start_slot(0).0),
         true,
     );
     commands.entity(entity).insert((
-        LocalCar,
+        (LocalCar, Seat(0)),
         DrivenCar::new(0, body),
         VehicleBody::new(PI),
         VehicleControls::default(),
@@ -328,7 +382,6 @@ pub(crate) fn setup(
             unlit: true,
             ..default()
         }),
-        chip_mats: car_chip_mats(&mut materials),
         spark_mesh: meshes.add(Cuboid::new(0.05, 0.05, 0.22)),
         spark_mat: materials.add(StandardMaterial {
             base_color: Color::srgb(1.0, 0.93, 0.62),
@@ -366,27 +419,36 @@ pub(crate) fn load_car_models(asset_server: &AssetServer) -> CarModels {
     }
 }
 
-/// Matériau des éclats de peinture de chaque voiture
-fn car_chip_mats(materials: &mut Assets<StandardMaterial>) -> Vec<Handle<StandardMaterial>> {
-    cars()
-        .iter()
-        .map(|c| Color::from(LinearRgba::rgb(c.paint[0], c.paint[1], c.paint[2])))
-        .map(|c| materials.add(StandardMaterial { base_color: c, perceptual_roughness: 0.5, ..default() }))
-        .collect()
-}
-
 /// La liste des voitures a changé (partie en réseau, retour aux menus) :
-/// modèles 3D et éclats de peinture rechargés
+/// modèles 3D rechargés
 pub(crate) fn reload_car_assets(
     version: Res<CarsVersion>,
     asset_server: Res<AssetServer>,
     mut models: ResMut<CarModels>,
-    mut fx: ResMut<FxAssets>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     if !version.is_changed() || version.is_added() {
         return;
     }
     *models = load_car_models(&asset_server);
-    fx.chip_mats = car_chip_mats(&mut materials);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_match_ends() {
+        let base = active_mode().rules.clone();
+        let mut rules = ModeRules { win: WinRule::LastStanding, ..base.clone() };
+        let mut peak = 0;
+        let end = |h: &[(u8, bool, u32)], b: &[(bool, u32)], r: &ModeRules, p: &mut usize| local_result(h, b, r, p);
+        assert_eq!(end(&[(0, true, 0), (1, true, 0)], &[], &rules, &mut peak), None);
+        assert_eq!(end(&[(0, false, 0), (1, true, 0)], &[(true, 0)], &rules, &mut peak), None);
+        assert_eq!(end(&[(0, false, 0), (1, true, 0)], &[], &rules, &mut peak).as_deref(), Some("Joueur 2 a gagné !"));
+        assert_eq!(end(&[(0, false, 0), (1, false, 0)], &[(true, 0)], &rules, &mut peak).as_deref(), Some("Les PNJ ont gagné !"));
+        // course aux tours : le dernier en vie doit quand même finir
+        rules = ModeRules { win: WinRule::Laps, laps: 3, ..base };
+        assert_eq!(end(&[(0, false, 1), (1, true, 2)], &[], &rules, &mut peak), None);
+        assert_eq!(end(&[(0, true, 3), (1, true, 2)], &[(true, 2)], &rules, &mut peak).as_deref(), Some("Joueur 1 a gagné !"));
+    }
 }

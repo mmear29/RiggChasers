@@ -20,34 +20,35 @@ pub(crate) fn exhaust_box(e: &ExhaustDef) -> (Vec3, Vec3) {
 }
 
 /// Le pot, centré sur sa pièce : une sortie chromée de chaque côté, un tuyau
-/// d'acier devant, et le silencieux qui les relie
-fn exhaust_shape(e: &ExhaustDef) -> VoxelShape {
-    const CHROME: [f32; 3] = [0.80, 0.82, 0.86];
-    const STEEL: [f32; 3] = [0.20, 0.20, 0.22];
+/// d'acier devant, et le silencieux qui les relie ; `paint` : sa couleur du Garage
+fn exhaust_shape(e: &ExhaustDef, paint: Option<Color>) -> VoxelShape {
+    let paint = paint.map(|c| c.to_linear().to_f32_array_no_alpha());
+    let chrome: [f32; 3] = paint.unwrap_or([0.80, 0.82, 0.86]);
+    let steel: [f32; 3] = paint.map_or([0.20, 0.20, 0.22], |c| c.map(|v| v * 0.45));
     let mut c = VoxelShape::default();
     let (front, back) = (-LENGTH * 0.5, LENGTH * 0.5);
     let mut sides = vec![e.x];
     if e.x > 0.01 {
         sides.push(-e.x);
         let across = [Vec3::new(-e.x, 0.0, front + 0.1), Vec3::new(e.x, 0.0, front + 0.1)];
-        tube(&mut c, VOXEL, &across, e.size * 0.8, e.size * 0.3, |_, _| Some(STEEL));
+        tube(&mut c, VOXEL, &across, e.size * 0.8, e.size * 0.3, |_, _| Some(steel));
     }
     for x in sides {
         let at = |z: f32| Vec3::new(x, 0.0, z);
-        tube(&mut c, VOXEL, &[at(front), at(back - 0.16)], e.size * 0.62, e.size * 0.3, |_, _| Some(STEEL));
+        tube(&mut c, VOXEL, &[at(front), at(back - 0.16)], e.size * 0.62, e.size * 0.3, |_, _| Some(steel));
         // la sortie : un collier, puis le tube large et poli
-        tube(&mut c, VOXEL, &[at(back - 0.24), at(back)], e.size, e.size * 0.66, |l, _| Some(if (0.05..0.08).contains(&l) { STEEL } else { CHROME }));
+        tube(&mut c, VOXEL, &[at(back - 0.24), at(back)], e.size, e.size * 0.66, |l, _| Some(if (0.05..0.08).contains(&l) { steel } else { chrome }));
     }
     c
 }
 
-pub(crate) fn spawn_exhaust_part(p: &mut ChildBuilder, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, def: &CarDef) -> Entity {
+pub(crate) fn spawn_exhaust_part(p: &mut ChildBuilder, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, def: &CarDef, paint: Option<Color>) -> Entity {
     let e = def.exhaust();
     let (center, half) = exhaust_box(&e);
     let mat = materials.add(StandardMaterial { base_color: Color::WHITE, metallic: 0.35, perceptual_roughness: 0.3, reflectance: 0.8, ..default() });
     let mut part = p.spawn((CarPart { kind: PartKind::Echappement, half }, Transform::from_translation(center), Visibility::default()));
     part.with_children(|b| {
-        b.spawn((Mesh3d(meshes.add(voxels_mesh(&exhaust_shape(&e), VOXEL))), MeshMaterial3d(mat), Transform::default()));
+        b.spawn((Mesh3d(meshes.add(voxels_mesh(&exhaust_shape(&e, paint), VOXEL))), MeshMaterial3d(mat), Transform::default()));
     });
     if let Some(hinge) = PanelHinge::for_part(PartKind::Echappement, center, half) {
         part.insert(hinge);

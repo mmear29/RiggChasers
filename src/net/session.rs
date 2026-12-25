@@ -151,8 +151,7 @@ pub(crate) fn lobby_transitions(
         net.rockets.clear();
         lobby.started_epoch = Some(epoch);
         if let Ok((entity, mut car, mut car_model, mut damage, mut profile)) = local.get_single_mut() {
-            let color = color_for(net.my_index.unwrap_or(0));
-            prepare_local_car(&mut commands, entity, (&mut car, &mut car_model, &mut damage, &mut profile), &models, &mut meshes, &mut materials, model, color);
+            prepare_local_car(&mut commands, entity, (&mut car, &mut car_model, &mut damage, &mut profile), &models, &mut meshes, &mut materials, model, lobby.my_look, net.my_index.unwrap_or(0));
         }
         info!("Départ de la partie en réseau n°{epoch} (voiture {})", car_def(model).name);
         next.set(AppState::Playing);

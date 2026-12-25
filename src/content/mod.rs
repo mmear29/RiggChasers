@@ -6,6 +6,7 @@
 //! - circuits : `assets/circuits/*.json`  (world/layout.rs)
 //! - voitures : `assets/cars/*.json`      (content/car.rs)
 //! - modes    : `assets/modes/*.json`     (content/mode.rs)
+//! - garage   : `saves/garage.json`       (content/garage.rs)
 //! - joueur   : `saves/identite.json`     (content/identity.rs)
 //!
 //! Les profils de jeu (content/profile.rs : ce qu'un joueur a le droit de
@@ -15,6 +16,7 @@
 //! élément du Workshop = un dossier de fichiers).
 
 pub(crate) mod car;
+pub(crate) mod garage;
 pub(crate) mod voxels;
 pub(crate) mod identity;
 pub(crate) mod mode;
@@ -28,6 +30,7 @@ impl Plugin for ContentPlugin {
     fn build(&self, app: &mut App) {
         // (les listes de voitures et de modes se chargent au premier usage)
         app.insert_resource(identity::PlayerIdentity::load_or_create())
+            .insert_resource(garage::Garage::load())
             .init_resource::<mode::ActiveModeId>()
             .add_systems(Startup, report_content)
             .add_systems(Update, reload_mode_assets)

@@ -13,3 +13,4 @@ desktop.ini
 
 # Réglages et identité du joueur sur ce PC (le jeu les recrée)
 /saves/
+*.blend1

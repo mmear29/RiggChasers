@@ -36,6 +36,10 @@ pub(crate) struct Net {
     pub(crate) booms: Vec<Boom>,
     /// Mines posées (elles restent jusqu'à ce qu'on roule dessus)
     pub(crate) mines: Vec<MineObj>,
+    /// Passes demandées depuis la dernière image (mode Foot, chez l'hôte)
+    pub(crate) throws: Vec<crate::teams::ball::Throw>,
+    /// Joueur : dernières nouvelles de l'hôte (camion, équipes ; voir `teams/sync.rs`)
+    pub(crate) news: Option<(Vec<f32>, Instant)>,
     /// Réseau actif : seulement en partie multijoueur (rien n'est envoyé ni
     /// reçu dans les menus ou en solo)
     pub(crate) enabled: bool,
@@ -69,6 +73,8 @@ impl Net {
             next_item_id: 0,
             booms: Vec::new(),
             mines: Vec::new(),
+            throws: Vec::new(),
+            news: None,
             enabled: false,
             launch_join,
             my_laps: 0,
@@ -113,6 +119,8 @@ impl Net {
         self.booms.clear();
         self.mines.clear();
         self.bot_states.clear();
+        self.throws.clear();
+        self.news = None;
     }
 
     /// Envoie un paquet (rien si le port est fermé)
@@ -161,6 +169,11 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
                         .insert(index, (read_state(&chunk[1..]), Instant::now()));
                 }
             }
+        }
+        // ── Joueur : le camion et la partie en équipes, vus par l'hôte ──
+        (false, TAG_NEWS) => {
+            let numbers = body.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+            net.news = Some((numbers, Instant::now()));
         }
         // ── Hôte : un joueur utilise un objet (huile ou roquette) ──
         (true, TAG_USE_ITEM) if body.len() >= 17 => {

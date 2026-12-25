@@ -378,7 +378,7 @@ pub(crate) fn update_volutes(
     cloud: Res<VoluteCloud>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut q: Query<(Entity, &mut Volute)>,
-    cam: Query<&Transform, (With<Camera3d>, Without<crate::world::station_lights::MirrorCamera>)>,
+    cam: Query<&Transform, (With<Camera3d>, With<PlayerView>)>,
     mut place: Query<(&mut Transform, &mut Visibility), (With<MeshMaterial3d<VoluteMaterial>>, Without<Camera3d>)>,
 ) {
     let dt = time.delta_secs();
@@ -404,7 +404,9 @@ pub(crate) fn update_volutes(
             v.pos.y += 0.8 * (-v.age * 0.6).exp() * dt;
         }
     }
-    let eye = cam.get_single().map_or(Vec3::ZERO, |t| t.translation);
+    // (plusieurs vues : du plus loin au plus près de la caméra la plus proche)
+    let eyes: Vec<Vec3> = cam.iter().map(|t| t.translation).collect();
+    let far = |p: Vec3| eyes.iter().map(|e| e.distance_squared(p)).min_by(f32::total_cmp).unwrap_or(0.0);
     let mut list: Vec<&Volute> = q.iter().map(|(_, v)| v).filter(|v| v.age < v.life).collect();
     let Ok((mut tf, mut vis)) = place.get_mut(cloud.entity) else { return };
     let want = if list.is_empty() { Visibility::Hidden } else { Visibility::Inherited };
@@ -414,7 +416,7 @@ pub(crate) fn update_volutes(
     if list.is_empty() {
         return;
     }
-    list.sort_by(|a, b| b.pos.distance_squared(eye).total_cmp(&a.pos.distance_squared(eye)));
+    list.sort_by(|a, b| far(b.pos).total_cmp(&far(a.pos)));
     // (sert seulement au tri avec les autres objets transparents : vitres, halos)
     tf.translation = list.iter().map(|v| v.pos).sum::<Vec3>() / list.len() as f32;
     meshes.insert(&cloud.mesh, fill(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()), &list));

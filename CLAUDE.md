@@ -15,8 +15,8 @@ Objectif : bêta entre amis, puis Steam, peut-être mobile ensuite.
 
 1. **La conduite est la même partout.** Aucun mode, profil, circuit ou voiture ne change la physique de conduite.
 2. **Toute nouvelle variable est réglable dans le menu de debug (F1)** : la déclarer dans `knobs!` (`src/config/tuning.rs`), dans la bonne famille et le bon groupe, avec un libellé et une info-bulle en français. Elle est alors enregistrée dans les configs toute seule.
-3. La config par défaut est celle du code : ni modifiable, ni supprimable en jeu.
-4. **Aucune partie d'une voiture ne traverse** un véhicule, une rampe, le plateau du camion ou un mur.
+3. La config par défaut est celle du code : ni modifiable, ni supprimable en jeu. Ses valeurs sont celles de « CT3 smokes roquettes » (choix de l'auteur).
+4. **Aucune partie d'une voiture ne traverse** un véhicule, une rampe, le plateau du camion ou un mur. Exception voulue par l'auteur : les chapeaux n'ont pas de collision.
 5. Un PNJ est une voiture comme les autres : mêmes composants, même physique, mêmes règles que le joueur.
 6. Les voxels perdus ne disparaissent pas avec le temps : seulement quand la voiture revient à 100 PV, est détruite ou perd une vie.
 7. Un mode doit marcher sur n'importe quel circuit, avec n'importe quelle voiture.
@@ -25,10 +25,10 @@ Objectif : bêta entre amis, puis Steam, peut-être mobile ensuite.
 
 | Brique | Rôle | Dossiers |
 |---|---|---|
-| Gameplay | conduite, dégâts, objets, camion, PNJ | `physics` `player` `vehicle` `items` `truck` `ai` |
+| Gameplay | conduite, dégâts, objets, camion, PNJ, multijoueur local (`player/couch.rs`) | `physics` `player` `vehicle` `items` `truck` `ai` |
 | Circuits | format JSON, éditeur, sol, ciel, station | `world` `editor` `assets/circuits` |
-| Voitures | un fichier JSON + des modèles GLB par voiture | `content/car.rs` `assets/cars` `assets/models` |
-| Mods | modes de jeu en fichiers | `content/mode.rs` `assets/modes` |
+| Voitures | un fichier JSON + des modèles GLB par voiture ; Garage (couleurs, chapeaux) | `content/car.rs` `content/garage.rs` `vehicle/look.rs` `vehicle/hats.rs` `assets/cars` `assets/models` |
+| Mods | modes de jeu en fichiers ; modes en équipe (foot, chariot) | `content/mode.rs` `teams` `assets/modes` |
 | Social | salon, chat, scores | `social` `net` |
 
 Transversal : `config` (réglages, contrôles, graphismes), `ui` (menus, HUD), `fx`, `audio`, `camera.rs`.
@@ -57,6 +57,7 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 - `SIM_TREMPLIN="longueur,largeur,hauteur[,position 0 à 1,décalage,lacet]"` : ajoute un tremplin au circuit de `SIM_CIRCUIT` ; le scénario `tremplin` y lance la voiture de face, de côté et par l'arrière (avec `SIM_PLAYER=ram`, `SIM_CIRCUIT=stade`, `SIM_SIZE=2`, `SIM_WIDTH=40`)
 - `SIM_BOOSTER="longueur,largeur[,position 0 à 1,décalage,lacet]"` : ajoute un booster au sol ; le scénario `booster` le compare à l'objet (mêmes réglages que `tremplin`)
 - `SIM_FRAMES` (60 = 1 s de jeu ; 3600 par défaut), `SIM_SEED`, `SIM_LEVEL` (0 à 2), `SIM_PMODEL` (voiture)
+- `SIM_MODE` : un mode (`foot`, `chariot`...), avec `SIM_PNJ` (1 à 7). Chaque changement est écrit sur une ligne `EQUIPES` ; `SIM_AUTOUR=1` donne en plus, chaque seconde, la place des voitures autour du camion et la hauteur du bout des rampes
 - `SIM_CIRCUIT` : un fichier `.json` (`station` et `paint` veulent `assets/circuits/test_station.json`)
 - `SIM_PLAYER` : `idle` (défaut), `drive`, `donut`, `burn`, `ram`, `reverse`, `oil`
 
@@ -73,12 +74,17 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 - `BANC_SUIT="x,y,z[,x,y,z][,camion]"` : caméra accrochée à notre voiture ou au camion (puis point visé, dans son repère)
 - `BANC_TOUCHES="1-4:gaz+frein+droite 5-6:gaz+boost"` : conduite par horaire (aussi `arriere`, `gauche`, `roquette`, `huile`) ; `BANC_PLACE=0.42` : départ à cet endroit du circuit ; `BANC_EVENEMENT=1` : événement fumée du camion, klaxon compris
 - `BANC_SANS_HUD=1` : images sans aucun texte, mini-carte ni chat
-- **Les captures ne montrent pas le HUD** (ni rien d'egui : dessiné après). Pour le voir : `outils/photo_fenetre.ps1` photographie la fenêtre (1280 × 720 de préférence, une fenêtre plus haute que l'écran est coupée). `BANC_HUD=1` : roquette choisie, chat et éliminations à 4 s, message en cours d'écriture à 7 s
+- **Les photos montrent tout, HUD et menus compris**, même écran éteint (`banc/photo.rs`). `BANC_PHOTOS="s,s"` : à ces instants depuis le lancement, dans tous les écrans, puis le programme s'arrête (`outils/photo_fenetre.ps1` ne sert plus). `BANC_HUD=1` : roquette choisie, chat et éliminations à 4 s, message en cours d'écriture à 7 s
 - `BANC_SAUT=n` : n captures dès que le camion attaque une montée
 - `BANC_PARTIES="nombre,secondes"` : parties à la suite (menu une fois sur deux), avec toutes les 5 s images/s, entités, maillages, matières ; sert à trouver les fuites (regarder aussi la mémoire du programme). Avec `BANC_DUREE=9999`
 - `BANC_JOUEUR=1` : comme chez un joueur (son presque inaudible, texte d'infos, manette, réglages graphiques de `target/banc/saves`)
 - `BANC_REGLAGES="NOM=valeur,..."` : réglages du menu F1 forcés pour l'essai
 - `BANC_BOOSTER=1` : lance la voiture sur le premier booster du circuit, dans le bon sens (2 s), à l'envers (5 s), en travers (8 s)
+- `BANC_GARAGE="modèle,caisse,8 pièces,vitres pleines,chapeau;..."` (12 nombres par voiture, 0 = d'origine) : écran Garage avec ces voitures ; `BANC_GARAGE_TOUR=s` passe de l'une à l'autre, `BANC_GARAGE_CLIC=1` peint et enregistre, `BANC_ECRAN=voitures` montre l'écran de choix
+- `BANC_LOCAL="joueurs[,PNJ]"` : multijoueur local avec de fausses manettes, du menu à la course ; `BANC_LOCAL_SALON=1` ou `2` (reste au salon, ou au choix du nombre), `BANC_LOCAL_MORTS="place:seconde,..."`, `BANC_LOCAL_DEBRANCHE="place:seconde"`, `BANC_LOCAL_SUITE=1` (rejouer, pause, salon, menu)
+- `BANC_LOCAL_TOUCHES=1` (avec `BANC_LOCAL`) : chaque joueur change une touche en pause ; écrit que celles des autres et du jeu ne bougent pas
+- `BANC_TOUCHES` au foot : `balle` (on la reçoit), `choisirballe`, `tirballe`
+- `BANC_RESEAU=hote` et `BANC_RESEAU=joueur` : deux jeux sur ce PC, partie en réseau complète (`BANC_MODE`, `BANC_PNJ`) ; `outils/compare_reseau.py` compare ce qu'ils ont vu. Mettre les fenêtres côte à côte (`BANC_POSITION="x,y"`, `BANC_LARGEUR`, `BANC_HAUTEUR`) et `WGPU_BACKEND=dx12` : écran éteint, une fenêtre cachée tombe à 1 image/s et fausse la mesure
 - `BANC_MANETTE=1` : lit la manette PlayStation branchée écrit ce que le jeu en reçoit, et la fait vibrer deux fois (à 4 s et 6 s)
 - Mesurer les images/s avec `--release`, sinon elles sont sous-estimées.
 
@@ -86,13 +92,17 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 
 - **Réglages** : lire avec `.get()`, `.col()` (couleur), `.v3()` (vecteur). `knobs_generation()` change dès qu'un réglage bouge.
 - **Réseau** : si un message ou `CarState` change, augmenter `NET_PROTOCOL` (`net/lobby.rs`). La 9e valeur de `CarState` contient le modèle (0 à 15) et des options d'un bit chacune (`STATE_..._FLAG`).
+- **Camion en réseau** (`teams/sync.rs`, message `TAG_NEWS`) : l'hôte envoie 30 fois par seconde le camion (place, vitesse, huile, événement) et la partie en équipe. Les joueurs font rouler le leur et le recalent (`update_truck`) : quelques centimètres d'écart. Balle, points et barres ne sont calculés que chez l'hôte.
+- **Réseau privé** : `vpn_ip()` reconnaît l'adresse Tailscale (100.64.0.0/10), affichée dans la salle d'attente. Guide des joueurs : `JOUER_A_DISTANCE.md`.
+- **VCRUNTIME** : `.cargo/config.toml` (`crt-static`) met la bibliothèque de Visual C++ dans le jeu.
+- **Essais de circuit** : les touches et options de test (F1, roquettes, PNJ figés...) ne marchent que si `testing()` : essai lancé de l'éditeur, jamais en partie normale.
 - **Formats de fichiers** : un nouveau champ (circuit, voiture, mode) a toujours `#[serde(default)]`, pour que les anciens fichiers s'ouvrent.
 - **Contrôles** : une nouvelle `Action` s'ajoute à la FIN de la liste, sinon les touches enregistrées se décalent.
 - **Manettes PlayStation** (`config/playstation.rs`, Windows) : lues directement en USB et Bluetooth, car l'interface de Windows qu'utilise Bevy n'annonce parfois aucune manette. La manette s'efface si Windows l'annonce aussi. Vibrations : `PadRumble` pour les PlayStation, le système de Bevy pour les autres (Xbox).
 - **Sauvegardes** : écrire les chemins avec `saves!("fichier.json")`, jamais `"saves/..."`.
 - **Avant de la voiture = -Z.** Taille d'un voxel : 0,15 m.
 - **Station** : son sol et ses rampes ne sont pas des boîtes de collision (`ObstacleSegment.solid = false`), sinon les voitures cognent.
-- **Lumières de la station** (`world/station_lights.rs`, réglages « Station essence : lumières ») : ajoutées par le code au modèle ; les lettres sont repérées dans son maillage par leur couleur et leur place. La vitrine est un miroir filmé par une 2e `Camera3d` (`MirrorCamera`) : toute recherche de LA caméra du jeu doit l'exclure (`Without<MirrorCamera>`). Pas de reflet en qualité basse.
+- **Lumières de la station** (`world/station_lights.rs`, réglages « Station essence : lumières ») : ajoutées par le code au modèle ; les lettres sont repérées dans son maillage par leur couleur et leur place. La vitrine est un miroir filmé par une 2e `Camera3d` (`MirrorCamera`) : toute recherche des caméras du jeu passe par `PlayerView`. Pas de reflet en qualité basse.
 - **Camion et tremplins** : il prend ceux que `truck_takes` accepte (centrés sur son chemin, dans le sens de la course) ; saut dans `take_tremplin` (`truck/truck.rs`). Il passe à travers les autres. Essai : scénario `camionsaut` (`SIM_PASSAGER=1` : voiture sur le plateau).
 - **Tremplin** (`world/tremplin.rs`) : modèle fabriqué par le code à la taille voulue. On roule sur UNE planche inclinée ; les blocs dessous (`ObstacleSegment.inside`) n'arrêtent que par les côtés et l'arrière, sinon ils font un effet d'escalier.
 - **Booster au sol** (`world/boost_pad.rs`) : une plaque collée au terrain, sans collision ; effet dans `drive_one` (même boost que l'objet). Flèches et halo : `assets/shaders/booster.wgsl`. Au passage d'une voiture dans le bon sens, le halo grandit et la suit (`flare_boost_pads`) : calculé chez chacun, rien en réseau. Le sol ne se creuse pas dessous (`Terrain::dig`). Pour poser quelque chose par terre, `Ground::fixed_height` (plaque comprise) ; `bare_height` sans elle.
@@ -106,6 +116,14 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 - **Modèles en voxels faits par le code** : `content/voxels.rs` (`voxels_mesh`, `tube`) ; roquettes, pots, cheminées du camion (`truck/stacks.rs`, avec leur collision).
 - **Mine** (`items/mine_model.rs`) : modèle en voxels d'après son icône ; le bouton est un maillage à part, qui clignote. Sa taille ne change pas le déclenchement (`MINE_TRIGGER_RADIUS`).
 - **HUD de course** (`ui/race_hud.rs`, style « Rétro arcade ») : dessiné avec egui par le crayon de `ui/pen.rs`, aux mesures de la maquette (1920 × 1080), accroché aux bords de l'écran. Réglages « HUD ». Gas et Gold : valeurs fixes, sans effet. Voxels : 100 % = `VOXEL_BAG_MAX`. Les autres voitures ne sont sur la carte que si on les voit à l'écran ; initiales seulement si deux voitures ont la même couleur. PV et vies des rivaux : `Scoreboard`. `ui/hud.rs` n'est plus que le texte d'infos (touche ²).
+- **Mini-carte** : image calculée une fois par circuit d'après `TrackLayout::map_point` ; routes ajoutées ou effacées au pinceau comprises.
+- **Modes en équipe** (`src/teams`) : règles `buts` et `chariot` (`WinRule`), équipes et partie dans `TeamGame`. `ball.rs` (balle), `convoy.rs` (camion poussé), `marks.rs` (flèches, balle au-dessus du porteur), `ui/team_hud.rs`. Vies infinies. `ItemKind::Ball` n'est dans le sac que chez le porteur. Toute explosion à portée fait perdre la balle, même sous bouclier. Chariot : les deux équipes dessus = arrêt ; abandonné sur une bosse où l'on ne peut pas monter, le camion roule seul jusqu'au plat (`can_climb`, `CONVOY_CREEP`). PNJ : `think_team` (`ai/brain.rs`) ; ils n'attaquent jamais leur équipe (`foe_of`).
+- **Allure d'une voiture** (`vehicle/look.rs`, `CarLook`) : couleur de la caisse, de 8 pièces (`PAINTED_PARTS`), vitres teintées ou pleines, chapeau. Dix couleurs `GARAGE_...` (F1). On repeint les couleurs de sommets des maillages, copies gardées dans `PaintedMeshes` : seule la teinte de `paint` (fichier de la voiture) change, une peinture neutre (police) est reconnue à sa clarté. La couleur d'une voiture se demande à `look.paint(modèle, place)`. En réseau : `PackedLook` (11 octets) dans le salon ; nouvelle pièce ou option : l'allonger et augmenter `NET_PROTOCOL`.
+- **Chapeaux** (`vehicle/hats.rs`) : voxels faits par le code, sans collision ; place dans le champ `hat` du fichier de la voiture, sinon milieu du toit. Nouveau chapeau : un nom à la FIN de `HATS`, une forme dans `hat_cells`.
+- **Garage** (`ui/garage.rs`, `content/garage.rs`) : 6 places dans `saves/garage.json`. La 3D des menus est le « studio » (`world/booth.rs`), loin au-dessus du circuit ; les vignettes y sont photographiées par une caméra à part (`ThumbCamera`).
+- **Voiture de police** : fichiers écrits par `outils/voiture_police.py` (il faut numpy : celui de Python dans Blender convient).
+- **Multijoueur local** (`player/couch.rs`, salon `ui/couch.rs`) : `LocalPlay.seats` vide = pas de multijoueur local. Chaque joueur a ses touches (`LocalSeat.controls`), copiées de celles du jeu et oubliées ensuite ; les paramètres modifient celles de `editing()` par `edit_controls`. Le joueur 1 reste `LocalCar` ; les autres sont des `Guest`, recréés à chaque partie par `manage_bots`. Toutes ces voitures ont un `Seat(n)`. Commandes : `play.actions(&usual, n)`, jamais `Actions` directement en course. Une caméra par part d'écran (`PlayerView(n)`) ; ce que chacune suit est dans `Views`. Fin de partie : `local_result` (`game.rs`). Pas de mélange avec le réseau.
+- **Caméras** : le jeu peut en avoir quatre. Chercher `With<PlayerView>` et boucler, jamais `get_single` sur `Camera3d`.
 - **Icônes des objets** : grilles de lettres dans `outils/icones_objets.py`, qui écrit `assets/textures/objets/*.png`. Nouvel objet : une grille, puis une ligne dans `item_look` (`race_hud.rs`).
 - **Klaxon du camion** : volume et bruits d'événement dans « Événements du camion » ; les cheminées crachent selon le volume du fichier son lui-même (`horn_smokes`, `TruckEvent::horn`).
 - **Images générées** : `outils/ciels.c` (jour, couchant, nuit), `outils/ciels3d.c` (apocalypse, volcan, alien) et `outils/sols.c` dessinent les ciels et les textures du sol. `outils/voxlord_to_car.py` convertit une voiture voxel (GLB + JSON) pour le jeu.
@@ -115,9 +133,12 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 
 - À vérifier sur une vraie carte graphique : fluidité du parallax et des phares.
 - Manettes PlayStation lues directement : Bluetooth et PS4 non essayés en vrai (vibrations comprises).
+- Multijoueur local : essayé par l'auteur avec deux vraies manettes ; à 3 et 4, seulement avec de fausses. Allure des voitures en réseau : non essayée entre deux PC.
 - Non testés : phares des autres joueurs en réseau, bouton « Phares » à la manette.
+- Jeu en ligne : essayé entre deux jeux du même PC, pas encore entre deux maisons ni par Tailscale.
+- Seuls le foot et le chariot se jouent en équipes. En ligne, 2 PNJ au plus (`MAX_NET_BOTS`). Au chariot, une partie entre PNJ est lente : ils ratent souvent la montée.
 - Le camion n'évite ni une station, ni un tremplin mal placé, ni une partie de piste effacée sur son trajet.
-- Les PNJ ne prennent pas les routes ajoutées au pinceau, et la mini-carte ne les montre pas.
+- Les PNJ ne prennent pas les routes ajoutées au pinceau.
 - Une route ajoutée peut servir de raccourci : décision de l'auteur attendue.
 - Les phares ne suivent pas les déformations de la carrosserie.
 - La caméra montre peu de ciel : la relever est une option.

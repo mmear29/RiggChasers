@@ -4,6 +4,8 @@ pub(crate) mod visuals;
 pub(crate) mod controls;
 pub(crate) mod damage;
 pub(crate) mod exhaust;
+pub(crate) mod hats;
+pub(crate) mod look;
 pub(crate) mod lights;
 pub(crate) mod repair;
 pub(crate) mod scavenge;
@@ -18,12 +20,17 @@ pub(crate) struct VehiclePlugin;
 impl Plugin for VehiclePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CarChoice>()
+            .init_resource::<look::PaintedMeshes>()
             .init_resource::<VoxelChipMaterials>().add_systems(
             Update,
             (update_wheel_suspension, update_wheel_rotation).chain().in_set(GameSet::VehicleVisuals),
         )
         .add_systems(Update, exhaust::boost_flames.after(GameSet::Camera).before(volutes::update_volutes))
         .add_systems(Update, (lights::toggle_lights, lights::update_car_lights).chain().after(GameSet::NetReceive))
+        // Allure du Garage : couleurs des pièces, chapeau (les modèles arrivent
+        // entre Update et PostUpdate : repeints avant d'être vus)
+        .add_systems(PostUpdate, look::paint_parts.before(bevy::render::view::VisibilitySystems::CalculateBounds))
+        .add_systems(Update, (hats::sway_hats, hats::spin_propellers).after(GameSet::NetSend))
         // Capot et portes sur charnières (voir `panels.rs`)
         .add_systems(Update, animate_panels.after(GameSet::Physics).before(apply_damage_mask))
         .add_systems(Update, crumple_panels.after(apply_dents).before(apply_damage_mask))

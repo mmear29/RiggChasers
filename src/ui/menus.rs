@@ -9,6 +9,10 @@ pub(crate) struct ScreenUi;
 #[derive(Component, Clone, Copy)]
 pub(crate) enum MenuAction {
     Play,
+    /// Multijoueur local : au salon ; et y revenir après une partie
+    LocalGame,
+    BackToCouch,
+    OpenGarage,
     OpenSettings,
     Quit,
     CloseSettings,
@@ -122,7 +126,8 @@ pub(crate) fn rebuild_screen_ui(
     old: Query<Entity, With<ScreenUi>>,
     (graphics, tab, lobby, mut config_menu): (Res<Graphics>, Res<SettingsTab>, Res<Lobby>, ResMut<ConfigMenu>),
     (controls, pad, rebinding, controls_tab): (Res<Controls>, Res<ActivePad>, Res<Rebinding>, Res<ControlsTab>),
-    npc_menu: Res<NpcMenu>,
+    (npc_menu, play, mut shown_edits): (Res<NpcMenu>, Res<LocalPlay>, Local<u32>),
+    (garage, mut thumbs, mut images): (Res<Garage>, ResMut<Thumbs>, ResMut<Assets<Image>>),
     mut shown_error: Local<Option<String>>,
 ) {
     if !screen.is_changed()
@@ -133,6 +138,7 @@ pub(crate) fn rebuild_screen_ui(
         && !tab.is_changed()
         && !config_menu.is_changed()
         && !(*screen.get() == AppState::Settings && (controls.is_changed() || pad.is_changed() || rebinding.is_changed() || controls_tab.is_changed()))
+        && *shown_edits == play.edits
         && !(*screen.get() == AppState::ModeSelect && *shown_error != lobby.error)
     {
         return;
@@ -140,6 +146,9 @@ pub(crate) fn rebuild_screen_ui(
     // (du salon, l'écran « Mode de jeu » ne montre que l'erreur : le refaire à
     // chaque changement relancerait sans fin le son de survol)
     shown_error.clone_from(&lobby.error);
+    *shown_edits = play.edits;
+    // (multijoueur local : les touches du joueur qui a ouvert le menu)
+    let seat = play.editing().filter(|_| *screen.get() == AppState::Settings);
     for e in &old {
         commands.entity(e).despawn_recursive();
     }
@@ -149,6 +158,7 @@ pub(crate) fn rebuild_screen_ui(
             menu_root(&mut commands).with_children(|p| {
                 menu_title(p, f, "Ring Racers", 64.0);
                 menu_button(p, f, "Jouer", MenuAction::Play);
+                menu_button(p, f, "Garage", MenuAction::OpenGarage);
                 menu_button(p, f, "Paramètres", MenuAction::OpenSettings);
                 menu_button(p, f, "Classement", MenuAction::OpenLeaderboard);
                 menu_button(p, f, "Éditeur", MenuAction::OpenEditorMenu);
@@ -158,20 +168,21 @@ pub(crate) fn rebuild_screen_ui(
         }
         AppState::Settings => {
             menu_root(&mut commands).with_children(|p| {
-                menu_title(p, f, "Paramètres", 48.0);
+                menu_title(p, f, &seat.map_or("Paramètres".to_string(), |_| format!("Pause · {}", seat_name(play.menu as u8))), 48.0);
                 let mark = |on: bool| if on { "☑" } else { "☐" };
-                menu_tabs(
-                    p,
-                    f,
-                    &[
-                        ("Général", MenuAction::TabGeneral, *tab == SettingsTab::General),
-                        ("Graphismes", MenuAction::TabGraphics, *tab == SettingsTab::Graphics),
-                        ("Audio", MenuAction::TabAudio, *tab == SettingsTab::Audio),
-                        ("Contrôles", MenuAction::TabControls, *tab == SettingsTab::Controls),
-                        ("Test", MenuAction::TabTest, *tab == SettingsTab::Test),
-                    ],
-                );
-                if *tab == SettingsTab::Graphics {
+                // (les options de test n'ont pas d'effet dans une vraie partie)
+                let tests = settings_return.0 != AppState::Playing || testing();
+                let tab = if *tab == SettingsTab::Test && !tests { SettingsTab::General } else { *tab };
+                let tabs =
+                    [
+                        ("Général", MenuAction::TabGeneral, tab == SettingsTab::General),
+                        ("Graphismes", MenuAction::TabGraphics, tab == SettingsTab::Graphics),
+                        ("Audio", MenuAction::TabAudio, tab == SettingsTab::Audio),
+                        ("Contrôles", MenuAction::TabControls, tab == SettingsTab::Controls),
+                        ("Test", MenuAction::TabTest, tab == SettingsTab::Test),
+                    ];
+                menu_tabs(p, f, &tabs[..if tests { 5 } else { 4 }]);
+                if tab == SettingsTab::Graphics {
                     let g = &*graphics;
                     menu_columns(p, |row| {
                         menu_column(row, f, "Rendu", |c| {
@@ -196,16 +207,24 @@ pub(crate) fn rebuild_screen_ui(
                             menu_note(c, f, "Moins de mémoire ; au prochain lancement de partie");
                         });
                     });
-                } else if *tab == SettingsTab::Audio {
+                } else if tab == SettingsTab::Audio {
                     menu_column(p, f, "Volume", |c| {
                         menu_volume_row(c, f, "Musique", settings.music_volume, MenuAction::MusicDown, MenuAction::MusicUp);
                         menu_volume_row(c, f, "Effets", settings.sfx_volume, MenuAction::SfxDown, MenuAction::SfxUp);
                         menu_button(c, f, &format!("{}  Couper le son", mark(settings.muted)), MenuAction::ToggleMute);
                     });
-                } else if *tab == SettingsTab::Controls {
-                    controls_tab_ui(p, f, &controls, &pad, &rebinding, controls_tab.0);
-                } else if *tab == SettingsTab::Test {
+                } else if tab == SettingsTab::Controls {
+                    match seat {
+                        Some(s) => {
+                            let on_pad = matches!(s.device, Some(LocalDevice::Pad(_)));
+                            let own = ActivePad { style: s.style, name: format!("Manette de {}", seat_name(play.menu as u8)), count: on_pad as usize, ..default() };
+                            controls_tab_ui(p, f, &s.controls, &own, &rebinding, on_pad, false);
+                        }
+                        None => controls_tab_ui(p, f, &controls, &pad, &rebinding, controls_tab.0, true),
+                    }
+                } else if tab == SettingsTab::Test {
                     menu_column(p, f, "Tests", |c| {
+                        menu_note(c, f, "Seulement pendant un essai de circuit lancé de l'éditeur, jamais dans une vraie partie");
                         menu_button(c, f, &format!("{}  Figer les PNJ", mark(settings.freeze_npcs)), MenuAction::ToggleFreezeNpcs);
                         menu_button(c, f, &format!("{}  Roquettes test", mark(settings.test_rockets)), MenuAction::ToggleTestRockets);
                         menu_note(c, f, &format!("Une toutes les {} s, en travers de la bosse", TEST_ROCKET_INTERVAL.get() as i32));
@@ -223,7 +242,8 @@ pub(crate) fn rebuild_screen_ui(
                             menu_button(c, f, &format!("{}  Chat", mark(settings.show_chat)), MenuAction::ToggleChat);
                             menu_note(c, f, "Salle d'attente et partie (Entrée pour écrire en partie)");
                         });
-                        menu_column(row, f, "Contrôles", |c| {
+                        if seat.is_none() {
+                            menu_column(row, f, "Contrôles", |c| {
                             let dot = |on: bool| if on { "●" } else { "○" };
                             menu_button(c, f, &format!("{}  Clavier / souris", dot(controls.device == InputDevice::KeyboardMouse)), MenuAction::SetDevice(0));
                             menu_button(c, f, &format!("{}  Manette", dot(controls.device == InputDevice::Gamepad)), MenuAction::SetDevice(1));
@@ -233,7 +253,8 @@ pub(crate) fn rebuild_screen_ui(
                                 menu_note(c, f, "Aucune manette branchée");
                             }
                             menu_note(c, f, "Une manette branchée est choisie d'office");
-                        });
+                            });
+                        }
                         // config de jeu : les lois des prochaines parties
                         menu_column(row, f, "Partie", |c| {
                             let chosen = selected_config();
@@ -262,15 +283,19 @@ pub(crate) fn rebuild_screen_ui(
                         menu_button(row, f, "Quitter la partie", MenuAction::BackToMain);
                     });
                     if !net.enabled {
-                        menu_note(p, f, "Partie en pause");
+                        menu_line(p, f, "Partie en pause");
                     }
                 } else {
                     menu_button(p, f, "Fermer", MenuAction::CloseSettings);
                 }
-                if controls.device == InputDevice::Gamepad {
-                    menu_note(p, f, &format!("{} : ouvrir / fermer ce menu · {} : retour", pad.style.button(GamepadButton::Start), pad.style.button(GamepadButton::East)));
+                let style = match seat {
+                    Some(s) => matches!(s.device, Some(LocalDevice::Pad(_))).then_some(s.style),
+                    None => (controls.device == InputDevice::Gamepad).then_some(pad.style),
+                };
+                if let Some(style) = style {
+                    menu_line(p, f, &format!("{} : ouvrir / fermer ce menu · {} : retour", style.button(GamepadButton::Start), style.button(GamepadButton::East)));
                 } else {
-                    menu_note(p, f, "Échap : ouvrir / fermer ce menu");
+                    menu_line(p, f, "Échap : ouvrir / fermer ce menu");
                 }
             });
         }
@@ -279,6 +304,8 @@ pub(crate) fn rebuild_screen_ui(
                 menu_title(p, f, "Mode de jeu", 48.0);
                 menu_button(p, f, "Solo", MenuAction::Solo);
                 menu_note(p, f, "Toi et le camion");
+                menu_button(p, f, "Multijoueur local", MenuAction::LocalGame);
+                menu_note(p, f, "De 2 à 4 sur cet écran, une manette chacun");
                 menu_button(p, f, "Créer une partie", MenuAction::HostGame);
                 menu_note(p, f, "En ligne : tu choisis le circuit et le mode, tes amis te rejoignent");
                 menu_button(p, f, "Rejoindre", MenuAction::JoinGame);
@@ -289,10 +316,14 @@ pub(crate) fn rebuild_screen_ui(
                 menu_button(p, f, "Retour", MenuAction::BackToMain);
             });
         }
-        AppState::CarSelect => spawn_car_menu(&mut commands, &asset_server, f, &setup, net.enabled, npc_menu.open),
+        AppState::CarSelect => {
+            let mine: Vec<_> = garage.choices().into_iter().skip(car_count() as usize).map(|(m, l)| (m, l, thumbs.get(&mut images, m, l))).collect();
+            spawn_car_menu(&mut commands, &asset_server, f, &setup, net.enabled, npc_menu.open, &mine);
+        }
         AppState::GameOver => {
             menu_root(&mut commands).with_children(|p| {
-                menu_title(p, f, if outcome.won { "Vous avez gagné !" } else { "Vous avez perdu !" }, 56.0);
+                let teams = outcome.team.map(|t| format!("L'équipe {} a gagné !", TEAM_NAMES[t as usize]));
+                menu_title(p, f, teams.as_deref().or(outcome.text.as_deref()).unwrap_or(if outcome.won { "Vous avez gagné !" } else { "Vous avez perdu !" }), 56.0);
                 match lobby.role {
                     // partie en réseau : c'est l'hôte qui ramène tout le monde au salon
                     LobbyRole::Host => {
@@ -305,6 +336,9 @@ pub(crate) fn rebuild_screen_ui(
                     }
                     _ => {
                         menu_button(p, f, "Rejouer", MenuAction::Replay);
+                        if play.on() {
+                            menu_button(p, f, "Changer les réglages", MenuAction::BackToCouch);
+                        }
                         menu_button(p, f, "Menu principal", MenuAction::BackToMain);
                     }
                 }
@@ -325,7 +359,8 @@ pub(crate) fn rebuild_screen_ui(
                 menu_button(p, f, "Retour", MenuAction::BackToMain);
             });
         }
-        AppState::Playing | AppState::Editor | AppState::Join | AppState::Lobby => {}
+        // (écrans faits ailleurs)
+        AppState::Playing | AppState::Editor | AppState::Join | AppState::Lobby | AppState::Garage | AppState::LocalLobby => {}
     }
 }
 
@@ -340,8 +375,12 @@ fn short(s: &str, n: usize) -> String {
 
 /// Paramètres > Contrôles : les entrées de chaque action, et les réglages de
 /// la manette
-fn controls_tab_ui(p: &mut ChildBuilder, f: &HudFonts, controls: &Controls, pad: &ActivePad, rebinding: &Rebinding, pad_tab: bool) {
-    menu_tabs(p, f, &[("Clavier / souris", MenuAction::ControlsSubTab(0), !pad_tab), ("Manette", MenuAction::ControlsSubTab(1), pad_tab)]);
+fn controls_tab_ui(p: &mut ChildBuilder, f: &HudFonts, controls: &Controls, pad: &ActivePad, rebinding: &Rebinding, pad_tab: bool, both: bool) {
+    if both {
+        menu_tabs(p, f, &[("Clavier / souris", MenuAction::ControlsSubTab(0), !pad_tab), ("Manette", MenuAction::ControlsSubTab(1), pad_tab)]);
+    } else {
+        menu_line(p, f, "Tes touches à toi, le temps de ces parties à plusieurs : celles du jeu ne changent pas");
+    }
     let waiting = |i: usize, s: usize| rebinding.waiting.is_some_and(|(pd, a, sl)| pd == pad_tab && a.index() == i && sl == s);
     let chip = |i: usize, s: usize| -> (String, bool, MenuAction) {
         let text = if waiting(i, s) {
@@ -389,7 +428,7 @@ fn controls_tab_ui(p: &mut ChildBuilder, f: &HudFonts, controls: &Controls, pad:
     } else {
         "Case, puis la touche · Retour arrière : effacer · Échap : annuler".to_string()
     };
-    menu_note(p, f, &hint);
+    menu_line(p, f, &hint);
 }
 
 fn i_is_last(col: &str) -> bool {
@@ -412,7 +451,7 @@ pub(crate) fn menu_actions(
     mut editor_test: ResMut<crate::editor::EditorTest>,
     (mut graphics, mut tab, mut lobby, sel, mut config_menu): (ResMut<Graphics>, ResMut<SettingsTab>, ResMut<Lobby>, Res<crate::editor::SelectedCircuit>, ResMut<ConfigMenu>),
     (mut controls, mut rebinding, mut controls_tab, real): (ResMut<Controls>, ResMut<Rebinding>, ResMut<ControlsTab>, Res<Time<Real>>),
-    mut npc_menu: ResMut<NpcMenu>,
+    (mut npc_menu, mut play): (ResMut<NpcMenu>, ResMut<LocalPlay>),
 ) {
     for (interaction, action, mut bg, mut border) in &mut buttons {
         match *interaction {
@@ -457,6 +496,7 @@ pub(crate) fn menu_actions(
                 play_ui(&mut commands, &settings, snd, 0.6);
                 match *action {
                 MenuAction::Play => next_screen.set(AppState::ModeSelect),
+                MenuAction::OpenGarage => next_screen.set(AppState::Garage),
                 MenuAction::OpenEditorMenu => next_screen.set(AppState::EditorMenu),
                 MenuAction::OpenCircuitEditor => next_screen.set(AppState::Editor),
                 MenuAction::OpenLeaderboard => next_screen.set(AppState::Leaderboard),
@@ -508,17 +548,17 @@ pub(crate) fn menu_actions(
                     }
                 }
                 MenuAction::ResetBindings(pad) => {
-                    if pad {
-                        controls.pad = default_pad();
-                    } else {
-                        controls.keyboard = default_keyboard();
-                    }
-                    controls.save();
+                    play.edit_controls(&mut controls, |c| {
+                        if pad {
+                            c.pad = default_pad();
+                        } else {
+                            c.keyboard = default_keyboard();
+                        }
+                    });
                 }
                 MenuAction::PadSetting(k, d) => {
                     let d = d as f32;
-                    let c = &mut *controls;
-                    match k {
+                    play.edit_controls(&mut controls, |c| match k {
                         0 => c.deadzone = (c.deadzone + 0.05 * d).clamp(0.0, 0.5),
                         1 => c.steer_curve = (c.steer_curve + 0.25 * d).clamp(1.0, 3.0),
                         2 => c.trigger_threshold = (c.trigger_threshold + 0.05 * d).clamp(0.05, 0.95),
@@ -534,8 +574,7 @@ pub(crate) fn menu_actions(
                             }
                         }
                         _ => c.invert_camera_y = !c.invert_camera_y,
-                    }
-                    controls.save();
+                    });
                 }
                 MenuAction::ToggleMinimap => settings.show_minimap = !settings.show_minimap,
                 MenuAction::ToggleChat => settings.show_chat = !settings.show_chat,
@@ -564,6 +603,15 @@ pub(crate) fn menu_actions(
                     net.my_index = Some(0);
                     net.remote.clear();
                     next_screen.set(AppState::CarSelect);
+                }
+                MenuAction::LocalGame => {
+                    play.seats.clear();
+                    next_screen.set(AppState::LocalLobby);
+                }
+                MenuAction::BackToCouch => {
+                    setup.end_match();
+                    settings_return.0 = AppState::MainMenu;
+                    next_screen.set(AppState::LocalLobby);
                 }
                 MenuAction::HostGame => match host_create(&mut net, &mut lobby, &sel.id, &sel.mode) {
                     Ok(()) => next_screen.set(AppState::Lobby),
@@ -598,6 +646,7 @@ pub(crate) fn menu_actions(
                     net.rockets.clear();
                     net.mines.clear();
                     choice.0 = None;
+                    play.seats.clear();
                     setup.end_match();
                     settings_return.0 = AppState::MainMenu;
                     // (partie de test lancée depuis l'éditeur : on y retourne)
@@ -637,19 +686,28 @@ pub(crate) fn escape_menu(
     mut next_screen: ResMut<NextState<AppState>>,
     mut settings_return: ResMut<SettingsReturn>,
     chat: Res<Chat>,
+    (mut play, mut tab): (ResMut<LocalPlay>, ResMut<SettingsTab>),
 ) {
     // Échap, ou Start à la manette (et le bouton « retour » pour refermer les
     // paramètres). Éditeur et écrans du réseau : Échap n'ouvre pas les
     // paramètres ; en train d'écrire dans le chat, Échap annule le message ;
     // pendant une réassignation, Échap l'annule.
     let pressed = keys.just_pressed(KeyCode::Escape) || actions.pad_menu || (actions.pad_back && *screen.get() == AppState::Settings);
-    if !pressed || chat.typing || rebinding.busy() || matches!(*screen.get(), AppState::Editor | AppState::Join | AppState::Lobby) {
+    if !pressed || chat.typing || rebinding.busy() || matches!(*screen.get(), AppState::Editor | AppState::Join | AppState::Lobby | AppState::LocalLobby | AppState::Garage) {
         return;
     }
     if *screen.get() == AppState::Settings {
         next_screen.set(settings_return.0);
     } else {
         settings_return.0 = *screen.get();
+        if play.on() {
+            // le menu est à celui qui l'ouvre (au clavier : au joueur qui s'en
+            // sert, sinon au joueur 1), et s'ouvre sur ses touches
+            let by_pad = play.seats.iter().position(|s| s.actions.pad_menu);
+            let by_keys = play.seats.iter().position(|s| s.device == Some(LocalDevice::Keyboard));
+            play.menu = by_pad.or(by_keys).unwrap_or(0);
+            *tab = SettingsTab::Controls;
+        }
         next_screen.set(AppState::Settings);
     }
 }

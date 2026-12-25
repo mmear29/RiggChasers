@@ -1,5 +1,6 @@
 //! Le joueur.
 
+pub(crate) mod couch;
 pub(crate) mod drive;
 pub(crate) mod health;
 pub(crate) mod input;

@@ -20,7 +20,8 @@ pub(crate) fn net_receive(mut net: ResMut<Net>, mut lobby: ResMut<Lobby>, mut ch
     let net = &mut *net;
     let Some(socket) = net.socket.as_ref() else { return };
     let mut packets: Vec<(Vec<u8>, SocketAddr)> = Vec::new();
-    let mut buf = [0u8; 2048];
+    // (assez grand pour un salon plein : un paquet trop long serait perdu)
+    let mut buf = [0u8; 16384];
     for _ in 0..512 {
         match socket.recv_from(&mut buf) {
             Ok((n, from)) => packets.push((buf[..n].to_vec(), from)),
@@ -130,7 +131,7 @@ pub(crate) fn sync_remote_cars(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     models: Res<CarModels>,
-    ground: Res<Ground>,
+    (ground, lobby): (Res<Ground>, Res<Lobby>),
     mut cars: Query<(
         Entity,
         &RemoteCar,
@@ -205,13 +206,14 @@ pub(crate) fn sync_remote_cars(
         let transform = Transform::from_xyz(s[0], s[1], s[2])
             .with_rotation(Quat::from_xyzw(s[3], s[4], s[5], s[6]).normalize());
         let (model, _) = model_and_boost(s);
+        let look = lobby.info.players.iter().find(|p| p.index == index).map_or(CarLook::default(), |p| CarLook::unpack(p.look));
         let (entity, _) = spawn_car(
             &mut commands,
             &mut meshes,
             &mut materials,
             &models,
             model,
-            color_for(index),
+            (look, index),
             transform,
             false,
         );

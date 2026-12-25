@@ -27,7 +27,7 @@ use std::sync::Arc;
 pub(crate) const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// À augmenter à chaque changement des messages réseau ou des règles de jeu
 /// partagées : deux versions différentes ne jouent pas ensemble.
-pub(crate) const NET_PROTOCOL: u32 = 14;
+pub(crate) const NET_PROTOCOL: u32 = 16;
 /// Joueurs au plus dans une partie (hôte compris)
 pub(crate) const MAX_PLAYERS: usize = 8;
 /// PNJ au plus dans une partie en réseau (pour l'instant)
@@ -54,6 +54,12 @@ pub(crate) struct LobbyPlayer {
     pub(crate) pseudo: String,
     /// Identifiant de sa voiture (dans la liste de l'hôte)
     pub(crate) car: String,
+    /// Son allure (Garage), serrée : voir `CarLook::pack`
+    #[serde(default)]
+    pub(crate) look: PackedLook,
+    /// Équipe voulue (0 : au choix du jeu, 1 : bleue, 2 : rouge)
+    #[serde(default)]
+    pub(crate) team: u8,
     pub(crate) ready: bool,
     /// Il a bien reçu le contenu de l'hôte
     pub(crate) content: bool,
@@ -71,6 +77,9 @@ pub(crate) struct LobbyInfo {
     pub(crate) players: Vec<LobbyPlayer>,
     /// PNJ ajoutés par l'hôte (0 : aucun)
     pub(crate) bots: u8,
+    /// Le mode se joue en équipes
+    #[serde(default)]
+    pub(crate) teams: bool,
     /// Config de jeu de l'hôte (nom affiché)
     #[serde(default)]
     pub(crate) config: String,
@@ -92,6 +101,10 @@ struct JoinRequest {
 struct MeUpdate {
     pseudo: String,
     car: String,
+    #[serde(default)]
+    look: PackedLook,
+    #[serde(default)]
+    team: u8,
     ready: bool,
     content: bool,
     /// Partie jouée (numéro de lancement), avec nos vies et nos tours
@@ -147,6 +160,8 @@ struct ClientInfo {
     index: u8,
     pseudo: String,
     car: String,
+    look: PackedLook,
+    team: u8,
     ready: bool,
     content: bool,
     epoch: Option<u32>,
@@ -167,6 +182,8 @@ pub(crate) struct Lobby {
     pub(crate) info: LobbyInfo,
     /// Notre voiture (identifiant) et si l'on est prêt
     pub(crate) my_car: String,
+    pub(crate) my_look: CarLook,
+    pub(crate) my_team: u8,
     pub(crate) my_ready: bool,
     /// Dernier problème à afficher (refus, hôte parti...)
     pub(crate) error: Option<String>,
@@ -261,6 +278,20 @@ pub(crate) fn local_ip() -> Option<std::net::IpAddr> {
     s.local_addr().ok().map(|a| a.ip())
 }
 
+/// Adresse de ce PC sur Tailscale, s'il est installé et connecté : c'est celle
+/// à donner aux amis par Internet, sans rien ouvrir sur la box
+pub(crate) fn vpn_ip() -> Option<std::net::IpAddr> {
+    // (même principe : quelle interface mène à l'adresse interne de Tailscale ?)
+    let s = UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("100.100.100.100:53").ok()?;
+    s.local_addr().ok().map(|a| a.ip()).filter(|ip| is_vpn(*ip))
+}
+
+/// Plage d'adresses de Tailscale : 100.64.0.0 à 100.127.255.255
+fn is_vpn(ip: std::net::IpAddr) -> bool {
+    matches!(ip, std::net::IpAddr::V4(v) if v.octets()[0] == 100 && v.octets()[1] & 0b1100_0000 == 64)
+}
+
 /// Dernière adresse rejointe (ou celle donnée au lancement avec `join <ip>`)
 pub(crate) fn last_join_address(net: &Net) -> String {
     if let Some(a) = &net.launch_join {
@@ -300,6 +331,7 @@ pub(crate) fn host_set_content(lobby: &mut Lobby, circuit: &str, mode: &str) {
     let m = modes().iter().find(|m| m.id == mode).cloned().unwrap_or_else(|| (*active_mode()).clone());
     lobby.info.circuit = data.name.clone();
     lobby.info.mode = m.name.clone();
+    lobby.info.teams = m.rules.teams();
     lobby.info.mode_summary = format!("{} — {}", m.description, m.summary());
     let car_list: Vec<CarDef> = cars().iter().cloned().collect();
     // (la config de jeu de l'hôte : tous les joueurs jouent avec les mêmes lois)
@@ -412,7 +444,7 @@ pub(crate) fn handle_lobby_packet(net: &mut Net, lobby: &mut Lobby, (chat, board
             lobby.notice(&pseudo, true);
             lobby.clients.insert(
                 from,
-                ClientInfo { index, pseudo, car: String::new(), ready: false, content: false, epoch: None, lives: 0, hp: 0, laps: 0, last_death: 0, new_deaths: Vec::new(), last_say: 0 },
+                ClientInfo { index, pseudo, car: String::new(), look: default(), team: 0, ready: false, content: false, epoch: None, lives: 0, hp: 0, laps: 0, last_death: 0, new_deaths: Vec::new(), last_say: 0 },
             );
             net.peers.insert(from, Peer { index, last_seen: Instant::now() });
             net.send(&[TAG_JOIN_OK, index], from);
@@ -423,6 +455,8 @@ pub(crate) fn handle_lobby_packet(net: &mut Net, lobby: &mut Lobby, (chat, board
                 p.last_seen = Instant::now();
                 c.pseudo = clean_pseudo(&me.pseudo);
                 c.car = me.car.chars().take(40).collect();
+                c.look = CarLook::unpack(me.look).pack();
+                c.team = me.team.min(2);
                 c.content = me.content;
                 c.ready = me.ready && me.content;
                 c.epoch = me.epoch;
@@ -585,11 +619,11 @@ pub(crate) fn lobby_tick(
                     lobby.notice(&c.pseudo, false);
                 }
             }
-            let mut players = vec![LobbyPlayer { index: 0, pseudo: identity.pseudo.clone(), car: lobby.my_car.clone(), ready: true, content: true }];
+            let mut players = vec![LobbyPlayer { index: 0, pseudo: identity.pseudo.clone(), car: lobby.my_car.clone(), look: lobby.my_look.pack(), team: lobby.my_team, ready: true, content: true }];
             let mut others: Vec<LobbyPlayer> = lobby
                 .clients
                 .values()
-                .map(|c| LobbyPlayer { index: c.index, pseudo: c.pseudo.clone(), car: c.car.clone(), ready: c.ready, content: c.content })
+                .map(|c| LobbyPlayer { index: c.index, pseudo: c.pseudo.clone(), car: c.car.clone(), look: c.look, team: c.team, ready: c.ready, content: c.content })
                 .collect();
             others.sort_by_key(|p| p.index);
             players.extend(others);
@@ -611,7 +645,7 @@ pub(crate) fn lobby_tick(
         }
         LobbyRole::Joining => {
             if lobby.join_started.is_some_and(|t| t.elapsed() > JOIN_TIMEOUT) {
-                leave(net, lobby, Some(format!("L'hôte ne répond pas. Vérifie l'adresse, et que le port UDP {PORT} de l'hôte est ouvert.")));
+                leave(net, lobby, Some(format!("L'hôte ne répond pas. Vérifie l'adresse, et que Tailscale est connecté chez vous deux (ou le port UDP {PORT} de l'hôte ouvert).")));
                 return;
             }
             let req = JoinRequest { version: GAME_VERSION.into(), protocol: NET_PROTOCOL, id: identity.id.clone(), pseudo: identity.pseudo.clone() };
@@ -637,6 +671,8 @@ pub(crate) fn lobby_tick(
             let me = MeUpdate {
                 pseudo: identity.pseudo.clone(),
                 car: lobby.my_car.clone(),
+                look: lobby.my_look.pack(),
+                team: lobby.my_team,
                 ready: lobby.my_ready,
                 content,
                 epoch: lobby.started_epoch,
@@ -677,4 +713,16 @@ pub(crate) fn lobby_tick(
 pub(crate) fn received_content(lobby: &Lobby) -> Option<[Arc<Vec<u8>>; BLOB_KINDS]> {
     let get = |k: usize| lobby.have[k].as_ref().filter(|(h, _)| *h == lobby.info.hashes[k]).map(|(_, d)| d.clone());
     Some([get(0)?, get(1)?, get(2)?, get(3)?])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adresses_tailscale_reconnues() {
+        for (ip, vpn) in [("100.64.0.1", true), ("100.127.255.254", true), ("100.128.0.1", false), ("192.168.1.20", false), ("101.70.0.1", false)] {
+            assert_eq!(is_vpn(ip.parse().unwrap()), vpn, "{ip}");
+        }
+    }
 }
