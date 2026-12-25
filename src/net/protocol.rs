@@ -38,6 +38,9 @@ pub(crate) struct Net {
     pub(crate) mines: Vec<MineObj>,
     /// Passes demandées depuis la dernière image (mode Foot, chez l'hôte)
     pub(crate) throws: Vec<crate::teams::ball::Throw>,
+    /// Voitures qui viennent de subir une attaque au boost sans bouclier :
+    /// elles lâchent la balle (mode Foot, chez l'hôte)
+    pub(crate) knocks: Vec<u8>,
     /// Joueur : dernières nouvelles de l'hôte (camion, équipes ; voir `teams/sync.rs`)
     pub(crate) news: Option<(Vec<f32>, Instant)>,
     /// Réseau actif : seulement en partie multijoueur (rien n'est envoyé ni
@@ -74,6 +77,7 @@ impl Net {
             booms: Vec::new(),
             mines: Vec::new(),
             throws: Vec::new(),
+            knocks: Vec::new(),
             news: None,
             enabled: false,
             launch_join,
@@ -120,6 +124,7 @@ impl Net {
         self.mines.clear();
         self.bot_states.clear();
         self.throws.clear();
+        self.knocks.clear();
         self.news = None;
     }
 

@@ -504,6 +504,7 @@ fn drive_one(
     // Chaque machine s'occupe de ses propres voitures : la percutée se fait
     // projeter chez elle, celle qui percute encaisse ses 5 PV chez elle.
     let mut rammed = false; // ce choc a déjà été compté (pas de dégâts de choc en plus)
+    let mut struck = false; // on vient de subir une attaque au boost
     let launch = |tf: &mut Transform, body: &mut VehicleBody, health: &mut Health, lives: &mut Lives, effects: &mut ActiveEffects, push: Vec2, franc: bool, by: u8| {
         health.hit_by(by);
         let dmg = if franc { BOOST_RAM_DAMAGE_FRANC.get() } else { BOOST_RAM_DAMAGE.get() };
@@ -534,11 +535,13 @@ fn drive_one(
         match r.what {
             RamKind::Launch if effects.ram_cooldown <= 0.0 => {
                 launch(tf, body, health, lives, effects, r.push, r.franc, r.by);
+                struck = true;
                 snd.impact = snd.impact.max(BIG_IMPACT_SPEED.get());
                 impact_events.send(VehicleImpact { entity, position: tf.translation + Vec3::Y * 0.6, normal: Vec3::new(r.push.x, 0.0, r.push.y), speed: BIG_IMPACT_SPEED.get() * 2.0, kind: ImpactKind::Car });
                 rammed = true;
             }
             RamKind::Clash if effects.ram_cooldown <= 0.0 => {
+                struck = true;
                 health.hit_by(r.by);
                 if health.damage(BOOST_CLASH_DAMAGE.get()) {
                     knock_out(lives, effects);
@@ -584,6 +587,7 @@ fn drive_one(
         }
         // les deux en plein boost, droit l'un sur l'autre : -20 PV chacune
         if boosting && other.boosting && my_aim >= BOOST_RAM_FRANC_AIM.get() && other_aim >= BOOST_RAM_FRANC_AIM.get() {
+            struck = true;
             health.hit_by(other.key);
             if health.damage(BOOST_CLASH_DAMAGE.get()) {
                 knock_out(lives, effects);
@@ -604,6 +608,7 @@ fn drive_one(
         if hit_by_remote {
             let push = if other.vel.length() > 1.0 { other.vel.normalize() } else { other_fwd };
             launch(tf, body, health, lives, effects, push, other_aim >= BOOST_RAM_FRANC_AIM.get(), other.key);
+            struck = true;
             commands.spawn(ShockwaveRequest { pos: hit.point, axis: Vec3::new(to_other.x, 0.0, to_other.y) });
             snd.impact = snd.impact.max(BIG_IMPACT_SPEED.get());
             impact_events.send(VehicleImpact { entity, position: hit.point, normal: hit.normal, speed: BIG_IMPACT_SPEED.get() * 2.0, kind: ImpactKind::Car });
@@ -625,6 +630,10 @@ fn drive_one(
             rammed = true;
         }
         break;
+    }
+    // Foot : une attaque au boost fait perdre la balle, sauf sous bouclier
+    if struck && inv.ball > 0 && health.shield <= 0.0 {
+        request_item_use(net, 5, pos2, Vec2::ZERO, 0, index);
     }
     if rammed {
         health.hit_cooldown = health.hit_cooldown.max(COLLISION_COOLDOWN.get());

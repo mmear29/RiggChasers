@@ -136,6 +136,7 @@ pub(crate) fn run_team_game(
     let net = &mut *net;
     let game = &mut *game;
     let throws = std::mem::take(&mut net.throws);
+    let knocks = std::mem::take(&mut net.knocks);
     if game.epoch != Some(setup.epoch) {
         *game = TeamGame { epoch: Some(setup.epoch), seed: setup.seed.unwrap_or_else(crate::ai::seed_from_clock), ..default() };
         game.ball.timer = BALL_FIRST.get();
@@ -189,7 +190,7 @@ pub(crate) fn run_team_game(
 
     match rules.win {
         WinRule::Goals => {
-            if let Some(team) = ball::play(game, &cars, &throws, &net.booms, &ground, &mut chat, dt) {
+            if let Some(team) = ball::play(game, &cars, &throws, &knocks, &net.booms, &ground, &mut chat, dt) {
                 game.goals[team as usize] += 1;
                 chat.system(&format!("But pour l'équipe {} ! Bleue {} - {} Rouge", TEAM_NAMES[team as usize], game.goals[0], game.goals[1]));
                 if game.goals[team as usize] >= rules.goals {

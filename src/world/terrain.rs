@@ -396,7 +396,8 @@ pub(crate) fn build_chunk_mesh(t: &Terrain, chunk: usize) -> Mesh {
             if let Some(mask) = &t.layout.mask {
                 let c = (at(ci + 1, ir) + at(ci + 2, ir + 1)) * 0.5;
                 let c = Vec2::new(c.x, c.z);
-                if mask.touched(c) && mask.state(c) == Some(CELL_EMPTY) {
+                // (jusque sous le muret : aucun jour entre les deux)
+                if mask.touched(c) && mask.state(c) == Some(CELL_EMPTY) && mask.sd(c) > 0.35 {
                     continue;
                 }
             }

@@ -127,6 +127,9 @@ crate::knobs! {
     ACCEL: KF = KF::new(22.0), [2.0, 80.0], Live,
         "Accélération",
         "Force du moteur (m/s gagnés par seconde). Plus haut : la voiture atteint sa vitesse de pointe plus vite, en sortie de virage et après un choc.";
+    ENGINE_FADE: KF = KF::new(0.0), [0.0, 1.0], Live,
+        "Moteur qui s'essouffle",
+        "Part de l'accélération perdue à la vitesse de pointe (elle baisse peu à peu avec la vitesse, comme sur une vraie voiture). 0 = le moteur pousse aussi fort à toute vitesse.";
     BRAKE: KF = KF::new(40.0), [5.0, 120.0], Live,
         "Freinage",
         "Puissance du frein (m/s perdus par seconde quand on freine). Sert aussi de marche arrière une fois arrêté.";
@@ -144,6 +147,9 @@ crate::knobs! {
     MU_LONG: KF = KF::new(4.6), [0.2, 5.0], Live,
         "Adhérence en avant / en arrière",
         "Accroche des pneus pour accélérer et freiner. Plus bas : les roues patinent au démarrage et bloquent au freinage.";
+    TIRE_SHARE: KF = KF::new(0.0), [0.0, 1.0], Live,
+        "Adhérence partagée",
+        "Un vrai pneu ne peut pas à la fois freiner (ou accélérer) à fond et tourner à fond : à 1, freiner fort en plein virage fait tirer tout droit. 0 = les deux à la fois sans perte.";
     TIRE_LAT_STIFF: KF = KF::new(55.0), [2.0, 80.0], Live,
         "Raideur des pneus",
         "Vitesse à laquelle le pneu « mord » quand il commence à glisser de côté. Plus haut : réactions sèches et précises ; plus bas : voiture plus molle, qui flotte en virage.";
@@ -263,6 +269,12 @@ crate::knobs! {
         "Distance (m) que garde la carrosserie avec les murs de bordure du circuit.";
 
     [Driving, "Dérapages et donuts"]
+    DRIFT_CONTROL: KF = KF::new(1.0), [0.0, 40.0], Live,
+        "Contrôle du dérapage",
+        "Au frein à main, multiplie l'aide au braquage : plus haut, la voiture pivote exactement comme on tourne le volant et garde son angle dès qu'on le lâche. 1 = comme en conduite normale.";
+    DRIFT_PUSH: KF = KF::new(0.0), [0.0, 1.0], Live,
+        "Poussée en dérapage",
+        "Frein à main + accélérateur en roulant : force du moteur gardée par les roues arrière, ce qui permet de tenir un long dérapage. 0 = le frein à main bloque les roues arrière, la voiture ralentit.";
     DONUT_MAX_SPEED: KF = KF::new(9.0), [1.0, 30.0], Live,
         "Vitesse max pour un donut",
         "Sous cette vitesse (m/s), frein à main + accélérateur + direction font un donut : la voiture pivote autour de ses roues avant, les roues arrière patinent.";
@@ -1351,6 +1363,12 @@ crate::knobs! {
     WALL_WHITE_COLOR: KC = KC::color(0.9, 0.9, 0.9), [0.0, 1.0], Next,
         "Bordures : blanc",
         "Couleur des segments blancs des murs de bordure.";
+    WALL_BASE_COLOR: KC = KC::color(0.42, 0.38, 0.35), [0.0, 1.0], Next,
+        "Bordures : fondations",
+        "Couleur des pierres enterrées sous les bordures, visibles quand une explosion creuse le sol à côté.";
+    WALL_DEPTH: KF = KF::new(1.8), [0.5, 8.0], Next,
+        "Bordures : profondeur (m)",
+        "Profondeur des fondations des bordures. Elles descendent toujours plus bas que le plus profond des cratères, même si ce réglage est plus petit.";
     TREE_TRUNK_COLOR: KC = KC::color(0.4, 0.25, 0.1), [0.0, 1.0], Next,
         "Troncs",
         "Couleur des troncs d'arbres.";

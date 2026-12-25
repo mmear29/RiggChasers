@@ -966,8 +966,9 @@ impl BotBrain {
                 let off = signed_angle(fwd, to.normalize_or_zero()).abs();
                 let closing = (me.car.vel2 - c.vel2).dot(to.normalize_or_zero());
                 // (pas contre plus costaud que soi : le choc fait mal aux deux ;
-                // sous bouclier, peu importe)
-                let worth_it = shielded || me.health.hp + 20 >= c.hp;
+                // sous bouclier, peu importe ;
+                // et le porteur de la balle vaut toujours le coup)
+                let worth_it = shielded || c.has_ball || me.health.hp + 20 >= c.hp;
                 if (4.0..14.0).contains(&d) && off < 0.18 && closing > -2.0 && worth_it && self.rand() < p.aggression * if shielded { 0.7 } else { 0.35 } {
                     // abîmé, avec un bouclier en poche : d'abord le bouclier,
                     // la charge suivra (elle ne nous coûtera rien)
@@ -1217,7 +1218,9 @@ impl BotBrain {
             self.stuck_time += dt;
             if self.stuck_time > 1.6 {
                 self.stuck_time = 0.0;
-                self.unstuck_time = 0.9;
+                // (avec un moteur plus doux que celui par défaut, il faut
+                // reculer plus longtemps pour s'éloigner autant du mur)
+                self.unstuck_time = 0.9 * (22.0 / ACCEL.get().max(1.0)).max(1.0).powf(0.7);
                 self.unstuck_steer = if self.last_steer >= 0.0 { -1.0 } else { 1.0 };
                 self.note = "coincé, je recule";
             }

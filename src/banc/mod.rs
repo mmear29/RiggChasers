@@ -7,10 +7,12 @@
 //!   partie, prend des captures, mesure les images par seconde et se ferme.
 
 mod fuites;
+mod conduite;
 mod local;
 mod photo;
 mod reseau;
 mod simulation;
+mod ville;
 
 use crate::ai::{Bot, MatchSetup};
 use crate::*;
@@ -21,6 +23,8 @@ const SHOTS_DIR: &str = "target/banc/captures";
 
 pub(crate) fn run() {
     let _ = std::fs::create_dir_all(saves!(""));
+    // BANC_CONFIG=identifiant : config de réglages des parties (sinon celle par défaut)
+    select_config(&env_or("BANC_CONFIG", String::new()));
     if env_or("BANC_FENETRE", 0u8) == 1 {
         windowed();
     } else {
@@ -102,6 +106,14 @@ fn windowed() {
     // BANC_EXPLOSIONS="devant,droite[,s]" : une explosion là toutes les s secondes (3)
     if std::env::var("BANC_EXPLOSIONS").is_ok() {
         app.add_systems(Update, explosions.before(GameSet::Items));
+    }
+    // BANC_CRATERES="x,z;x,z" : quatre explosions à chacun de ces endroits du circuit
+    if std::env::var("BANC_CRATERES").is_ok() {
+        app.add_systems(Update, craters.before(GameSet::Items));
+    }
+    // BANC_VILLE=1 : maquette de la ville de nuit en vraie 3D autour du circuit
+    if env_or("BANC_VILLE", 0u8) == 1 {
+        app.add_systems(Update, ville::spawn_city.after(crate::world::build::apply_circuit));
     }
     // BANC_MINE="devant,droite[,s]" : une mine posée là, à s secondes (1)
     if std::env::var("BANC_MINE").is_ok() {
@@ -448,6 +460,25 @@ fn explosions(
         if let Some(mut h) = bots.iter_mut().next() {
             h.hp = 0;
             h.dead = true;
+        }
+    }
+}
+
+/// BANC_CRATERES="x,z;x,z" : quatre explosions (de 1 s à 2 s) à chacun de ces
+/// endroits, en mètres sur le circuit : jusqu'au plus profond des cratères
+fn craters(mut playing: Local<f32>, mut done: Local<u32>, time: Res<Time>, state: Res<State<AppState>>, mut net: ResMut<Net>) {
+    if *state.get() != AppState::Playing {
+        return;
+    }
+    *playing += time.delta_secs();
+    if *done >= 4 || *playing < 1.0 + *done as f32 * 0.25 {
+        return;
+    }
+    *done += 1;
+    for p in env_or("BANC_CRATERES", String::new()).split(';') {
+        let v: Vec<f32> = p.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        if let [x, z] = v[..] {
+            net.booms.push(Boom { pos: Vec2::new(x, z), owner: KILLER_NONE, mine: None });
         }
     }
 }

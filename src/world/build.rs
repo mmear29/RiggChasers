@@ -41,8 +41,6 @@ impl ActiveCircuit {
 struct WorldMats {
     grass: Handle<StandardMaterial>,
     terrain: Handle<GroundMaterial>,
-    red: Handle<StandardMaterial>,
-    white: Handle<StandardMaterial>,
 }
 
 /// Change de circuit : nouveau tracé, nouveau terrain, et toute la scène du
@@ -98,8 +96,8 @@ pub(crate) fn apply_circuit(
 }
 
 /// Hauteur de l'herbe autour de la piste : au pied des murs elle suit le
-/// bord de la piste (bosses, creux), puis rejoint le niveau général. Sous la
-/// piste, elle passe bien en dessous (elle ne doit jamais la traverser).
+/// bord de la piste (bosses, creux), puis rejoint le niveau général. Sur la
+/// piste (où elle n'est pas dessinée), c'est bien en dessous.
 pub(crate) fn outside_height(lay: &TrackLayout, p: Vec2) -> f32 {
     const LEVEL: f32 = -0.1;
     // retouché au pinceau : même idée, avec le bord de la piste peinte
@@ -107,7 +105,7 @@ pub(crate) fn outside_height(lay: &TrackLayout, p: Vec2) -> f32 {
         let sd = mask.sd(p);
         let (u, r) = lay.uv(p);
         let h = lay.base_height(u, r);
-        if sd < 0.55 {
+        if sd < 0.25 {
             return h - 1.5;
         }
         let edge_h = h - 0.05;
@@ -117,7 +115,7 @@ pub(crate) fn outside_height(lay: &TrackLayout, p: Vec2) -> f32 {
     }
     let (u, r) = lay.uv(p);
     let (inner, outer) = (lay.inner_r(), lay.outer_r());
-    if r > inner - 0.55 && r < outer + 0.55 {
+    if r > inner - 0.25 && r < outer + 0.25 {
         return lay.base_height(u, r.clamp(inner, outer)) - 1.5;
     }
     let edge_r = r.clamp(inner, outer);
@@ -142,8 +140,6 @@ pub(crate) fn spawn_circuit_world(
         // (mate : sous un soleil rasant, elle brillait comme de l'eau)
         grass: materials.add(StandardMaterial { base_color: OUTER_GRASS_COLOR.col(), perceptual_roughness: 0.95, reflectance: 0.1, ..default() }),
         terrain: ground_material.clone(),
-        red: materials.add(WALL_RED_COLOR.col()),
-        white: materials.add(WALL_WHITE_COLOR.col()),
     };
 
     // Piste : un vrai maillage continu, construit depuis la grille de hauteurs
@@ -162,65 +158,11 @@ pub(crate) fn spawn_circuit_world(
     // Herbe autour de la piste (jamais par-dessus)
     spawn_grass_around(commands, &lay, meshes, &mats, g);
 
-    // Murs/vibreurs rouge et blanc des deux côtés, suivant eux aussi le relief.
-    // Là où la piste se chevauche (virage plus serré que la demi-largeur), le
-    // mur intérieur passerait en travers de l'autre partie de la piste : ces
-    // morceaux sont retirés (`edge_runs`).
-    let mesh = meshes.add(g.static_mesh(Cuboid::new(0.6, 0.8, 1.0).into()));
-    for (side, offset) in [(-1.0_f32, -0.3_f32), (1.0, 0.3)] {
-        let r = lay.mid_r + side * lay.half_w + offset;
-        let steps = ((lay.length / 0.5) as usize).clamp(400, 20000);
-        let mut colour = 0usize;
-        for run in lay.edge_runs(0.0, TAU, r, steps) {
-            for (a, p0, p1) in split_run(&run, 3.3) {
-                let mid = (p0 + p1) * 0.5;
-                // retouché au pinceau : ce sont les murs de la piste peinte
-                if lay.mask.as_ref().is_some_and(|m| m.touched(mid)) {
-                    colour += 1;
-                    continue;
-                }
-                let dir = p1 - p0;
-                let len = dir.length() * 1.02 + 0.05;
-                let h = lay.base_height(a, lay.mid_r + side * lay.half_w);
-                let yaw = (-dir.x).atan2(-dir.y);
-                commands.spawn((
-                    Mesh3d(mesh.clone()),
-                    MeshMaterial3d(if colour % 2 == 0 { mats.red.clone() } else { mats.white.clone() }),
-                    Transform::from_xyz(mid.x, 0.4 + h, mid.y)
-                        .with_rotation(Quat::from_rotation_y(yaw))
-                        .with_scale(Vec3::new(1.0, 1.0, len)),
-                    CircuitEntity,
-                ));
-                colour += 1;
-            }
-        }
-    }
+    // Murets rouge et blanc, sur tous les bords
+    spawn_walls(commands, &lay, meshes, materials, g);
 
-    // Piste retouchée au pinceau : ses murs, et le sol de la piste ajoutée
+    // Piste retouchée au pinceau : le sol de la piste ajoutée
     if let Some(mask) = lay.mask.clone() {
-        for line in mask.wall_lines(0.3) {
-            let run: Vec<(f32, Vec2)> = line.iter().map(|p| (0.0, *p)).collect();
-            let mut colour = 0usize;
-            for (_, p0, p1) in split_run(&run, 3.3) {
-                let mid = (p0 + p1) * 0.5;
-                if !mask.wall_zone(mid) {
-                    colour += 1;
-                    continue;
-                }
-                let dir = p1 - p0;
-                let len = dir.length() * 1.02 + 0.05;
-                let (u, r) = lay.uv(mid);
-                let h = lay.base_height(u, r);
-                let yaw = (-dir.x).atan2(-dir.y);
-                commands.spawn((
-                    Mesh3d(mesh.clone()),
-                    MeshMaterial3d(if colour % 2 == 0 { mats.red.clone() } else { mats.white.clone() }),
-                    Transform::from_xyz(mid.x, 0.4 + h, mid.y).with_rotation(Quat::from_rotation_y(yaw)).with_scale(Vec3::new(1.0, 1.0, len)),
-                    CircuitEntity,
-                ));
-                colour += 1;
-            }
-        }
         if let Some(m) = added_track_mesh(terrain, &mask) {
             commands.spawn((Mesh3d(meshes.add(g.static_mesh(m))), MeshMaterial3d(mats.terrain.clone()), Transform::default(), CircuitEntity));
         }
@@ -330,43 +272,6 @@ pub(crate) fn rebuild_props(
         commands.entity(e).despawn_recursive();
     }
     spawn_props(&mut commands, &layout(), &mut meshes, &mut materials, &asset_server, &g);
-}
-
-/// Coupe un morceau de bord (u, point) en segments d'environ `seg` mètres,
-/// de même longueur : (u du milieu, début, fin)
-fn split_run(run: &[(f32, Vec2)], seg: f32) -> Vec<(f32, Vec2, Vec2)> {
-    let total: f32 = run.windows(2).map(|w| w[0].1.distance(w[1].1)).sum();
-    if total < 0.05 {
-        return Vec::new();
-    }
-    let mut count = ((total / seg).round() as usize).max(1);
-    // tour complet : un nombre pair de segments pour que rouge et blanc alternent partout
-    if count % 2 == 1 && run[0].1.distance(run[run.len() - 1].1) < 0.01 {
-        count += 1;
-    }
-    let step = total / count as f32;
-    // point (et u) à la distance `d` le long du morceau
-    let at = |d: f32| -> (f32, Vec2) {
-        let mut acc = 0.0;
-        for w in run.windows(2) {
-            let l = w[0].1.distance(w[1].1);
-            if acc + l >= d && l > 0.0 {
-                let t = (d - acc) / l;
-                return (w[0].0 + (w[1].0 - w[0].0) * t, w[0].1.lerp(w[1].1, t));
-            }
-            acc += l;
-        }
-        let last = run[run.len() - 1];
-        (last.0, last.1)
-    };
-    (0..count)
-        .map(|i| {
-            let (_, p0) = at(i as f32 * step);
-            let (_, p1) = at((i + 1) as f32 * step);
-            let (um, _) = at((i as f32 + 0.5) * step);
-            (um, p0, p1)
-        })
-        .collect()
 }
 
 /// Un arbre à cet endroit serait sur la piste (ou collé à un mur)
@@ -490,40 +395,17 @@ fn added_track_mesh(terrain: &Terrain, mask: &PaintMask) -> Option<Mesh> {
     Some(mesh)
 }
 
-/// L'herbe autour de la piste : une grille fine autour du circuit (qui épouse
-/// le pied des murs et passe sous la piste), et un grand cadre plat au-delà
+/// L'herbe autour de la piste : une grille autour du circuit (qui épouse le
+/// pied des murets, voir `border.rs`), et un grand cadre plat au-delà
 fn spawn_grass_around(commands: &mut Commands, lay: &TrackLayout, meshes: &mut Assets<Mesh>, mats: &WorldMats, g: &Graphics) {
     const CELL: f32 = 2.0;
     const NEAR: f32 = 24.0;
     const FAR: f32 = 260.0;
     let lo = lay.bounds.0 - Vec2::splat(NEAR);
     let hi = lay.bounds.1 + Vec2::splat(NEAR);
-    let nx = ((hi.x - lo.x) / CELL).ceil() as usize + 1;
-    let nz = ((hi.y - lo.y) / CELL).ceil() as usize + 1;
-    let mut pos = Vec::with_capacity(nx * nz);
-    for j in 0..nz {
-        for i in 0..nx {
-            let p = lo + Vec2::new(i as f32, j as f32) * CELL;
-            // (le bord de la grille est au niveau général : raccord avec le cadre)
-            let border = i == 0 || j == 0 || i == nx - 1 || j == nz - 1;
-            let h = if border { -0.1 } else { outside_height(lay, p) };
-            pos.push([p.x, h, p.y]);
-        }
-    }
-    let mut idx = Vec::with_capacity((nx - 1) * (nz - 1) * 6);
-    for j in 0..nz - 1 {
-        for i in 0..nx - 1 {
-            let a = (j * nx + i) as u32;
-            let b = a + 1;
-            let c = a + nx as u32;
-            let d = c + 1;
-            idx.extend_from_slice(&[a, c, b, b, c, d]);
-        }
-    }
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-        .with_inserted_indices(Indices::U32(idx));
-    mesh.compute_smooth_normals();
+    // (nombre entier de cases)
+    let hi = lo + ((hi - lo) / CELL).ceil() * CELL;
+    let mesh = grass_mesh(lay, lo, hi);
     commands.spawn((Mesh3d(meshes.add(g.static_mesh(mesh))), MeshMaterial3d(mats.grass.clone()), Transform::default(), CircuitEntity));
     // grand cadre plat tout autour (4 bandes)
     let y = -0.1;

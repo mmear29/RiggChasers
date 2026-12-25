@@ -62,6 +62,7 @@ pub(crate) use world::terrain::*;
 pub(crate) use world::decor::*;
 pub(crate) use world::ground::*;
 pub(crate) use world::layout::*;
+pub(crate) use world::border::*;
 pub(crate) use world::build::*;
 pub(crate) use world::paint::*;
 pub(crate) use world::sky::*;

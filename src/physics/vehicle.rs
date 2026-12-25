@@ -167,6 +167,8 @@ pub(crate) fn step_vehicle(
     let wear = input.wear.clamp(0.0, 1.0);
     let accel = ACCEL.get() * (1.0 - WEAR_ACCEL_LOSS.get() * wear);
     let max_speed = MAX_SPEED.get() * (1.0 - WEAR_SPEED_LOSS.get() * wear);
+    // un vrai moteur pousse moins fort à mesure qu'on va vite
+    let accel = accel * (1.0 - ENGINE_FADE.get() * (body.speed.abs() / max_speed.max(1.0)).min(1.0));
     let max_steer = STEER_VIS_MAX.get() / (1.0 + body.speed.abs() / 18.0);
     *steer_angle += (steer * max_steer - *steer_angle) * (1.0 - (-10.0 * dt).exp());
     let steer_a = *steer_angle;
@@ -357,8 +359,6 @@ pub(crate) fn step_vehicle(
             if stunned {
                 mu_lat *= 0.4;
             }
-            let f_lat = (-v_lat * TIRE_LAT_STIFF.get()).clamp(-(mu_lat * n_force).max(0.0), (mu_lat * n_force).max(0.0));
-
             // Moteur / freins (4 roues motrices)
             let f_long = if donut {
                 // roues avant libres (elles roulent autour du pivot, leur
@@ -375,6 +375,9 @@ pub(crate) fn step_vehicle(
                 let a = accel + (BOOST_ACCEL.get() - accel) * DONUT_EXIT_POWER.get();
                 let top = max_speed + (BOOST_SPEED.get() - max_speed) * DONUT_EXIT_POWER.get();
                 a / 4.0 * ((top - v_long) / 3.0).clamp(0.0, 1.0)
+            } else if handbrake && !is_front && throttle && DRIFT_PUSH.get() > 0.0 {
+                // dérapage à la puissance : les roues arrière patinent et poussent
+                accel / 2.0 * DRIFT_PUSH.get() * ((max_speed - v_long) / 3.0).clamp(0.0, 1.0)
             } else if handbrake && !is_front {
                 -v_long * 30.0 // roues arrière bloquées
             } else if throttle {
@@ -392,6 +395,11 @@ pub(crate) fn step_vehicle(
             // sortie de donut : les roues arrière patinent sur place
             let mu_long = if input.kick && !is_front { mu_long * DONUT_EXIT_GRIP.get() } else { mu_long };
             let f_long = f_long.clamp(-(mu_long * n_force).max(0.0), (mu_long * n_force).max(0.0));
+            // Un pneu n'a qu'une réserve d'adhérence : ce qui sert à freiner ou
+            // à accélérer manque pour tourner
+            let used = f_long.abs() / (mu_long * n_force).max(1e-4);
+            let lat_max = (mu_lat * n_force).max(0.0) * (1.0 - TIRE_SHARE.get() * used * used).max(0.0).sqrt();
+            let f_lat = (-v_lat * TIRE_LAT_STIFF.get()).clamp(-lat_max, lat_max);
 
             let fw = Vec3::Y * n_force + f * f_long;
             force += fw;
@@ -437,7 +445,7 @@ pub(crate) fn step_vehicle(
             } else {
                 steer * STEER_RATE.get() * ramp * dir * boost + platform_yaw_rate
             };
-            let gain = if donut { YAW_ASSIST.get() * DONUT_YAW_GAIN.get() } else { YAW_ASSIST.get() };
+            let gain = YAW_ASSIST.get() * if donut { DONUT_YAW_GAIN.get() } else if handbrake { DRIFT_CONTROL.get() } else { 1.0 };
             torque += up * ((target - w.dot(up)) * gain * INERTIA.v3().y);
         }
         if grounded >= 3 {

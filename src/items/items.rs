@@ -58,7 +58,8 @@ pub(crate) struct RocketObj {
 }
 
 /// Crée une flaque d'huile (subtype 1), une roquette (subtype 2) ou une mine
-/// (subtype 3), ou lance la balle (subtype 4 : `dir` est son élan). Appelée
+/// (subtype 3), lance la balle (subtype 4 : `dir` est son élan) ou la fait
+/// perdre (subtype 5 : attaque au boost subie). Appelée
 /// par l'hôte, que la demande vienne du réseau ou de son propre joueur.
 /// `style` : modèle de roquette.
 pub(crate) fn spawn_item(net: &mut Net, subtype: u8, pos: Vec2, dir: Vec2, style: u8, owner: u8) {
@@ -76,6 +77,7 @@ pub(crate) fn spawn_item(net: &mut Net, subtype: u8, pos: Vec2, dir: Vec2, style
         }),
         3 => net.mines.push(MineObj { id, pos, owner }),
         4 => net.throws.push((owner, pos, dir.clamp_length_max(120.0))),
+        5 => net.knocks.push(owner),
         _ => {}
     }
 }

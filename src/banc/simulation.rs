@@ -30,6 +30,7 @@ pub(super) fn run() {
         .add_systems(Startup, sim_circuit)
         .add_systems(Update, sim_watch_end)
         .add_systems(Update, sim_player.in_set(GameSet::Input).after(keyboard_controls))
+        .add_systems(Update, super::conduite::sim_conduite.in_set(GameSet::Input).after(sim_player))
         .add_systems(Update, sim_god)
         .add_systems(Update, sim_killbot.after(GameSet::Physics))
         .add_systems(Update, sim_bot_idle.after(crate::ai::bot_think).before(GameSet::Physics))
@@ -880,6 +881,8 @@ fn sim_ram(
     waves: Query<(), With<Shockwave>>,
     bubbles: Query<(), With<ShieldBubble>>,
     pops: Query<(), With<ShieldPop>>,
+    mut game: ResMut<crate::teams::TeamGame>,
+    bot_slot: Query<&DrivenCar, With<Bot>>,
 ) {
     if env_or("SIM_SCENARIO", "race".to_string()) != "ram" { return; }
     *f += 1;
@@ -914,9 +917,16 @@ fn sim_ram(
         }
         bh.hp = env_or("SIM_RAM_BOT_HP", bh.hp);
         bh.shield = env_or("SIM_RAM_BOT_SHIELD", 0.0f32);
+        // SIM_RAM_BALLE=1 (mode foot) : la voiture percutée porte la balle
+        if env_or("SIM_RAM_BALLE", 0u8) == 1 {
+            game.ball = crate::teams::ball::Ball { phase: crate::teams::ball::BallPhase::Carried, holder: bot_slot.single().slot, ..default() };
+        }
         println!("RAM départ : moi {} PV, pnj {} PV", mh.hp, bh.hp);
     }
     if (*f > 300 && *f < 400 && (*f % 4 == 0 || std::env::var("SIM_RAM_ALL").is_ok())) || (655..700).contains(&*f) {
+        if env_or("SIM_RAM_BALLE", 0u8) == 1 && *f % 8 == 0 {
+            println!("f{} BALLE {:?} porteur={:?}", *f, game.ball.phase, game.carrier());
+        }
         println!("f{} RAM dist={:.1} | pnj hp={} y={:.2} vy={:.1} v={:.1} | moi hp={} v={:.1} | ondes={} bulles={} pops={} shield={:.2}", *f, mtf.translation.distance(btf.translation), bh.hp, btf.translation.y - ground_height_at(&ground, btf.translation.x, btf.translation.z), bb.vel.y, bb.vel.xz().length(), mh.hp, mb.vel.xz().length(), waves.iter().count(), bubbles.iter().count(), pops.iter().count(), bh.shield);
     }
 }

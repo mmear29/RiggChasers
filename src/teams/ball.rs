@@ -1,6 +1,7 @@
 //! Mode « Foot » : une balle tombe quelque part sur la piste. Rouler dessus
 //! la range dans le sac ; elle devient un objet qu'on tire pour faire une
-//! passe. Une explosion ou une panne la fait lâcher. La garder assez
+//! passe. Une explosion (même sous bouclier), une attaque au boost (sauf sous
+//! bouclier) ou une panne la fait lâcher. La garder assez
 //! longtemps sur le plateau du camion marque un point. Calculé par l'hôte.
 
 use super::{Player, TeamGame};
@@ -47,7 +48,7 @@ impl Ball {
 }
 
 /// Un pas de jeu ; rend l'équipe qui vient de marquer
-pub(crate) fn play(game: &mut TeamGame, cars: &[Player], throws: &[Throw], booms: &[Boom], ground: &Ground, chat: &mut Chat, dt: f32) -> Option<u8> {
+pub(crate) fn play(game: &mut TeamGame, cars: &[Player], throws: &[Throw], knocks: &[u8], booms: &[Boom], ground: &Ground, chat: &mut Chat, dt: f32) -> Option<u8> {
     game.ball.lock.1 = (game.ball.lock.1 - dt).max(0.0);
     match game.ball.phase {
         BallPhase::Waiting => {
@@ -87,8 +88,9 @@ pub(crate) fn play(game: &mut TeamGame, cars: &[Player], throws: &[Throw], booms
                 game.ball.release(from, Vec3::new(push.x, BALL_THROW_UP.get(), push.y));
                 return None;
             }
-            // une explosion tout près : elle saute du sac
-            let hit = booms.iter().any(|b| {
+            // une explosion tout près, ou une attaque au boost subie : elle
+            // saute du sac
+            let hit = knocks.contains(&holder) || booms.iter().any(|b| {
                 let radius = if b.mine.is_some() { MINE_BLAST_RADIUS.get() } else { BLAST_RADIUS.get() };
                 b.mine == Some(holder) || b.pos.distance(c.pos.xz()) < radius
             });

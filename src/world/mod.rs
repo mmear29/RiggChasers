@@ -8,6 +8,7 @@ pub(crate) mod decor;
 pub(crate) mod reset;
 pub(crate) mod booth;
 pub(crate) mod build;
+pub(crate) mod border;
 pub(crate) mod paint;
 pub(crate) mod sky;
 pub(crate) mod station;
