@@ -58,6 +58,7 @@ pub(crate) enum MenuAction {
     ToggleShadows,
     ToggleLightShadows,
     ToggleSimpleTrees,
+    ToggleScenery,
     ToggleViewDistance,
     ToggleParallax,
     CycleSmoke,
@@ -199,6 +200,7 @@ pub(crate) fn rebuild_screen_ui(
                         menu_column(row, f, "Décor", |c| {
                             menu_button(c, f, &format!("Fumées : {}", g.smoke.label()), MenuAction::CycleSmoke);
                             menu_note(c, f, "Volumes : belles ; images : légères ; boules : minimum");
+                            menu_button(c, f, &format!("{}  Décor 3D (ville, lune...)", mark(g.scenery)), MenuAction::ToggleScenery);
                             menu_button(c, f, &format!("{}  Arbres simplifiés", mark(g.simple_trees)), MenuAction::ToggleSimpleTrees);
                             menu_note(c, f, "Environ 100 triangles au lieu de 850");
                             menu_button(c, f, &format!("{}  Distance d'affichage", mark(g.view_distance)), MenuAction::ToggleViewDistance);
@@ -322,8 +324,7 @@ pub(crate) fn rebuild_screen_ui(
         }
         AppState::GameOver => {
             menu_root(&mut commands).with_children(|p| {
-                let teams = outcome.team.map(|t| format!("L'équipe {} a gagné !", TEAM_NAMES[t as usize]));
-                menu_title(p, f, teams.as_deref().or(outcome.text.as_deref()).unwrap_or(if outcome.won { "Vous avez gagné !" } else { "Vous avez perdu !" }), 56.0);
+                menu_title(p, f, outcome.text.as_deref().unwrap_or(if outcome.won { "Vous avez gagné !" } else { "Vous avez perdu !" }), 56.0);
                 match lobby.role {
                     // partie en réseau : c'est l'hôte qui ramène tout le monde au salon
                     LobbyRole::Host => {
@@ -481,6 +482,7 @@ pub(crate) fn menu_actions(
                         | MenuAction::ToggleShadows
                         | MenuAction::ToggleLightShadows
                         | MenuAction::ToggleSimpleTrees
+                        | MenuAction::ToggleScenery
                         | MenuAction::ToggleViewDistance
                         | MenuAction::ToggleParallax
                         | MenuAction::ToggleGpuMeshes
@@ -583,6 +585,7 @@ pub(crate) fn menu_actions(
                 MenuAction::ToggleShadows => graphics.shadows = !graphics.shadows,
                 MenuAction::ToggleLightShadows => graphics.light_shadows = !graphics.light_shadows,
                 MenuAction::ToggleSimpleTrees => graphics.simple_trees = !graphics.simple_trees,
+                MenuAction::ToggleScenery => graphics.scenery = !graphics.scenery,
                 MenuAction::ToggleViewDistance => graphics.view_distance = !graphics.view_distance,
                 MenuAction::CycleSmoke => graphics.smoke = graphics.smoke.next(),
                 MenuAction::ToggleParallax => graphics.parallax = !graphics.parallax,

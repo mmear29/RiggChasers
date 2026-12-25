@@ -17,7 +17,7 @@ const DIM: Color32 = Color32::from_rgb(0xC2, 0xCC, 0xE0);
 const PLATE: Color32 = Color32::from_rgba_premultiplied(0x0C, 0x18, 0x30, 215);
 
 /// Lignes de réglage : à tous, puis au joueur 1
-const ROWS: [&str; 8] = ["Voiture", "Couleur", "Chapeau", "Équipe", "Circuit", "Mode", "PNJ", "Niveau"];
+const ROWS: [&str; 9] = ["Voiture", "Couleur", "Chapeau", "Équipe", "Circuit", "Mode", "Manches", "PNJ", "Niveau"];
 const GUEST_ROWS: usize = 4;
 
 fn rows_of(seat: usize) -> usize {
@@ -204,12 +204,20 @@ pub(crate) fn couch_lobby(
                 }
             }
             5 => {
-                let at = modes.iter().position(|m| m.id == sel.mode).unwrap_or(0);
-                if let Some(m) = modes.get(cycle(at, step, modes.len())) {
-                    sel.mode = m.id.clone();
-                }
+                // (les modes qui ont le choix y sont deux fois : seul, en équipes)
+                let list: Vec<(&str, bool)> = modes.iter().flat_map(|m| std::iter::once((m.id.as_str(), false)).chain(m.rules.win.optional_teams().then_some((m.id.as_str(), true)))).collect();
+                let teams = mode_to_play(&sel.mode).is_some_and(|m| m.rules.by_team);
+                let at = list.iter().position(|m| *m == (sel.mode.as_str(), teams)).unwrap_or(0);
+                let (id, teams) = list[cycle(at, step, list.len())];
+                sel.mode = id.to_string();
+                set_match_options(MatchOptions { by_team: Some(teams), ..match_options() });
             }
             6 => {
+                let now = mode_to_play(&sel.mode).map_or(1, |m| m.rules.rounds);
+                let at = ROUNDS.iter().position(|r| *r == now).unwrap_or(0);
+                set_match_options(MatchOptions { rounds: Some(ROUNDS[cycle(at, step, ROUNDS.len())]), ..match_options() });
+            }
+            7 => {
                 let count = cycle(if setup.npc { setup.bots as usize } else { 0 }, step, MAX_SOLO_BOTS as usize + 1) as u8;
                 setup.npc = count > 0;
                 if count > 0 {
@@ -245,6 +253,7 @@ pub(crate) fn couch_lobby(
 
     if let Some(ctx) = contexts.try_ctx_mut().cloned().filter(hud_fonts_ready) {
         let everyone = play.seats.iter().all(|s| s.ready);
+        let chosen = mode_to_play(&sel.mode);
         for n in 0..play.views() {
             let mut pen = Pen::in_view(&ctx, view_rect(play.views(), n), 1.0);
             let Some(seat) = play.seats.get(n) else {
@@ -259,12 +268,13 @@ pub(crate) fn couch_lobby(
                     0 => car_def(seat.model).name.clone(),
                     1 => garage_color(seat.look.body).map_or("d'origine", |c| c.0).to_string(),
                     2 => (seat.look.hat as usize).checked_sub(1).and_then(|h| HATS.get(h)).unwrap_or(&"aucun").to_string(),
-                    3 if !modes.iter().any(|m| m.id == sel.mode && m.rules.teams()) => "chacun pour soi".into(),
+                    3 if !chosen.as_ref().is_some_and(|m| m.rules.teams()) => "chacun pour soi".into(),
                     3 => team_wish_name(seat.team).to_string(),
                     4 => sel.list.iter().find(|(id, _)| *id == sel.id).map_or("?".into(), |(_, n)| n.clone()),
-                    5 => modes.iter().find(|m| m.id == sel.mode).map_or("?".into(), |m| m.name.clone()),
-                    6 if !setup.npc => "aucun".into(),
-                    6 => setup.bots.to_string(),
+                    5 => chosen.as_ref().map_or("?".into(), |m| if m.rules.by_team { format!("{} (équipes)", m.name) } else { m.name.clone() }),
+                    6 => rounds_label(chosen.as_ref().map_or(1, |m| m.rules.rounds)),
+                    7 if !setup.npc => "aucun".into(),
+                    7 => setup.bots.to_string(),
                     _ => match setup.difficulty {
                         Difficulty::Easy => "facile".into(),
                         Difficulty::Average => "moyen".into(),
@@ -367,7 +377,7 @@ fn draw_seat(pen: &mut Pen, seat: &LocalSeat, n: usize, everyone: bool, value: i
     }
     pen.at(0.5, 1.0);
     let rows = rows_of(n);
-    let line = 54.0;
+    let line = if rows > 8 { 49.0 } else { 54.0 };
     let top = 985.0 - rows as f32 * line;
     pen.rect(470.0, top - 14.0, 980.0, rows as f32 * line + 24.0, 22.0, PLATE);
     for row in 0..rows {

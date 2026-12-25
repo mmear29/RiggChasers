@@ -246,7 +246,9 @@ pub(crate) fn spawn_walls(commands: &mut Commands, lay: &TrackLayout, meshes: &m
 
 /// L'herbe autour de la piste : une grille (2 m, et 50 cm le long des
 /// murets), découpée sous le milieu du muret. Il n'y en a pas sous la piste.
-pub(crate) fn grass_mesh(lay: &TrackLayout, lo: Vec2, hi: Vec2) -> Mesh {
+/// `ground` : hauteur du sol hors de la piste ; `rim` : au bord de la grille ;
+/// `tile` : taille d'un carreau de texture (m)
+pub(crate) fn grass_mesh(lay: &TrackLayout, lo: Vec2, hi: Vec2, tile: f32, ground: &dyn Fn(Vec2) -> f32, rim: &dyn Fn(Vec2) -> f32) -> Mesh {
     /// Côté d'une grande case (m), et son découpage près des murets
     const CELL: f32 = 2.0;
     const FINE: usize = 4;
@@ -258,7 +260,7 @@ pub(crate) fn grass_mesh(lay: &TrackLayout, lo: Vec2, hi: Vec2) -> Mesh {
     let place = |i: usize, j: usize| lo + Vec2::new(i as f32, j as f32) * (CELL / FINE as f32);
     let border = |i: usize, j: usize| i == 0 || j == 0 || i == nx * FINE || j == nz * FINE;
     // (le bord de la grille est au niveau général : raccord avec le cadre)
-    let height = |i: usize, j: usize| if border(i, j) { -0.1 } else { outside_height(lay, place(i, j)) };
+    let height = |i: usize, j: usize| if border(i, j) { rim(place(i, j)) } else { ground(place(i, j)) };
     let corners: Vec<f32> = (0..=nz).flat_map(|j| (0..=nx).map(move |i| (i, j))).map(|(i, j)| lay.edge_distance(place(i * FINE, j * FINE)) - LINE).collect();
     let fine = |i: usize, j: usize| [(0, 0), (1, 0), (0, 1), (1, 1)].iter().any(|(a, b)| corners[(j + b) * (nx + 1) + i + a].abs() < NEAR_WALL);
 
@@ -311,7 +313,7 @@ pub(crate) fn grass_mesh(lay: &TrackLayout, lo: Vec2, hi: Vec2) -> Mesh {
                                 kept.push(*cuts.entry(key).or_insert_with(|| {
                                     let (pa, pb) = (Vec3::from(pos[va.0 as usize]), Vec3::from(pos[vb.0 as usize]));
                                     let p = pa.lerp(pb, va.1 / (va.1 - vb.1)).xz();
-                                    pos.push([p.x, outside_height(lay, p), p.y]);
+                                    pos.push([p.x, ground(p), p.y]);
                                     pos.len() as u32 - 1
                                 }));
                             }
@@ -325,6 +327,7 @@ pub(crate) fn grass_mesh(lay: &TrackLayout, lo: Vec2, hi: Vec2) -> Mesh {
         }
     }
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, pos.iter().map(|p| [p[0] / tile, p[2] / tile]).collect::<Vec<_>>())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
         .with_inserted_indices(Indices::U32(index));
     mesh.compute_smooth_normals();

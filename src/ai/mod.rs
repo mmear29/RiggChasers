@@ -49,13 +49,18 @@ pub(crate) struct MatchSetup {
     pub(crate) epoch: u32,
     /// Graine fixe (essais reproductibles) ; sinon tirée de l'horloge
     pub(crate) seed: Option<u32>,
+    /// Change à chaque partie, pas à chaque manche ; et manche en cours (1, 2...)
+    pub(crate) series: u32,
+    pub(crate) round: u8,
+    /// Graine tirée au début de la partie : mêmes PNJ à toutes les manches
+    bot_seed: u32,
     /// PNJ éliminés pendant cette partie (plus aucune vie)
     pub(crate) eliminated: u8,
 }
 
 impl Default for MatchSetup {
     fn default() -> Self {
-        MatchSetup { npc: false, bots: 1, difficulty: Difficulty::Average, in_match: false, epoch: 0, seed: None, eliminated: 0 }
+        MatchSetup { npc: false, bots: 1, difficulty: Difficulty::Average, in_match: false, epoch: 0, seed: None, series: 0, round: 1, bot_seed: 1, eliminated: 0 }
     }
 }
 
@@ -67,6 +72,17 @@ impl MatchSetup {
         self.in_match = true;
         self.eliminated = 0;
         self.epoch = self.epoch.wrapping_add(1);
+        self.series = self.series.wrapping_add(1);
+        self.round = 1;
+        self.bot_seed = self.seed.unwrap_or_else(seed_from_clock);
+    }
+
+    /// Manche suivante de la même partie : tout le monde repart de la grille
+    pub(crate) fn next_round(&mut self) {
+        self.in_match = true;
+        self.eliminated = 0;
+        self.epoch = self.epoch.wrapping_add(1);
+        self.round += 1;
     }
 
     /// Retour aux menus : plus de PNJ sur la piste
@@ -177,7 +193,7 @@ pub(crate) fn manage_bots(
         return;
     }
     // (graine brassée : de petites graines donneraient toujours la même voiture)
-    let mut seed = (setup.seed.unwrap_or_else(seed_from_clock) | 1).wrapping_mul(2_654_435_761) | 1;
+    let mut seed = (setup.bot_seed | 1).wrapping_mul(2_654_435_761) | 1;
     bot_rand(&mut seed);
     // (en réseau, après les places des joueurs)
     let first_slot = if net.enabled { MAX_PLAYERS as u8 } else if play.on() { play.seats.len() as u8 } else { net.my_index.unwrap_or(0) + 1 };
@@ -190,7 +206,7 @@ pub(crate) fn manage_bots(
         let entity = spawn_racer(&mut commands, &mut meshes, &mut materials, &models, &sounds, model, CarLook::default(), slot);
         commands.entity(entity).insert(Bot {
             profile: BotProfile::new(setup.difficulty),
-            brain: BotBrain::new(seed.wrapping_add(k as u32 * 7919)),
+            brain: BotBrain::new(seed.wrapping_add(k as u32 * 7919 + setup.round as u32 * 104_729)),
             name: format!("Bot {}", names.swap_remove((bot_rand(&mut seed) * names.len() as f32) as usize % names.len().max(1))),
         });
     }
@@ -211,7 +227,7 @@ pub(crate) fn bot_think(
     trailing: Query<&LooseVoxel, With<Trailing>>,
     mut bots: Query<(Entity, &mut Bot, &mut VehicleControls, &Inventory, &RaceProgress, &ActiveEffects)>,
     settings: Res<Settings>,
-    (smoke, game): (Res<crate::fx::smoke_field::SmokeField>, Res<TeamGame>),
+    (smoke, game, active): (Res<crate::fx::smoke_field::SmokeField>, Res<TeamGame>, Res<ActiveCircuit>),
 ) {
     if bots.is_empty() {
         return;
@@ -224,7 +240,7 @@ pub(crate) fn bot_think(
     // ── La photo du monde ──
     let truck = ground.obstacles.first().map(TruckView::from_obstacle);
     let win = active_mode().rules.win;
-    let ball = (win == WinRule::Goals && game.ball.phase == crate::teams::ball::BallPhase::Free).then(|| game.ball.pos.xz());
+    let ball = (matches!(win, WinRule::Goals | WinRule::Barrel) && game.ball.phase == crate::teams::ball::BallPhase::Free).then(|| game.ball.pos.xz());
     let mut world = Perception { truck, win: Some(win), ball, ..default() };
     for (entity, tf, body, health, driven, effects) in &cars {
         if driven.out || driven.placed_as.is_none() {
@@ -268,6 +284,12 @@ pub(crate) fn bot_think(
             on_bed,
         });
     }
+    if win == WinRule::Barrel {
+        for s in usable_stations(&active.data.stations) {
+            let free = (0..STATION_BAYS.len()).map(|b| s.bay_middle(b));
+            world.bays.extend(free.filter(|b| !world.cars.iter().any(|c| !c.has_ball && c.pos2.distance(b.0) < 3.5)));
+        }
+    }
     world.rockets = net.rockets.iter().filter(|r| r.dir != Vec2::ZERO).map(|r| (r.id, r.pos, r.dir)).collect();
     world.oil = net.oil.iter().map(|o| o.pos).collect();
     world.mines = net.mines.iter().map(|m| m.pos).collect();
@@ -298,6 +320,7 @@ pub(crate) fn bot_think(
             inv,
             race,
             boosting: effects.boost.is_some(),
+            towing: effects.flail == Tow::On,
             airborne: body.no_wheel_time > 0.05,
             carried,
             loose: &my_loose,

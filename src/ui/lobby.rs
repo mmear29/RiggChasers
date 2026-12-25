@@ -146,6 +146,11 @@ pub(crate) fn lobby_ui(
                         }
                     });
                 });
+                let mut options_changed = false;
+                ui.horizontal(|ui| {
+                    ui.label(big("Manches :", 17.0));
+                    options_changed = crate::ui::overlay::match_options_ui(ui, &mode);
+                });
                 // config de jeu (lois de la partie), envoyée à tous les joueurs
                 let mut config = selected_config();
                 ui.horizontal(|ui| {
@@ -164,7 +169,7 @@ pub(crate) fn lobby_ui(
                 if config_changed {
                     select_config(&config);
                 }
-                if circuit != lobby.host_circuit || mode != lobby.host_mode || config_changed {
+                if circuit != lobby.host_circuit || mode != lobby.host_mode || config_changed || options_changed {
                     host_set_content(lobby, &circuit, &mode);
                 }
                 // PNJ : simulés par l'hôte, ils roulent pour tout le monde

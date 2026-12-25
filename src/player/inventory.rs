@@ -11,6 +11,7 @@ pub(crate) struct Inventory {
     pub(crate) mine: u8,
     pub(crate) shield: u8,
     pub(crate) smoke: u8,
+    pub(crate) flail: u8,
     /// La balle (mode Foot), et l'objet qu'on avait choisi avant elle
     pub(crate) ball: u8,
     pub(crate) before_ball: ItemKind,
@@ -27,6 +28,7 @@ impl Inventory {
             ItemKind::Mine => self.mine,
             ItemKind::Shield => self.shield,
             ItemKind::Smoke => self.smoke,
+            ItemKind::Flail => self.flail,
             ItemKind::Ball => self.ball,
         }
     }
@@ -34,7 +36,7 @@ impl Inventory {
 
 impl Default for Inventory {
     fn default() -> Self {
-        Inventory { booster: 0, oil: 0, rocket: 0, mine: 0, shield: 0, smoke: 0, ball: 0, before_ball: ItemKind::Booster, selected: ItemKind::Booster }
+        Inventory { booster: 0, oil: 0, rocket: 0, mine: 0, shield: 0, smoke: 0, flail: 0, ball: 0, before_ball: ItemKind::Booster, selected: ItemKind::Booster }
     }
 }
 
@@ -47,6 +49,8 @@ pub(crate) struct ActiveEffects {
     pub(crate) stun: Option<Timer>,
     /// Objet fumée : temps qu'il reste à en lâcher (s)
     pub(crate) smoke_time: f32,
+    /// Objet fléau : la boule est sortie, tirée, à lâcher (`items/flail.rs`)
+    pub(crate) flail: crate::items::flail::Tow,
     /// Huile : temps qu'il reste à glisser après être passé dans une
     /// flaque, et phase de la chasse de l'arrière (comme le camion)
     pub(crate) oil_time: f32,

@@ -1,0 +1,36 @@
+{
+  "format": "ring_racers_mode",
+  "version": 1,
+  "id": "temps_camion",
+  "name": "Maître du camion",
+  "description": "Chaque seconde passée sur le camion remplit ta barre. Le premier à la remplir gagne : monte, et pousse les autres dehors.",
+  "author": "Ring Racers",
+  "rules": {
+    "win": "temps_camion",
+    "lives": 0,
+    "laps": 0,
+    "goals": 5,
+    "convoy_laps": 3.0,
+    "hold_time": 45.0,
+    "fuse": 25.0,
+    "tank": 180.0,
+    "by_team": false,
+    "rounds": 1,
+    "items": {
+      "booster": true,
+      "oil": true,
+      "rocket": true,
+      "mine": true,
+      "shield": true,
+      "smoke": true,
+      "flail": true
+    },
+    "truck_events": true
+  },
+  "tuning": {
+    "rocket_damage": 30,
+    "damage_mult": 1.0,
+    "heal_per_sec": 10.0
+  },
+  "assets": {}
+}

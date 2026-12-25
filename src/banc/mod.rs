@@ -12,7 +12,6 @@ mod local;
 mod photo;
 mod reseau;
 mod simulation;
-mod ville;
 
 use crate::ai::{Bot, MatchSetup};
 use crate::*;
@@ -111,10 +110,6 @@ fn windowed() {
     if std::env::var("BANC_CRATERES").is_ok() {
         app.add_systems(Update, craters.before(GameSet::Items));
     }
-    // BANC_VILLE=1 : maquette de la ville de nuit en vraie 3D autour du circuit
-    if env_or("BANC_VILLE", 0u8) == 1 {
-        app.add_systems(Update, ville::spawn_city.after(crate::world::build::apply_circuit));
-    }
     // BANC_MINE="devant,droite[,s]" : une mine posée là, à s secondes (1)
     if std::env::var("BANC_MINE").is_ok() {
         app.add_systems(Update, lay_mine);
@@ -173,6 +168,8 @@ fn bench(
         let mut g = quality.preset();
         g.vsync = false;
         g.parallax = env_or("BANC_PARALLAX", g.parallax as u8) == 1;
+        // BANC_DECOR=0 : sans le décor 3D autour du circuit
+        g.scenery = env_or("BANC_DECOR", g.scenery as u8) == 1;
         // BANC_FUMEES : volumes, images ou boules
         g.smoke = match env_or("BANC_FUMEES", String::new()).as_str() {
             "volumes" => SmokeSystem::Volumes,
@@ -397,9 +394,17 @@ fn keys(
         if !(a..b).contains(&*playing) {
             continue;
         }
-        for (mut c, mut inv, fx, _) in &mut me {
+        for (mut c, mut inv, fx, mut tf) in &mut me {
             for k in what.split('+') {
                 match k {
+                    // garé sur la première place de la station
+                    "station" => {
+                        if let Some(st) = layout().data.stations.first() {
+                            let (p, dir) = st.bay_middle(0);
+                            tf.translation = Vec3::new(p.x, tf.translation.y, p.y);
+                            tf.rotation = Quat::from_rotation_y((-dir.x).atan2(-dir.y));
+                        }
+                    }
                     "gaz" => c.throttle = true,
                     "arriere" => c.brake = true,
                     "frein" => c.handbrake = true,
@@ -417,6 +422,13 @@ fn keys(
                         game.ball.phase = crate::teams::ball::BallPhase::Carried;
                         game.ball.holder = 0;
                     }
+                    // le fléau : la boule sort ; puis on la lâche
+                    "fleau" if fx.flail == Tow::None => {
+                        inv.flail = 1;
+                        c.select = Some(ItemKind::Flail);
+                        c.use_item = true;
+                    }
+                    "lache" => c.detach = true,
                     "choisirballe" => c.select = Some(ItemKind::Ball),
                     "tirballe" => c.use_item = true,
                     "boost" if fx.boost.is_none() => {

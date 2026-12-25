@@ -1,8 +1,8 @@
-//! BANC_VILLE=1 : maquette du décor « Ville la nuit » en vraie 3D, posée tout
-//! autour du circuit devant le panorama. Seulement pour juger l'idée en
-//! images : le jeu normal ne la contient pas.
+//! La ville, la nuit : immeubles, boulevard tout autour du circuit, voie
+//! rapide, grande roue, enseignes. Les voitures roulent, la roue tourne, et
+//! les lampadaires au bord de la piste l'éclairent vraiment.
 
-use crate::*;
+use super::*;
 
 /// Côté d'un pâté de maisons (m), et largeur des rues
 const BLOCK: f32 = 34.0;
@@ -13,6 +13,10 @@ const AVENUE: f32 = 16.0;
 /// Où s'arrête la ville (m au-delà du boulevard)
 const REACH: f32 = 400.0;
 const SECTORS: usize = 12;
+/// Au-dessus de cette hauteur (m), un immeuble est un gratte-ciel
+const TALL: f32 = 70.0;
+/// Hauteur de la voie rapide
+const HIGHWAY: f32 = 13.0;
 
 const WARM: Vec3 = Vec3::new(1.0, 0.50, 0.12);
 const CREAM: Vec3 = Vec3::new(1.0, 0.74, 0.36);
@@ -26,39 +30,6 @@ const RED: Vec3 = Vec3::new(0.95, 0.01, 0.01);
 const NEONS: [Vec3; 6] = [PINK, CYAN, GOLD, GREEN, VIOLET, RED];
 const HAZE: Vec3 = Vec3::new(0.050, 0.035, 0.150);
 
-fn dice(a: i32, b: i32, c: i32) -> f32 {
-    let mut h = (a.wrapping_mul(374_761_393) ^ b.wrapping_mul(668_265_263) ^ c.wrapping_mul(1_440_662_683)) as u32;
-    h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
-    h = (h ^ (h >> 15)).wrapping_mul(2_246_822_519);
-    ((h ^ (h >> 16)) & 0xffff) as f32 / 65_535.0
-}
-
-#[derive(Default)]
-struct Shape {
-    pos: Vec<[f32; 3]>,
-    color: Vec<[f32; 4]>,
-    index: Vec<u32>,
-}
-
-impl Shape {
-    fn quad(&mut self, q: [Vec3; 4], c: [Vec4; 4]) {
-        let b = self.pos.len() as u32;
-        for k in 0..4 {
-            self.pos.push(q[k].to_array());
-            self.color.push(c[k].to_array());
-        }
-        self.index.extend([b, b + 1, b + 2, b, b + 2, b + 3]);
-    }
-    fn mesh(self) -> Mesh {
-        let n = self.pos.len();
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0_f32, 1.0, 0.0]; n])
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.color)
-            .with_inserted_indices(Indices::U32(self.index))
-    }
-}
-
 struct City {
     center: Vec2,
     /// Bord extérieur du boulevard
@@ -66,6 +37,7 @@ struct City {
     hi: Vec2,
     solid: Vec<Shape>,
     glow: Shape,
+    lamps: Vec<Lamp>,
 }
 
 impl City {
@@ -99,17 +71,8 @@ impl City {
         let h = (hi - lo) * 0.5;
         self.beam((lo + hi) * 0.5, Vec3::X * h.x, Vec3::Y * h.y, Vec3::Z * h.z, color, lit);
     }
-    /// Halo rond (additif), à plat dans le plan (u, v)
     fn halo(&mut self, c: Vec3, u: Vec3, v: Vec3, color: Vec3, power: f32) {
-        const N: usize = 14;
-        // (deux anneaux : la lumière tombe vite puis traîne)
-        let at = |k: usize, r: f32| c + (u * (k as f32 / N as f32 * TAU).cos() + v * (k as f32 / N as f32 * TAU).sin()) * r;
-        for k in 0..N {
-            let (m, z) = (color.extend(power), color.extend(0.0));
-            let half = color.extend(power * 0.28);
-            self.glow.quad([c, at(k, 0.4), at(k + 1, 0.4), c], [m, half, half, m]);
-            self.glow.quad([at(k, 0.4), at(k, 1.0), at(k + 1, 1.0), at(k + 1, 0.4)], [half, z, z, half]);
-        }
+        self.glow.halo(c, u, v, color, power);
     }
     /// Halo tourné vers le circuit
     fn aura(&mut self, c: Vec3, w: f32, h: f32, color: Vec3, power: f32) {
@@ -127,19 +90,6 @@ impl City {
         self.cube(head - Vec3::new(0.45, 0.15, 0.45), head + Vec3::new(0.45, 0.15, 0.45), color.lerp(Vec3::ONE, 0.4), true);
         self.halo(Vec3::new(head.x, 0.27, head.z), Vec3::X * 7.5, Vec3::Z * 7.5, color, 0.34);
         self.aura(head, 2.6, 2.6, color, 0.38);
-    }
-    fn car(&mut self, p: Vec2, dir: Vec2, y: f32, seed: i32) {
-        let (f, c) = (Vec3::new(dir.x, 0.0, dir.y), Vec3::new(p.x, y, p.y));
-        let s = Vec3::new(-f.z, 0.0, f.x);
-        let paint = [Vec3::new(0.25, 0.03, 0.04), Vec3::new(0.05, 0.10, 0.28), Vec3::new(0.30, 0.30, 0.34), Vec3::new(0.32, 0.20, 0.03), Vec3::new(0.03, 0.18, 0.16)][(dice(seed, 3, 9) * 4.99) as usize];
-        self.beam(c + Vec3::Y * 0.75, f * 2.1, Vec3::Y * 0.4, s * 0.95, paint, false);
-        self.beam(c + Vec3::Y * 1.4 - f * 0.2, f * 1.1, Vec3::Y * 0.3, s * 0.8, Vec3::new(0.03, 0.04, 0.08), false);
-        for k in [-0.65, 0.65] {
-            self.beam(c + Vec3::Y * 0.8 + f * 2.12 + s * k, f * 0.05, Vec3::Y * 0.15, s * 0.22, Vec3::new(1.0, 0.95, 0.75), true);
-            self.beam(c + Vec3::Y * 0.8 - f * 2.12 + s * k, f * 0.05, Vec3::Y * 0.13, s * 0.22, RED, true);
-        }
-        self.halo(c + f * 6.5 + Vec3::Y * 0.12, f * 4.8, s * 2.2, CREAM, 0.30);
-        self.halo(c - f * 3.2 + Vec3::Y * 0.12, f * 1.8, s * 1.6, RED, 0.16);
     }
     fn tree(&mut self, p: Vec2, s: f32) {
         let b = Vec3::new(p.x, 0.2, p.y);
@@ -303,7 +253,7 @@ impl City {
             // auvent
             self.cube(Vec3::new(a.x - 1.0, 3.2, a.y - 1.0), Vec3::new(b.x + 1.0, 3.7, b.y + 1.0), c * 0.35, false);
         }
-        if h > 70.0 {
+        if h > TALL {
             let s = hi - lo;
             let k1 = 0.45 + 0.2 * dice(seed, 31, 0);
             self.tower(lo, hi, 0.0, h * k1, seed, false);
@@ -314,65 +264,41 @@ impl City {
         }
     }
 
-    /// Grande roue, face au circuit
-    fn wheel(&mut self, at: Vec2, r: f32) {
+    /// Les pieds de la grande roue ; renvoie son moyeu et ses axes (vers le
+    /// circuit, et de côté)
+    fn wheel(&mut self, at: Vec2, r: f32) -> (Vec3, Vec3, Vec3) {
         let to = (self.center - at).normalize_or_zero();
         let (out, side) = (Vec3::new(to.x, 0.0, to.y), Vec3::new(-to.y, 0.0, to.x));
         let hub = Vec3::new(at.x, r + 7.0, at.y);
-        let steel = Vec3::new(0.16, 0.16, 0.26);
         for s in [-1.0, 1.0] {
             for k in [-1.0, 1.0] {
                 let foot = Vec3::new(at.x, 0.0, at.y) + side * (k * r * 0.55) + out * (s * 4.0);
                 let top = hub + out * (s * 2.2);
                 let d = (top - foot) * 0.5;
-                self.beam((foot + top) * 0.5, d, side * 0.6, out * 0.6, steel, false);
+                self.beam((foot + top) * 0.5, d, side * 0.6, out * 0.6, STEEL, false);
             }
         }
-        const N: usize = 24;
-        let dir = |k: usize, half: f32| {
-            let a = (k as f32 + half) / N as f32 * TAU;
-            (side * a.sin() + Vec3::Y * a.cos(), side * a.cos() - Vec3::Y * a.sin())
-        };
-        for k in 0..N {
-            let color = NEONS[[0, 4, 1, 3, 2, 5][k / 4 % 6]];
-            let (d, t) = dir(k, 0.0);
-            for s in [-1.6, 1.6] {
-                self.beam(hub + d * (r * 0.5) + out * s, d * (r * 0.5), t * 0.14, out * 0.14, if k % 2 == 0 { color * 0.7 } else { steel }, k % 2 == 0);
-                let (m, mt) = dir(k, 0.5);
-                self.beam(hub + m * (r * 0.99) + out * s, mt * (r * PI / N as f32 * 1.02), m * 0.38, out * 0.3, color, true);
-                self.beam(hub + m * (r * 0.62) + out * s, mt * (r * 0.62 * PI / N as f32 * 1.02), m * 0.22, out * 0.2, CREAM * 0.8, true);
-            }
-            if k % 2 == 0 {
-                let c = hub + d * (r + 0.3) - Vec3::Y * 1.8;
-                self.beam(c, side * 1.3, Vec3::Y * 1.1, out * 1.3, color * 0.35, false);
-                self.beam(c + Vec3::Y * 0.2, side * 1.35, Vec3::Y * 0.45, out * 1.35, CREAM, true);
-                self.aura(hub + d * r + out * 2.0, 3.6, 3.6, color, 0.25);
-            }
-        }
-        self.beam(hub, side * 2.0, Vec3::Y * 2.0, out * 2.6, GOLD, true);
         self.aura(hub + out * 3.0, r * 1.45, r * 1.45, VIOLET, 0.34);
+        (hub, out, side)
     }
 
-    /// Voie rapide sur piliers, le long de x, avec ses traînées de phares
-    fn viaduct(&mut self, z: f32, x0: f32, x1: f32) {
-        const Y: f32 = 13.0;
+    /// Voie rapide sur piliers, le long de x ; `streets` : rues qui passent
+    /// dessous (pas de pilier au milieu)
+    fn viaduct(&mut self, z: f32, x0: f32, x1: f32, streets: &[f32]) {
+        const Y: f32 = HIGHWAY;
         let concrete = Vec3::new(0.085, 0.085, 0.14);
         let n = ((x1 - x0) / 24.0) as i32;
         for k in 0..n {
             let x = x0 + (k as f32 + 0.5) * 24.0;
             self.cube(Vec3::new(x - 12.0, Y - 1.6, z - 7.5), Vec3::new(x + 12.0, Y, z + 7.5), concrete, false);
-            self.cube(Vec3::new(x - 1.4, 0.0, z - 2.5), Vec3::new(x + 1.4, Y - 1.6, z + 2.5), concrete * 0.8, false);
+            if streets.iter().all(|s| (s - x).abs() > STREET * 0.5 + 1.0) {
+                self.cube(Vec3::new(x - 1.4, 0.0, z - 2.5), Vec3::new(x + 1.4, Y - 1.6, z + 2.5), concrete * 0.8, false);
+            }
             for s in [-1.0, 1.0] {
                 self.cube(Vec3::new(x - 12.0, Y, z + s * 7.5 - 0.25), Vec3::new(x + 12.0, Y + 1.0, z + s * 7.5 + 0.25), concrete * 1.2, false);
                 self.cube(Vec3::new(x - 12.0, Y - 0.6, z + s * 7.65 - 0.2), Vec3::new(x + 12.0, Y - 0.25, z + s * 7.65 + 0.2), if s > 0.0 { CYAN } else { PINK }, true);
             }
             self.lamp_at(Vec3::new(x, Y, z), WARM);
-            for (j, s) in [(0, -1.0_f32), (1, 1.0)] {
-                if dice(k, j, 40) < 0.75 {
-                    let cx = x + (dice(k, j, 41) - 0.5) * 14.0;
-                    self.car(Vec2::new(cx, z + s * 3.6), Vec2::new(s, 0.0), Y, k * 2 + j);
-                }
-            }
         }
     }
     fn lamp_at(&mut self, p: Vec3, color: Vec3) {
@@ -386,7 +312,7 @@ impl City {
 }
 
 /// Lettres de 5 cases sur 5
-fn letter(c: char) -> [u8; 5] {
+pub(crate) fn letter(c: char) -> [u8; 5] {
     match c {
         'A' => [0b01110, 0b10001, 0b11111, 0b10001, 0b10001],
         'B' => [0b11110, 0b10001, 0b11110, 0b10001, 0b11110],
@@ -412,22 +338,118 @@ fn letter(c: char) -> [u8; 5] {
     }
 }
 
-/// Pose la ville autour de chaque circuit chargé
-pub(crate) fn spawn_city(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    // (un circuit vient d'être construit)
-    built: Query<(), Added<TerrainChunk>>,
-) {
-    if built.is_empty() {
+const STEEL: Vec3 = Vec3::new(0.16, 0.16, 0.26);
+
+/// La partie qui tourne de la roue, autour de l'origine
+fn wheel_mesh(r: f32, out: Vec3, side: Vec3) -> Mesh {
+    const N: usize = 24;
+    let mut m = Shape::default();
+    let dir = |k: usize, half: f32| {
+        let a = (k as f32 + half) / N as f32 * TAU;
+        (side * a.sin() + Vec3::Y * a.cos(), side * a.cos() - Vec3::Y * a.sin())
+    };
+    for k in 0..N {
+        let color = NEONS[[0, 4, 1, 3, 2, 5][k / 4 % 6]];
+        let (d, t) = dir(k, 0.0);
+        for s in [-1.6, 1.6] {
+            m.beam(d * (r * 0.5) + out * s, d * (r * 0.5), t * 0.14, out * 0.14, if k % 2 == 0 { color * 0.7 } else { STEEL });
+            let (e, et) = dir(k, 0.5);
+            m.beam(e * (r * 0.99) + out * s, et * (r * PI / N as f32 * 1.02), e * 0.38, out * 0.3, color);
+            m.beam(e * (r * 0.62) + out * s, et * (r * 0.62 * PI / N as f32 * 1.02), e * 0.22, out * 0.2, CREAM * 0.8);
+        }
+    }
+    m.beam(Vec3::ZERO, side * 2.0, Vec3::Y * 2.0, out * 2.6, GOLD);
+    m.mesh()
+}
+
+/// Une voiture de la ville (avant : -Z) : la carrosserie, et ses lumières
+fn car_meshes(paint: Vec3) -> (Mesh, Mesh) {
+    let (mut m, mut glow) = (Shape::default(), Shape::default());
+    let (f, s) = (Vec3::NEG_Z, Vec3::X);
+    m.beam(Vec3::Y * 0.75, f * 2.1, Vec3::Y * 0.4, s * 0.95, paint);
+    m.beam(Vec3::Y * 1.4 - f * 0.2, f * 1.1, Vec3::Y * 0.3, s * 0.8, Vec3::new(0.03, 0.04, 0.08));
+    for k in [-0.65, 0.65] {
+        m.beam(Vec3::Y * 0.8 + f * 2.12 + s * k, f * 0.05, Vec3::Y * 0.15, s * 0.22, Vec3::new(1.0, 0.95, 0.75));
+        m.beam(Vec3::Y * 0.8 - f * 2.12 + s * k, f * 0.05, Vec3::Y * 0.13, s * 0.22, RED);
+        glow.halo(Vec3::Y * 0.8 + f * 2.3 + s * k, s * 0.8, Vec3::Y * 0.8, CREAM, 0.5);
+        glow.halo(Vec3::Y * 0.8 - f * 2.3 + s * k, s * 0.6, Vec3::Y * 0.6, RED, 0.4);
+    }
+    glow.halo(f * 6.5 + Vec3::Y * 0.12, f * 4.8, s * 2.2, CREAM, 0.30);
+    glow.halo(-f * 3.2 + Vec3::Y * 0.12, f * 1.8, s * 1.6, RED, 0.16);
+    (m.mesh(), glow.mesh())
+}
+
+/// Les modèles de voitures, partagés par toute la circulation
+struct Traffic {
+    models: Vec<(Handle<Mesh>, Handle<Mesh>)>,
+    share: f32,
+    speed: f32,
+    seed: i32,
+}
+
+impl Traffic {
+    /// Une voiture de plus (ou pas, selon le réglage)
+    fn car(&mut self, w: &mut Maker, y: f32, yaw: f32, mover: impl Fn(f32) -> Mover) {
+        self.seed += 1;
+        if dice(self.seed, 7, 41) >= self.share {
+            return;
+        }
+        let (body, glow) = self.models[(dice(self.seed, 3, 9) * 4.99) as usize].clone();
+        let tf = Transform::from_xyz(0.0, y, 0.0).with_rotation(Quat::from_rotation_y(yaw));
+        let mats = w.mats.clone();
+        let car = w.part(&body, &mats.bright, tf, Some(mover(self.speed)));
+        w.commands.entity(car).with_children(|p| {
+            p.spawn((Mesh3d(glow), MeshMaterial3d(mats.glow.clone()), Transform::default(), bevy::pbr::NotShadowCaster));
+        });
+    }
+    /// Une file de voitures sur une rue droite, de `a` à `b`
+    fn lane(&mut self, w: &mut Maker, a: Vec3, b: Vec3, gap: f32, pace: f32) {
+        let (length, dir) = (a.distance(b), (b - a).normalize_or(Vec3::X));
+        for k in 0..(length / gap) as i32 {
+            let start = (k as f32 + 0.6 * dice(k, self.seed, 5)) * gap;
+            self.car(w, a.y, (-dir.x).atan2(-dir.z), |v| Mover::Street { from: a, dir, length, start, speed: v * pace });
+        }
+    }
+}
+
+/// Lampadaires au bord de la piste, dehors, d'un côté puis de l'autre : ce
+/// sont eux qui l'éclairent
+fn track_lamps(city: &mut City, lay: &TrackLayout) {
+    let wanted = CITY_LAMPS.get();
+    if wanted == 0 {
         return;
     }
-    let start = std::time::Instant::now();
-    let lay = layout();
+    let step = (lay.length / wanted as f32).max(12.0);
+    let count = (lay.length / step) as usize;
+    for k in 0..count {
+        let u = (k as f32 + 0.5) / count as f32 * TAU;
+        let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+        let edge = lay.mid_r + side * lay.half_w;
+        let p = lay.point(u, edge + side * 2.4);
+        // (piste repliée, ajoutée ou effacée à cet endroit : pas de lampadaire)
+        if (lay.edge_distance(p) - 2.4).abs() > 1.0 {
+            continue;
+        }
+        let toward = (lay.point(u, edge) - p).normalize_or_zero();
+        let color = [WARM, PINK, WARM, CYAN, WARM, VIOLET][k % 6];
+        let h = outside_height(lay, p);
+        let (base, arm) = (Vec3::new(p.x, h - 0.5, p.y), Vec3::new(toward.x, 0.0, toward.y));
+        let pole = Vec3::new(0.05, 0.055, 0.09);
+        city.cube(base - Vec3::new(0.15, 0.0, 0.15), base + Vec3::new(0.15, 8.0, 0.15), pole, false);
+        city.beam(base + arm * 1.5 + Vec3::Y * 8.0, arm * 1.6, Vec3::Y * 0.12, Vec3::new(-arm.z, 0.0, arm.x) * 0.12, pole, false);
+        let head = base + arm * 3.0 + Vec3::Y * 7.8;
+        city.beam(head, arm * 0.7, Vec3::Y * 0.15, Vec3::new(-arm.z, 0.0, arm.x) * 0.3, color.lerp(Vec3::ONE, 0.4), true);
+        city.aura(head, 2.2, 2.2, color, 0.35);
+        city.lamps.push(Lamp { at: head - Vec3::Y * 0.4, color: color.lerp(Vec3::ONE, 0.12), power: 4200.0, range: 38.0 });
+    }
+}
+
+/// Pose la ville autour du circuit
+pub(crate) fn spawn(w: &mut Maker) {
+    let lay = w.lay.clone();
     let park = (lay.bounds.0 - Vec2::splat(PARK), lay.bounds.1 + Vec2::splat(PARK));
     let (lo, hi) = (park.0 - Vec2::splat(AVENUE), park.1 + Vec2::splat(AVENUE));
-    let mut city = City { center: (lo + hi) * 0.5, lo, hi, solid: (0..SECTORS).map(|_| Shape::default()).collect(), glow: Shape::default() };
+    let mut city = City { center: (lo + hi) * 0.5, lo, hi, solid: (0..SECTORS).map(|_| Shape::default()).collect(), glow: Shape::default(), lamps: Vec::new() };
     let center = city.center;
 
     // le sol : asphalte partout au-delà du parc
@@ -451,7 +473,7 @@ pub(crate) fn spawn_city(
         (Vec2::new(park.1.x, park.0.y), Vec2::Y, Vec2::X, park.1.y - park.0.y),
         (Vec2::new(park.0.x, park.1.y), Vec2::NEG_Y, Vec2::NEG_X, park.1.y - park.0.y),
     ];
-    for (side, (from, along, out, len)) in sides.into_iter().enumerate() {
+    for (from, along, out, len) in sides {
         let v3 = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
         city.beam(v3(from + along * len * 0.5 - out * 0.6, 0.1), v3(along, 0.0) * (len * 0.5 + 1.2), Vec3::Y * 0.12, v3(out, 0.0) * 1.0, kerb, false);
         for k in 0..(len / 7.0) as i32 {
@@ -461,20 +483,64 @@ pub(crate) fn spawn_city(
         for k in 0..=(len / 20.0) as i32 {
             city.lamp(from + along * (k as f32 * 20.0) - out * 0.8, out, WARM);
         }
-        for k in 0..(len / 13.0) as i32 {
-            let r = dice(k, side as i32, 50);
-            if r < 0.7 {
-                let s = if k % 2 == 0 { 1.0 } else { -1.0 };
-                city.car(from + along * ((k as f32 + 0.5 + r * 0.5) * 13.0) + out * (AVENUE * 0.5 + s * 3.8), along * s, 0.0, k + side as i32 * 40);
-            }
-        }
     }
 
     // repères : grande roue, voie rapide
     let viaduct = lo.y - 2.0 - BLOCK - STREET - BLOCK * 0.5;
     let wheel = Vec2::new(hi.x + 2.0 + BLOCK * 0.5, center.y + 26.0);
-    city.viaduct(viaduct, lo.x - 330.0, hi.x + 330.0);
-    city.wheel(wheel, 30.0);
+    // milieux des rues de part et d'autre du boulevard
+    let streets = |lo: f32, hi: f32| {
+        let at = |k: i32| 2.0 + BLOCK + STREET * 0.5 + k as f32 * (BLOCK + STREET);
+        [lo - at(1), lo - at(0), hi + at(0), hi + at(1)]
+    };
+    let (across, along) = (streets(lo.x, hi.x), streets(lo.y, hi.y));
+    city.viaduct(viaduct, lo.x - 330.0, hi.x + 330.0, &across);
+    let (hub, out, side) = city.wheel(wheel, 30.0);
+    let mesh = w.meshes.add(wheel_mesh(30.0, out, side));
+    let mats = w.mats.clone();
+    let turns = CITY_WHEEL.get() / 60.0;
+    // (dans le même sens que ses nacelles)
+    let spin = Mover::Spin { axis: side.cross(Vec3::Y), base: Quat::IDENTITY, speed: -turns };
+    w.part(&mesh, &mats.bright, Transform::from_translation(hub), Some(spin));
+    for k in 0..12 {
+        let mut cabin = Shape::default();
+        let color = NEONS[[0, 4, 1, 3, 2, 5][k / 2]];
+        cabin.beam(Vec3::Y * -1.8, side * 1.3, Vec3::Y * 1.1, out * 1.3, color * 0.35);
+        cabin.beam(Vec3::Y * -1.6, side * 1.35, Vec3::Y * 0.45, out * 1.35, CREAM);
+        let mesh = w.meshes.add(cabin.mesh());
+        w.part(&mesh, &mats.bright, Transform::from_translation(hub), Some(Mover::Cabin { hub, side, radius: 30.3, start: k as f32 / 12.0, speed: turns }));
+    }
+
+    // la circulation : boulevard (deux files dans chaque sens), rues, voie rapide
+    let paints = [Vec3::new(0.25, 0.03, 0.04), Vec3::new(0.05, 0.10, 0.28), Vec3::new(0.30, 0.30, 0.34), Vec3::new(0.32, 0.20, 0.03), Vec3::new(0.03, 0.18, 0.16)];
+    let models = paints.map(|p| {
+        let (a, b) = car_meshes(p);
+        (w.meshes.add(a), w.meshes.add(b))
+    });
+    let mut traffic = Traffic { models: models.into(), share: CITY_TRAFFIC.get(), speed: CITY_TRAFFIC_SPEED.get(), seed: 0 };
+    for (inset, sense) in [(AVENUE * 0.5 - 3.8, 1.0), (AVENUE * 0.5 + 3.8, -1.0)] {
+        let (a, b) = (lo + Vec2::splat(inset), hi - Vec2::splat(inset));
+        let around = 2.0 * (b.x - a.x + b.y - a.y);
+        for k in 0..(around / 17.0) as i32 {
+            let start = (k as f32 + 0.5 * dice(k, 1, 50)) * 17.0;
+            traffic.car(w, 0.03, 0.0, |v| Mover::Loop { lo: a, hi: b, start, speed: v * sense });
+        }
+    }
+    const FAR: f32 = 150.0;
+    for x in across {
+        for (dx, a, b) in [(-3.6, lo.y - FAR, hi.y + FAR), (3.6, hi.y + FAR, lo.y - FAR)] {
+            traffic.lane(w, Vec3::new(x + dx, 0.03, a), Vec3::new(x + dx, 0.03, b), 34.0, 0.9);
+        }
+    }
+    for z in along {
+        for (dz, a, b) in [(3.6, lo.x - FAR, hi.x + FAR), (-3.6, hi.x + FAR, lo.x - FAR)] {
+            traffic.lane(w, Vec3::new(a, 0.03, z + dz), Vec3::new(b, 0.03, z + dz), 34.0, 0.9);
+        }
+    }
+    for (dz, a, b) in [(3.6, lo.x - 330.0, hi.x + 330.0), (-3.6, hi.x + 330.0, lo.x - 330.0)] {
+        traffic.lane(w, Vec3::new(a, HIGHWAY, viaduct + dz), Vec3::new(b, HIGHWAY, viaduct + dz), 30.0, 1.7);
+    }
+    track_lamps(&mut city, &lay);
 
     // les pâtés de maisons
     let words = ["HOTEL", "GARAGE", "ARCADE", "TURBO", "PIZZA", "NITRO", "CAFE", "MOTEL", "BOOST", "PNEUS", "DRIFT", "RADIO"];
@@ -513,12 +579,6 @@ pub(crate) fn spawn_city(
                     let p = Vec2::new(x, z);
                     city.lamp(p + (c - p).normalize() * 1.5, (p - c).normalize(), if plaza { PINK } else { WARM });
                 }
-                // circulation dans les rues
-                for (k, (at, dir)) in [(Vec2::new(b.x + STREET * 0.27, c.y), Vec2::Y), (Vec2::new(c.x, b.y + STREET * 0.27), Vec2::NEG_X)].into_iter().enumerate() {
-                    if dice(i, j, 60 + k as i32) < 0.7 && !under {
-                        city.car(at + dir * ((dice(i, j, 62) - 0.5) * 24.0), dir, 0.0, i * 7 + j * 13 + k as i32);
-                    }
-                }
             }
             if plaza || under {
                 for k in 0..5 {
@@ -544,6 +604,9 @@ pub(crate) fn spawn_city(
                 let r = dice(i, j, 10 + k as i32);
                 let wide = if lots.len() == 1 { 0.75 } else { 1.0 };
                 let h = (9.0 + 20.0 * r + down * (18.0 + 175.0 * r * r) * rise) * wide;
+                // un gratte-ciel sur cinq est remplacé par un immeuble bas :
+                // on voit mieux le ciel entre les tours
+                let h = if h > TALL && dice(seed, 95, 0) < CITY_FEWER_TOWERS.get() { 12.0 + 12.0 * r } else { h };
                 let h = (h / 3.0).round() * 3.0 + 1.0;
                 let (p, q) = (la + Vec2::new(l.0, l.1) * size, la + Vec2::new(l.2, l.3) * size);
                 city.building(p, q, h, seed);
@@ -595,17 +658,14 @@ pub(crate) fn spawn_city(
         }
     }
 
-    let triangles: usize = city.solid.iter().map(|s| s.index.len() / 3).sum::<usize>() + city.glow.index.len() / 3;
-    println!("VILLE triangles={triangles} fabriquée en {:.0} ms", start.elapsed().as_secs_f32() * 1000.0);
-    let flat = |alpha_mode| StandardMaterial { unlit: true, cull_mode: None, alpha_mode, ..default() };
-    let (solid, glow) = (materials.add(flat(AlphaMode::Opaque)), materials.add(flat(AlphaMode::Add)));
-    let mut spawn = |shape: Shape, material: &Handle<StandardMaterial>| {
+    // tout est déjà peint éclairé : la matière lumineuse suffit
+    for (shape, mat) in city.solid.into_iter().map(|s| (s, &mats.bright)).chain([(city.glow, &mats.glow)]) {
         if !shape.index.is_empty() {
-            commands.spawn((Mesh3d(meshes.add(shape.mesh())), MeshMaterial3d(material.clone()), bevy::pbr::NotShadowCaster, bevy::pbr::NotShadowReceiver, CircuitEntity));
+            let mesh = w.meshes.add(shape.mesh());
+            w.part(&mesh, mat, Transform::default(), None);
         }
-    };
-    for shape in city.solid {
-        spawn(shape, &solid);
     }
-    spawn(city.glow, &glow);
+    for lamp in &city.lamps {
+        w.lamp(lamp);
+    }
 }

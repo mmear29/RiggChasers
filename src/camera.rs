@@ -81,7 +81,7 @@ pub(crate) fn camera_follow(
     time: Res<Time<Real>>,
     (orbits, views): (Res<CameraOrbits>, Res<Views>),
     ground: Res<Ground>,
-    cars: Query<&Transform, (With<Seat>, Without<Camera3d>)>,
+    cars: Query<&Transform, (Or<(With<DrivenCar>, With<RemoteCar>)>, Without<Camera3d>)>,
     truck: Query<&Transform, (With<Truck>, Without<Camera3d>)>,
     mut cams: Query<(&PlayerView, &mut Transform), With<Camera3d>>,
 ) {
@@ -148,7 +148,7 @@ pub(crate) fn boost_fx(
     real: Res<Time<Real>>,
     mut commands: Commands,
     views: Res<Views>,
-    cars: Query<(&Transform, &VehicleBody, &ActiveEffects), (With<Seat>, Without<Camera3d>, Without<SpeedStreak>)>,
+    cars: Query<(&Transform, &VehicleBody, &ActiveEffects), (With<DrivenCar>, Without<Camera3d>, Without<SpeedStreak>)>,
     mut cams: Query<(&PlayerView, &Camera, &mut Projection), (With<Camera3d>, Without<SpeedStreak>)>,
     mut streaks: Query<(Entity, &mut SpeedStreak, &mut Transform), Without<Camera3d>>,
     mut meshes: ResMut<Assets<Mesh>>,

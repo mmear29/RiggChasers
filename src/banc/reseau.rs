@@ -19,7 +19,8 @@ pub(super) fn network_match(
     screen: Res<State<AppState>>,
     mut next: ResMut<NextState<AppState>>,
     (mut net, mut lobby): (ResMut<Net>, ResMut<Lobby>),
-    (game, ev): (Res<TeamGame>, Res<TruckEvent>),
+    (game, ev, flails): (Res<TeamGame>, Res<TruckEvent>, Res<crate::items::flail::Flails>),
+    mut news: Local<String>,
     (trucks, remotes): (Query<(&Truck, &Transform)>, Query<(), With<RemoteCar>>),
 ) {
     *frame += 1;
@@ -49,6 +50,13 @@ pub(super) fn network_match(
             println!("RESEAU départ");
             host_start(&mut lobby);
         }
+    }
+    // les manches et les boules, vues d'ici
+    let q = &game.series;
+    let seen = format!("manche {} gagnées {:?} sortis {:?} vainqueur {:?} champion {:?} boules {} écran {:?}", q.round, q.wins, game.out, game.winner, q.champion, flails.list.len(), screen.get());
+    if *news != seen {
+        println!("MANCHE {:.2} {seen}", clock());
+        *news = seen;
     }
     let now = clock();
     if *screen.get() != AppState::Playing || now - *last < 0.1 {

@@ -43,20 +43,22 @@ fn item_look(kind: ItemKind) -> (&'static str, &'static str) {
         ItemKind::Mine => ("MINE", "mine"),
         ItemKind::Shield => ("BOUCLIER", "bouclier"),
         ItemKind::Smoke => ("FUMÉE", "fumee"),
+        ItemKind::Flail => ("FLÉAU", "fleau"),
+        ItemKind::Ball if active_mode().rules.win == WinRule::Barrel => ("BARIL", "baril"),
         ItemKind::Ball => ("BALLE", "balle"),
     }
 }
 
-/// Icônes des objets, dans l'ordre de `ITEM_ORDER`
+/// Icônes des objets, dans l'ordre de `ITEM_ORDER` ; puis le baril et la patate
 #[derive(Resource)]
 pub(crate) struct ItemIcons(Vec<Handle<Image>>);
 
 pub(crate) fn load_item_icons(mut commands: Commands, assets: Res<AssetServer>) {
-    let load = |kind: &ItemKind| {
+    let load = |name: &str| {
         // (« au plus proche » : des carrés nets, pas de flou)
-        assets.load_with_settings(format!("textures/objets/{}.png", item_look(*kind).1), |s: &mut ImageLoaderSettings| s.sampler = ImageSampler::nearest())
+        assets.load_with_settings(format!("textures/objets/{}.png", name), |s: &mut ImageLoaderSettings| s.sampler = ImageSampler::nearest())
     };
-    commands.insert_resource(ItemIcons(ITEM_ORDER.iter().map(load).collect()));
+    commands.insert_resource(ItemIcons(ITEM_ORDER.iter().map(|k| if *k == ItemKind::Ball { "balle" } else { item_look(*k).1 }).chain(["baril", "patate"]).map(load).collect()));
 }
 
 /// Tracé de la mini-carte, calculé une fois par circuit
@@ -263,6 +265,16 @@ fn draw_life(pen: &Pen, health: &Health, lives: &Lives) {
     hearts(pen, 1054.0, 49.0, 0.74, 32.0, false, lives.0, 6);
 }
 
+/// L'image de ce qu'on se dispute dans ce mode : balle, baril ou patate
+fn ball_icon(icons: &[egui::TextureId]) -> egui::TextureId {
+    let last = icons.len() - 1;
+    icons[match active_mode().rules.win {
+        WinRule::Potato => last,
+        WinRule::Barrel => last - 1,
+        _ => last - 2,
+    }]
+}
+
 /// Les objets du mode, toujours dans le même ordre ; l'objet choisi est
 /// grossi dans un cercle, avec son nom dessous
 fn draw_items(pen: &mut Pen, inv: &Inventory, unlimited: bool, icons: &[egui::TextureId]) {
@@ -281,7 +293,7 @@ fn draw_items(pen: &mut Pen, inv: &Inventory, unlimited: bool, icons: &[egui::Te
         let n = inv.count(*kind);
         let count = if *kind == ItemKind::Ball { String::new() } else if unlimited { "∞".to_string() } else { n.to_string() };
         let empty = n == 0 && !unlimited;
-        let id = icons[*index];
+        let id = if *kind == ItemKind::Ball { ball_icon(icons) } else { icons[*index] };
         if *kind == inv.selected {
             pen.disc(x, 136.5, 41.0, PLATE);
             pen.ring(x, 136.5, 43.0, 7.0, CYAN);
@@ -327,14 +339,18 @@ fn draw_feed(pen: &mut Pen, board: &Scoreboard, top: f32) {
 }
 
 /// Essence, voxels (réserve) et or, à gauche au-dessus du compteur
-fn draw_gauges(pen: &Pen, voxels: usize) {
+fn draw_gauges(pen: &Pen, voxels: usize, fuel: Option<f32>, blink: bool) {
     let gauge = |y: f32, name: &str, color: Color32, share: f32, colors: &[Color32]| {
         pen.rect(49.0, y + 4.0, 50.0, 50.0, 7.0, NAVY);
         pen.text(104.0, y + 25.0, name, ink(18.0, color));
         pen.text(278.0, y + 28.0, &format!("{:.0} %", share * 100.0), ink(23.0, WHITE).end());
         pen.cells((104.0, y + 32.0, 174.0, 14.0), 14, share, colors);
     };
-    gauge(656.0, "Gas", ORANGE, HUD_GAS.get() / 100.0, &GAS);
+    if blink {
+        // (bientôt la panne, ou plein en cours)
+        pen.rect(42.0, 653.0, 246.0, 64.0, 12.0, Color32::from_rgba_unmultiplied(0xFF, 0x2E, 0x6E, 120));
+    }
+    gauge(656.0, "Gas", ORANGE, fuel.unwrap_or(HUD_GAS.get() / 100.0), &GAS);
     // la pompe
     pen.line(&[(60.0, 672.0), (78.0, 672.0), (78.0, 698.0), (60.0, 698.0)], 3.5, ORANGE, true);
     pen.line(&[(78.0, 680.0), (83.0, 680.0), (83.0, 692.0), (84.0, 694.3), (86.0, 695.0), (88.0, 694.3), (89.0, 692.0), (89.0, 680.0), (84.0, 674.0)], 3.5, ORANGE, false);
@@ -531,7 +547,7 @@ pub(crate) fn race_hud(
     (keys, actions): (Res<ButtonInput<KeyCode>>, Res<Actions>),
     (mut chat, board, lobby, identity): (ResMut<Chat>, Res<Scoreboard>, Res<Lobby>, Res<PlayerIdentity>),
     (icons, event, game): (Res<ItemIcons>, Res<TruckEvent>, Res<TeamGame>),
-    driven: Query<CarData>,
+    (driven, local): (Query<CarData>, Query<(), With<LocalCar>>),
     remote: Query<(&GlobalTransform, &RemoteCar, &CarLook)>,
     carried: Query<&LooseVoxel, With<Trailing>>,
     truck: Query<&GlobalTransform, With<Truck>>,
@@ -575,6 +591,8 @@ pub(crate) fn race_hud(
     let letters = initials(&cars.iter().map(|c| (c.color, name(c.key))).collect::<Vec<_>>());
     let truck = truck.get_single().ok().map(|t| t.translation().xz());
     let split = play.views();
+    // (seul sur ce PC : le numéro de notre voiture, même éliminée)
+    let solo = driven.iter().find(|c| c.2.placed_as.is_some() && local.contains(c.0)).map(|c| c.2.slot);
     let mut chat_top = None;
     // (en équipes, la carte montre la couleur des équipes)
     let teams = active_mode().rules.teams();
@@ -586,7 +604,8 @@ pub(crate) fn race_hud(
             Watch::Car(e, _) => driven.get(e).ok(),
             _ => None,
         };
-        if watched.is_none() && !play.on() {
+        let refereed = active_mode().rules.refereed();
+        if watched.is_none() && !play.on() && !refereed {
             return;
         }
         let me = watched.as_ref().map(|c| c.2.slot);
@@ -624,17 +643,42 @@ pub(crate) fn race_hud(
             }
             // ── À gauche en bas : essence, voxels, or, vitesse ──
             pen.at(0.0, 1.0);
-            draw_gauges(&pen, carried.iter().filter(|lv| lv.owner == *e).count());
+            // (mode Baril : la vraie essence ; elle remonte pendant le plein)
+            let fuel = (active_mode().rules.win == WinRule::Barrel).then(|| {
+                let f = me.and_then(|m| game.gauge.get(&m).copied()).unwrap_or(1.0);
+                let fill = if me.is_some() && game.carrier() == me { (game.ball.timer / crate::teams::ball::hold().max(0.05)).clamp(0.0, 1.0) } else { 0.0 };
+                (f + (1.0 - f) * fill, f < 0.2 || fill > 0.0)
+            });
+            let blink = fuel.is_some_and(|f| f.1) && (ctx.input(|i| i.time) * 3.0).fract() < 0.5;
+            draw_gauges(&pen, carried.iter().filter(|lv| lv.owner == *e).count(), fuel.map(|f| f.0), blink);
             draw_speed(&pen, body.speed.abs() * 3.6);
         }
         // ── En haut à droite : les éliminations ──
         if on {
             pen.at(1.0, 0.0);
-            if teams {
+            let rules = &active_mode().rules;
+            let top = if !refereed {
+                0.0
+            } else if matches!(rules.win, WinRule::Goals | WinRule::Convoy) {
                 draw_teams(&pen, &game, me);
-            }
-            draw_feed(&mut pen, &board, if teams { TEAM_PANEL } else { 0.0 });
-            if teams {
+                team_panel(rules.rounds)
+            } else {
+                let rows: Vec<RankCar> = board
+                    .rows
+                    .values()
+                    .map(|r| RankCar {
+                        slot: r.key,
+                        name: short_name(&r.name).to_string(),
+                        color: cars.iter().find(|c| c.key == r.key).map_or(Color32::GRAY, |c| c.color),
+                        laps: r.laps,
+                        lives: r.lives,
+                        hp: r.hp as i32,
+                    })
+                    .collect();
+                draw_ranking(&mut pen, &game, &rows, me.or((!play.on()).then_some(solo).flatten()))
+            };
+            draw_feed(&mut pen, &board, top);
+            if refereed {
                 pen.at(0.5, 0.0);
                 draw_flash(&mut pen, &game, me);
             }
@@ -645,7 +689,7 @@ pub(crate) fn race_hud(
         if on && settings.show_minimap {
             let mine = watched.as_ref().and_then(|c| Some((c.1.translation().xz(), shade(c.2.slot, cars.iter().find(|s| s.key == c.2.slot)?.color))));
             // la balle, où qu'elle soit
-            let ball = (teams && game.ball.out()).then(|| (game.ball.pos.xz(), ids[ids.len() - 1]));
+            let ball = (refereed && game.ball.out()).then(|| (game.ball.pos.xz(), ball_icon(&ids)));
             if watched.is_none() {
                 // vue du camion : la même carte, en grand
                 let zoom = pen.s;
@@ -688,7 +732,16 @@ pub(crate) fn race_hud(
             pen.text(1735.0, top - 34.0, &text, ink(22.0, GOLD).mid());
         }
         if play.on() && playing {
-            seat_notes(&mut pen, &play, n, views.0[n]);
+            seat_notes(&mut pen, &play, &board, n, views.0[n]);
+        } else if playing && refereed && solo.is_some() && me != solo && game.winner.is_none() {
+            // éliminé de la manche : on regarde les autres
+            let who = match views.0[n] {
+                Watch::Car(_, s) => board.name(s),
+                _ => "le camion".into(),
+            };
+            pen.at(0.5, 1.0);
+            pen.text(960.0, 970.0, "Tu es éliminé", ink(40.0, GOLD).mid().edge(3.5));
+            pen.text(960.0, 1020.0, &format!("Tu regardes {who}  -  gauche / droite pour changer"), ink(24.0, WHITE).mid());
         }
     }
     if split > 1 && playing {
@@ -711,7 +764,7 @@ pub(crate) fn race_hud(
 
 /// Multijoueur local : numéro du joueur, ce qu'il regarde une fois éliminé,
 /// manette débranchée
-fn seat_notes(pen: &mut Pen, play: &LocalPlay, n: usize, watch: Watch) {
+fn seat_notes(pen: &mut Pen, play: &LocalPlay, board: &Scoreboard, n: usize, watch: Watch) {
     pen.at(0.5, 1.0);
     let Some(seat) = play.seats.get(n) else {
         pen.text(960.0, 1040.0, "Le camion", ink(26.0, WHITE).mid());
@@ -723,7 +776,8 @@ fn seat_notes(pen: &mut Pen, play: &LocalPlay, n: usize, watch: Watch) {
         }
         _ => {
             let who = match watch {
-                Watch::Car(_, s) => seat_name(s),
+                Watch::Car(_, s) if (s as usize) < play.seats.len() => seat_name(s),
+                Watch::Car(_, s) => board.name(s),
                 _ => "le camion".into(),
             };
             pen.text(960.0, 970.0, &format!("{} : éliminé", seat_name(n as u8)), ink(40.0, GOLD).mid().edge(3.5));

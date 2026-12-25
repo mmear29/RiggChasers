@@ -12,6 +12,8 @@ pub(crate) struct RemoteMotion {
     pub(crate) shielded: bool,
     /// Lâche de la fumée
     pub(crate) smoking: bool,
+    /// Accélère (elle brûle de l'essence)
+    pub(crate) gas: bool,
 }
 
 /// Reçoit tous les paquets arrivés (salle d'attente et partie). Tourne dès
@@ -131,7 +133,7 @@ pub(crate) fn sync_remote_cars(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     models: Res<CarModels>,
-    (ground, lobby): (Res<Ground>, Res<Lobby>),
+    (ground, lobby, game): (Res<Ground>, Res<Lobby>, Res<TeamGame>),
     mut cars: Query<(
         Entity,
         &RemoteCar,
@@ -146,6 +148,8 @@ pub(crate) fn sync_remote_cars(
     // Joueurs sans nouvelles depuis trop longtemps : on les oublie
     net.remote.retain(|_, (_, seen)| seen.elapsed() < TIMEOUT);
 
+    // (éliminé : sa voiture n'est plus sur la piste, pour personne)
+    let gone = |index: u8, s: &CarState| status_base(s[7]) == STATUS_OUT || game.out.contains(&index);
     let smooth = 1.0 - (-15.0 * time.delta_secs()).exp();
     let mut present: HashSet<u8> = HashSet::new();
 
@@ -153,12 +157,14 @@ pub(crate) fn sync_remote_cars(
     for (entity, car, mut tf, mut car_steer, mut status, mut motion, mut spin_speed, mut lights) in &mut cars {
         match net.remote.get(&car.index) {
             None => commands.entity(entity).despawn_recursive(),
+            Some((s, _)) if gone(car.index, s) => commands.entity(entity).despawn_recursive(),
             Some((s, _)) => {
                 // Ce joueur a changé de voiture : on la recrée avec le bon modèle
                 let (model, boosting) = model_and_boost(s);
                 motion.boosting = boosting;
                 motion.shielded = state_shielded(s);
                 motion.smoking = state_smoking(s);
+                motion.gas = state_gas(s);
                 lights.set_if_neq(CarLights { wanted: Some(state_lights(s)) });
                 if model != car.model {
                     commands.entity(entity).despawn_recursive();
@@ -200,7 +206,7 @@ pub(crate) fn sync_remote_cars(
 
     // Nouveaux joueurs : on crée leur voiture
     for (&index, (s, _)) in net.remote.iter() {
-        if present.contains(&index) {
+        if present.contains(&index) || gone(index, s) {
             continue;
         }
         let transform = Transform::from_xyz(s[0], s[1], s[2])
@@ -217,6 +223,6 @@ pub(crate) fn sync_remote_cars(
             transform,
             false,
         );
-        commands.entity(entity).insert((RemoteCar { index, model }, RemoteMotion { vel: Vec2::ZERO, boosting: false, shielded: false, smoking: false }));
+        commands.entity(entity).insert((RemoteCar { index, model }, RemoteMotion { vel: Vec2::ZERO, boosting: false, shielded: false, smoking: false, gas: false }));
     }
 }

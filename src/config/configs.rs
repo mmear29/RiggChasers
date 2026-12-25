@@ -197,6 +197,18 @@ pub(crate) fn save_config(name: &str, values: &Overrides) -> Result<String, Stri
     Ok(id)
 }
 
+/// Enregistre ces valeurs dans une config qui existe déjà : même fichier, même nom
+pub(crate) fn update_config(id: &str, values: &Overrides) -> Result<(), String> {
+    if id.is_empty() {
+        return Err("La config par défaut ne peut pas être modifiée : enregistre sous un nouveau nom".into());
+    }
+    let path = format!("{CONFIGS_DIR}/{id}.json");
+    std::fs::write(&path, ConfigFile::new(&config_label(id), values.clone()).to_json()).map_err(|e| format!("{path} : {e}"))?;
+    forget_list();
+    info!("Config enregistrée : {path} ({} valeur(s) changée(s))", values.len());
+    Ok(())
+}
+
 pub(crate) fn delete_config(id: &str) -> Result<(), String> {
     if id.is_empty() {
         return Err("La config par défaut ne peut pas être supprimée".into());
@@ -315,13 +327,14 @@ pub(crate) fn config_in_use() -> String {
 /// config de l'hôte en réseau, sinon la config choisie)
 pub(crate) fn on_match_start() {
     let mut st = state();
+    let mut fresh = false;
     let (label, values) = if st.testing {
         if st.draft.is_none() {
             let id = st.selected.clone();
             let values = overrides_of(&id).unwrap_or_default();
             st.draft = Some(values.clone());
-            st.base_values = values;
             st.draft_base = id;
+            fresh = true;
         }
         ("Brouillon du menu de debug".to_string(), st.draft.clone().unwrap_or_default())
     } else if let Some((name, values)) = &st.host {
@@ -338,6 +351,10 @@ pub(crate) fn on_match_start() {
     };
     for w in apply_overrides(&values) {
         warn!("Config « {label} » : {w}");
+    }
+    if fresh {
+        // (relues des réglages : un fichier écrit autrement paraîtrait modifié)
+        st.base_values = snapshot();
     }
     info!("Partie jouée avec la config « {label} » ({} valeur(s) changée(s))", values.len());
     st.in_use = label;
@@ -389,4 +406,29 @@ pub(crate) fn set_draft_base(id: &str, values: Overrides) {
     let mut st = state();
     st.draft_base = id.to_string();
     st.base_values = values;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Une config rechargée s'enregistre à nouveau dans le même fichier,
+    /// même si son nom affiché ne donne pas son nom de fichier
+    #[test]
+    fn une_config_rechargee_se_reenregistre() {
+        let id = "essai_automatique_a_effacer";
+        let path = format!("{CONFIGS_DIR}/{id}.json");
+        std::fs::write(&path, ConfigFile::new("Mon essai ; à moi", Overrides::new()).to_json()).unwrap();
+        forget_list();
+        let mut values = load_config(id).unwrap().values;
+        values.insert("FLAIL_TOW_TIME".into(), serde_json::json!(7.0));
+        let saved = update_config(id, &values);
+        let read = load_config(id);
+        let _ = std::fs::remove_file(&path);
+        forget_list();
+        saved.unwrap();
+        let read = read.unwrap();
+        assert_eq!((read.name.as_str(), read.values), ("Mon essai ; à moi", values));
+        assert!(update_config("", &Overrides::new()).is_err());
+    }
 }

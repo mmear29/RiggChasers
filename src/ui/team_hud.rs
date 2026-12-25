@@ -10,7 +10,7 @@ use bevy_egui::egui::Color32;
 const PLATE: Color32 = Color32::from_rgba_premultiplied(0x0C, 0x18, 0x30, 215);
 const GOLD: Color32 = Color32::from_rgb(0xFF, 0xD2, 0x3F);
 /// Place prise en haut à droite : les éliminations s'affichent dessous
-pub(crate) const TEAM_PANEL: f32 = 158.0;
+const TEAM_PANEL: f32 = 158.0;
 
 pub(crate) fn team_ink(team: u8) -> Color32 {
     let c = team_color(team).to_srgba();
@@ -19,8 +19,179 @@ pub(crate) fn team_ink(team: u8) -> Color32 {
     Color32::from_rgb(v(c.red), v(c.green), v(c.blue))
 }
 
+/// Hauteur du panneau des équipes, ligne des manches comprise
+pub(crate) fn team_panel(rounds: u8) -> f32 {
+    TEAM_PANEL + if rounds > 1 { 40.0 } else { 0.0 }
+}
+
+/// « Manche 2, premier à 3 victoires »
+fn round_text(game: &TeamGame, rounds: u8) -> String {
+    format!("Manche {} - BO{rounds}", game.series.round.max(1))
+}
+
+/// Manches gagnées : une pastille par manche à gagner. Finit en `x`.
+fn draw_wins(pen: &Pen, x: f32, y: f32, won: u8, need: u8) {
+    for k in 0..need {
+        let x = x - 19.0 * (need - 1 - k) as f32;
+        pen.disc(x, y, 8.0, NAVY);
+        pen.disc(x, y, 5.6, if k < won { GOLD } else { Color32::from_rgb(0x4A, 0x5C, 0x80) });
+    }
+}
+
+/// Une voiture du classement
+pub(crate) struct RankCar {
+    pub(crate) slot: u8,
+    pub(crate) name: String,
+    pub(crate) color: Color32,
+    pub(crate) laps: u32,
+    pub(crate) lives: u8,
+    pub(crate) hp: i32,
+}
+
+/// Une voiture noire donnerait une barre invisible : on l'éclaircit
+fn readable(c: Color32) -> Color32 {
+    if c.r().max(c.g()).max(c.b()) < 110 { c.lerp_to_gamma(Color32::WHITE, 0.45) } else { c }
+}
+
+struct Rank {
+    name: String,
+    color: Color32,
+    /// Part de la barre (0 à 1) et ce qui est écrit au bout
+    share: f32,
+    text: String,
+    order: f32,
+    mine: bool,
+    out: bool,
+    wins: u8,
+    /// C'est une équipe : ligne plus voyante
+    team: bool,
+}
+
+/// Classement en direct : une barre par joueur (et par équipe), le meilleur
+/// en haut. Le crayon est accroché en haut à droite ; rend sa hauteur.
+pub(crate) fn draw_ranking(pen: &mut Pen, game: &TeamGame, cars: &[RankCar], me: Option<u8>) -> f32 {
+    let mode = active_mode();
+    let rules = &mode.rules;
+    let teams = rules.teams();
+    let wins = |side: u8| game.series.wins.get(&side).copied().unwrap_or(0);
+    let mut rows: Vec<Rank> = cars
+        .iter()
+        .map(|c| {
+            let gauge = game.gauge.get(&c.slot).copied();
+            let out = game.out.contains(&c.slot) || (rules.lives > 0 && c.lives == 0);
+            let holds = game.carrier() == Some(c.slot);
+            let (share, text) = match rules.win {
+                WinRule::TruckTime => {
+                    let s = gauge.unwrap_or(0.0);
+                    (s / rules.hold_time.max(1.0), format!("{:.0} s", s.floor()))
+                }
+                WinRule::Barrel => {
+                    let f = gauge.unwrap_or(1.0);
+                    (f, if out { "panne".into() } else { format!("{:.0} %", (f * 100.0).ceil()) })
+                }
+                WinRule::Potato => (if out { 0.0 } else { 1.0 }, if out { "éliminé" } else if holds { "patate !" } else { "en course" }.into()),
+                WinRule::Laps => (c.laps as f32 / rules.laps.max(1) as f32, format!("{} / {}", c.laps.min(rules.laps), rules.laps)),
+                _ => (if out { 0.0 } else { c.hp.max(0) as f32 / MAX_HP.get().max(1) as f32 }, if out { "éliminé".into() } else if rules.lives == 0 { "en course".into() } else { format!("{} vies", c.lives) }),
+            };
+            let order = if out { -1.0 } else { share + if rules.win == WinRule::LastStanding { c.lives as f32 } else { 0.0 } };
+            let color = game.team(c.slot).filter(|_| teams).map_or_else(|| readable(c.color), team_ink);
+            Rank { name: c.name.clone(), color, share, text, order, mine: me == Some(c.slot), out, wins: if teams { 0 } else { wins(c.slot) }, team: false }
+        })
+        .collect();
+    // (à égalité, l'ordre des voitures : les lignes ne sautent pas)
+    rows.sort_by(|a, b| b.order.total_cmp(&a.order));
+    if teams {
+        let mut sides: Vec<Rank> = (0..TEAM_COUNT as u8)
+            .map(|t| {
+                let of = |c: &&RankCar| game.team(c.slot) == Some(t);
+                let left = cars.iter().filter(of).filter(|c| !game.out.contains(&c.slot)).count();
+                let all = cars.iter().filter(of).count().max(1);
+                let (share, text) = if rules.win == WinRule::TruckTime {
+                    let s = game.team_gauge(t);
+                    (s / rules.hold_time.max(1.0), format!("{:.0} / {:.0} s", s.floor(), rules.hold_time))
+                } else {
+                    (left as f32 / all as f32, format!("{left} en course"))
+                };
+                Rank { name: TEAM_NAMES[t as usize].to_uppercase(), color: team_ink(t), share, text, order: share, mine: me.and_then(|m| game.team(m)) == Some(t), out: false, wins: wins(t), team: true }
+            })
+            .collect();
+        sides.sort_by(|a, b| b.order.total_cmp(&a.order));
+        sides.append(&mut rows);
+        rows = sides;
+    }
+    let (x, w) = (1450.0, 420.0);
+    let (head, line) = (76.0, 31.0);
+    let height = head + rows.len() as f32 * line + 8.0;
+    pen.rect(x, 26.0, w, height, 18.0, PLATE);
+    pen.text(x + 16.0, 54.0, &mode.name, ink(23.0, GOLD));
+    let right = if rules.rounds > 1 { round_text(game, rules.rounds) } else if rules.win == WinRule::TruckTime { format!("{:.0} s", rules.hold_time) } else { String::new() };
+    pen.text(x + w - 16.0, 54.0, &right, ink(19.0, Color32::WHITE).end());
+    let (text, color) = status(game, me);
+    let size = 19.0 * (388.0 / pen.width(&text, ink(19.0, color)).max(1.0)).min(1.0);
+    pen.text(x + w * 0.5, 84.0, &text, ink(size, color).mid());
+    let need = if rules.rounds > 1 { rules.rounds_to_win() } else { 0 };
+    let dots = need as f32 * 19.0;
+    let mut place = 0;
+    for (k, r) in rows.iter().enumerate() {
+        let y = 26.0 + head + k as f32 * line;
+        if r.mine {
+            pen.rect(x + 8.0, y - 1.0, w - 16.0, line - 2.0, 8.0, Color32::from_rgba_unmultiplied(255, 255, 255, 60));
+        }
+        pen.fade = if r.out { 0.45 } else { 1.0 };
+        if !r.team {
+            place += 1;
+            pen.text(x + 33.0, y + 21.0, &place.to_string(), ink(17.0, Color32::WHITE).end());
+        }
+        let name_ink = ink(18.0, if r.team { r.color } else { Color32::WHITE });
+        let mut name = r.name.clone();
+        while name.chars().count() > 3 && pen.width(&name, name_ink) > 104.0 {
+            name.pop();
+        }
+        pen.text(x + if r.team { 16.0 } else { 42.0 }, y + 21.0, &name, name_ink);
+        let end = x + w - 14.0 - dots;
+        let bar_x = x + 152.0;
+        // (la barre laisse la place de ce qui est écrit au bout)
+        let bar_w = (end - pen.width(&r.text, ink(17.0, Color32::WHITE)) - 12.0 - bar_x).min(end - 72.0 - bar_x);
+        pen.rect(bar_x, y + 4.0, bar_w, 20.0, 6.0, NAVY);
+        pen.rect(bar_x + 3.0, y + 7.0, (bar_w - 6.0) * r.share.clamp(0.0, 1.0), 14.0, 4.0, r.color);
+        pen.text(end, y + 21.0, &r.text, ink(17.0, Color32::WHITE).end());
+        if need > 0 && (r.team || !teams) {
+            draw_wins(pen, x + w - 18.0, y + 14.0, r.wins, need);
+        }
+        pen.fade = 1.0;
+    }
+    height + 4.0
+}
+
 /// Ce qui se passe, vu par la voiture `me`
 fn status(game: &TeamGame, me: Option<u8>) -> (String, Color32) {
+    let ball = &game.ball;
+    let mine = ball.phase == BallPhase::Carried && Some(ball.holder) == me;
+    let ours = ball.phase == BallPhase::Carried && me.is_some_and(|m| game.mates(m, ball.holder));
+    match active_mode().rules.win {
+        WinRule::Potato => {
+            return match ball.phase {
+                BallPhase::Carried if mine => ("Tu as la patate : touche quelqu'un !".into(), GOLD),
+                BallPhase::Carried if ours => ("Un équipier a la patate !".into(), GOLD),
+                BallPhase::Carried => ("Évite celui qui a la patate !".into(), Color32::WHITE),
+                _ => (format!("Patate dans {:.0} s", ball.timer.max(0.0).ceil()), Color32::WHITE),
+            };
+        }
+        WinRule::Barrel => {
+            return match ball.phase {
+                BallPhase::Waiting => (format!("Baril dans {:.0} s", ball.timer.max(0.0).ceil()), Color32::WHITE),
+                BallPhase::Free => ("Le baril est libre !".into(), GOLD),
+                BallPhase::Carried if mine && layout().data.stations.iter().any(|s| station_on_track(&layout(), s)) => ("Tu as le baril : gare-toi à la station !".into(), GOLD),
+                BallPhase::Carried if mine => ("Tu as le baril : monte sur le camion !".into(), GOLD),
+                BallPhase::Carried if ours => ("Un équipier a le baril".into(), Color32::WHITE),
+                BallPhase::Carried => ("Un adversaire a le baril !".into(), GOLD),
+            };
+        }
+        WinRule::TruckTime => return (if game.riders != [0, 0] || !active_mode().rules.teams() { "Reste sur le plateau du camion !" } else { "Personne sur le camion" }.into(), Color32::WHITE),
+        WinRule::Laps => return ("Le premier à finir ses tours gagne".into(), Color32::WHITE),
+        WinRule::LastStanding => return ("Le dernier en course gagne".into(), Color32::WHITE),
+        WinRule::Goals | WinRule::Convoy => {}
+    }
     let color = |t: Option<u8>| t.map_or(Color32::WHITE, |_| GOLD);
     if active_mode().rules.win == WinRule::Goals {
         let ball = &game.ball;
@@ -77,6 +248,17 @@ pub(crate) fn draw_teams(pen: &Pen, game: &TeamGame, me: Option<u8>) {
     let (text, color) = status(game, me);
     let size = 21.0 * (396.0 / pen.width(&text, ink(21.0, color)).max(1.0)).min(1.0);
     pen.text(x + w * 0.5, 138.0, &text, ink(size, color).mid());
+    let rounds = mode.rules.rounds;
+    if rounds > 1 {
+        pen.rect(x, 158.0, w, 36.0, 12.0, PLATE);
+        pen.text(x + w * 0.5, 183.0, &round_text(game, rounds), ink(19.0, Color32::WHITE).mid());
+        let need = mode.rules.rounds_to_win();
+        for t in 0..TEAM_COUNT as u8 {
+            let end = if t == 0 { x + 24.0 + 19.0 * (need - 1) as f32 } else { x + w - 24.0 };
+            pen.disc(if t == 0 { end + 22.0 } else { end - 19.0 * need as f32 - 3.0 }, 176.0, 5.0, team_ink(t));
+            draw_wins(pen, end, 176.0, game.series.wins.get(&t).copied().unwrap_or(0), need);
+        }
+    }
 }
 
 /// Annonce, et temps à tenir sur le camion. Le crayon est au milieu, en haut.
@@ -87,8 +269,8 @@ pub(crate) fn draw_flash(pen: &mut Pen, game: &TeamGame, me: Option<u8>) {
         pen.text(960.0, 340.0, text, ink(size, team.map_or(GOLD, team_ink)).mid().edge(5.0));
         pen.fade = 1.0;
     }
-    let need = BALL_SCORE_TIME.get();
-    if me.is_some() && game.carrier() == me && game.ball.timer > 0.0 && need > 0.0 {
+    let need = crate::teams::ball::hold();
+    if active_mode().rules.win != WinRule::Potato && me.is_some() && game.carrier() == me && game.ball.timer > 0.0 && need > 0.0 {
         pen.rect(810.0, 372.0, 300.0, 26.0, 8.0, NAVY);
         pen.rect(814.0, 376.0, 292.0 * (game.ball.timer / need).clamp(0.0, 1.0), 18.0, 5.0, GOLD);
     }

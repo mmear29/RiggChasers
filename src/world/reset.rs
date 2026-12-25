@@ -99,6 +99,7 @@ pub(crate) fn reset_world_on_new_match(
     // (les PNJ, eux, sont recréés à neuf par `manage_bots`)
     for (mut car, mut dmg, mut health, mut body) in &mut cars {
         car.placed_as = None;
+        car.out = false;
         dmg.mask = 0;
         dmg.reset = true;
         *health = Health::default();

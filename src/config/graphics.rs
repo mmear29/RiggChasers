@@ -11,6 +11,7 @@
 //! - E : décor fixe gardé seulement en mémoire graphique
 //! - G : relief du sol en parallax (world/surface.rs)
 //! - H : fumées en volumes, en images ou en boules (fx/smoke.rs)
+//! - I : décor 3D autour du circuit (world/scenery)
 //! - F : qualité (Basse / Moyenne / Haute) qui règle tout d'un coup, et
 //!   anticrénelage
 
@@ -45,6 +46,8 @@ pub(crate) struct Graphics {
     pub(crate) parallax: bool,
     /// H : comment les fumées sont faites (fx/smoke.rs)
     pub(crate) smoke: SmokeSystem,
+    /// I : décor 3D autour du circuit (ville, volcan, lune, grenier)
+    pub(crate) scenery: bool,
 }
 
 /// Niveaux de qualité : chacun règle toutes les options
@@ -78,6 +81,7 @@ impl Quality {
                 antialiasing: false,
                 parallax: false,
                 smoke: SmokeSystem::Images,
+                scenery: false,
             },
             Quality::Moyenne => Graphics {
                 vsync: true,
@@ -89,6 +93,7 @@ impl Quality {
                 antialiasing: true,
                 parallax: false,
                 smoke: SmokeSystem::Volumes,
+                scenery: true,
             },
             Quality::Haute => Graphics {
                 vsync: true,
@@ -100,6 +105,7 @@ impl Quality {
                 antialiasing: true,
                 parallax: true,
                 smoke: SmokeSystem::Volumes,
+                scenery: true,
             },
         }
     }
@@ -252,7 +258,8 @@ pub(crate) fn sun_transform() -> Transform {
 /// Soleil, lumière ambiante et ciel : suivent leurs réglages (menu de debug,
 /// config de la partie)
 pub(crate) fn apply_lighting(
-    mut seen: Local<Option<(u64, Option<&'static str>, bool)>>,
+    mut seen: Local<Option<(u64, Option<&'static str>, bool, bool)>>,
+    graphics: Res<Graphics>,
     mut sun: Query<(&mut DirectionalLight, &mut Transform)>,
     mut ambient: ResMut<AmbientLight>,
     mut sky: ResMut<ClearColor>,
@@ -261,7 +268,7 @@ pub(crate) fn apply_lighting(
     // hors partie : la lumière du studio (Garage, vignettes), toujours la même
     let studio = !in_match(screen.get(), &ret);
     // (le ciel change aussi avec le circuit)
-    let generation = (knobs_generation(), sky_light().map(|s| s.id), studio);
+    let generation = (knobs_generation(), sky_light().map(|s| s.id), studio, graphics.scenery);
     let new_sun = sun.iter_mut().any(|(l, _)| l.is_added());
     if *seen == Some(generation) && !new_sun {
         return;
@@ -279,16 +286,19 @@ pub(crate) fn apply_lighting(
     }
     // ciel choisi : sa lumière se multiplie aux réglages
     let sky_def = sky_light();
+    // (grenier : le jour entre surtout par ses fenêtres, posées avec le décor)
+    let indoors = graphics.scenery && sky_def.is_some_and(|s| s.id == "grenier");
+    let (sun_part, ambient_part) = if indoors { (ATTIC_SUN.get(), ATTIC_AMBIENT.get()) } else { (1.0, 1.0) };
     let tint = |c: Color, t: Option<[f32; 3]>| {
         let (c, t) = (c.to_srgba(), t.unwrap_or([1.0; 3]));
         Color::srgb(c.red * t[0], c.green * t[1], c.blue * t[2])
     };
     for (mut light, mut tf) in &mut sun {
-        light.illuminance = SUN_ILLUMINANCE.get() * sky_def.map_or(1.0, |s| s.sun);
+        light.illuminance = SUN_ILLUMINANCE.get() * sky_def.map_or(1.0, |s| s.sun) * sun_part;
         light.color = tint(SUN_COLOR.col(), sky_def.map(|s| s.sun_color));
         *tf = sun_transform();
     }
     ambient.color = tint(AMBIENT_COLOR.col(), sky_def.map(|s| s.ambient_color));
-    ambient.brightness = AMBIENT_BRIGHTNESS.get() * sky_def.map_or(1.0, |s| s.ambient);
+    ambient.brightness = AMBIENT_BRIGHTNESS.get() * sky_def.map_or(1.0, |s| s.ambient) * ambient_part;
     sky.0 = SKY_COLOR.col();
 }

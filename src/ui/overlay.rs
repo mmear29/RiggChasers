@@ -17,6 +17,34 @@ pub(crate) fn chat_line(ui: &mut egui::Ui, l: &ChatLine, size: f32) {
     }
 }
 
+/// Manches (et équipes, si le mode a le choix) : à côté de la liste des modes.
+/// Rend vrai si quelque chose a changé.
+pub(crate) fn match_options_ui(ui: &mut egui::Ui, mode: &str) -> bool {
+    let Some(m) = mode_to_play(mode) else { return false };
+    let (was, mut o) = (match_options(), match_options());
+    let mut rounds = m.rules.rounds;
+    egui::ComboBox::from_id_salt("rounds_combo").width(130.0).selected_text(egui::RichText::new(rounds_label(rounds)).size(17.0)).show_ui(ui, |ui| {
+        for n in ROUNDS {
+            ui.selectable_value(&mut rounds, n, rounds_label(n));
+        }
+    })
+    .response
+    .on_hover_text("Le premier à gagner la majorité des manches remporte la partie");
+    if rounds != m.rules.rounds {
+        o.rounds = Some(rounds);
+    }
+    if m.rules.win.optional_teams() {
+        let mut teams = m.rules.by_team;
+        if ui.checkbox(&mut teams, egui::RichText::new("En équipes").size(17.0)).changed() {
+            o.by_team = Some(teams);
+        }
+    }
+    if o != was {
+        set_match_options(o);
+    }
+    o != was
+}
+
 /// Le tableau des scores. Ses colonnes suivent le mode : les vies seulement
 /// si elles sont comptées, les tours seulement dans un mode aux tours.
 pub(crate) fn scoreboard_window(ctx: &egui::Context, board: &Scoreboard, game: &TeamGame) {

@@ -119,7 +119,8 @@ pub(crate) struct MatchOutcome {
 ///   dernier joueur en vie (PNJ et joueurs en réseau comptent)
 /// - tours : le premier à boucler le nombre de tours gagne (PNJ et joueurs
 ///   en réseau comptent)
-/// - en équipes : quand l'hôte annonce l'équipe gagnante (teams/mod.rs)
+/// - en équipes, à jauges ou en plusieurs manches : quand l'arbitre (chez
+///   l'hôte) annonce le vainqueur (teams/mod.rs)
 #[allow(clippy::too_many_arguments)]
 fn game_flow(
     mut out_of_lives: EventReader<OutOfLives>,
@@ -131,16 +132,28 @@ fn game_flow(
     local: Query<(&DrivenCar, &RaceProgress), With<LocalCar>>,
     (play, seats): (Res<LocalPlay>, Query<(&Seat, &DrivenCar, &RaceProgress)>),
     bots: Query<(&DrivenCar, &RaceProgress), With<crate::ai::Bot>>,
-    game: Res<TeamGame>,
+    (game, board): (Res<TeamGame>, Res<Scoreboard>),
 ) {
     if outcome.epoch != Some(setup.epoch) {
         *outcome = MatchOutcome { epoch: Some(setup.epoch), ..default() };
     }
     let eliminated = out_of_lives.read().count() > 0;
-    if active_mode().rules.teams() {
-        if let Some(team) = game.winner.filter(|_| *screen.get() == AppState::Playing && game.epoch == Some(setup.epoch)) {
-            outcome.team = Some(team);
-            outcome.won = game.team(net.my_index.unwrap_or(0)) == Some(team);
+    let mode = active_mode();
+    let rules = &mode.rules;
+    if rules.refereed() {
+        // (l'arbitre a désigné le vainqueur ; on laisse voir la fin un instant)
+        let done = game.epoch == Some(setup.epoch) && game.series.pause >= ROUND_END.get();
+        if let Some(w) = game.series.champion.filter(|_| done && *screen.get() == AppState::Playing) {
+            let teams = rules.teams();
+            outcome.won = w != DRAW && game.side(net.my_index.unwrap_or(0)) == w;
+            outcome.team = Some(w).filter(|_| teams && w != DRAW);
+            let score = if rules.rounds > 1 { format!(" ({})", game.series.score_line(w)) } else { String::new() };
+            outcome.text = match w {
+                DRAW => Some("Personne n'a gagné !".into()),
+                _ if teams => Some(format!("{} a gagné !{score}", board.side_name(w, true).replacen('l', "L", 1))),
+                _ if play.on() || !outcome.won => Some(format!("{} a gagné !{score}", board.name(w))),
+                _ => Some(format!("Vous avez gagné !{score}")),
+            };
             next_screen.set(AppState::GameOver);
         }
         return;
@@ -168,7 +181,6 @@ fn game_flow(
     if me.out || me.placed_as.is_none() {
         return;
     }
-    let mode = active_mode();
     if mode.rules.win == WinRule::Laps {
         let goal = mode.rules.laps.max(1);
         if my_race.laps >= goal {

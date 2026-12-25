@@ -78,7 +78,7 @@ pub(crate) fn drive(
     // véhicules simulés ici (chacun voit les autres, pas lui-même)
     let mut all: Vec<(Option<Entity>, OtherCar)> = remote
         .iter()
-        .filter(|(_, status, _, _)| status.0 != STATUS_IMMUNE)
+        .filter(|(_, status, _, _)| status.0 != STATUS_IMMUNE && status.0 != STATUS_OUT)
         .map(|(otf, _, motion, remote)| (None, OtherCar { pos: otf.translation, rot: otf.rotation, vel: motion.vel, model: remote.model, boosting: motion.boosting, entity: None, key: remote.index }))
         .collect();
     for c in q.iter() {
@@ -180,6 +180,7 @@ fn drive_one(
         inv.mine = 0;
         inv.shield = 0;
         inv.smoke = 0;
+        inv.flail = 0;
         inv.selected = ItemKind::Booster;
         *effects = ActiveEffects::default();
         race.zone = Zone::Pickup;
@@ -285,6 +286,7 @@ fn drive_one(
         inv.mine = allowed.mine as u8;
         inv.shield = allowed.shield as u8;
         inv.smoke = allowed.smoke as u8;
+        inv.flail = allowed.flail as u8;
     }
     // Profil « objets à volonté » : le stock se remplit aussitôt, avec tous
     // les objets (même ceux que le mode interdit)
@@ -295,6 +297,7 @@ fn drive_one(
         inv.mine = 1;
         inv.shield = 1;
         inv.smoke = 1;
+        inv.flail = 1;
     }
     // Utilisation : clic gauche sur l'objet sélectionné, dans la zone rouge
     // (armée depuis la zone grise), ou n'importe où avec le profil qui le permet
@@ -333,6 +336,11 @@ fn drive_one(
                 inv.smoke -= 1;
                 effects.smoke_time = FUMI_TIME.get();
             }
+            // (une seule boule à la fois : `items/flail.rs`)
+            ItemKind::Flail if inv.flail > 0 && effects.flail == Tow::None => {
+                inv.flail -= 1;
+                effects.flail = Tow::Launch;
+            }
             ItemKind::Ball if inv.ball > 0 => {
                 let ahead = Vec2::new(forward.x, forward.z);
                 let push = ahead * BALL_THROW_SPEED.get() + body.vel.xz();
@@ -340,6 +348,10 @@ fn drive_one(
             }
             _ => {} // rien en stock pour cet objet
         }
+    }
+
+    if controls.detach && effects.flail == Tow::On {
+        effects.flail = Tow::Release;
     }
 
     // ── Effet "flaque d'huile" : on glisse et on ralentit tant qu'on est
@@ -917,6 +929,10 @@ fn drive_one(
     // (fumée : chacun la calcule chez lui)
     if effects.smoke_time > 0.0 {
         state[8] += STATE_SMOKE_FLAG;
+    }
+    // (accélérateur : l'hôte compte l'essence, mode Baril)
+    if crate::teams::uses_gas(&controls, body.speed) {
+        state[8] += STATE_GAS_FLAG;
     }
     if !is_local {
         publish_state(net, false, index, state, race.laps);

@@ -75,6 +75,7 @@ pub(crate) const TAG_BLOB: u8 = 16; // hôte -> client : un morceau de contenu
 pub(crate) const TAG_LEAVE: u8 = 17; // l'un ou l'autre : "je quitte"
 pub(crate) const TAG_SCORES: u8 = 18; // hôte -> joueurs : tableau des scores et dernières éliminations
 pub(crate) const TAG_NEWS: u8 = 20; // hôte -> joueurs : le camion, et la partie en équipes
+pub(crate) const TAG_FLAIL: u8 = 21; // dans les deux sens : boules des fléaux
 pub(crate) const TRUCK_WOBBLE_RATE: f32 = 5.5; // rythme (rad/s) de la chasse du camion sur l'huile
 pub(crate) const TAG_CHATLOG: u8 = 19; // hôte -> joueurs : dernières lignes du chat
 pub(crate) const BODY_POINT_COUNT: usize = 18;
@@ -114,6 +115,8 @@ pub(crate) const STATE_SHIELD_FLAG: f32 = 32.0;
 pub(crate) const STATE_LIGHTS_FLAG: f32 = 64.0;
 /// ... et quand elle lâche de la fumée (objet)
 pub(crate) const STATE_SMOKE_FLAG: f32 = 128.0;
+/// ... et quand elle accélère (elle brûle de l'essence : mode Baril)
+pub(crate) const STATE_GAS_FLAG: f32 = 256.0;
 
 // ───────────────────────── Réglages modifiables ─────────────────────────
 
@@ -634,6 +637,59 @@ crate::knobs! {
         "Durée du bouclier",
         "Temps (s) pendant lequel la voiture ne prend aucun dégât après avoir utilisé le bouclier : ni chocs, ni roquettes, ni mines, ni caisse du camion. Elle est quand même poussée (les chocs restent des chocs).";
 
+    [Gameplay, "Objet : fléau"]
+    FLAIL_CHAIN: KF = KF::new(4.5), [1.0, 20.0], Next,
+        "Longueur de la chaîne (m)",
+        "Distance (m) la plus grande entre l'arrière de la voiture et la boule. Vaut pour la prochaine boule sortie.";
+    FLAIL_SIZE: KF = KF::new(0.9), [0.3, 4.0], Live,
+        "Taille de la boule (m)",
+        "Diamètre (m) de la boule de métal, sans ses piques.";
+    FLAIL_MASS: KF = KF::new(0.45), [0.05, 5.0], Live,
+        "Poids de la boule",
+        "Par rapport à une voiture (1 : aussi lourde). Plus elle est lourde, plus elle repousse celui qu'elle cogne. Elle ne ralentit jamais la voiture qui la tire : la conduite reste la même.";
+    FLAIL_DAMAGE: KI = KI::new(10), [0.0, 100.0], Live,
+        "Dégâts d'un coup",
+        "PV perdus par la voiture que la boule cogne.";
+    FLAIL_HIT_SPEED: KF = KF::new(3.0), [0.0, 40.0], Live,
+        "Vitesse d'un vrai coup",
+        "Vitesse du choc (m/s) à partir de laquelle la boule fait mal. En dessous, elle pousse seulement.";
+    FLAIL_COOLDOWN: KF = KF::new(1.0), [0.1, 10.0], Live,
+        "Délai entre deux coups (s)",
+        "La même boule ne peut pas blesser deux fois la même voiture avant ce temps (s).";
+    FLAIL_HOLD: KF = KF::new(1.0), [0.0, 10.0], Live,
+        "Délai avant de la lâcher (s)",
+        "Temps (s) après la sortie de la boule avant de pouvoir la détacher (clic droit, ou clic sur le stick gauche).";
+    FLAIL_TOW_TIME: KF = KF::new(5.0), [0.0, 120.0], Live,
+        "Temps accroché au plus (s)",
+        "Au bout de ce temps (s), la boule se détache toute seule. 0 : elle reste tant qu'on ne la lâche pas.";
+    FLAIL_DRAG: KF = KF::new(1.2), [0.0, 10.0], Live,
+        "Frottement, accrochée",
+        "À quel point le sol freine la boule tirée. Plus haut : elle reste bien derrière ; plus bas : elle balance davantage.";
+    FLAIL_ROLL_DRAG: KF = KF::new(0.55), [0.05, 10.0], Live,
+        "Frottement, lâchée",
+        "À quel point le sol freine la boule lâchée. Plus bas : elle roule plus loin.";
+    FLAIL_BOUNCE: KF = KF::new(0.25), [0.0, 0.9], Live,
+        "Rebond",
+        "Part de sa vitesse gardée quand elle retombe au sol.";
+    FLAIL_STOP_SPEED: KF = KF::new(0.8), [0.05, 10.0], Live,
+        "Vitesse d'arrêt",
+        "Lâchée et plus lente que cette vitesse (m/s), la boule disparaît.";
+    FLAIL_FADE: KF = KF::new(0.6), [0.05, 5.0], Live,
+        "Disparition (s)",
+        "Durée (s) de l'animation : elle tourne sur elle-même en rapetissant, dans une gerbe d'étincelles.";
+    FLAIL_GROOVE: KF = KF::new(0.012), [0.0, 0.2], Live,
+        "Sillon dans la terre",
+        "Profondeur (m) creusée par mètre parcouru sur un sol meuble. 0 : aucun sillon.";
+    FLAIL_SPARKS: KU = KU::new(28), [0.0, 200.0], Live,
+        "Étincelles d'un coup",
+        "Nombre d'étincelles projetées par un coup de boule.";
+    FLAIL_VOLUME: KF = KF::new(0.9), [0.0, 1.5], Live,
+        "Volume du fléau",
+        "Volume des chocs, des retombées et du grondement de la boule.";
+    BOT_FLAIL: KF = KF::new(0.05), [0.0, 1.0], Live,
+        "PNJ : envie de s'en servir",
+        "Chance, à chaque décision, qu'un PNJ sorte la boule quand un adversaire le suit de près.";
+
     [Gameplay, "Station essence"]
     STATION_PARK_SPEED: KF = KF::new(0.6), [0.05, 5.0], Live,
         "Garé : vitesse max",
@@ -852,6 +908,66 @@ crate::knobs! {
     BOT_PASS: KF = KF::new(0.06), [0.0, 1.0], Live,
         "PNJ : envie de faire une passe",
         "Chance, à chaque image, qu'un PNJ bien placé fasse une passe à un équipier.";
+
+    [Gameplay, "Parties en manches"]
+    ROUND_PAUSE: KF = KF::new(5.0), [0.5, 20.0], Live,
+        "Pause entre deux manches (s)",
+        "Temps (s) entre la fin d'une manche et le départ de la suivante.";
+    ROUND_END: KF = KF::new(2.5), [0.0, 15.0], Live,
+        "Pause avant l'écran de fin (s)",
+        "Temps (s) entre la dernière manche gagnée et l'écran de fin.";
+    ROUND_SKIP: KF = KF::new(15.0), [0.0, 120.0], Live,
+        "PNJ entre eux (s)",
+        "Quand tous les joueurs sont éliminés, la manche s'arrête après ce temps (s) et le PNJ le mieux placé gagne. 0 : on attend la vraie fin.";
+    ROUND_VOLUME: KF = KF::new(0.55), [0.0, 1.5], Live,
+        "Volume de la fin de manche",
+        "Volume de la petite fanfare qui annonce la fin d'une manche.";
+
+    [Gameplay, "Mode : patate chaude"]
+    POTATO_FIRST: KF = KF::new(6.0), [0.0, 60.0], Next,
+        "Première patate (s)",
+        "Temps (s) avant que la patate tombe sur quelqu'un, au début de la manche.";
+    POTATO_NEXT: KF = KF::new(5.0), [0.0, 60.0], Live,
+        "Patate suivante (s)",
+        "Temps (s) entre une explosion et la patate suivante.";
+    POTATO_LUCK: KF = KF::new(0.25), [0.0, 0.9], Live,
+        "Hasard de la mèche",
+        "La mèche dure le temps écrit dans le mode, plus ou moins cette part (0,25 : un quart en plus ou en moins).";
+    POTATO_LOCK: KF = KF::new(1.5), [0.0, 10.0], Live,
+        "Délai avant de la rendre (s)",
+        "Celui qui vient de recevoir la patate doit attendre ce temps (s) avant de pouvoir la refiler.";
+    POTATO_REACH: KF = KF::new(0.45), [0.0, 5.0], Live,
+        "Portée du contact (m)",
+        "La patate passe quand deux voitures sont à moins de cette distance (m) l'une de l'autre.";
+    POTATO_SIZE: KF = KF::new(1.1), [0.3, 4.0], Live,
+        "Taille de la patate (m)",
+        "Longueur (m) de la patate au-dessus de la voiture.";
+    POTATO_VOLUME: KF = KF::new(0.6), [0.0, 1.5], Live,
+        "Volume du tic-tac",
+        "Volume de la mèche et du passage de la patate.";
+
+    [Gameplay, "Mode : baril d'essence"]
+    BARREL_FIRST: KF = KF::new(30.0), [0.0, 180.0], Next,
+        "Premier baril (s)",
+        "Temps (s) avant que le baril arrive sur la piste, au début de la manche.";
+    BARREL_RESPAWN: KF = KF::new(30.0), [0.0, 180.0], Live,
+        "Baril suivant (s)",
+        "Temps (s) avant qu'un nouveau baril arrive, après un plein.";
+    BARREL_FILL_TIME: KF = KF::new(1.0), [0.0, 15.0], Live,
+        "Temps pour faire le plein (s)",
+        "Temps (s) à rester garé dans une place de station avec le baril. Sans station sur le circuit : sur le plateau du camion.";
+    BARREL_PARK_SPEED: KF = KF::new(1.5), [0.1, 10.0], Live,
+        "Vitesse pour être garé",
+        "En dessous de cette vitesse (m/s), les 4 roues dans une place, la voiture est garée.";
+    BARREL_IDLE: KF = KF::new(0.0), [0.0, 1.0], Live,
+        "Consommation sans accélérer",
+        "Essence brûlée sans accélérer, par rapport à l'accélérateur à fond. 0 : rien du tout (rester immobile ne coûte rien).";
+    BARREL_SIZE: KF = KF::new(1.4), [0.4, 4.0], Live,
+        "Taille du baril (m)",
+        "Hauteur (m) du baril. Il vole, roule, se ramasse et se tire comme la balle du foot (mêmes réglages).";
+    BARREL_VOLUME: KF = KF::new(0.8), [0.0, 1.5], Live,
+        "Volume du plein",
+        "Volume du bruit de pompe quand un réservoir se remplit.";
 
     [Gameplay, "Modes en équipe : chariot"]
     CONVOY_SPEED: KF = KF::new(13.0), [1.0, 40.0], Live,
@@ -1151,6 +1267,11 @@ crate::knobs! {
 
     // ═══════════════ GRAPHISMES ET ÉCLAIRAGE ═══════════════
 
+    [Graphics, "Musique"]
+    RACE_MUSIC: KF = KF::new(0.18), [0.0, 1.0], Live,
+        "Volume de la musique en course",
+        "Volume de la musique des circuits qui ont la leur (ville de nuit, volcan, lune, grenier), par rapport au volume général. 0 : pas de musique en course.";
+
     [Graphics, "HUD (affichage en course)"]
     HUD_ON: KB = KB::new(true), [0.0, 1.0], Live,
         "Afficher le HUD",
@@ -1163,7 +1284,7 @@ crate::knobs! {
         "Vitesse (km/h) à laquelle toutes les barres du compteur sont allumées. Ne change pas la conduite.";
     HUD_GAS: KF = KF::new(64.0), [0.0, 100.0], Live,
         "Essence affichée (%)",
-        "Valeur fixe, sans effet sur le jeu : l'essence n'existe pas encore.";
+        "Valeur fixe, sans effet, dans tous les modes sauf « Baril d'essence », où la jauge montre la vraie essence.";
     HUD_GOLD: KU = KU::new(1250), [0.0, 99999.0], Live,
         "Or affiché",
         "Valeur fixe, sans effet sur le jeu : l'or n'existe pas encore.";
@@ -1261,6 +1382,104 @@ crate::knobs! {
     SKY_COLOR: KC = KC::color(0.53, 0.75, 0.95), [0.0, 1.0], Live,
         "Couleur du ciel uni",
         "Couleur du fond quand le ciel est réglé sur « Couleur unie ».";
+
+    [Graphics, "Décors 3D : ville, volcan, lune, grenier"]
+    SCENERY_LIGHT: KF = KF::new(1.0), [0.0, 5.0], Next,
+        "Force des lampes du décor",
+        "Multiplie toutes les vraies lumières des décors (lampadaires, lave, balises, ampoules) qui éclairent la piste.";
+    CITY_LAMPS: KU = KU::new(26), [0.0, 80.0], Next,
+        "Ville : lampadaires de la piste",
+        "Nombre de lampadaires au bord de la piste. Ils l'éclairent vraiment : plus il y en a, plus c'est coûteux.";
+    CITY_FEWER_TOWERS: KF = KF::new(0.2), [0.0, 1.0], Next,
+        "Ville : gratte-ciel en moins",
+        "Part des gratte-ciel remplacés par des immeubles bas (0,2 = 20 %).";
+    CITY_TRAFFIC: KF = KF::new(0.7), [0.0, 1.0], Next,
+        "Ville : circulation",
+        "Densité des voitures dans les rues, sur le boulevard et la voie rapide (0 = rues vides).";
+    CITY_TRAFFIC_SPEED: KF = KF::new(11.0), [0.0, 40.0], Next,
+        "Ville : vitesse des voitures (m/s)",
+        "Vitesse sur le boulevard ; celle de la voie rapide est 1,7 fois plus grande.";
+    CITY_WHEEL: KF = KF::new(1.2), [0.0, 10.0], Next,
+        "Ville : grande roue (tours par minute)",
+        "Vitesse de la grande roue.";
+    LAVA_LEVEL: KF = KF::new(-0.9), [-4.0, -0.5], Next,
+        "Volcan : niveau du lac (m)",
+        "Hauteur de la lave par rapport au sol plat du circuit. Décor seulement : on ne peut pas y tomber.";
+    LAVA_SHORE: KF = KF::new(5.0), [3.0, 20.0], Next,
+        "Volcan : largeur de la berge (m)",
+        "Largeur de roche entre les murets et la lave.";
+    LAVA_LAKE_SPEED: KF = KF::new(1.0), [0.0, 8.0], Live,
+        "Volcan : mouvement du lac",
+        "Vitesse à laquelle la croûte du lac de lave dérive.";
+    LAVA_RIVER_SPEED: KF = KF::new(5.0), [0.0, 30.0], Live,
+        "Volcan : vitesse des rivières (m/s)",
+        "Vitesse du magma dans les rivières et les cascades.";
+    LAVA_GLOW: KF = KF::new(1.0), [0.2, 3.0], Live,
+        "Volcan : éclat de la lave",
+        "Luminosité de la lave à l'écran.";
+    LAVA_CRUST: KF = KF::new(0.5), [0.0, 1.0], Live,
+        "Volcan : croûte sombre",
+        "Part de croûte refroidie sur le lac (0 = lave vive partout).";
+    LAVA_LIGHTS: KU = KU::new(22), [0.0, 80.0], Next,
+        "Volcan : lueurs au bord de la piste",
+        "Nombre de lumières orangées qui montent du lac et éclairent la piste (plus = plus coûteux).";
+    LAVA_EMBERS: KU = KU::new(140), [0.0, 1000.0], Next,
+        "Volcan : étincelles",
+        "Nombre de braises qui montent du lac.";
+    LAVA_SOIL: KC = KC::color(0.27, 0.22, 0.22), [0.0, 1.0], Live,
+        "Volcan : sol de la zone verte",
+        "Couleur de la cendre qui remplace l'herbe de la piste.";
+    LAVA_DIRT: KC = KC::color(0.20, 0.145, 0.13), [0.0, 1.0], Live,
+        "Volcan : chemin du camion",
+        "Couleur du chemin de terre sur la cendre.";
+    LAVA_RED: KC = KC::color(0.44, 0.13, 0.07), [0.0, 1.0], Live,
+        "Volcan : zone rouge",
+        "Couleur de la terre brûlée de la zone rouge.";
+    MOON_LAMPS: KU = KU::new(22), [0.0, 80.0], Next,
+        "Lune : balises",
+        "Nombre de balises lumineuses au bord de la piste (plus = plus coûteux).";
+    MOON_METEORS: KF = KF::new(9.0), [0.0, 120.0], Next,
+        "Lune : étoiles filantes (s)",
+        "Temps moyen entre deux étoiles filantes, dans tout le ciel (on n'en voit qu'une partie). 0 : aucune.";
+    MOON_SOIL: KC = KC::color(0.56, 0.56, 0.60), [0.0, 1.0], Live,
+        "Lune : sol de la zone verte",
+        "Couleur de la poussière qui remplace l'herbe de la piste.";
+    MOON_DIRT: KC = KC::color(0.40, 0.40, 0.44), [0.0, 1.0], Live,
+        "Lune : chemin du camion",
+        "Couleur du chemin tassé dans la poussière.";
+    MOON_RED: KC = KC::color(0.36, 0.29, 0.30), [0.0, 1.0], Live,
+        "Lune : zone rouge",
+        "Couleur du sol sombre de la zone rouge.";
+    ATTIC_TRAIN_SPEED: KF = KF::new(13.0), [-40.0, 40.0], Next,
+        "Grenier : vitesse du petit train (m/s)",
+        "Vitesse du train électrique autour du circuit (négatif : marche arrière).";
+    ATTIC_BULBS: KU = KU::new(9), [0.0, 40.0], Next,
+        "Grenier : ampoules",
+        "Nombre d'ampoules suspendues au-dessus de la piste (elles l'éclairent).";
+    ATTIC_BULB_LIGHT: KF = KF::new(0.0), [0.0, 5.0], Next,
+        "Grenier : lumière des ampoules",
+        "Force des ampoules suspendues. 0 : éteintes, le jour vient seulement des vélux, de la fenêtre ronde et de la porte.";
+    ATTIC_DAYLIGHT: KF = KF::new(1.0), [0.0, 5.0], Next,
+        "Grenier : jour par les ouvertures",
+        "Force de la lumière qui entre par les deux vélux, la fenêtre ronde et la porte vitrée.";
+    ATTIC_SUN: KF = KF::new(0.3), [0.0, 2.0], Live,
+        "Grenier : soleil direct",
+        "Part du soleil gardée dans le grenier (il dessine les ombres des voitures). Sans effet si le décor 3D est coupé.";
+    ATTIC_AMBIENT: KF = KF::new(0.55), [0.0, 2.0], Live,
+        "Grenier : lumière ambiante",
+        "Part de la lumière ambiante gardée dans le grenier : plus bas, les coins sont plus sombres. Sans effet si le décor 3D est coupé.";
+    ATTIC_DUST: KU = KU::new(160), [0.0, 1000.0], Next,
+        "Grenier : poussière",
+        "Nombre de grains de poussière qui flottent dans la lumière.";
+    ATTIC_SOIL: KC = KC::color(0.62, 0.42, 0.24), [0.0, 1.0], Live,
+        "Grenier : sol de la zone verte",
+        "Couleur du bois qui remplace l'herbe de la piste.";
+    ATTIC_DIRT: KC = KC::color(0.44, 0.28, 0.155), [0.0, 1.0], Live,
+        "Grenier : chemin du camion",
+        "Couleur du bois usé où passe le camion.";
+    ATTIC_RED: KC = KC::color(0.45, 0.10, 0.12), [0.0, 1.0], Live,
+        "Grenier : zone rouge",
+        "Couleur du vieux tapis de la zone rouge.";
 
     [Graphics, "Ombres et distances d'affichage"]
     SHADOW_CASCADES: KU = KU::new(2), [1.0, 4.0], Live,

@@ -966,8 +966,22 @@ pub(super) fn sim_circuit(mut active: ResMut<ActiveCircuit>, mut mode: ResMut<Ac
         let (_, e1) = load_cars(); let (_, e2) = load_modes();
         for e in e1.iter().chain(&e2) { println!("REFUS {e}"); }
     }
+    // SIM_MANCHES=3 et SIM_EQUIPES=1 : comme le choix fait dans les menus
+    set_match_options(MatchOptions {
+        rounds: Some(env_or("SIM_MANCHES", 0u8)).filter(|n| *n > 0),
+        by_team: Some(env_or("SIM_EQUIPES", 0u8) > 0).filter(|t| *t),
+    });
     if let Ok(m) = std::env::var("SIM_MODE") {
         mode.set(&m);
+        // (SIM_PLEIN : secondes de gaz par plein ; SIM_TENIR : temps sur le camion ;
+        // SIM_VIES, SIM_BUTS, SIM_TOURS : tours du chariot)
+        let mut m = (*active_mode()).clone();
+        m.rules.tank = env_or("SIM_PLEIN", m.rules.tank);
+        m.rules.hold_time = env_or("SIM_TENIR", m.rules.hold_time);
+        m.rules.lives = env_or("SIM_VIES", m.rules.lives);
+        m.rules.goals = env_or("SIM_BUTS", m.rules.goals);
+        m.rules.convoy_laps = env_or("SIM_TOURS", m.rules.convoy_laps);
+        set_active_mode(m.sanitized());
         println!("MODE {} : {}", active_mode().name, active_mode().summary());
     }
     if let Ok(dir) = std::env::var("SIM_EXPORT_CONTENT") {
@@ -1067,9 +1081,9 @@ fn sim_watch_end(
 
 
 /// Modes en équipe : ce qui change (balle, points), et un point toutes les 10 s
-fn sim_teams(mut f: Local<u32>, game: Res<TeamGame>, ground: Res<Ground>, truck: Query<&Truck>, bots: Query<(&DrivenCar, &Bot)>, cars: Query<(&DrivenCar, &Transform, &VehicleBody, &Health, &CarModel)>, mut last: Local<Option<(u8, Option<u8>, [u32; 2], Option<u8>, Option<u8>)>>) {
+fn sim_teams(mut f: Local<u32>, game: Res<TeamGame>, ground: Res<Ground>, truck: Query<&Truck>, bots: Query<(&DrivenCar, &Bot)>, cars: Query<(&DrivenCar, &Transform, &VehicleBody, &Health, &CarModel)>, mut last: Local<Option<(u8, Option<u8>, [u32; 2], Option<u8>, Option<u8>, usize, u8, u32)>>, flails: Res<crate::items::flail::Flails>) {
     *f += 1;
-    if !active_mode().rules.teams() {
+    if !active_mode().rules.refereed() {
         return;
     }
     // SIM_AUTOUR=1 : place de chaque voiture dans le repère du camion (u, v, hauteur, vitesse)
@@ -1097,11 +1111,11 @@ fn sim_teams(mut f: Local<u32>, game: Res<TeamGame>, ground: Res<Ground>, truck:
         }
         println!("[{:6.1}s] AUTOUR rampes {tips} {}", *f as f32 / 60.0, at.join(" "));
     }
-    let now = (game.ball.phase as u8, game.carrier(), game.goals, game.pusher(), game.winner);
+    let now = (game.ball.phase as u8, game.carrier(), game.goals, game.pusher(), game.winner, game.out.len(), game.series.round, flails.hits);
     if *last != Some(now) || *f % 600 == 0 {
         *last = Some(now);
         let goals: Vec<String> = bots.iter().map(|(d, b)| format!("{}{}:{:?}/{}", d.slot, if game.team(d.slot) == Some(0) { "B" } else { "R" }, b.brain.goal, b.brain.note)).collect();
-        println!("[{:6.1}s] EQUIPES {:?} porteur={:?} points={:?} tours=[{:.2}, {:.2}] dessus={:?} camion={:.1} m/s gagnant={:?} | {}", *f as f32 / 60.0, game.ball.phase, game.carrier(), game.goals, game.laps[0], game.laps[1], game.riders, truck.single().speed, game.winner, goals.join("  "));
+        println!("[{:6.1}s] EQUIPES {:?} porteur={:?} points={:?} tours=[{:.2}, {:.2}] dessus={:?} camion={:.1} m/s gagnant={:?} jauges={:?} sortis={:?} manche={} gagnées={:?} champion={:?} boules={} coups={} | {}", *f as f32 / 60.0, game.ball.phase, game.carrier(), game.goals, game.laps[0], game.laps[1], game.riders, truck.single().speed, game.winner, game.gauge.iter().map(|(s, v)| format!("{s}:{v:.2}")).collect::<Vec<_>>(), game.out, game.series.round, game.series.wins, game.series.champion, flails.list.len(), flails.hits, goals.join("  "));
     }
 }
 

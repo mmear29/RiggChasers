@@ -92,6 +92,19 @@ impl StationData {
         let (a, b) = self.local(p);
         STATION_BAYS.iter().position(|(a0, a1, b0, b1)| a >= *a0 && a <= *a1 && b >= *b0 && b <= *b1)
     }
+    /// Place où cette voiture a ses 4 roues, s'il y en a une
+    pub(crate) fn bay_of(&self, car: &Transform, model: u8) -> Option<usize> {
+        if self.center().distance(car.translation.xz()) > 20.0 {
+            return None;
+        }
+        let bays = car_dims(model).wheels.map(|(wx, wz)| self.bay_at(car.transform_point(Vec3::new(wx, 0.0, wz)).xz()));
+        bays[0].filter(|b| bays.iter().all(|x| *x == Some(*b)))
+    }
+    /// Milieu d'une place, et sens de la voiture qui s'y gare
+    pub(crate) fn bay_middle(&self, bay: usize) -> (Vec2, Vec2) {
+        let (a0, a1, b0, b1) = STATION_BAYS[bay % 4];
+        (self.world((a0 + a1) * 0.5, (b0 + b1) * 0.5), self.axes().0)
+    }
     /// Les 4 coins de l'emprise (pour l'éditeur)
     pub(crate) fn footprint(&self) -> [Vec2; 4] {
         let (a0, a1) = STATION_A;
@@ -116,6 +129,12 @@ fn station_base(lay: &TrackLayout, s: &StationData) -> f32 {
 /// La station est-elle sur la piste ? (sinon ses places sont ignorées)
 pub(crate) fn station_on_track(lay: &TrackLayout, s: &StationData) -> bool {
     lay.drivable(s.center())
+}
+
+/// Les stations du circuit où l'on peut se garer
+pub(crate) fn usable_stations(stations: &[StationData]) -> Vec<StationData> {
+    let lay = layout();
+    stations.iter().filter(|s| station_on_track(&lay, s)).cloned().collect()
 }
 
 /// Ce point est-il sous l'emprise d'une station ?

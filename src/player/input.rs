@@ -26,6 +26,7 @@ pub(crate) fn keyboard_controls(
             use_item: actions.just(Action::UseItem),
             select_step: actions.just(Action::NextItem) as i32 - actions.just(Action::PrevItem) as i32,
             select: None,
+            detach: actions.just(Action::Detach),
         };
     }
 }

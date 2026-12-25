@@ -806,8 +806,9 @@ fn circuit_picker_ui(mut contexts: EguiContexts, mut sel: ResMut<SelectedCircuit
                                 ui.selectable_value(&mut sel.mode, m.id.clone(), &m.name).on_hover_text(&m.description);
                             }
                         });
+                    crate::ui::overlay::match_options_ui(ui, &sel.mode);
                 });
-                if let Some(m) = modes().iter().find(|m| m.id == sel.mode) {
+                if let Some(m) = mode_to_play(&sel.mode) {
                     ui.label(egui::RichText::new(format!("{} — {}", m.description, m.summary())).size(14.0));
                 }
                 ui.horizontal(|ui| {

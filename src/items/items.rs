@@ -11,12 +11,14 @@ pub(crate) enum ItemKind {
     Mine,
     Shield,
     Smoke,
-    /// La balle du mode Foot : présente seulement quand on la porte
+    /// Boule à piques tirée derrière la voiture (`flail.rs`)
+    Flail,
+    /// La balle du mode Foot, ou le baril : présente seulement quand on la porte
     Ball,
 }
 
 /// Ordre de sélection des objets (molette, boutons de la manette)
-pub(crate) const ITEM_ORDER: [ItemKind; 7] = [ItemKind::Booster, ItemKind::Oil, ItemKind::Rocket, ItemKind::Mine, ItemKind::Shield, ItemKind::Smoke, ItemKind::Ball];
+pub(crate) const ITEM_ORDER: [ItemKind; 8] = [ItemKind::Booster, ItemKind::Oil, ItemKind::Rocket, ItemKind::Mine, ItemKind::Shield, ItemKind::Smoke, ItemKind::Flail, ItemKind::Ball];
 
 /// Une mine posée : elle reste là jusqu'à ce qu'une roue touche son bouton
 /// (ou que la partie soit relancée)

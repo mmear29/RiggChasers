@@ -77,6 +77,7 @@ pub(crate) struct Scoreboard {
     feed_seq: u32,
     /// Partie suivie (numéro de `MatchSetup::epoch`)
     epoch: Option<u32>,
+    series: u32,
     /// Hôte, solo : fin de partie déjà annoncée
     ended: bool,
     /// Joueur d'une partie en réseau : nos morts à signaler à l'hôte (numéro, auteur)
@@ -114,6 +115,16 @@ impl Scoreboard {
             self.recent.pop_front();
         }
         self.show(ev);
+    }
+
+    /// Nom court d'une voiture
+    pub(crate) fn name(&self, slot: u8) -> String {
+        self.rows.get(&slot).map_or_else(|| format!("Voiture {}", slot + 1), |r| r.name.strip_prefix("Bot ").unwrap_or(&r.name).to_string())
+    }
+
+    /// Nom d'un camp : une équipe, ou une voiture
+    pub(crate) fn side_name(&self, side: u8, teams: bool) -> String {
+        if teams { format!("l'équipe {}", TEAM_NAMES[side as usize % TEAM_COUNT]) } else { self.name(side) }
     }
 
     /// Ajoute une élimination au fil affiché (place fixe : la plus vieille part)
@@ -205,8 +216,11 @@ pub(crate) fn update_scoreboard(
         // les joueurs ne prennent que les numéros qu'ils n'ont pas encore vus)
         let keep = std::mem::take(&mut board.feed);
         let seq = board.feed_seq;
-        *board = Scoreboard { epoch: Some(setup.epoch), feed: keep, feed_seq: seq, ..default() };
-        chat.system("La partie a débuté");
+        // (manche suivante de la même partie : morts et éliminations gardées)
+        let rows = if board.series == setup.series { std::mem::take(&mut board.rows) } else { default() };
+        *board = Scoreboard { epoch: Some(setup.epoch), series: setup.series, rows, feed: keep, feed_seq: seq, ..default() };
+        let text = if setup.round > 1 { format!("Manche {} !", setup.round) } else { "La partie a débuté".to_string() };
+        chat.system(&text);
     }
     // lignes du tableau : nous, les PNJ, les joueurs en réseau
     let me = net.my_index.unwrap_or(0);
@@ -250,7 +264,8 @@ pub(crate) fn update_scoreboard(
         board.record(victim, killer);
     }
     // fin de partie : le premier à boucler ses tours, ou le dernier en vie
-    if !board.ended && board.rows.len() >= 2 {
+    // (partie arbitrée : `teams` l'annonce)
+    if !board.ended && board.rows.len() >= 2 && !active_mode().rules.refereed() {
         let rules = &active_mode().rules;
         let winner = match rules.win {
             WinRule::Laps => board.rows.values().find(|r| r.laps >= rules.laps.max(1)).map(|r| r.name.clone()),

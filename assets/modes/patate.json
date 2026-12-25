@@ -1,0 +1,36 @@
+{
+  "format": "ring_racers_mode",
+  "version": 1,
+  "id": "patate",
+  "name": "Patate chaude",
+  "description": "Une patate tombe sur une voiture. Touche quelqu'un pour la lui refiler avant qu'elle explose : celui qui la porte est éliminé. Le dernier gagne.",
+  "author": "Ring Racers",
+  "rules": {
+    "win": "patate",
+    "lives": 0,
+    "laps": 0,
+    "goals": 5,
+    "convoy_laps": 3.0,
+    "hold_time": 45.0,
+    "fuse": 25.0,
+    "tank": 180.0,
+    "by_team": false,
+    "rounds": 1,
+    "items": {
+      "booster": true,
+      "oil": true,
+      "rocket": true,
+      "mine": true,
+      "shield": true,
+      "smoke": true,
+      "flail": true
+    },
+    "truck_events": true
+  },
+  "tuning": {
+    "rocket_damage": 30,
+    "damage_mult": 1.0,
+    "heal_per_sec": 10.0
+  },
+  "assets": {}
+}

@@ -16,6 +16,8 @@ pub(crate) struct VehicleControls {
     pub(crate) action: bool,
     /// Utiliser l'objet sélectionné (clic gauche)
     pub(crate) use_item: bool,
+    /// Lâcher la boule du fléau
+    pub(crate) detach: bool,
     /// Faire défiler les objets : +1 suivant, -1 précédent, 0 rien
     pub(crate) select_step: i32,
     /// Choisir directement un objet (utilisé par les PNJ ; le joueur passe par la molette)

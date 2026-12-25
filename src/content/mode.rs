@@ -56,6 +56,17 @@ pub(crate) enum WinRule {
     /// camion gagne
     #[serde(rename = "chariot")]
     Convoy,
+    /// Le premier à passer `hold_time` secondes sur le camion gagne
+    #[serde(rename = "temps_camion")]
+    TruckTime,
+    /// Patate chaude : elle passe d'une voiture à l'autre au contact ; celui
+    /// qui la porte quand elle explose est éliminé. Le dernier gagne
+    #[serde(rename = "patate")]
+    Potato,
+    /// Baril d'essence : accélérer vide le réservoir (`tank` secondes) ; le
+    /// baril le remplit à la station. Le dernier qui a de l'essence gagne
+    #[serde(rename = "baril")]
+    Barrel,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -73,6 +84,23 @@ pub(crate) struct ModeRules {
     /// Tours de piste à faire faire au camion (règle "chariot")
     #[serde(default = "three")]
     pub(crate) convoy_laps: f32,
+    /// Secondes à passer sur le camion (règle "temps_camion")
+    #[serde(default = "hold_time")]
+    pub(crate) hold_time: f32,
+    /// Secondes avant que la patate explose (règle "patate")
+    #[serde(default = "fuse")]
+    pub(crate) fuse: f32,
+    /// Secondes d'accélérateur dans un plein (règle "baril")
+    #[serde(default = "tank")]
+    pub(crate) tank: f32,
+    /// En deux équipes (règles "temps_camion", "patate" et "baril" ; foot et
+    /// chariot le sont toujours)
+    #[serde(default)]
+    pub(crate) by_team: bool,
+    /// Manches au plus : 1, 3, 5 ou 7. Le premier à en gagner la majorité
+    /// remporte la partie
+    #[serde(default = "one")]
+    pub(crate) rounds: u8,
     /// Objets reçus dans les zones vertes
     #[serde(default)]
     pub(crate) items: ItemRules,
@@ -84,8 +112,81 @@ pub(crate) struct ModeRules {
 impl ModeRules {
     /// Se joue-t-il en deux équipes ?
     pub(crate) fn teams(&self) -> bool {
-        matches!(self.win, WinRule::Goals | WinRule::Convoy)
+        matches!(self.win, WinRule::Goals | WinRule::Convoy) || self.by_team && self.win.optional_teams()
     }
+
+    /// La partie est arbitrée par l'hôte (`teams`) : modes en équipes, à
+    /// jauges, ou en plusieurs manches. Sinon chacun voit la fin tout seul
+    /// (`game_flow`).
+    pub(crate) fn refereed(&self) -> bool {
+        self.rounds > 1 || !matches!(self.win, WinRule::Laps | WinRule::LastStanding)
+    }
+
+    /// Manches à gagner pour remporter la partie
+    pub(crate) fn rounds_to_win(&self) -> u8 {
+        self.rounds / 2 + 1
+    }
+
+    /// Règles d'origine d'une façon de gagner
+    fn new(win: WinRule, items: ItemRules) -> Self {
+        ModeRules {
+            win,
+            lives: 0,
+            laps: 0,
+            goals: five(),
+            convoy_laps: three(),
+            hold_time: hold_time(),
+            fuse: fuse(),
+            tank: tank(),
+            by_team: false,
+            rounds: 1,
+            items,
+            truck_events: true,
+        }
+    }
+}
+
+impl WinRule {
+    /// Se joue chacun pour soi ou en équipes, au choix
+    pub(crate) fn optional_teams(self) -> bool {
+        matches!(self, WinRule::TruckTime | WinRule::Potato | WinRule::Barrel)
+    }
+}
+
+/// Nombres de manches proposés
+pub(crate) const ROUNDS: [u8; 4] = [1, 3, 5, 7];
+
+pub(crate) fn rounds_label(rounds: u8) -> String {
+    if rounds <= 1 { "1 manche (BO1)".into() } else { format!("{rounds} manches (BO{rounds})") }
+}
+
+/// Choix faits dans les menus par-dessus le mode (rien : ce que dit le mode)
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub(crate) struct MatchOptions {
+    pub(crate) rounds: Option<u8>,
+    pub(crate) by_team: Option<bool>,
+}
+
+static OPTIONS: RwLock<MatchOptions> = RwLock::new(MatchOptions { rounds: None, by_team: None });
+
+pub(crate) fn match_options() -> MatchOptions {
+    OPTIONS.read().map(|o| *o).unwrap_or_else(|e| *e.into_inner())
+}
+
+pub(crate) fn set_match_options(o: MatchOptions) {
+    match OPTIONS.write() {
+        Ok(mut g) => *g = o,
+        Err(e) => *e.into_inner() = o,
+    }
+}
+
+/// Le mode de la liste, avec les manches et les équipes choisies dans les menus
+pub(crate) fn mode_to_play(id: &str) -> Option<ModeDef> {
+    let mut m = modes().iter().find(|m| m.id == id).cloned()?;
+    let o = match_options();
+    m.rules.rounds = o.rounds.unwrap_or(m.rules.rounds);
+    m.rules.by_team = o.by_team.unwrap_or(m.rules.by_team);
+    Some(m.sanitized())
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -103,6 +204,9 @@ pub(crate) struct ItemRules {
     /// (absente des modes écrits avant la fumée : permise)
     #[serde(default = "yes")]
     pub(crate) smoke: bool,
+    /// (absent des modes écrits avant le fléau : permis)
+    #[serde(default = "yes")]
+    pub(crate) flail: bool,
 }
 
 impl ItemRules {
@@ -114,6 +218,7 @@ impl ItemRules {
             ItemKind::Mine => self.mine,
             ItemKind::Shield => self.shield,
             ItemKind::Smoke => self.smoke,
+            ItemKind::Flail => self.flail,
             // (elle ne se reçoit pas : on la ramasse)
             ItemKind::Ball => false,
         }
@@ -122,7 +227,7 @@ impl ItemRules {
 
 impl Default for ItemRules {
     fn default() -> Self {
-        ItemRules { booster: true, oil: true, rocket: true, mine: true, shield: true, smoke: true }
+        ItemRules { booster: true, oil: true, rocket: true, mine: true, shield: true, smoke: true, flail: true }
     }
 }
 
@@ -156,6 +261,22 @@ fn three() -> f32 {
     3.0
 }
 
+fn one() -> u8 {
+    1
+}
+
+fn hold_time() -> f32 {
+    45.0
+}
+
+fn fuse() -> f32 {
+    25.0
+}
+
+fn tank() -> f32 {
+    180.0
+}
+
 impl ModeDef {
     /// Réglages ramenés dans des limites raisonnables
     pub(crate) fn sanitized(mut self) -> Self {
@@ -168,8 +289,13 @@ impl ModeDef {
         }
         self.rules.goals = self.rules.goals.clamp(1, 50);
         self.rules.convoy_laps = self.rules.convoy_laps.clamp(0.1, 50.0);
-        if self.rules.teams() {
-            // (en équipes, personne n'est éliminé)
+        self.rules.hold_time = self.rules.hold_time.clamp(3.0, 600.0);
+        self.rules.fuse = self.rules.fuse.clamp(5.0, 120.0);
+        self.rules.tank = self.rules.tank.clamp(10.0, 1200.0);
+        self.rules.rounds = ROUNDS.into_iter().find(|r| *r >= self.rules.rounds).unwrap_or(7);
+        self.rules.by_team &= self.rules.win.optional_teams();
+        if !matches!(self.rules.win, WinRule::Laps | WinRule::LastStanding) {
+            // (la jauge ou l'équipe décide, jamais les vies)
             self.rules.lives = 0;
         }
         // (un remplacement ne peut viser qu'un fichier du jeu, pas sortir du dossier)
@@ -184,10 +310,15 @@ impl ModeDef {
             WinRule::Laps => format!("premier à {} tours", self.rules.laps),
             WinRule::Goals => format!("2 équipes, première à {} points", self.rules.goals),
             WinRule::Convoy => format!("2 équipes, {} tours de camion", decimal(self.rules.convoy_laps)),
+            WinRule::TruckTime => format!("{:.0} s à passer sur le camion", self.rules.hold_time),
+            WinRule::Potato => format!("la patate explose après {:.0} s", self.rules.fuse),
+            WinRule::Barrel => format!("un plein = {:.0} s d'accélérateur", self.rules.tank),
         };
+        let win = if self.rules.by_team { format!("2 équipes, {win}") } else { win };
+        let win = if self.rules.rounds > 1 { format!("{win} · {}", rounds_label(self.rules.rounds)) } else { win };
         let lives = if self.rules.lives == 0 { "vies illimitées".to_string() } else { format!("{} vies", self.rules.lives) };
         let i = &self.rules.items;
-        let items: Vec<&str> = [(i.booster, "booster"), (i.oil, "huile"), (i.rocket, "roquette"), (i.mine, "mine"), (i.shield, "bouclier"), (i.smoke, "fumée")].iter().filter(|x| x.0).map(|x| x.1).collect();
+        let items: Vec<&str> = [(i.booster, "booster"), (i.oil, "huile"), (i.rocket, "roquette"), (i.mine, "mine"), (i.shield, "bouclier"), (i.smoke, "fumée"), (i.flail, "fléau")].iter().filter(|x| x.0).map(|x| x.1).collect();
         let items = if items.is_empty() { "sans objets".to_string() } else { items.join(", ") };
         format!("{win} · {lives} · {items}")
     }
@@ -218,48 +349,62 @@ pub(crate) fn builtin_modes() -> Vec<ModeDef> {
         assets: BTreeMap::new(),
     };
     let all = ItemRules::default();
+    let none = ItemRules { booster: false, oil: false, rocket: false, mine: false, shield: false, smoke: false, flail: false };
     vec![
         new(
             "survie",
             "Survie",
             "Trois vies. Le dernier joueur encore en vie gagne.",
-            ModeRules { win: WinRule::LastStanding, lives: START_LIVES, laps: 0, items: all, truck_events: true, goals: five(), convoy_laps: three() },
+            ModeRules { lives: START_LIVES, ..ModeRules::new(WinRule::LastStanding, all) },
             ModeTuning::default(),
         ),
         new(
             "course",
             "Course",
             "Le premier à boucler 5 tours gagne. Vies illimitées : on repart après chaque panne.",
-            ModeRules { win: WinRule::Laps, lives: 0, laps: 5, items: all, truck_events: true, goals: five(), convoy_laps: three() },
+            ModeRules { laps: 5, ..ModeRules::new(WinRule::Laps, all) },
             ModeTuning::default(),
         ),
         new(
             "course_pure",
             "Course pure",
             "5 tours, sans objets ni événements du camion : rien que le pilotage.",
-            ModeRules {
-                win: WinRule::Laps,
-                lives: 0,
-                laps: 5,
-                items: ItemRules { booster: false, oil: false, rocket: false, mine: false, shield: false, smoke: false },
-                truck_events: false,
-                goals: five(),
-                convoy_laps: three(),
-            },
+            ModeRules { laps: 5, truck_events: false, ..ModeRules::new(WinRule::Laps, none) },
             ModeTuning::default(),
         ),
         new(
             "foot",
             "Foot",
             "En équipes. Ramasse la balle et garde-la une seconde sur le camion pour marquer. Tire-la pour faire une passe ; une explosion la fait lâcher.",
-            ModeRules { win: WinRule::Goals, lives: 0, laps: 0, items: all, truck_events: true, goals: five(), convoy_laps: three() },
+            ModeRules::new(WinRule::Goals, all),
             ModeTuning::default(),
         ),
         new(
             "chariot",
             "Chariot",
             "En équipes. Le camion n'avance que si ton équipe est seule dessus ; le chemin fait remplit votre barre.",
-            ModeRules { win: WinRule::Convoy, lives: 0, laps: 0, items: all, truck_events: false, goals: five(), convoy_laps: three() },
+            ModeRules { truck_events: false, ..ModeRules::new(WinRule::Convoy, all) },
+            ModeTuning::default(),
+        ),
+        new(
+            "temps_camion",
+            "Maître du camion",
+            "Chaque seconde passée sur le camion remplit ta barre. Le premier à la remplir gagne : monte, et pousse les autres dehors.",
+            ModeRules::new(WinRule::TruckTime, all),
+            ModeTuning::default(),
+        ),
+        new(
+            "patate",
+            "Patate chaude",
+            "Une patate tombe sur une voiture. Touche quelqu'un pour la lui refiler avant qu'elle explose : celui qui la porte est éliminé. Le dernier gagne.",
+            ModeRules::new(WinRule::Potato, all),
+            ModeTuning::default(),
+        ),
+        new(
+            "baril",
+            "Baril d'essence",
+            "Accélérer vide ton réservoir. Attrape le baril et gare-toi une seconde dans une station pour faire le plein. Le dernier qui a de l'essence gagne.",
+            ModeRules::new(WinRule::Barrel, all),
             ModeTuning::default(),
         ),
     ]
@@ -365,12 +510,32 @@ impl ActiveModeId {
 
     /// Joue ce mode (s'il existe ; sinon on garde le mode actuel)
     pub(crate) fn set(&mut self, id: &str) {
-        if let Some(m) = modes().iter().find(|m| m.id == id) {
-            if *active_mode() != *m {
-                set_active_mode(m.clone());
+        if let Some(m) = mode_to_play(id) {
+            if *active_mode() != m {
+                set_active_mode(m);
                 self.version += 1;
             }
             self.id = id.to_string();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manches_et_modes() {
+        let mut m = builtin_modes().remove(0);
+        for (asked, rounds, wins) in [(0, 1, 1), (2, 3, 2), (5, 5, 3), (9, 7, 4)] {
+            m.rules.rounds = asked;
+            m = m.sanitized();
+            assert_eq!((m.rules.rounds, m.rules.rounds_to_win()), (rounds, wins));
+        }
+        // survie en plusieurs manches : arbitrée, et on garde ses vies
+        assert!(m.rules.refereed() && m.rules.lives == START_LIVES && !m.rules.teams());
+        // un mode écrit avant tout ça s'ouvre encore
+        let old: ModeRules = serde_json::from_str(r#"{"win":"tours","lives":0,"laps":3}"#).unwrap();
+        assert!(old.rounds == 1 && !old.refereed() && old.items.flail);
     }
 }

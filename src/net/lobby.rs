@@ -27,7 +27,7 @@ use std::sync::Arc;
 pub(crate) const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// À augmenter à chaque changement des messages réseau ou des règles de jeu
 /// partagées : deux versions différentes ne jouent pas ensemble.
-pub(crate) const NET_PROTOCOL: u32 = 17;
+pub(crate) const NET_PROTOCOL: u32 = 18;
 /// Joueurs au plus dans une partie (hôte compris)
 pub(crate) const MAX_PLAYERS: usize = 8;
 /// PNJ au plus dans une partie en réseau (pour l'instant)
@@ -43,7 +43,9 @@ pub(crate) const BLOB_NAMES: [&str; BLOB_KINDS] = ["circuit", "mode", "voitures"
 const BLOB_LIMITS: [usize; BLOB_KINDS] = [1 << 20, 64 << 10, 256 << 10, CONFIG_MAX_BYTES];
 /// Sans réponse de l'hôte après ce délai : on abandonne
 const JOIN_TIMEOUT: Duration = Duration::from_secs(6);
-const HOST_TIMEOUT: Duration = Duration::from_secs(6);
+// (longs : un PC lent peut rester muet plusieurs secondes en chargeant le circuit)
+const HOST_TIMEOUT: Duration = Duration::from_secs(15);
+const PEER_TIMEOUT: Duration = Duration::from_secs(15);
 /// Fichier où l'on retient la dernière adresse rejointe
 const NET_FILE: &str = saves!("reseau.json");
 
@@ -328,7 +330,7 @@ pub(crate) fn host_set_content(lobby: &mut Lobby, circuit: &str, mode: &str) {
     lobby.host_circuit = circuit.to_string();
     lobby.host_mode = mode.to_string();
     let data = load_circuit(circuit).unwrap_or_else(|_| CircuitData::base());
-    let m = modes().iter().find(|m| m.id == mode).cloned().unwrap_or_else(|| (*active_mode()).clone());
+    let m = mode_to_play(mode).unwrap_or_else(|| (*active_mode()).clone());
     lobby.info.circuit = data.name.clone();
     lobby.info.mode = m.name.clone();
     lobby.info.teams = m.rules.teams();
@@ -609,7 +611,7 @@ pub(crate) fn lobby_tick(
         LobbyRole::None => {}
         LobbyRole::Host => {
             // joueurs silencieux : partis
-            let gone: Vec<SocketAddr> = net.peers.iter().filter(|(_, p)| p.last_seen.elapsed() > TIMEOUT).map(|(a, _)| *a).collect();
+            let gone: Vec<SocketAddr> = net.peers.iter().filter(|(_, p)| p.last_seen.elapsed() > PEER_TIMEOUT).map(|(a, _)| *a).collect();
             for a in gone {
                 if let Some(p) = net.peers.remove(&a) {
                     net.remote.remove(&p.index);

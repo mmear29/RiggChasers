@@ -58,6 +58,71 @@ fn ball_mesh(size: f32) -> Mesh {
     voxels_mesh(&cells, size / (2 * R + 1) as f32)
 }
 
+fn paint(r: u8, g: u8, b: u8) -> [f32; 3] {
+    Color::srgb_u8(r, g, b).to_linear().to_f32_array_no_alpha()
+}
+
+/// Le baril d'essence en voxels : rouge, deux cercles de fer, un bandeau
+/// jaune et noir, un bouchon. `size` : sa hauteur.
+fn barrel_mesh(size: f32) -> Mesh {
+    let (red, shade, iron, cap) = (paint(214, 32, 30), paint(150, 16, 20), paint(150, 158, 172), paint(36, 40, 50));
+    let (yellow, black) = (paint(255, 196, 0), paint(22, 24, 30));
+    let mut cells = VoxelShape::new();
+    for y in -8..=8_i32 {
+        let hoop = matches!(y, -8 | -4 | 4 | 8);
+        let r = if hoop { 5.6 } else { 5.0 };
+        for x in -6..=6_i32 {
+            for z in -6..=6_i32 {
+                let d = Vec2::new(x as f32, z as f32).length();
+                if d > r || (y.abs() < 8 && d < r - 1.6) {
+                    continue;
+                }
+                let color = match y {
+                    _ if hoop => iron,
+                    -1..=1 => if (x + z + y).rem_euclid(4) < 2 { yellow } else { black },
+                    _ if x > 3 => shade,
+                    _ => red,
+                };
+                cells.insert(IVec3::new(x, y, z), color);
+            }
+        }
+    }
+    for x in 1..=3 {
+        for z in -1..=1 {
+            cells.insert(IVec3::new(x, 9, z), cap);
+        }
+    }
+    voxels_mesh(&cells, size / 17.0)
+}
+
+/// La patate en voxels, un peu bosselée, avec ses yeux et sa mèche allumée
+fn potato_mesh(size: f32) -> Mesh {
+    let (skin, light, eye) = (paint(196, 140, 74), paint(224, 172, 100), paint(116, 72, 34));
+    let mut cells = VoxelShape::new();
+    for x in -8..=8_i32 {
+        for y in -6..=6_i32 {
+            for z in -6..=6_i32 {
+                let p = Vec3::new(x as f32, y as f32, z as f32);
+                let bump = (p.x * 0.7).sin() * 0.35 + (p.z * 0.9 + p.x * 0.3).cos() * 0.3;
+                let q = Vec3::new(p.x / 7.6, (p.y - p.x * 0.08) / 5.0, p.z / 4.9);
+                if q.length() * 5.0 > 5.0 + bump {
+                    continue;
+                }
+                let color = match (x * 7 + y * 13 + z * 5).rem_euclid(29) {
+                    0 | 1 => eye,
+                    2..=6 => light,
+                    _ => skin,
+                };
+                cells.insert(IVec3::new(x, y, z), color);
+            }
+        }
+    }
+    for (k, color) in [paint(60, 62, 70), paint(60, 62, 70), paint(255, 120, 20), paint(255, 220, 70)].into_iter().enumerate() {
+        cells.insert(IVec3::new(0, 6 + k as i32, 0), color);
+    }
+    voxels_mesh(&cells, size / 16.0)
+}
+
 #[derive(Default)]
 pub(crate) struct MarkLook {
     size: f32,
@@ -145,20 +210,27 @@ pub(crate) fn show_ball(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     cars: Cars,
-    mut ball: Query<(Entity, &mut Transform, &mut Visibility), (With<BallVisual>, Without<BallBeam>)>,
+    mut ball: Query<(Entity, &mut Transform, &mut Visibility, &MeshMaterial3d<StandardMaterial>), (With<BallVisual>, Without<BallBeam>)>,
     mut beam: Query<(Entity, &mut Transform, &mut Visibility), (With<BallBeam>, Without<BallVisual>)>,
-    mut size: Local<f32>,
+    mut shown: Local<(Option<WinRule>, f32)>,
 ) {
-    let on = active_mode().rules.win == WinRule::Goals;
-    let changed = *size != BALL_SIZE.get();
+    let win = active_mode().rules.win;
+    let on = matches!(win, WinRule::Goals | WinRule::Barrel | WinRule::Potato);
+    let size = if win == WinRule::Potato { POTATO_SIZE.get() } else { super::ball::size() };
+    let changed = *shown != (Some(win), size);
     if !on || changed {
         for e in ball.iter().map(|b| b.0).chain(beam.iter().map(|b| b.0)) {
             commands.entity(e).despawn_recursive();
         }
-        *size = if on { BALL_SIZE.get() } else { 0.0 };
+        *shown = if on { (Some(win), size) } else { (None, 0.0) };
         if on {
+            let mesh = match win {
+                WinRule::Barrel => barrel_mesh(size),
+                WinRule::Potato => potato_mesh(size),
+                _ => ball_mesh(size),
+            };
             let skin = materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.55, ..default() });
-            commands.spawn((Mesh3d(meshes.add(ball_mesh(*size))), MeshMaterial3d(skin), Transform::default(), Visibility::Hidden, BallVisual));
+            commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(skin), Transform::default(), Visibility::Hidden, BallVisual));
             let light = materials.add(StandardMaterial {
                 base_color: Color::srgba(1.0, 0.82, 0.25, 0.28),
                 alpha_mode: AlphaMode::Add,
@@ -169,7 +241,7 @@ pub(crate) fn show_ball(
         }
         return;
     }
-    let (Ok((_, mut tf, mut vis)), Ok((_, mut beam_tf, mut beam_vis))) = (ball.get_single_mut(), beam.get_single_mut()) else { return };
+    let (Ok((_, mut tf, mut vis, skin)), Ok((_, mut beam_tf, mut beam_vis))) = (ball.get_single_mut(), beam.get_single_mut()) else { return };
     let dt = time.delta_secs();
     let show = |on: bool| if on { Visibility::Visible } else { Visibility::Hidden };
     vis.set_if_neq(show(game.ball.out()));
@@ -183,7 +255,7 @@ pub(crate) fn show_ball(
             tf.translation = if far { goal } else { tf.translation.lerp(goal, 1.0 - (-25.0 * dt).exp()) };
             tf.scale = Vec3::ONE;
             let v = game.ball.vel;
-            let spin = Vec3::new(v.z, 0.0, -v.x) / (BALL_SIZE.get() * 0.5) * dt;
+            let spin = Vec3::new(v.z, 0.0, -v.x) / (size * 0.5) * dt;
             tf.rotation = (Quat::from_scaled_axis(spin) * tf.rotation).normalize();
             let h = BALL_BEAM.get();
             let floor = ground.terrain.height(goal.x, goal.z);
@@ -194,6 +266,15 @@ pub(crate) fn show_ball(
             let at = cars.iter().find(|c| c.2.map(|d| d.slot).or(c.3.map(|r| r.index)) == Some(holder)).map_or(game.ball.pos, |c| c.1.translation);
             tf.translation = at + Vec3::Y * (TEAM_MARK_HEIGHT.get() + 0.85);
             tf.scale = Vec3::splat(0.75);
+            if win == WinRule::Potato {
+                // (elle palpite de plus en plus vite, et rougit)
+                let heat = super::show::potato_heat(&game);
+                let beat = (time.elapsed_secs_wrapped() * (4.0 + 22.0 * heat * heat)).sin() * 0.5 + 0.5;
+                tf.scale = Vec3::splat(1.0 + 0.3 * heat * beat);
+                if let Some(m) = materials.get_mut(&skin.0) {
+                    m.emissive = LinearRgba::rgb(5.0, 0.7, 0.05) * (heat * heat * beat);
+                }
+            }
             tf.rotation = Quat::from_rotation_y(time.elapsed_secs() * 2.5);
         }
     }

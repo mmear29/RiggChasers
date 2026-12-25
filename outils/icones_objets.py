@@ -24,6 +24,9 @@ COULEURS = {
     "bouclier": ("#12C9B4", "#078C82", "#86F2E4"),
     "fumee": ("#8496B2", "#5C6D8A", "#D5DEEC"),
     "balle": ("#FFFFFF", "#C3CEDD", "#FFFFFF"),
+    "fleau": ("#8A96AC", "#525E76", "#DCE4F0"),
+    "baril": ("#E8262B", "#A81420", "#FF7A74"),
+    "patate": ("#C98F4C", "#96622C", "#EFC07C"),
     # exemples d'objets futurs
     "aimant": ("#FF4FA8", "#C41F75", "#FFA6D3"),
     "eclair": ("#FFCB1F", "#D99400", "#FFE88A"),
@@ -80,6 +83,9 @@ PIXELS = {
     "bouclier": ["wwwwwwwwwwww", "w3331112222w", "w3311ww1222w", "w3311ww1222w", "w31wwwwww22w", "w31wwwwww22w", "w3311ww1222w", "w3311ww1222w", ".w33111222w.", "..w311122w..", "...w3122w...", "....wwww...."],
     "fumee": ["......wwww....", "....wwwwwwww..", "...wwwwwwwwwww", "...wwwwwwwwwwg", "...wwwwwwwwwwg", "...gwwwwwwwwgg", ".www.gwwwwggD.", "wwwwwg.gggD...", "wwwwwg........", "gwwwgg..www...", ".gggD..wwwwg..", ".......gwwgg..", "........ggD..."],
     "balle": ["....wwwww....", "..wwwdddwww..", ".wwwwdddwwww.", ".wwwwwdwwwwg.", "ddwwwwwwwwwdd", "dddwwdddwwddd", "ddwwdddddwwdd", "wwwwdddddwwgg", "wwwwwdddwwwgg", ".wwwwwwwwwgg.", ".wddwwwwwddg.", "..dddwwwddd..", "....wgggg...."],
+    "fleau": ["......w.....g", "..w...1..w.gg", "...1.111.1gg.", "....11111g...", "...3111112...", "..133111122..", "w.1311111122w", "..111111122..", "...11111122..", "....111222...", "...2.122.2...", "..w...2...w..", "......w......"],
+    "baril": ["...ggggg....", "..gdddggg...", ".ggggggggg..", ".331111122..", ".311111122..", ".ggggggggg..", ".ddyyddyyd..", ".dyyddyydd..", ".yyddyyddy..", ".ggggggggg..", ".331111122..", ".311111122..", "..ggggggg..."],
+    "patate": ["......oy....", ".....yy.o...", ".....d......", "...33111....", "..3311111...", ".331111221..", ".3111111111.", ".3112111111.", ".1111111122.", ".1111121122.", "..11111122..", "...1122222..", ".....222...."],
     "aimant": ["www....www", "www....www", "www....www", "311....112", "311....112", "311....112", "3111..1112", "3111111122", ".31111122.", "..111122.."],
     "eclair": ["......3111", ".....3111.", "....3111..", "...3111...", "..31111111", ".31111112.", "....3112..", "...3112...", "..3112....", "..312.....", ".32......."],
 }
@@ -164,7 +170,7 @@ if __name__ == "__main__":
         for style, dessin in STYLES.items():
             os.makedirs(os.path.join(sys.argv[1], style), exist_ok=True)
             # (la balle n'est dessinée qu'en pixels)
-            for nom in (n for n in COULEURS if n != "balle" or style == "pixels"):
+            for nom in (n for n in COULEURS if style == "pixels" or n in AUTOCOLLANT):
                 with open(os.path.join(sys.argv[1], style, nom + ".svg"), "w", encoding="utf-8") as f:
                     f.write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 72 72" width="256" height="256">{dessin(nom)}</svg>')
         print(f"{len(STYLES) * len(COULEURS)} dessins dans {sys.argv[1]}")

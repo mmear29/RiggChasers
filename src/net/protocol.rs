@@ -41,6 +41,8 @@ pub(crate) struct Net {
     /// Voitures qui viennent de subir une attaque au boost sans bouclier :
     /// elles lâchent la balle (mode Foot, chez l'hôte)
     pub(crate) knocks: Vec<u8>,
+    /// Boules des fléaux des autres joueurs, reçues depuis la dernière image
+    pub(crate) flails: Vec<crate::items::flail::FlailNews>,
     /// Joueur : dernières nouvelles de l'hôte (camion, équipes ; voir `teams/sync.rs`)
     pub(crate) news: Option<(Vec<f32>, Instant)>,
     /// Réseau actif : seulement en partie multijoueur (rien n'est envoyé ni
@@ -75,6 +77,7 @@ impl Net {
             rockets: Vec::new(),
             next_item_id: 0,
             booms: Vec::new(),
+            flails: Vec::new(),
             mines: Vec::new(),
             throws: Vec::new(),
             knocks: Vec::new(),
@@ -179,6 +182,13 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
         (false, TAG_NEWS) => {
             let numbers = body.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
             net.news = Some((numbers, Instant::now()));
+        }
+        // ── Les boules des fléaux (un joueur ne parle que de la sienne) ──
+        (host, TAG_FLAIL) => {
+            let from = net.peers.get(&from).map(|p| p.index);
+            let me = net.my_index;
+            let news = crate::items::flail::read_flails(body);
+            net.flails.extend(news.into_iter().filter(|n| if host { Some(n.0) == from } else { Some(n.0) != me }));
         }
         // ── Hôte : un joueur utilise un objet (huile ou roquette) ──
         (true, TAG_USE_ITEM) if body.len() >= 17 => {
@@ -300,6 +310,11 @@ pub(crate) fn state_shielded(s: &CarState) -> bool {
 /// Lâche-t-elle de la fumée ?
 pub(crate) fn state_smoking(s: &CarState) -> bool {
     state_flag(s, STATE_SMOKE_FLAG)
+}
+
+/// Accélère-t-elle ?
+pub(crate) fn state_gas(s: &CarState) -> bool {
+    state_flag(s, STATE_GAS_FLAG)
 }
 
 /// Ses phares sont-ils allumés ?

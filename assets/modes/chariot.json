@@ -9,14 +9,21 @@
     "win": "chariot",
     "lives": 0,
     "laps": 0,
+    "goals": 5,
     "convoy_laps": 3.0,
+    "hold_time": 45.0,
+    "fuse": 25.0,
+    "tank": 180.0,
+    "by_team": false,
+    "rounds": 1,
     "items": {
       "booster": true,
       "oil": true,
       "rocket": true,
       "mine": true,
       "shield": true,
-      "smoke": true
+      "smoke": true,
+      "flail": true
     },
     "truck_events": false
   },

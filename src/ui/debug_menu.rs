@@ -281,6 +281,25 @@ fn toolbar(ui: &mut egui::Ui, menu: &mut DebugMenu, time: &mut Time<Virtual>, re
             }
             menu.confirm = None;
         }
+        // enregistrer dans la config chargée, sans retaper son nom
+        let hint = if base.is_empty() {
+            "La config par défaut ne peut pas être modifiée : utilise « Enregistrer sous »"
+        } else if dirty {
+            "Enregistre les changements dans cette config (même fichier, même nom)"
+        } else {
+            "Rien à enregistrer : aucun changement"
+        };
+        if ui.add_enabled(!base.is_empty() && dirty, egui::Button::new("💾 Enregistrer")).on_hover_text(hint).on_disabled_hover_text(hint).clicked() {
+            let values = snapshot();
+            match update_config(&base, &values) {
+                Ok(()) => {
+                    set_draft_base(&base, values);
+                    menu.say(format!("Config « {} » enregistrée", config_label(&base)), true);
+                }
+                Err(e) => menu.say(e, false),
+            }
+            menu.confirm = None;
+        }
         // supprimer la config de départ (jamais celle par défaut)
         let can_delete = !base.is_empty();
         let label = if menu.confirm == Some("delete") { "Supprimer vraiment ?" } else { "🗑 Supprimer" };
@@ -315,7 +334,7 @@ fn toolbar(ui: &mut egui::Ui, menu: &mut DebugMenu, time: &mut Time<Virtual>, re
         let label = match (exists, menu.confirm == Some("save")) {
             (true, true) => "Remplacer vraiment ?",
             (true, false) => "💾 Remplacer",
-            _ => "💾 Enregistrer",
+            _ => "💾 Créer",
         };
         let r = ui.add_enabled(check.is_ok(), egui::Button::new(label)).on_hover_text(match &check {
             Ok(id) => format!("Enregistre les valeurs actuelles dans {CONFIGS_DIR}/{id}.json (seules les valeurs différentes de la config par défaut sont écrites)"),
@@ -672,7 +691,7 @@ fn rocket_name(s: u8) -> &'static str {
     }
 }
 
-const WIN_RULES: [(WinRule, &str); 4] = [(WinRule::LastStanding, "Dernier debout"), (WinRule::Laps, "Tours"), (WinRule::Goals, "Foot"), (WinRule::Convoy, "Chariot")];
+const WIN_RULES: [(WinRule, &str); 7] = [(WinRule::LastStanding, "Dernier debout"), (WinRule::Laps, "Tours"), (WinRule::Goals, "Foot"), (WinRule::Convoy, "Chariot"), (WinRule::TruckTime, "Temps sur le camion"), (WinRule::Potato, "Patate chaude"), (WinRule::Barrel, "Baril d'essence")];
 
 fn mode_panel(ui: &mut egui::Ui, menu: &mut DebugMenu) {
     let m0 = active_mode();
@@ -716,6 +735,33 @@ fn mode_panel(ui: &mut egui::Ui, menu: &mut DebugMenu) {
             ui.add(egui::Slider::new(&mut m.rules.convoy_laps, 0.1..=20.0).max_decimals(1));
             ui.end_row();
         }
+        if m.rules.win == WinRule::TruckTime {
+            ui.label("Temps à tenir (s)").on_hover_text("Le premier à passer ce temps sur le plateau du camion gagne (en équipes : le total de l'équipe)");
+            ui.add(egui::Slider::new(&mut m.rules.hold_time, 5.0..=600.0).max_decimals(0));
+            ui.end_row();
+        }
+        if m.rules.win == WinRule::Potato {
+            ui.label("Durée de la mèche (s)").on_hover_text("Temps avant que la patate explose (un peu au hasard : voir F1, « Mode : patate chaude »)");
+            ui.add(egui::Slider::new(&mut m.rules.fuse, 3.0..=120.0).max_decimals(0));
+            ui.end_row();
+        }
+        if m.rules.win == WinRule::Barrel {
+            ui.label("Un plein dure (s)").on_hover_text("Secondes d'accélérateur dans un réservoir plein");
+            ui.add(egui::Slider::new(&mut m.rules.tank, 10.0..=1200.0).max_decimals(0));
+            ui.end_row();
+        }
+        if m.rules.win.optional_teams() {
+            ui.label("En équipes").on_hover_text("Bleue contre Rouge, ou chacun pour soi");
+            ui.checkbox(&mut m.rules.by_team, "");
+            ui.end_row();
+        }
+        ui.label("Manches").on_hover_text("Le premier à gagner la majorité des manches remporte la partie");
+        ui.horizontal(|ui| {
+            for n in ROUNDS {
+                ui.selectable_value(&mut m.rules.rounds, n, format!("BO{n}"));
+            }
+        });
+        ui.end_row();
         ui.label("Objets permis").on_hover_text("Objets reçus dans les zones vertes");
         ui.horizontal(|ui| {
             ui.checkbox(&mut m.rules.items.booster, "booster");
@@ -724,6 +770,7 @@ fn mode_panel(ui: &mut egui::Ui, menu: &mut DebugMenu) {
             ui.checkbox(&mut m.rules.items.mine, "mine");
             ui.checkbox(&mut m.rules.items.shield, "bouclier");
             ui.checkbox(&mut m.rules.items.smoke, "fumée");
+            ui.checkbox(&mut m.rules.items.flail, "fléau");
         });
         ui.end_row();
         ui.label("Événements du camion").on_hover_text("Caisse tractée, fumée lourde, traînée d'huile");

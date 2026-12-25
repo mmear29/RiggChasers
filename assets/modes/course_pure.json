@@ -9,13 +9,21 @@
     "win": "tours",
     "lives": 0,
     "laps": 5,
+    "goals": 5,
+    "convoy_laps": 3.0,
+    "hold_time": 45.0,
+    "fuse": 25.0,
+    "tank": 180.0,
+    "by_team": false,
+    "rounds": 1,
     "items": {
       "booster": false,
       "oil": false,
       "rocket": false,
       "mine": false,
       "shield": false,
-      "smoke": false
+      "smoke": false,
+      "flail": false
     },
     "truck_events": false
   },

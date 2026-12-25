@@ -122,7 +122,9 @@ pub(crate) fn lobby_transitions(
     }
     let epoch = lobby.info.epoch;
     // L'hôte lance la partie : tous les joueurs prêts partent ensemble
-    if lobby.info.playing && state == AppState::Lobby && lobby.started_epoch != Some(epoch) {
+    // (et, partie déjà en cours, la manche suivante)
+    let another_round = playing && state != AppState::GameOver && lobby.started_epoch.is_some();
+    if lobby.info.playing && (state == AppState::Lobby || another_round) && lobby.started_epoch != Some(epoch) {
         let can = match lobby.role {
             LobbyRole::Host => true,
             _ => lobby.content_ready() && lobby.my_ready && lobby.skip_epoch != Some(epoch),
@@ -144,7 +146,11 @@ pub(crate) fn lobby_transitions(
         setup.npc = lobby.role == LobbyRole::Host && lobby.host_npc;
         setup.bots = lobby.host_bot_count.clamp(1, MAX_NET_BOTS);
         set_testing(false);
-        setup.start_match();
+        if another_round {
+            setup.next_round();
+        } else {
+            setup.start_match();
+        }
         net.enabled = true;
         net.remote.clear();
         net.oil.clear();

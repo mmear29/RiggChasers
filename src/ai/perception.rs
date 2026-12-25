@@ -112,7 +112,9 @@ pub(crate) struct Perception {
     pub(crate) mines: Vec<Vec2>,
     /// Règle de victoire du mode
     pub(crate) win: Option<WinRule>,
-    /// La balle, quand elle est libre
+    /// Places de station libres : milieu, sens de la voiture garée
+    pub(crate) bays: Vec<(Vec2, Vec2)>,
+    /// La balle ou le baril, quand il est libre
     pub(crate) ball: Option<Vec2>,
     /// Cases de 1 m bouchées par la fumée (objet)
     pub(crate) smoke: HashSet<IVec2>,

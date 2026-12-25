@@ -7,5 +7,6 @@
   "gpu_only_meshes": true,
   "antialiasing": true,
   "parallax": true,
-  "smoke": "Volumes"
+  "smoke": "Volumes",
+  "scenery": true
 }

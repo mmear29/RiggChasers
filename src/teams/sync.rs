@@ -66,25 +66,48 @@ fn pack_game(g: &TeamGame) -> Vec<f32> {
     ];
     n.extend(b.pos.to_array());
     n.extend(b.vel.to_array());
-    n.extend(g.teams.iter().flat_map(|(slot, team)| [*slot as f32, *team as f32]));
+    // les manches
+    let q = &g.series;
+    n.extend([q.round as f32, q.pause, q.champion.map_or(-1.0, |c| c as f32)]);
+    // des listes : leur longueur, puis leurs paires
+    let mut list = |pairs: Vec<[f32; 2]>| {
+        n.push(pairs.len() as f32);
+        n.extend(pairs.into_iter().flatten());
+    };
+    list(g.teams.iter().map(|(s, t)| [*s as f32, *t as f32]).collect());
+    list(g.gauge.iter().map(|(s, v)| [*s as f32, *v]).collect());
+    list(g.out.iter().map(|s| [*s as f32, 1.0]).collect());
+    list(q.wins.iter().map(|(s, w)| [*s as f32, *w as f32]).collect());
     n
 }
 
 fn unpack_game(n: &[f32], g: &mut TeamGame) {
-    if n.len() < 16 || n.iter().any(|v| !v.is_finite()) {
+    if n.len() < 19 || n.iter().any(|v| !v.is_finite()) {
         return;
     }
+    let slot = |v: f32| (v >= 0.0).then_some(v as u8);
     g.goals = [n[0] as u32, n[1] as u32];
     g.laps = [n[2], n[3]];
     g.riders = [n[4] as u8, n[5] as u8];
-    g.winner = (n[6] >= 0.0).then_some((n[6] as u8).min(1));
+    g.winner = slot(n[6]);
     let phase = match n[7] as u8 {
         1 => BallPhase::Free,
         2 => BallPhase::Carried,
         _ => BallPhase::Waiting,
     };
     g.ball = Ball { phase, timer: n[8], holder: n[9] as u8, pos: Vec3::from_slice(&n[10..13]), vel: Vec3::from_slice(&n[13..16]), lock: g.ball.lock };
-    g.teams = n[16..].chunks_exact(2).map(|p| (p[0] as u8, (p[1] as u8).min(1))).collect();
+    (g.series.round, g.series.pause, g.series.champion) = (n[16] as u8, n[17], slot(n[18]));
+    let mut at = 19;
+    let mut list = || {
+        let count = n.get(at).map_or(0, |c| *c as usize).min(64);
+        let pairs: Vec<(u8, f32)> = n.get(at + 1..).unwrap_or_default().chunks_exact(2).take(count).map(|p| (p[0] as u8, p[1])).collect();
+        at += 1 + pairs.len() * 2;
+        pairs
+    };
+    g.teams = list().into_iter().map(|(s, t)| (s, (t as u8).min(1))).collect();
+    g.gauge = list().into_iter().collect();
+    g.out = list().into_iter().map(|p| p.0).collect();
+    g.series.wins = list().into_iter().map(|(s, w)| (s, w as u8)).collect();
 }
 
 /// Joueur : range les nouvelles reçues
@@ -128,10 +151,14 @@ mod tests {
         let mut a = TeamGame { goals: [2, 1], laps: [0.5, 1.25], riders: [1, 0], winner: Some(1), ..default() };
         a.assign(&[(0, 1), (3, 2)], &[8, 9]);
         a.ball = Ball { phase: BallPhase::Carried, timer: 0.4, pos: Vec3::new(1.0, 2.0, 3.0), vel: Vec3::X, holder: 3, ..default() };
+        a.gauge = [(0, 12.5), (3, 0.25)].into();
+        a.out = [8].into();
+        (a.series.round, a.series.wins, a.series.champion) = (3, [(1, 2)].into(), Some(1));
         let mut b = TeamGame::default();
         unpack_game(&pack_game(&a), &mut b);
         assert_eq!((b.goals, b.laps, b.riders, b.winner, &b.teams), (a.goals, a.laps, a.riders, a.winner, &a.teams));
         assert_eq!((b.carrier(), b.ball.pos, b.ball.timer), (Some(3), a.ball.pos, 0.4));
+        assert_eq!((&b.gauge, &b.out, &b.series), (&a.gauge, &a.out, &a.series));
         // un message abîmé ne change rien
         unpack_game(&[f32::NAN; 20], &mut b);
         assert_eq!(b.goals, [2, 1]);

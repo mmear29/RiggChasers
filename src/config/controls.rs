@@ -46,9 +46,11 @@ pub(crate) enum Action {
     // (les nouvelles actions s'ajoutent à la fin : les touches enregistrées
     // sont relues dans cet ordre)
     Lights,
+    /// Lâcher la boule du fléau
+    Detach,
 }
 
-pub(crate) const ACTIONS: [Action; 12] = [
+pub(crate) const ACTIONS: [Action; 13] = [
     Action::Accelerate,
     Action::Brake,
     Action::SteerLeft,
@@ -61,6 +63,7 @@ pub(crate) const ACTIONS: [Action; 12] = [
     Action::CameraReset,
     Action::Scores,
     Action::Lights,
+    Action::Detach,
 ];
 
 impl Action {
@@ -82,6 +85,7 @@ impl Action {
             Action::CameraReset => "Recentrer la caméra",
             Action::Scores => "Scores (maintenir)",
             Action::Lights => "Phares",
+            Action::Detach => "Lâcher le fléau",
         }
     }
 }
@@ -314,6 +318,7 @@ pub(crate) fn default_keyboard() -> Slots<KbInput> {
     set(Action::CameraReset, Some(Key(K::KeyC)), Some(Mouse(MouseButton::Middle)));
     set(Action::Scores, Some(Key(K::Tab)), None);
     set(Action::Lights, Some(Key(K::KeyL)), None);
+    set(Action::Detach, Some(Mouse(MouseButton::Right)), None);
     s
 }
 
@@ -333,6 +338,7 @@ pub(crate) fn default_pad() -> Slots<GamepadButton> {
     set(Action::CameraReset, Some(B::RightThumb), None);
     set(Action::Scores, Some(B::Select), None);
     set(Action::Lights, Some(B::DPadUp), None);
+    set(Action::Detach, Some(B::LeftThumb), None);
     s
 }
 

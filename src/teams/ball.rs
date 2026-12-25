@@ -3,6 +3,9 @@
 //! passe. Une explosion (même sous bouclier), une attaque au boost (sauf sous
 //! bouclier) ou une panne la fait lâcher. La garder assez
 //! longtemps sur le plateau du camion marque un point. Calculé par l'hôte.
+//!
+//! Le baril d'essence (`barrel.rs`) est la même chose : seuls changent les
+//! délais, la taille, et l'endroit où le garder (`Player::scoring`).
 
 use super::{Player, TeamGame};
 use crate::*;
@@ -47,7 +50,30 @@ impl Ball {
     }
 }
 
-/// Un pas de jeu ; rend l'équipe qui vient de marquer
+fn barrel() -> bool {
+    active_mode().rules.win == WinRule::Barrel
+}
+
+/// Temps (s) avant l'arrivée de la première balle, du baril ou de la patate
+pub(crate) fn first_time(win: WinRule) -> f32 {
+    match win {
+        WinRule::Barrel => BARREL_FIRST.get(),
+        WinRule::Potato => POTATO_FIRST.get(),
+        _ => BALL_FIRST.get(),
+    }
+}
+
+/// Diamètre (m) de ce qu'on ramasse dans ce mode
+pub(crate) fn size() -> f32 {
+    if barrel() { BARREL_SIZE.get() } else { BALL_SIZE.get() }
+}
+
+/// Temps (s) à garder la balle ou le baril au bon endroit
+pub(crate) fn hold() -> f32 {
+    if barrel() { BARREL_FILL_TIME.get() } else { BALL_SCORE_TIME.get() }
+}
+
+/// Un pas de jeu ; rend la voiture qui vient de marquer (ou de faire le plein)
 pub(crate) fn play(game: &mut TeamGame, cars: &[Player], throws: &[Throw], knocks: &[u8], booms: &[Boom], ground: &Ground, chat: &mut Chat, dt: f32) -> Option<u8> {
     game.ball.lock.1 = (game.ball.lock.1 - dt).max(0.0);
     match game.ball.phase {
@@ -57,7 +83,7 @@ pub(crate) fn play(game: &mut TeamGame, cars: &[Player], throws: &[Throw], knock
                 let at = free_spot(game, ground);
                 let h = ground.fixed_height(at.x, at.y);
                 game.ball = Ball { phase: BallPhase::Free, pos: Vec3::new(at.x, h + 9.0, at.y), holder: KILLER_NONE, lock: (KILLER_NONE, 0.0), ..default() };
-                chat.system("La balle est sur la piste !");
+                chat.system(if barrel() { "Le baril est sur la piste !" } else { "La balle est sur la piste !" });
             }
         }
         BallPhase::Free => {
@@ -66,7 +92,7 @@ pub(crate) fn play(game: &mut TeamGame, cars: &[Player], throws: &[Throw], knock
             let reach = |c: &&Player| {
                 let d = c.pos + Vec3::Y * 0.6 - ball.pos;
                 let locked = ball.lock.1 > 0.0 && ball.lock.0 == c.slot;
-                c.fit && !locked && game.teams.contains_key(&c.slot) && d.xz().length() < BALL_PICKUP.get() && d.y.abs() < 1.8
+                c.fit && !locked && !game.out.contains(&c.slot) && d.xz().length() < BALL_PICKUP.get() && d.y.abs() < 1.8
             };
             let near = |c: &&Player| (c.pos - ball.pos).length_squared();
             if let Some(c) = cars.iter().filter(reach).min_by(|a, b| near(a).total_cmp(&near(b))) {
@@ -101,11 +127,12 @@ pub(crate) fn play(game: &mut TeamGame, cars: &[Player], throws: &[Throw], knock
                 game.ball.release(c.pos + Vec3::Y * 1.6, vel);
                 return None;
             }
-            // assez longtemps sur le camion : un point
-            game.ball.timer = if c.on_bed { game.ball.timer + dt } else { 0.0 };
-            if game.ball.timer >= BALL_SCORE_TIME.get() {
-                game.ball = Ball { timer: BALL_RESPAWN.get(), ..default() };
-                return game.team(holder);
+            // assez longtemps sur le camion (ou dans la station) : c'est gagné
+            game.ball.timer = if c.scoring { game.ball.timer + dt } else { 0.0 };
+            if game.ball.timer >= hold() {
+                let wait = if barrel() { BARREL_RESPAWN.get() } else { BALL_RESPAWN.get() };
+                game.ball = Ball { timer: wait, pos: c.pos, ..default() };
+                return Some(holder);
             }
         }
     }
@@ -140,7 +167,7 @@ fn free_spot(game: &mut TeamGame, ground: &Ground) -> Vec2 {
 
 /// Vol, rebonds et roulement de la balle libre
 fn roll(ball: &mut Ball, ground: &Ground, dt: f32) {
-    let r = BALL_SIZE.get() * 0.5;
+    let r = size() * 0.5;
     let bounce = BALL_BOUNCE.get();
     ball.vel.y -= GRAVITY.get() * dt;
     let mut next = ball.pos + ball.vel * dt;

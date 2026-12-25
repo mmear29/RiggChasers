@@ -318,9 +318,10 @@ fn road_line_mix(off: f32, arc: f32, half_w: f32, asphalt: Vec3, line: Vec3) -> 
 /// (menu de debug) ; recalculées seulement quand un réglage change.
 pub(crate) fn ground_palette() -> [Vec3; 7] {
     thread_local! {
-        static CACHE: std::cell::Cell<(u64, [Vec3; 7])> = const { std::cell::Cell::new((u64::MAX, [Vec3::ZERO; 7])) };
+        static CACHE: std::cell::Cell<((u64, Theme), [Vec3; 7])> = const { std::cell::Cell::new(((u64::MAX, Theme::None), [Vec3::ZERO; 7])) };
     }
-    let generation = knobs_generation();
+    // (les réglages, et le décor : pas de sol vert sur la lune)
+    let generation = (knobs_generation(), theme());
     CACHE.with(|c| {
         let (g, pal) = c.get();
         if g == generation {
@@ -330,6 +331,7 @@ pub(crate) fn ground_palette() -> [Vec3; 7] {
             let l = k.col().to_linear();
             Vec3::new(l.red, l.green, l.blue)
         });
+        let pal = theme_palette(pal);
         c.set((generation, pal));
         pal
     })

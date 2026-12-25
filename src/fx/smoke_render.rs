@@ -109,7 +109,7 @@ fn prepare_frame(
     ambient: Res<AmbientLight>,
     suns: Query<(&DirectionalLight, &Transform), Without<Camera3d>>,
     cams: Query<(&PlayerView, &Transform), With<Camera3d>>,
-    (views, cars): (Res<Views>, Query<&Transform, (With<Seat>, Without<Camera3d>)>),
+    (views, cars): (Res<Views>, Query<&Transform, (Or<(With<DrivenCar>, With<RemoteCar>)>, Without<Camera3d>)>),
 ) {
     let shown = !field.is_empty() && graphics.smoke == SmokeSystem::Volumes;
     if frame.shown != shown {

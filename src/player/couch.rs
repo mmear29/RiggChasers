@@ -184,16 +184,47 @@ pub(crate) enum Watch {
 }
 
 /// Ce que montre chaque part d'écran
+/// (2e valeur : choix du joueur seul, une fois éliminé)
 #[derive(Resource, Default)]
-pub(crate) struct Views(pub(crate) [Watch; MAX_SEATS]);
+pub(crate) struct Views(pub(crate) [Watch; MAX_SEATS], usize);
 
-/// Chacun suit sa voiture ; éliminé, il choisit entre les joueurs encore en
+/// Chacun suit sa voiture ; éliminé, il choisit entre les voitures encore en
 /// course et le camion (gauche / droite) ; la vue sans joueur suit le camion
-pub(crate) fn pick_views(screen: Res<State<AppState>>, mut play: ResMut<LocalPlay>, mut views: ResMut<Views>, cars: Query<(Entity, &Seat, &DrivenCar)>) {
+#[allow(clippy::type_complexity)]
+pub(crate) fn pick_views(
+    screen: Res<State<AppState>>,
+    (mut play, usual): (ResMut<LocalPlay>, Res<Actions>),
+    mut views: ResMut<Views>,
+    cars: Query<(Entity, Option<&Seat>, Option<&DrivenCar>, Option<&RemoteCar>), Or<(With<DrivenCar>, With<RemoteCar>)>>,
+) {
     let mut seats = [None; MAX_SEATS];
-    for (e, seat, car) in &cars {
-        seats[seat.0 as usize % MAX_SEATS] = Some((e, !car.out));
+    let mut racing: Vec<(u8, Entity)> = Vec::new();
+    for (e, seat, car, remote) in &cars {
+        let out = car.is_some_and(|c| c.out);
+        if let Some(seat) = seat {
+            seats[seat.0 as usize % MAX_SEATS] = Some((e, !out));
+        }
+        if let Some(slot) = car.map(|c| c.slot).or(remote.map(|r| r.index)).filter(|_| !out) {
+            racing.push((slot, e));
+        }
     }
+    racing.sort();
+    let mut options: Vec<Watch> = racing.into_iter().map(|(slot, e)| Watch::Car(e, slot)).collect();
+    options.push(Watch::Truck);
+    let playing = *screen.get() == AppState::Playing;
+    // (dans un menu, ces boutons servent à autre chose)
+    let step = |a: &Actions, at: usize| {
+        let turn = if !playing {
+            0
+        } else if a.pad_nav.x > 0 || a.just(Action::SteerRight) || a.just(Action::NextItem) {
+            1
+        } else if a.pad_nav.x < 0 || a.just(Action::SteerLeft) || a.just(Action::PrevItem) {
+            options.len() - 1
+        } else {
+            0
+        };
+        (at + turn) % options.len()
+    };
     let count = play.views();
     let mut new = [Watch::Nothing; MAX_SEATS];
     for (n, view) in new.iter_mut().enumerate().take(count) {
@@ -203,23 +234,18 @@ pub(crate) fn pick_views(screen: Res<State<AppState>>, mut play: ResMut<LocalPla
         }
         let alone = !play.on();
         let Some(seat) = play.seats.get_mut(n) else {
+            // (seul : hors d'une partie arbitrée, c'est l'écran de fin)
             *view = match seats[n] {
-                Some((e, _)) if alone => Watch::Car(e, n as u8),
+                Some((e, _)) if alone && !active_mode().rules.refereed() => Watch::Car(e, n as u8),
+                Some(_) if alone => {
+                    views.1 = step(&usual, views.1);
+                    options[views.1]
+                }
                 _ => Watch::Truck,
             };
             continue;
         };
-        let mut options: Vec<Watch> = seats.iter().enumerate().filter_map(|(s, c)| c.filter(|c| c.1).map(|c| Watch::Car(c.0, s as u8))).collect();
-        options.push(Watch::Truck);
-        let a = &seat.actions;
-        if *screen.get() != AppState::Playing {
-            // (dans un menu, ces boutons servent à autre chose)
-        } else if a.pad_nav.x > 0 || a.just(Action::SteerRight) || a.just(Action::NextItem) {
-            seat.watch += 1;
-        } else if a.pad_nav.x < 0 || a.just(Action::SteerLeft) || a.just(Action::PrevItem) {
-            seat.watch += options.len() - 1;
-        }
-        seat.watch %= options.len();
+        seat.watch = step(&seat.actions, seat.watch);
         *view = options[seat.watch];
     }
     if views.0 != new {
@@ -275,7 +301,7 @@ pub(crate) fn manage_views(
 /// Un joueur éliminé quitte la piste : sa voiture n'est plus là, pour personne
 pub(crate) fn hide_eliminated(play: Res<LocalPlay>, mut cars: Query<(&DrivenCar, &mut Transform, &mut Visibility), With<Seat>>) {
     for (car, mut tf, mut vis) in &mut cars {
-        let gone = car.out && play.on();
+        let gone = car.out && (play.on() || active_mode().rules.refereed());
         if gone && *vis != Visibility::Hidden {
             tf.translation.y = -500.0;
         }

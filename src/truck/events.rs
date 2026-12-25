@@ -539,7 +539,7 @@ fn flattest_face(rot: Quat) -> (Vec3, f32) {
 
 /// Contact entre la caisse (boule de rayon `r` en `p`) et la caisse d'une
 /// voiture : direction (de la voiture vers la caisse) et enfoncement
-fn crate_contact(car: &Transform, dims: &CarDims, p: Vec3, r: f32) -> Option<(Vec3, f32)> {
+pub(crate) fn crate_contact(car: &Transform, dims: &CarDims, p: Vec3, r: f32) -> Option<(Vec3, f32)> {
     let local = car.compute_affine().inverse().transform_point3(p);
     let (hw, bottom, top, front, rear) = dims.body;
     let top = top.max(dims.roof.1);

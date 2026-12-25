@@ -33,13 +33,15 @@ pub(crate) struct SkyDef {
 }
 
 /// Les ciels ; le premier est celui des circuits qui n'en ont pas choisi
-pub(crate) const SKIES: [SkyDef; 6] = [
+pub(crate) const SKIES: [SkyDef; 8] = [
     SkyDef { id: "jour", label: "Grand jour", file: "skies/jour.png", elevation: None, sun: 1.0, sun_color: [1.0, 1.0, 1.0], ambient: 1.0, ambient_color: [1.0, 1.0, 1.0], horizon: [0.72, 0.85, 0.95], lights: false, preview: "skies/apercu_jour.png", about: "Soleil haut, lumière blanche" },
     SkyDef { id: "couchant", label: "Coucher de soleil", file: "skies/couchant.png", elevation: Some(16.0), sun: 0.95, sun_color: [1.0, 0.72, 0.45], ambient: 1.1, ambient_color: [0.92, 0.72, 0.95], horizon: [0.95, 0.62, 0.46], lights: true, preview: "skies/apercu_couchant.png", about: "Lumière rasante et orangée, ombres longues, phares allumés" },
     SkyDef { id: "nuit", label: "Ville la nuit", file: "skies/nuit.png", elevation: Some(38.0), sun: 0.28, sun_color: [0.66, 0.76, 1.0], ambient: 0.75, ambient_color: [0.6, 0.66, 1.0], horizon: [0.16, 0.19, 0.36], lights: true, preview: "skies/apercu_nuit.png", about: "Clair de lune bleu et faible, phares allumés" },
     SkyDef { id: "apocalypse", label: "Post-apocalyptique", file: "skies/apocalypse.png", elevation: Some(17.0), sun: 0.85, sun_color: [1.0, 0.82, 0.55], ambient: 1.0, ambient_color: [0.95, 0.82, 0.66], horizon: [0.88, 0.70, 0.46], lights: true, preview: "skies/apercu_apocalypse.png", about: "Ville en ruine, soleil bas voilé de poussière, phares allumés" },
     SkyDef { id: "volcan", label: "Dans un volcan", file: "skies/volcan.png", elevation: Some(44.0), sun: 0.5, sun_color: [1.0, 0.60, 0.36], ambient: 1.05, ambient_color: [1.0, 0.62, 0.52], horizon: [0.85, 0.36, 0.16], lights: true, preview: "skies/apercu_volcan.png", about: "Au fond du cratère : lueur rouge de la lave, phares allumés" },
     SkyDef { id: "alien", label: "Cité alien volante", file: "skies/alien.png", elevation: Some(31.0), sun: 0.6, sun_color: [1.0, 0.84, 0.92], ambient: 1.15, ambient_color: [0.78, 0.68, 1.0], horizon: [0.80, 0.50, 0.75], lights: true, preview: "skies/apercu_alien.png", about: "Crépuscule mauve au-dessus des nuages, néons, phares allumés" },
+    SkyDef { id: "lune", label: "Sur la lune", file: "skies/lune.png", elevation: Some(27.0), sun: 1.05, sun_color: [1.0, 0.98, 0.94], ambient: 0.55, ambient_color: [0.66, 0.76, 1.0], horizon: [0.05, 0.06, 0.10], lights: true, preview: "skies/apercu_lune.png", about: "Ciel noir étoilé, lever de Terre, base lunaire, phares allumés" },
+    SkyDef { id: "grenier", label: "Dans le grenier", file: "skies/grenier.png", elevation: Some(48.0), sun: 0.62, sun_color: [1.0, 0.82, 0.55], ambient: 0.85, ambient_color: [1.0, 0.80, 0.60], horizon: [0.42, 0.28, 0.17], lights: false, preview: "skies/apercu_grenier.png", about: "Petites voitures sur le plancher, jouets et cartons géants, rayon de soleil" },
 ];
 
 /// `sky` d'un circuit : pas de panorama, la couleur unie

@@ -132,7 +132,7 @@ pub(crate) fn spawn_decor(
         grass_area += lay.soil_mix(a, lay.mid_r)[0] / 200.0 * lay.length * lay.half_w * 2.0;
     }
     let wanted = ((GRASS_TUFTS.get() as f32) * grass_area / base_green_area).round() as usize;
-    let wanted = wanted.min(GRASS_TUFTS.get() * 6);
+    let wanted = if theme().no_green() { 0 } else { wanted.min(GRASS_TUFTS.get() * 6) };
     let mut placed = 0;
     let mut tries = 0;
     while placed < wanted && tries < wanted * 20 + 100 {

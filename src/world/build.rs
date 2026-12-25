@@ -37,12 +37,6 @@ impl ActiveCircuit {
     }
 }
 
-/// Matériaux et maillages partagés du décor
-struct WorldMats {
-    grass: Handle<StandardMaterial>,
-    terrain: Handle<GroundMaterial>,
-}
-
 /// Change de circuit : nouveau tracé, nouveau terrain, et toute la scène du
 /// circuit reconstruite. Tourne avant tout le reste de l'image (et avant que
 /// les PNJ prennent place sur la grille).
@@ -77,6 +71,8 @@ pub(crate) fn apply_circuit(
     *applied = active.version;
     let lay = Arc::new(TrackLayout::build(&active.data));
     set_layout(lay.clone());
+    // (le décor donne la couleur du sol)
+    refresh_theme();
     for e in &old {
         commands.entity(e).despawn_recursive();
     }
@@ -136,27 +132,20 @@ pub(crate) fn spawn_circuit_world(
     ground_material: &Handle<GroundMaterial>,
 ) {
     let lay = terrain.layout.clone();
-    let mats = WorldMats {
-        // (mate : sous un soleil rasant, elle brillait comme de l'eau)
-        grass: materials.add(StandardMaterial { base_color: OUTER_GRASS_COLOR.col(), perceptual_roughness: 0.95, reflectance: 0.1, ..default() }),
-        terrain: ground_material.clone(),
-    };
-
     // Piste : un vrai maillage continu, construit depuis la grille de hauteurs
     // du terrain (bosses, creux, irrégularités), coloré par zone via la
     // couleur de chaque sommet (la ligne de départ y est peinte aussi).
     for c in 0..terrain.chunks {
         commands.spawn((
             Mesh3d(meshes.add(build_chunk_mesh(terrain, c))),
-            MeshMaterial3d(mats.terrain.clone()),
+            MeshMaterial3d(ground_material.clone()),
             Transform::default(),
             TerrainChunk(c),
             CircuitEntity,
         ));
     }
 
-    // Herbe autour de la piste (jamais par-dessus)
-    spawn_grass_around(commands, &lay, meshes, &mats, g);
+    // (l'herbe, ou le sol du décor : voir `scenery`)
 
     // Murets rouge et blanc, sur tous les bords
     spawn_walls(commands, &lay, meshes, materials, g);
@@ -164,7 +153,7 @@ pub(crate) fn spawn_circuit_world(
     // Piste retouchée au pinceau : le sol de la piste ajoutée
     if let Some(mask) = lay.mask.clone() {
         if let Some(m) = added_track_mesh(terrain, &mask) {
-            commands.spawn((Mesh3d(meshes.add(g.static_mesh(m))), MeshMaterial3d(mats.terrain.clone()), Transform::default(), CircuitEntity));
+            commands.spawn((Mesh3d(meshes.add(g.static_mesh(m))), MeshMaterial3d(ground_material.clone()), Transform::default(), CircuitEntity));
         }
     }
 
@@ -237,17 +226,21 @@ pub(crate) fn spawn_props(
     let data = &lay.data;
     for o in &data.props.objects {
         let p = Vec2::new(o.pos[0], o.pos[2]);
-        // un arbre ne pousse jamais sur la piste (après un changement de forme...)
-        if o.model == PROP_TREE && tree_on_track(lay, p) {
+        // un arbre ne pousse jamais sur la piste (après un changement de
+        // forme...), ni sur la lune
+        if o.model == PROP_TREE && (tree_on_track(lay, p) || !trees_grow(lay, p)) {
             continue;
         }
-        let y = outside_height(lay, p).max(prop_floor(lay, p)) + o.pos[1];
+        let y = ground_height(theme(), lay, p).max(prop_floor(lay, p)) + o.pos[1];
         let rot = Quat::from_euler(EulerRot::YXZ, o.rot[1].to_radians(), o.rot[0].to_radians(), o.rot[2].to_radians());
         spawn_prop(commands, asset_server, &trees, &o.model, Vec3::new(p.x, y, p.y), rot, o.scale);
     }
     for (k, stroke) in data.props.painted.iter().enumerate() {
         for (p, yaw, scale) in scatter_points(lay, stroke, k as u32) {
-            let y = outside_height(lay, p).max(prop_floor(lay, p));
+            if stroke.prop == PROP_TREE && !trees_grow(lay, p) {
+                continue;
+            }
+            let y = ground_height(theme(), lay, p).max(prop_floor(lay, p));
             spawn_prop(commands, asset_server, &trees, &stroke.prop, Vec3::new(p.x, y, p.y), Quat::from_rotation_y(yaw), scale);
         }
     }
@@ -281,6 +274,13 @@ pub(crate) fn tree_on_track(lay: &TrackLayout, p: Vec2) -> bool {
     }
     let r = lay.uv(p).1;
     r > lay.inner_r() - 2.5 && r < lay.outer_r() + 2.5
+}
+
+/// Le décor laisse-t-il pousser un arbre ici ? (jamais sans herbe, ni sur le
+/// boulevard et les immeubles de la ville)
+fn trees_grow(lay: &TrackLayout, p: Vec2) -> bool {
+    let park = p.cmpgt(lay.bounds.0 - 21.0).all() && p.cmplt(lay.bounds.1 + 21.0).all();
+    !theme().no_green() && (theme() != Theme::City || park)
 }
 
 /// Sur la piste elle-même, un objet se pose sur le sol de la piste
@@ -393,36 +393,4 @@ fn added_track_mesh(terrain: &Terrain, mask: &PaintMask) -> Option<Mesh> {
         .with_inserted_indices(Indices::U32(indices));
     mesh.compute_smooth_normals();
     Some(mesh)
-}
-
-/// L'herbe autour de la piste : une grille autour du circuit (qui épouse le
-/// pied des murets, voir `border.rs`), et un grand cadre plat au-delà
-fn spawn_grass_around(commands: &mut Commands, lay: &TrackLayout, meshes: &mut Assets<Mesh>, mats: &WorldMats, g: &Graphics) {
-    const CELL: f32 = 2.0;
-    const NEAR: f32 = 24.0;
-    const FAR: f32 = 260.0;
-    let lo = lay.bounds.0 - Vec2::splat(NEAR);
-    let hi = lay.bounds.1 + Vec2::splat(NEAR);
-    // (nombre entier de cases)
-    let hi = lo + ((hi - lo) / CELL).ceil() * CELL;
-    let mesh = grass_mesh(lay, lo, hi);
-    commands.spawn((Mesh3d(meshes.add(g.static_mesh(mesh))), MeshMaterial3d(mats.grass.clone()), Transform::default(), CircuitEntity));
-    // grand cadre plat tout autour (4 bandes)
-    let y = -0.1;
-    let quads = [
-        (Vec2::new(lo.x - FAR, lo.y - FAR), Vec2::new(hi.x + FAR, lo.y)),
-        (Vec2::new(lo.x - FAR, hi.y), Vec2::new(hi.x + FAR, hi.y + FAR)),
-        (Vec2::new(lo.x - FAR, lo.y), Vec2::new(lo.x, hi.y)),
-        (Vec2::new(hi.x, lo.y), Vec2::new(hi.x + FAR, hi.y)),
-    ];
-    for (a, b) in quads {
-        let size = b - a;
-        let c = (a + b) * 0.5;
-        commands.spawn((
-            Mesh3d(meshes.add(g.static_mesh(Plane3d::default().mesh().size(size.x, size.y).build()))),
-            MeshMaterial3d(mats.grass.clone()),
-            Transform::from_xyz(c.x, y, c.y),
-            CircuitEntity,
-        ));
-    }
 }

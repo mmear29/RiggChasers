@@ -11,6 +11,7 @@ pub(crate) mod build;
 pub(crate) mod border;
 pub(crate) mod paint;
 pub(crate) mod sky;
+pub(crate) mod scenery;
 pub(crate) mod station;
 #[allow(dead_code)] // (code produit par les dérivations de Bevy)
 pub(crate) mod station_lights;
@@ -26,7 +27,8 @@ pub(crate) struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(MaterialPlugin::<surface::GroundMaterial>::default())
+        app.add_plugins(scenery::SceneryPlugin)
+            .add_plugins(MaterialPlugin::<surface::GroundMaterial>::default())
             .add_plugins(MaterialPlugin::<boost_pad::BoostPadMaterial>::default())
             .add_systems(Update, boost_pad::update_boost_pads)
             // (une fois toutes les voitures placées, les distantes aussi)
