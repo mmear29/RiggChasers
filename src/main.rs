@@ -213,6 +213,8 @@ fn run_game() {
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Ring Racers".into(),
+                // (dès l'ouverture : pas de petite fenêtre qui grandit)
+                mode: Graphics::load().window_mode(),
                 // pas de synchro verticale : les images ne sont pas plafonnées
                 // à la fréquence de l'écran
                 present_mode: bevy::window::PresentMode::AutoNoVsync,

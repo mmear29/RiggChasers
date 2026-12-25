@@ -59,6 +59,7 @@ pub(crate) enum MenuAction {
     ToggleLightShadows,
     ToggleSimpleTrees,
     ToggleScenery,
+    ToggleFullscreen,
     ToggleViewDistance,
     ToggleParallax,
     CycleSmoke,
@@ -189,24 +190,22 @@ pub(crate) fn rebuild_screen_ui(
                         menu_column(row, f, "Rendu", |c| {
                             let q = g.quality().map_or("Perso", |q| q.label());
                             menu_button(c, f, &format!("Qualité : {q}"), MenuAction::CycleQuality);
-                            menu_note(c, f, "Règle toutes les options d'un coup");
+                            menu_button(c, f, &format!("{}  Plein écran", mark(g.fullscreen)), MenuAction::ToggleFullscreen);
                             menu_button(c, f, &format!("{}  Synchro écran", mark(g.vsync)), MenuAction::ToggleVsync);
                             menu_button(c, f, &format!("{}  Anticrénelage", mark(g.antialiasing)), MenuAction::ToggleAntialiasing);
                             menu_button(c, f, &format!("{}  Ombres", mark(g.shadows)), MenuAction::ToggleShadows);
                             menu_button(c, f, &format!("{}  Ombres allégées", mark(g.light_shadows)), MenuAction::ToggleLightShadows);
-                            menu_note(c, f, "Jusqu'à 90 m au lieu de 1 km");
                             menu_button(c, f, &format!("{}  Parallax du sol", mark(g.parallax)), MenuAction::ToggleParallax);
                         });
                         menu_column(row, f, "Décor", |c| {
                             menu_button(c, f, &format!("Fumées : {}", g.smoke.label()), MenuAction::CycleSmoke);
                             menu_note(c, f, "Volumes : belles ; images : légères ; boules : minimum");
-                            menu_button(c, f, &format!("{}  Décor 3D (ville, lune...)", mark(g.scenery)), MenuAction::ToggleScenery);
+                            menu_button(c, f, &format!("{}  Décor 3D", mark(g.scenery)), MenuAction::ToggleScenery);
                             menu_button(c, f, &format!("{}  Arbres simplifiés", mark(g.simple_trees)), MenuAction::ToggleSimpleTrees);
-                            menu_note(c, f, "Environ 100 triangles au lieu de 850");
-                            menu_button(c, f, &format!("{}  Distance d'affichage", mark(g.view_distance)), MenuAction::ToggleViewDistance);
+                            menu_button(c, f, &format!("{}  Affichage limité", mark(g.view_distance)), MenuAction::ToggleViewDistance);
                             menu_note(c, f, &format!("Arbres jusqu'à {:.0} m, herbe jusqu'à {:.0} m", VIEW_DIST_TREE.get(), VIEW_DIST_GRASS.get()));
-                            menu_button(c, f, &format!("{}  Décor en mémoire vidéo", mark(g.gpu_only_meshes)), MenuAction::ToggleGpuMeshes);
-                            menu_note(c, f, "Moins de mémoire ; au prochain lancement de partie");
+                            menu_button(c, f, &format!("{}  Mémoire vidéo", mark(g.gpu_only_meshes)), MenuAction::ToggleGpuMeshes);
+                            menu_note(c, f, "Décor allégé ; à la prochaine partie");
                         });
                     });
                 } else if tab == SettingsTab::Audio {
@@ -483,6 +482,7 @@ pub(crate) fn menu_actions(
                         | MenuAction::ToggleLightShadows
                         | MenuAction::ToggleSimpleTrees
                         | MenuAction::ToggleScenery
+                        | MenuAction::ToggleFullscreen
                         | MenuAction::ToggleViewDistance
                         | MenuAction::ToggleParallax
                         | MenuAction::ToggleGpuMeshes
@@ -585,6 +585,7 @@ pub(crate) fn menu_actions(
                 MenuAction::ToggleShadows => graphics.shadows = !graphics.shadows,
                 MenuAction::ToggleLightShadows => graphics.light_shadows = !graphics.light_shadows,
                 MenuAction::ToggleSimpleTrees => graphics.simple_trees = !graphics.simple_trees,
+                MenuAction::ToggleFullscreen => graphics.fullscreen = !graphics.fullscreen,
                 MenuAction::ToggleScenery => graphics.scenery = !graphics.scenery,
                 MenuAction::ToggleViewDistance => graphics.view_distance = !graphics.view_distance,
                 MenuAction::CycleSmoke => graphics.smoke = graphics.smoke.next(),

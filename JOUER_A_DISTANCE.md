@@ -28,6 +28,5 @@ Il n'y a rien à ouvrir sur la box.
 
 ## Donner le jeu à un ami
 
-Compiler avec `cargo build --release`, puis envoyer un dossier avec
-`target/release/ring_racers.exe` et le dossier `assets` à côté.
+Lancer `python outils/exporter.py`, puis envoyer tout le dossier `export/RingRacers`.
 Rien d'autre à installer : la bibliothèque de Visual C++ est dans le jeu.

@@ -127,7 +127,7 @@ crate::knobs! {
     MAX_SPEED: KF = KF::new(38.0), [10.0, 80.0], Live,
         "Vitesse de pointe",
         "Vitesse maximale d'une voiture en ligne droite, sans booster (m/s ; 38 m/s ≈ 137 km/h). Plus haut : tout va plus vite, les virages et les rampes deviennent plus durs à négocier. Les PNJ visent une fraction de cette vitesse.";
-    ACCEL: KF = KF::new(22.0), [2.0, 80.0], Live,
+    ACCEL: KF = KF::new(15.0), [2.0, 80.0], Live,
         "Accélération",
         "Force du moteur (m/s gagnés par seconde). Plus haut : la voiture atteint sa vitesse de pointe plus vite, en sortie de virage et après un choc.";
     ENGINE_FADE: KF = KF::new(0.0), [0.0, 1.0], Live,
@@ -499,7 +499,7 @@ crate::knobs! {
     OIL_WOBBLE_FREQ: KF = KF::new(5.5), [0.5, 20.0], Live,
         "Rythme de la chasse",
         "Rythme (rad/s) de ce balancement.";
-    ITEM_DROP_BEHIND: KF = KF::new(2.0), [0.0, 10.0], Live,
+    ITEM_DROP_BEHIND: KF = KF::new(3.0), [0.0, 10.0], Live,
         "Distance de pose derrière",
         "Distance (m) derrière la voiture où la flaque est posée.";
 

@@ -13,4 +13,6 @@ desktop.ini
 
 # Réglages et identité du joueur sur ce PC (le jeu les recrée)
 /saves/
+# Build à donner aux amis (outils/exporter.py)
+/export/
 *.blend1

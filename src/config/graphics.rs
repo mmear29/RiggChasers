@@ -2,6 +2,7 @@
 //! PC dans `saves/graphismes.json`. Aucun ne touche au jeu lui-même (conduite,
 //! collisions...) : seulement à ce qui est dessiné et à son coût.
 //!
+//! - J : plein écran (par défaut) ou fenêtre
 //! - A : synchro écran (sinon, images illimitées)
 //! - B : ombres, et ombres allégées (2 couches jusqu'à 90 m au lieu de 4
 //!   couches jusqu'à 1 km)
@@ -17,7 +18,7 @@
 
 use crate::*;
 use bevy::render::view::VisibilityRange;
-use bevy::window::{PresentMode, PrimaryWindow};
+use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const GRAPHICS_FILE: &str = saves!("graphismes.json");
@@ -28,6 +29,8 @@ pub(crate) const GRAPHICS_FILE: &str = saves!("graphismes.json");
 #[derive(Resource, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(default)]
 pub(crate) struct Graphics {
+    /// J : plein écran (sinon, une fenêtre)
+    pub(crate) fullscreen: bool,
     /// A : images synchronisées sur l'écran (sinon illimitées)
     pub(crate) vsync: bool,
     /// B : ombres du soleil
@@ -72,6 +75,7 @@ impl Quality {
     pub(crate) fn preset(self) -> Graphics {
         match self {
             Quality::Basse => Graphics {
+                fullscreen: true,
                 vsync: true,
                 shadows: false,
                 light_shadows: true,
@@ -84,6 +88,7 @@ impl Quality {
                 scenery: false,
             },
             Quality::Moyenne => Graphics {
+                fullscreen: true,
                 vsync: true,
                 shadows: true,
                 light_shadows: true,
@@ -96,6 +101,7 @@ impl Quality {
                 scenery: true,
             },
             Quality::Haute => Graphics {
+                fullscreen: true,
                 vsync: true,
                 shadows: true,
                 light_shadows: false,
@@ -122,19 +128,30 @@ impl Graphics {
     pub(crate) fn quality(&self) -> Option<Quality> {
         Quality::ALL.into_iter().find(|q| {
             let p = q.preset();
-            // (la synchro écran ne fait pas partie du niveau de qualité)
-            Graphics { vsync: self.vsync, ..p } == *self
+            // (plein écran et synchro ne font pas partie du niveau de qualité)
+            Graphics { fullscreen: self.fullscreen, vsync: self.vsync, ..p } == *self
         })
     }
 
-    /// Niveau suivant (en gardant la synchro écran choisie)
+    /// Niveau suivant (en gardant le plein écran et la synchro choisis)
     pub(crate) fn next_quality(&mut self) {
         let next = match self.quality() {
             Some(Quality::Basse) => Quality::Moyenne,
             Some(Quality::Moyenne) => Quality::Haute,
             Some(Quality::Haute) | None => Quality::Basse,
         };
-        *self = Graphics { vsync: self.vsync, ..next.preset() };
+        *self = Graphics { fullscreen: self.fullscreen, vsync: self.vsync, ..next.preset() };
+    }
+
+    /// Plein écran sans bordure, sur l'écran où est la fenêtre : on passe à
+    /// une autre application sans que l'image saute
+    pub(crate) fn window_mode(&self) -> WindowMode {
+        // (le banc d'essai garde sa fenêtre)
+        if self.fullscreen && !cfg!(feature = "banc") {
+            WindowMode::BorderlessFullscreen(MonitorSelection::Current)
+        } else {
+            WindowMode::Windowed
+        }
     }
 
     pub(crate) fn load() -> Self {
@@ -202,6 +219,10 @@ pub(crate) fn apply_graphics(
             let mode = if g.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };
             if w.present_mode != mode {
                 w.present_mode = mode;
+            }
+            let mode = g.window_mode();
+            if w.mode != mode {
+                w.mode = mode;
             }
         }
         for (e, mut light) in &mut lights {

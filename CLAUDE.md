@@ -40,6 +40,7 @@ L'ordre des étapes d'une image est dans `src/game.rs` (`GameSet`). `src/main.rs
 cargo check                        # vérifier que ça compile (viser zéro avertissement)
 cargo run                          # jouer
 cargo run --release                # version rapide
+python outils/exporter.py          # build Windows à donner : export/RingRacers
 cargo check --features banc        # à vérifier aussi : le banc utilise le code du jeu
 ```
 
@@ -141,6 +142,7 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 - **Délais réseau** : un joueur muet n'est exclu qu'après 15 s (`PEER_TIMEOUT`), car un PC lent peut se figer en chargeant le circuit.
 - **Klaxon du camion** : volume et bruits d'événement dans « Événements du camion » ; les cheminées crachent selon le volume du fichier son lui-même (`horn_smokes`, `TruckEvent::horn`).
 - **Images générées** : `outils/ciels.c` (jour, couchant, nuit), `outils/ciels3d.c` (apocalypse, volcan, alien) et `outils/sols.c` dessinent les ciels et les textures du sol. `outils/voxlord_to_car.py` convertit une voiture voxel (GLB + JSON) pour le jeu.
+- **Plein écran** : par défaut, sans bordure (`Graphics::fullscreen`, page Graphismes) ; le banc reste en fenêtre.
 - **Menus** : ils doivent tenir en 1280 × 720 ; la page Graphismes est presque pleine.
 
 ## Points ouverts
