@@ -702,6 +702,213 @@ def cornu():
     save("cornu", fade(x / np.abs(x).max() * 0.7, 0.5))
 
 
+# ───────────── le lagon ─────────────
+
+def corde(f, d, soft=1.0, decay=1.0):
+    """Corde pincée en nylon (ukulélé, guitare) : l'aigu s'éteint le premier"""
+    t = tt(min(d + 0.25, 1.8))
+    x = np.zeros(len(t))
+    for k in range(1, 15):
+        if k * f > 9000:
+            break
+        # (pincée au quart de la corde)
+        x += np.sin(np.pi * k * 0.24) / k ** (0.9 + 0.35 * soft) * np.sin(2 * np.pi * k * f * (1 + 0.00006 * k * k) * t) * np.exp(-t * (2.6 + 0.9 * k) / decay)
+    x += filt(noise(len(t) / SR)[: len(t)], 3200, 700) * np.exp(-t * 160) * 0.12
+    return x * np.where(t > d, np.exp(-(t - d) * 22), 1) * np.minimum(t * 900, 1) * 0.9
+
+
+def steel(f, d):
+    """Steel-drum : fût d'acier accordé, brillant puis rond"""
+    t = tt(1.1)
+    wob = 1 + 0.0025 * np.sin(2 * np.pi * 6.2 * t)
+    p = 2 * np.pi * f * np.cumsum(wob) / SR
+    x = np.sin(p) * np.exp(-t * 4.2) + 0.62 * np.sin(2.003 * p + 0.5) * np.exp(-t * 6.0) + 0.30 * np.sin(3.01 * p) * np.exp(-t * 10) + 0.16 * np.sin(4.12 * p) * np.exp(-t * 15) + 0.08 * np.sin(6.7 * p) * np.exp(-t * 34)
+    return x * np.minimum(t * 500, 1) * 0.55
+
+
+def marimba(f, d):
+    t = tt(0.6)
+    return (np.sin(2 * np.pi * f * t) * np.exp(-t * 8) + 0.25 * np.sin(2 * np.pi * f * 3.93 * t) * np.exp(-t * 26) + 0.05 * np.sin(2 * np.pi * f * 9.5 * t) * np.exp(-t * 60)) * np.minimum(t * 700, 1) * 0.75
+
+
+def flute(f, d):
+    e = env(int(d * SR), 0.06, 0.6, 0.85, 0.16)
+    t = np.arange(len(e)) / SR
+    vib = 0.007 * np.sin(2 * np.pi * 5.0 * t) * np.clip(t * 2.2 - 0.4, 0, 1)
+    p = 2 * np.pi * np.cumsum(f * (1 + vib - 0.02 * np.exp(-t * 26))) / SR
+    air = filt(rng.standard_normal(len(t)), min(f * 4, 9000), f) * (0.05 + 0.14 * np.exp(-t * 18))
+    return (np.sin(p) + 0.28 * np.sin(2 * p) + 0.10 * np.sin(3 * p) + air) * e * 0.42
+
+
+def voix_ete(f, d):
+    """Des amis qui chantent « oh » autour du feu"""
+    e = env(int(d * SR), 0.07, 0.5, 0.80, 0.22)
+    t = np.arange(len(e)) / SR
+    x = np.zeros(len(t))
+    for c, ph in ((-13, 0.1), (-5, 0.5), (3, 0.8), (9, 0.3), (15, 0.6)):
+        drift = 1 + 0.004 * np.sin(2 * np.pi * (4.6 + ph) * t + ph * 9) - 0.025 * np.exp(-t * (14 + 9 * ph))
+        p = np.cumsum(f * 2 ** (c / 1200) * drift) / SR + ph
+        x += sum(np.sin(2 * np.pi * k * p) / k for k in range(1, 20) if k * f < 6000)
+    fr = np.fft.rfftfreq(len(x), 1 / SR)
+    s = np.fft.rfft(x)
+    shape = sum(g * np.exp(-((fr - c) / w) ** 2) for c, w, g in ((480, 150, 1), (860, 190, 0.7), (2600, 450, 0.20)))
+    return np.fft.irfft(s * shape, len(x)) * e * 0.30
+
+
+def basse(f, d):
+    """Basse ronde, aux doigts"""
+    e = env(int(d * SR), 0.008, 0.5, 0.55, 0.07)
+    t = np.arange(len(e)) / SR
+    return (np.sin(2 * np.pi * f * t) + 0.42 * np.sin(4 * np.pi * f * t) * np.exp(-t * 5) + 0.16 * np.sin(6 * np.pi * f * t) * np.exp(-t * 9)) * e * 0.8
+
+
+def conga(f, slap=False):
+    t = tt(0.32)
+    x = np.sin(2 * np.pi * np.cumsum(f * (1 + 0.25 * np.exp(-t * 60))) / SR) * np.exp(-t * (30 if slap else 13))
+    return x * 0.8 + filt(noise(0.32), 5200, 1300 if slap else 500) * np.exp(-t * (70 if slap else 120)) * (0.55 if slap else 0.25)
+
+
+def shaker(g=1.0):
+    t = tt(0.10)
+    return filt(noise(0.10), 11000, 4800) * np.minimum(t * 60, 1) * np.exp(-t * 48) * 0.6 * g
+
+
+def mains():
+    """Plusieurs personnes frappent dans leurs mains"""
+    x = np.zeros(int(0.30 * SR))
+    for k in range(7):
+        i = int(rng.uniform(0, 0.022) * SR)
+        t = tt(0.2)
+        x[i:i + len(t)] += filt(noise(0.2), 4200, 850) * np.exp(-t * rng.uniform(38, 60)) * rng.uniform(0.3, 0.6)
+    return x
+
+
+def lagon():
+    """Lagon : l'appel du large. Ukulélé, steel-drum, marimba, percussions de
+    plage et chœur d'amis. Ré majeur puis mi pour le dernier refrain, 112."""
+    s = Song(112, 56)
+    verse = ["D", "A", "Bm", "G"]
+    chorus = ["G", "D", "A", "Bm", "G", "D", "A", "A"]
+    parts = (  # (partie, accords, demi-tons en plus)
+        ("aube", ["D", "D", "G", "A"], 0),          # 0-3
+        ("route", verse * 2, 0),                    # 4-11
+        ("route2", verse + ["D", "A", "G", "A"], 0),  # 12-19
+        ("refrain", chorus, 0),                     # 20-27
+        ("large", ["Em", "G", "Bm", "A", "Em", "G", "A", "A"], 0),  # 28-35
+        ("refrain", chorus, 0),                     # 36-43
+        ("refrain2", chorus, 2),                    # 44-51
+        ("retour", ["D", "G", "D", "A"], 0),        # 52-55
+    )
+    # ukulélé : bas, bas-haut, haut-bas-haut (le balancement des îles)
+    strum = ((0, 1, 1.0), (1, 1, 0.75), (1.5, -1, 0.5), (2.5, -1, 0.6), (3, 1, 0.85), (3.5, -1, 0.5))
+    bar, starts = 0, []
+    for name, chords, up in parts:
+        starts.append((name, bar * 4, up))
+        big = name.startswith("refrain")
+        for n_, ch in enumerate(chords):
+            at = bar * 4
+            root = 38 + (NAMES[CHORDS[ch].split()[0][0]] - 2) % 12
+            root += up - (12 if root > 45 else 0)
+            tones = [n + up for n in voicing(ch, 62)]
+            four = sorted(tones + [tones[0] + 12])
+            # l'ukulélé, une corde après l'autre
+            for b, way, g in strum:
+                for k, n in enumerate(four if way > 0 else four[::-1]):
+                    s.put(corde(hz(n), 0.42, 1.0, 0.75), at + b + k * 0.022, g * rng.uniform(0.85, 1.0) * (0.27 if big else 0.31), -0.35, 0.22)
+            # guitare en arpège
+            arp = [root + 12, tones[0], tones[1], tones[2], tones[1], tones[2], tones[0], tones[1]]
+            for k, n in enumerate(arp):
+                s.put(corde(hz(n), 0.8, 1.5, 1.6), at + k / 2, 0.20 if k % 4 else 0.28, 0.45, 0.35)
+            # nappe
+            for n in voicing(ch, 57):
+                s.put(pad(hz(n + up), 4 * s.beat, 1500 if big else 900, 0.5, 1.2), at, 0.30 if big else 0.22, wet=0.5)
+            if name != "aube":
+                for b, d, k in ((0, 1.35, 0), (1.5, 0.45, 0), (2.5, 0.9, 7 if root < 40 else -5), (3.5, 0.45, 0)):
+                    s.put(basse(hz(root + k), d * s.beat), at + b, 0.50, 0, 0.04)
+            # marimba en contretemps
+            if name in ("route2", "large") or big:
+                ost = [0, 2, 1, 3, 2, 1, 3, 1, 0, 2, 1, 3, 2, 3, 1, 2]
+                for k, o in enumerate(ost):
+                    if k % 4 != 0 or k == 0:
+                        s.put(marimba(hz(four[o] + (12 if big else 0)), 0.2), at + k / 4, 0.13 if k % 2 else 0.18, 0.55 * np.sin(k * 1.1), 0.35)
+            # percussions
+            for k in range(16):
+                s.put(shaker((1.0 if k % 4 == 2 else 0.5) * rng.uniform(0.8, 1)), at + k / 4 + (0.03 if k % 2 else 0), 0.50 if name != "aube" else 0.26, 0.5, 0.08)
+            if name != "aube":
+                for b, f, slap, g in ((0.5, 210, False, 0.5), (1, 290, True, 0.8), (1.75, 210, False, 0.5), (2.5, 165, False, 0.8), (3, 290, True, 0.7), (3.25, 210, False, 0.5), (3.5, 210, False, 0.7)):
+                    s.put(conga(f * rng.uniform(0.98, 1.02), slap), at + b, 0.33 * g, -0.45, 0.2)
+            soft = name == "large" and n_ < 4 or name == "retour" and n_ >= 2
+            if name != "aube" and not soft:
+                for b in (range(4) if big or name == "large" else (0, 2)):
+                    s.put(kick(0.32, 125, 48, 0.12), at + b, 0.62 if big else 0.50, wet=0.02)
+                for b in (1, 3):
+                    s.put(mains(), at + b, 0.72 if big else 0.45, 0.1, 0.35)
+            if big and n_ in (0, 4):
+                s.put(cymbale(2.2), at, 0.20, 0.3, 0.5)
+            if n_ == len(chords) - 1 and name not in ("aube", "retour"):
+                for k in range(8):  # relance
+                    s.put(conga(165 + 22 * k, k % 3 == 2), at + 2 + k / 4, 0.26 + 0.03 * k, -0.6 + 0.16 * k, 0.3)
+            bar += 1
+    intro = "-:4 F#5:2 A5:2 | D6:6 A5:2 | B5:3 A5:1 G5:2 B5:2 | A5:8"
+    tune = ("F#5:2 A5:1 F#5:2 E5:1 D5:2 | E5:3 C#5:1 A4:4 | D5:2 F#5:1 D5:2 E5:1 F#5:2 | G5:3 F#5:1 D5:4 |"
+            "F#5:2 A5:1 F#5:2 E5:1 D5:2 | E5:3 F#5:1 A5:4 | B5:2 A5:1 F#5:2 E5:1 D5:2 | B4:2 D5:2 G5:4")
+    tune2 = "|".join(tune.split("|")[:4]) + "| A5:2 F#5:1 A5:2 B5:1 A5:2 | C#6:3 B5:1 A5:4 | B5:2 A5:1 G5:2 F#5:1 G5:2 | A5:8"
+    hook = ("B5:3 D6:3 B5:2 | A5:3 F#5:1 D5:4 | E5:3 A5:3 C#6:2 | D6:4 B5:4 |"
+            "B5:3 D6:3 E6:2 | D6:3 A5:1 F#5:4 | E5:2 F#5:2 A5:2 B5:2 | A5:8")
+    oh = "G4:3 B4:3 D5:2 | D5:4 A4:4 | C#5:3 E5:3 C#5:2 | D5:8 | G4:3 B4:3 D5:2 | F#5:4 D5:4 | E5:4 C#5:4 | E5:8"
+    wide = "G5:6 F#5:2 | E5:4 D5:4 | F#5:6 E5:2 | C#5:4 E5:4 | G5:6 A5:2 | B5:4 D6:4 | C#6:12 | -:4"
+    home = "F#5:2 A5:1 F#5:2 E5:1 D5:2 | B4:4 D5:4 | A4:8 | -:8"
+    for name, at, up in starts:
+        if name == "aube":
+            s.line(intro, flute, at, 0.42, 0.1, 0.8)
+        elif name == "route":
+            s.line(tune, steel, at, 0.46, 0.15, 0.4)
+        elif name == "route2":
+            s.line(tune2, steel, at, 0.38, 0.15, 0.4)
+            s.line(tune2, flute, at, 0.30, -0.2, 0.55)
+        elif name == "large":
+            s.line(wide, flute, at, 0.50, 0.0, 0.8)
+            s.line(wide, voix_ete, at, 0.34, 0.0, 0.8, shift=-12)
+        elif name == "retour":
+            s.line(home, steel, at, 0.42, 0.15, 0.5)
+            s.line(home, flute, at, 0.22, -0.2, 0.7)
+        else:
+            last = name == "refrain2"
+            s.line(hook, steel, at, 0.44, 0.2, 0.4, shift=up)
+            s.line(hook, whistle, at, 0.40, -0.15, 0.55, shift=up)
+            for pan in (-0.55, 0.55):
+                s.line(oh, voix_ete, at, 0.44, pan, 0.6, shift=up)
+            s.line(hook, voix_ete, at, 0.42 if last else 0.26, 0.0, 0.6, shift=up - 12)
+            if last:
+                s.line(hook, flute, at, 0.24, 0.35, 0.6, shift=up)
+    s.finish(2.2, 7000, "musique_lagon", 0.18)
+
+
+def vagues():
+    """La mer au bord de la plage, des mouettes et le vent dans les palmes (boucle)"""
+    n = int(24 * SR)
+    t = np.arange(n) / SR
+    x = 0.10 * filt(rng.standard_normal(n), 500, 90)
+    for at, d, g in ((0.5, 6.5, 1.0), (6.0, 7.0, 0.75), (12.2, 6.2, 1.0), (17.6, 7.2, 0.85)):
+        u = ((t - at) % 24) / d
+        swell = np.where(u < 1, np.where(u < 0.42, (np.clip(u, 0, 1) / 0.42) ** 2.2, (np.clip(1 - u, 0, 1) / 0.58) ** 1.7), 0)
+        x += g * swell * 0.42 * filt(rng.standard_normal(n), 1500, 120)
+        # l'écume qui se retire, plus aiguë
+        back = np.where((u > 0.40) & (u < 1), np.sin(np.pi * np.clip((u - 0.40) / 0.60, 0, 1)) ** 1.5, 0)
+        x += g * back * 0.20 * filt(rng.standard_normal(n), 7500, 2200)
+    x += 0.05 * filt(rng.standard_normal(n), 5000, 1800) * (0.5 + 0.5 * np.sin(2 * np.pi * t / 8)) ** 2
+    for at, pitch, calls, g in ((3.4, 1150, 4, 0.10), (10.2, 1320, 2, 0.06), (15.0, 1080, 5, 0.11), (20.8, 1250, 3, 0.06)):
+        for k in range(calls):
+            c = tt(0.34 - 0.02 * k)
+            u = c / c[-1]
+            f = pitch * (0.80 + 0.42 * np.sin(np.pi * u ** 0.6)) * (1 - 0.03 * k)
+            ph = 2 * np.pi * np.cumsum(f) / SR
+            y = (np.sin(ph) + 0.55 * np.sin(2 * ph) + 0.30 * np.sin(3 * ph)) * np.sin(np.pi * u) ** 0.8 * g * (1 - 0.10 * k)
+            x[(int((at + 0.40 * k) * SR) + np.arange(len(y))) % n] += y
+
+    save("vagues", (x / np.abs(x).max() * 0.8))
+
+
 # ───────────── bruitages ─────────────
 
 def fade(x, end=0.03):
@@ -789,7 +996,7 @@ def manche():
     save("manche", fade(x / np.abs(x).max() * 0.7, 0.2))
 
 
-ALL = {f.__name__: f for f in (nuit, volcan, lune, grenier, colisee, foule_boucle, foule_ola, foule_clameur, foule_oh, cornu, fleau_choc, fleau_sol, fleau_roule, fleau_lache, plein, patate_tic, patate_passe, manche)}
+ALL = {f.__name__: f for f in (nuit, volcan, lune, grenier, colisee, lagon, vagues, foule_boucle, foule_ola, foule_clameur, foule_oh, cornu, fleau_choc, fleau_sol, fleau_roule, fleau_lache, plein, patate_tic, patate_passe, manche)}
 wanted = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else list(ALL)
 for name in wanted:
     ALL[name]()

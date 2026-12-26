@@ -16,7 +16,7 @@ use crate::config::knobs::{KB, KC, KD, KF, KI, KU, KV3, KP2, KA3};
 
 // ───────────────────────────── Valeurs fixes ─────────────────────────────
 
-pub(crate) const PORT: u16 = 34254;
+pub(crate) const PORT: u16 = if cfg!(feature = "banc") { 34354 } else { 34254 };
 pub(crate) const INNER_R: f32 = 30.0; // rayon intérieur de l'anneau de base
 pub(crate) const OUTER_R: f32 = 50.0; // rayon extérieur de l'anneau de base
 pub(crate) const SEND_HZ: f32 = 30.0;
@@ -1273,7 +1273,7 @@ crate::knobs! {
     [Graphics, "Musique"]
     RACE_MUSIC: KF = KF::new(0.18), [0.0, 1.0], Live,
         "Volume de la musique en course",
-        "Volume de la musique des circuits qui ont la leur (ville de nuit, volcan, lune, grenier, colisée), par rapport au volume général. 0 : pas de musique en course.";
+        "Volume de la musique des circuits qui ont la leur (ville de nuit, volcan, lune, grenier, colisée, lagon), par rapport au volume général. 0 : pas de musique en course.";
 
     [Graphics, "HUD (affichage en course)"]
     HUD_ON: KB = KB::new(true), [0.0, 1.0], Live,
@@ -1386,7 +1386,7 @@ crate::knobs! {
         "Couleur du ciel uni",
         "Couleur du fond quand le ciel est réglé sur « Couleur unie ».";
 
-    [Graphics, "Décors 3D : ville, volcan, lune, grenier, colisée"]
+    [Graphics, "Décors 3D : ville, volcan, lune, grenier, colisée, lagon"]
     SCENERY_LIGHT: KF = KF::new(1.0), [0.0, 5.0], Next,
         "Force des lampes du décor",
         "Multiplie toutes les vraies lumières des décors (lampadaires, lave, balises, ampoules) qui éclairent la piste.";
@@ -1519,6 +1519,60 @@ crate::knobs! {
     COLISEE_RED: KC = KC::color(0.60, 0.20, 0.12), [0.0, 1.0], Live,
         "Colisée : zone rouge",
         "Couleur du sable rouge de la zone rouge.";
+    LAGOON_LEVEL: KF = KF::new(-0.75), [-2.0, -0.5], Next,
+        "Lagon : niveau de l'eau (m)",
+        "Hauteur de l'eau par rapport au sol plat du circuit. Décor seulement : on ne peut pas y tomber.";
+    LAGOON_BEACH: KF = KF::new(8.0), [4.0, 14.0], Next,
+        "Lagon : largeur de la plage (m)",
+        "Largeur moyenne de sable entre les murets et l'eau.";
+    LAGOON_WATER: KC = KC::color(0.05, 0.76, 0.76), [0.0, 1.0], Live,
+        "Lagon : couleur de l'eau",
+        "Le turquoise du lagon (plus clair au bord du sable).";
+    LAGOON_OCEAN: KC = KC::color(0.03, 0.36, 0.62), [0.0, 1.0], Live,
+        "Lagon : couleur du large",
+        "Le bleu profond, derrière la barrière de corail.";
+    LAGOON_WAVES: KF = KF::new(1.0), [0.0, 4.0], Live,
+        "Lagon : mouvement de l'eau",
+        "Vitesse des vagues et des reflets (0 : eau figée).";
+    LAGOON_FOAM: KF = KF::new(1.0), [0.0, 2.0], Live,
+        "Lagon : écume",
+        "Force de l'écume au bord du sable et sur la barrière de corail (0 : aucune).";
+    LAGOON_SPARKLE: KF = KF::new(1.0), [0.0, 4.0], Live,
+        "Lagon : paillettes de soleil",
+        "Éclat des reflets du soleil sur l'eau (0 : aucun).";
+    LAGOON_WIND: KF = KF::new(1.0), [0.0, 4.0], Live,
+        "Lagon : vent dans les palmes",
+        "À quel point les cocotiers se balancent (0 : pas de vent).";
+    LAGOON_DOLPHINS: KU = KU::new(7), [0.0, 40.0], Next,
+        "Lagon : bandes de dauphins",
+        "Nombre de groupes de dauphins qui sautent près de la plage.";
+    LAGOON_BIRDS: KU = KU::new(30), [0.0, 200.0], Next,
+        "Lagon : mouettes",
+        "Nombre de mouettes au-dessus du circuit.";
+    LAGOON_BOATS: KU = KU::new(6), [0.0, 30.0], Next,
+        "Lagon : voiliers",
+        "Nombre de voiliers qui font le tour du circuit.";
+    LAGOON_PLANE: KF = KF::new(24.0), [0.0, 80.0], Next,
+        "Lagon : vitesse de l'hydravion (m/s)",
+        "Vitesse de l'hydravion qui tourne autour du circuit (0 : pas d'hydravion).";
+    LAGOON_MUSIC: KF = KF::new(2.8), [0.0, 6.0], Live,
+        "Lagon : force de la musique",
+        "Multiplie le volume de la musique en course, dans ce décor seulement.";
+    LAGOON_SEA_VOLUME: KF = KF::new(0.45), [0.0, 3.0], Live,
+        "Lagon : volume de la mer",
+        "Vagues et mouettes, par rapport au volume des bruitages.";
+    LAGOON_SOIL: KC = KC::color(0.90, 0.78, 0.56), [0.0, 1.0], Live,
+        "Lagon : sol de la zone verte",
+        "Couleur du sable qui remplace l'herbe de la piste.";
+    LAGOON_DIRT: KC = KC::color(0.66, 0.50, 0.32), [0.0, 1.0], Live,
+        "Lagon : chemin du camion",
+        "Couleur du sable mouillé où passe le camion.";
+    LAGOON_STONE: KC = KC::color(0.50, 0.49, 0.46), [0.0, 1.0], Live,
+        "Lagon : zone neutre",
+        "Couleur des dalles de corail qui remplacent le béton.";
+    LAGOON_RED: KC = KC::color(0.80, 0.34, 0.26), [0.0, 1.0], Live,
+        "Lagon : zone rouge",
+        "Couleur du sable corail de la zone rouge.";
 
     [Graphics, "Ombres et distances d'affichage"]
     SHADOW_CASCADES: KU = KU::new(2), [1.0, 4.0], Live,

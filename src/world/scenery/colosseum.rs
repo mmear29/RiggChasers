@@ -929,7 +929,7 @@ fn crowd(wedges: &mut [Shape], ring: &Ring, roles: &[Role]) -> usize {
 }
 
 /// Objets et stations posés dans l'éditeur : place, et rayon à laisser libre
-fn own_objects(lay: &TrackLayout) -> Vec<(Vec2, f32)> {
+pub(super) fn own_objects(lay: &TrackLayout) -> Vec<(Vec2, f32)> {
     let props = lay.data.props.objects.iter().filter(|o| o.model != PROP_TREE).map(|o| (Vec2::new(o.pos[0], o.pos[2]), 5.0 * o.scale.max(1.0)));
     props.chain(lay.data.stations.iter().map(|s| (Vec2::new(s.x, s.z), 13.0))).collect()
 }

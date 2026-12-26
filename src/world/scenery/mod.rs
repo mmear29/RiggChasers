@@ -1,10 +1,10 @@
 //! Décors en vraie 3D autour du circuit, selon son ciel : la ville la nuit
 //! (`city.rs`), le volcan (`lava.rs`), la lune (`moon.rs`), le grenier
-//! (`attic.rs`) et le Colisée (`colosseum.rs`). Les autres ciels gardent l'herbe et le panorama seul.
+//! (`attic.rs`), le Colisée (`colosseum.rs`) et le lagon (`lagoon.rs`). Les autres ciels gardent l'herbe et le panorama seul.
 //!
 //! Rien ici ne touche au jeu : pas de collision, pas de changement de
 //! conduite, rien en réseau. L'option graphique « Décor 3D » ne garde que le
-//! sol du thème (et le lac de lave).
+//! sol du thème (et le lac de lave, ou l'eau du lagon).
 //!
 //! Nouveau décor : un `Theme`, son ciel (`SKIES`), son sol (`ground_texture`,
 //! `ground_height`, `theme_palette`), et un fichier avec sa fonction `spawn`.
@@ -17,6 +17,8 @@ pub(crate) mod moon;
 pub(crate) mod attic;
 #[allow(dead_code)] // (code produit par les dérivations de Bevy)
 pub(crate) mod colosseum;
+#[allow(dead_code)] // (code produit par les dérivations de Bevy)
+pub(crate) mod lagoon;
 
 use crate::*;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
@@ -33,6 +35,7 @@ pub(crate) enum Theme {
     Moon,
     Attic,
     Colosseum,
+    Lagoon,
 }
 
 static THEME: AtomicU8 = AtomicU8::new(0);
@@ -45,6 +48,7 @@ pub(crate) fn theme() -> Theme {
         3 => Theme::Moon,
         4 => Theme::Attic,
         5 => Theme::Colosseum,
+        6 => Theme::Lagoon,
         _ => Theme::None,
     }
 }
@@ -56,6 +60,7 @@ pub(crate) fn refresh_theme() -> Theme {
         Some("lune") => Theme::Moon,
         Some("grenier") => Theme::Attic,
         Some("colisee") => Theme::Colosseum,
+        Some("lagon") => Theme::Lagoon,
         _ => Theme::None,
     };
     THEME.store(t as u8, Ordering::Relaxed);
@@ -65,7 +70,7 @@ pub(crate) fn refresh_theme() -> Theme {
 impl Theme {
     /// Pas d'herbe ni d'arbres dans ce décor
     pub(crate) fn no_green(self) -> bool {
-        matches!(self, Theme::Lava | Theme::Moon | Theme::Attic | Theme::Colosseum)
+        matches!(self, Theme::Lava | Theme::Moon | Theme::Attic | Theme::Colosseum | Theme::Lagoon)
     }
 }
 
@@ -82,9 +87,14 @@ pub(crate) fn theme_palette(usual: [Vec3; 7]) -> [Vec3; 7] {
         Theme::Moon => (of(&MOON_SOIL), of(&MOON_DIRT), of(&MOON_RED)),
         Theme::Attic => (of(&ATTIC_SOIL), of(&ATTIC_DIRT), of(&ATTIC_RED)),
         Theme::Colosseum => (of(&COLISEE_SOIL), of(&COLISEE_DIRT), of(&COLISEE_RED)),
+        Theme::Lagoon => (of(&LAGOON_SOIL), of(&LAGOON_DIRT), of(&LAGOON_RED)),
         _ => return usual,
     };
-    let paved = if theme() == Theme::Colosseum { of(&COLISEE_STONE) } else { usual[2] };
+    let paved = match theme() {
+        Theme::Colosseum => of(&COLISEE_STONE),
+        Theme::Lagoon => of(&LAGOON_STONE),
+        _ => usual[2],
+    };
     [green, dirt, paved, red, usual[4], dirt * 0.42, red * 0.35]
 }
 
@@ -93,6 +103,8 @@ pub(crate) fn theme_wall(usual: ([Vec3; 2], Vec3)) -> ([Vec3; 2], Vec3) {
     match theme() {
         // marbre et rouge antique
         Theme::Colosseum => ([rgb(0.62, 0.13, 0.09), rgb(0.93, 0.86, 0.74)], rgb(0.62, 0.50, 0.36)),
+        // corail et blanc, comme les bouées
+        Theme::Lagoon => ([rgb(0.98, 0.42, 0.34), rgb(0.99, 0.96, 0.88)], rgb(0.86, 0.76, 0.58)),
         _ => usual,
     }
 }
@@ -127,6 +139,17 @@ pub(crate) enum Mover {
     Meteor { center: Vec2, every: f32, seed: i32 },
     /// Gladiateur : avance, frappe et recule, tourné vers `face`
     Duel { from: Vec3, face: Vec3, seed: f32 },
+    /// Palmes que le vent balance (réglage `LAGOON_WIND`)
+    Sway { base: Quat, seed: f32 },
+    /// Posé sur l'eau ou suspendu en l'air : se dandine, et tourne lentement
+    /// en rond s'il dérive (rayon `drift`)
+    Float { from: Vec3, yaw: f32, drift: f32, seed: f32 },
+    /// Voilier qui fait le tour d'un rectangle, penché par le vent
+    Sail { lo: Vec2, hi: Vec2, y: f32, start: f32, speed: f32 },
+    /// Vol en cercle, penché dans le virage ; `flap` : battement d'ailes
+    Glide { center: Vec2, radius: f32, y: f32, start: f32, speed: f32, flap: f32 },
+    /// Bond hors de l'eau (dauphin), une fois par période
+    Leap { from: Vec3, dir: Vec3, length: f32, height: f32, time: f32, every: f32, seed: f32 },
 }
 
 pub(crate) fn animate_scenery(time: Res<Time>, mut q: Query<(&Mover, &mut Transform)>) {
@@ -176,6 +199,47 @@ pub(crate) fn animate_scenery(time: Res<Time>, mut q: Query<(&Mover, &mut Transf
                 let guard = (t * 0.7 + seed * 9.0).sin();
                 tf.translation = *from + *face * (lunge * 0.55) + face.cross(Vec3::Y) * (guard * 0.25) + Vec3::Y * ((a * 2.0).sin().abs() * 0.06);
                 tf.rotation = Quat::from_rotation_y(face.x.atan2(face.z) + 0.35 * guard) * Quat::from_rotation_x(0.38 * lunge);
+            }
+            Mover::Sway { base, seed } => {
+                // (les rafales traversent le décor : voisins presque ensemble)
+                let a = t * 1.25 - (tf.translation.x + tf.translation.z) * 0.045 + seed * 1.6;
+                let push = (0.035 + 0.055 * (0.5 + 0.5 * a.sin()) + 0.018 * (t * 4.1 + seed * TAU).sin()) * LAGOON_WIND.get();
+                tf.rotation = Quat::from_axis_angle(Vec3::new(0.7, 0.0, -0.714), push) * *base;
+            }
+            Mover::Float { from, yaw, drift, seed } => {
+                let a = seed * TAU + t * 0.4 / drift.max(1.0);
+                let heave = 0.07 * (t * 0.8).sin() + 0.05 * (t * 1.1 + seed * 30.0).sin() + drift * 0.03 * (t * 0.35 + seed * 9.0).sin();
+                tf.translation = *from + Vec3::new(a.cos() * drift, heave, a.sin() * drift);
+                let turn = if *drift > 0.0 { PI - a } else { yaw + 0.10 * (t * 0.23 + seed * 50.0).sin() };
+                tf.rotation = Quat::from_rotation_y(turn) * Quat::from_rotation_z(0.05 * (t * 1.05 + seed * 40.0).sin()) * Quat::from_rotation_x(0.035 * (t * 0.85 + seed * 20.0).sin());
+            }
+            Mover::Sail { lo, hi, y, start, speed } => {
+                let (p, d) = on_loop(*lo, *hi, start + speed * t);
+                let d = d * speed.signum();
+                tf.translation = Vec3::new(p.x, y + 0.08 * (t * 0.9 + start).sin(), p.y);
+                tf.rotation = Quat::from_rotation_y((-d.x).atan2(-d.y)) * Quat::from_rotation_z(0.10 + 0.05 * (t * 0.8 + start).sin()) * Quat::from_rotation_x(0.03 * (t * 1.2 + start).sin());
+            }
+            Mover::Glide { center, radius, y, start, speed, flap } => {
+                let a = (start + speed * t / (TAU * radius)).fract() * TAU;
+                let way = speed.signum();
+                tf.translation = Vec3::new(center.x + a.cos() * radius, y + 1.6 * (t * 0.31 + start * 20.0).sin(), center.y + a.sin() * radius);
+                tf.rotation = Quat::from_rotation_y((a.sin() * way).atan2(-a.cos() * way)) * Quat::from_rotation_z(-0.30 * way);
+                if *flap > 0.0 {
+                    // quelques battements, puis elle plane
+                    let beat = ((t * 0.21 + start * 7.0).sin() * 3.0).clamp(0.0, 1.0);
+                    tf.scale.y = tf.scale.x * (0.55 + beat * flap * 0.95 * (t * 9.0 + start * 60.0).sin());
+                }
+            }
+            Mover::Leap { from, dir, length, height, time, every, seed } => {
+                let k = (t / every + seed).fract() * every / time;
+                if k >= 1.0 {
+                    // (sous l'eau, bien au fond)
+                    tf.translation = *from - Vec3::Y * 40.0;
+                    continue;
+                }
+                tf.translation = *from + *dir * (k * length) + Vec3::Y * (4.0 * k * (1.0 - k) * (height + 1.0) - 1.0);
+                let climb = (4.0 * (height + 1.0) * (1.0 - 2.0 * k)).atan2(*length) * 0.6;
+                tf.rotation = Quat::from_rotation_y((-dir.x).atan2(-dir.z)) * Quat::from_rotation_x(climb);
             }
             Mover::Meteor { center, every, seed } => {
                 const LAST: f32 = 1.3;
@@ -238,6 +302,7 @@ pub(crate) struct Maker<'a, 'w, 's> {
     pub(crate) meshes: &'a mut Assets<Mesh>,
     pub(crate) lavas: &'a mut Assets<lava::LavaMaterial>,
     pub(crate) crowds: &'a mut Assets<colosseum::CrowdMaterial>,
+    pub(crate) seas: &'a mut Assets<lagoon::SeaMaterial>,
     pub(crate) mats: SceneryMats,
     pub(crate) lay: std::sync::Arc<TrackLayout>,
 }
@@ -279,6 +344,9 @@ impl Maker<'_, '_, '_> {
 /// Hauteur du sol hors de la piste, dans ce décor
 pub(crate) fn ground_height(theme: Theme, lay: &TrackLayout, p: Vec2) -> f32 {
     let usual = outside_height(lay, p);
+    if theme == Theme::Lagoon {
+        return lagoon::beach(lay, p, usual);
+    }
     if !matches!(theme, Theme::Lava | Theme::Moon) {
         return usual;
     }
@@ -311,6 +379,7 @@ fn ground_texture(theme: Theme) -> (Image, f32) {
         Theme::Attic => 48.0,
         Theme::Moon => 26.0,
         Theme::Colosseum => 22.0,
+        Theme::Lagoon => 18.0,
         _ => 20.0,
     };
     let mut data = Vec::with_capacity((N * N * 4) as usize * 4 / 3 + 16);
@@ -363,6 +432,19 @@ fn ground_texture(theme: Theme) -> (Image, f32) {
                     let pebble = dice(x / 2, y / 2, 6) > 0.985;
                     let k = if pebble { k * 0.72 } else if wave { k * 0.91 } else { k };
                     Vec3::new(0.80, 0.63, 0.41) * k
+                }
+                Theme::Lagoon => {
+                    // sable fin : rides du vent, coquillages, brins d'algue
+                    let k = 0.90 + 0.10 * ring(x, y, 8, 1) + 0.07 * ring(x, y, 32, 2) + 0.05 * grain;
+                    let wave = (y as f32 + 11.0 * ring(x, y / 4, 8, 5)).rem_euclid(10.0) < 2.0;
+                    let bit = dice(x / 2, y / 2, 6);
+                    if bit > 0.9965 {
+                        Vec3::new(1.0, 0.72, 0.66)
+                    } else if bit > 0.993 {
+                        Vec3::new(1.0, 0.98, 0.94)
+                    } else {
+                        Vec3::new(0.95, 0.86, 0.68) * if wave { k * 0.95 } else { k }
+                    }
                 }
                 _ => {
                     // dalles de basalte, fissures sombres
@@ -423,13 +505,14 @@ fn spawn_ground(w: &mut Maker, theme: Theme, materials: &mut Assets<StandardMate
         (StandardMaterial { base_color: OUTER_GRASS_COLOR.col(), perceptual_roughness: 0.95, reflectance: 0.1, ..default() }, 10.0)
     };
     let mat = materials.add(mat);
-    let lo = lay.bounds.0 - Vec2::splat(NEAR);
+    let (lo, top) = if theme == Theme::Lagoon { lagoon::widen(&lay, NEAR) } else { (lay.bounds.0 - NEAR, lay.bounds.1 + NEAR) };
     // (nombre entier de cases, et de grandes cases de 8 m)
-    let hi = lo + ((lay.bounds.1 + Vec2::splat(NEAR) - lo) / (4.0 * CELL)).ceil() * (4.0 * CELL);
+    let hi = lo + ((top - lo) / (4.0 * CELL)).ceil() * (4.0 * CELL);
     let height = |p: Vec2| ground_height(theme, &lay, p);
     // (le bord de la grille est au niveau général : raccord avec la suite)
     let rim = |p: Vec2| match theme {
         Theme::Lava => LAVA_FLOOR,
+        Theme::Lagoon => lagoon::FLOOR,
         Theme::Moon => moon::rim(&lay, lo, p),
         _ => -0.1,
     };
@@ -437,6 +520,7 @@ fn spawn_ground(w: &mut Maker, theme: Theme, materials: &mut Assets<StandardMate
     w.commands.spawn((Mesh3d(w.meshes.add(g.static_mesh(near))), MeshMaterial3d(mat.clone()), Transform::default(), SceneryEntity, CircuitEntity));
     match theme {
         Theme::Lava => lava::spawn_lake(w, lo, hi),
+        Theme::Lagoon => lagoon::spawn_water(w, lo, hi, g.scenery),
         Theme::Moon => moon::spawn_plain(w, lo, hi, tile, &mat, g),
         // la ville a son propre asphalte ; ailleurs, un grand cadre plat
         _ => {
@@ -463,7 +547,7 @@ pub(crate) fn update_scenery(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    (mut lavas, mut crowds): (ResMut<Assets<lava::LavaMaterial>>, ResMut<Assets<colosseum::CrowdMaterial>>),
+    (mut lavas, mut crowds, mut seas): (ResMut<Assets<lava::LavaMaterial>>, ResMut<Assets<colosseum::CrowdMaterial>>, ResMut<Assets<lagoon::SeaMaterial>>),
     mut images: ResMut<Assets<Image>>,
     asset_server: Res<AssetServer>,
     g: Res<Graphics>,
@@ -504,7 +588,7 @@ pub(crate) fn update_scenery(
             glow: materials.add(flat(AlphaMode::Add)),
         }
     });
-    let mut w = Maker { commands: &mut commands, meshes: &mut meshes, lavas: &mut lavas, crowds: &mut crowds, mats: mats.clone(), lay: layout() };
+    let mut w = Maker { commands: &mut commands, meshes: &mut meshes, lavas: &mut lavas, crowds: &mut crowds, seas: &mut seas, mats: mats.clone(), lay: layout() };
     spawn_ground(&mut w, theme, &mut materials, &mut images, &g);
     if g.scenery {
         match theme {
@@ -513,6 +597,7 @@ pub(crate) fn update_scenery(
             Theme::Moon => moon::spawn(&mut w),
             Theme::Attic => attic::spawn(&mut w),
             Theme::Colosseum => colosseum::spawn(&mut w),
+            Theme::Lagoon => lagoon::spawn(&mut w),
             Theme::None => {}
         }
     }
@@ -525,8 +610,8 @@ pub(crate) struct SceneryPlugin;
 
 impl Plugin for SceneryPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<colosseum::Roar>().add_plugins((MaterialPlugin::<lava::LavaMaterial>::default(), MaterialPlugin::<colosseum::CrowdMaterial> { prepass_enabled: false, ..default() }))
-            .add_systems(Update, (update_scenery.after(crate::world::build::apply_circuit), animate_scenery, lava::update_lava, colosseum::update_crowd));
+        app.init_resource::<colosseum::Roar>().add_plugins((MaterialPlugin::<lava::LavaMaterial>::default(), MaterialPlugin::<colosseum::CrowdMaterial> { prepass_enabled: false, ..default() }, MaterialPlugin::<lagoon::SeaMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }))
+            .add_systems(Update, (update_scenery.after(crate::world::build::apply_circuit), animate_scenery, lava::update_lava, colosseum::update_crowd, lagoon::update_sea, lagoon::sea_noise));
     }
 }
 

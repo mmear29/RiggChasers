@@ -174,6 +174,12 @@ impl PaintMask {
         a * (1.0 - ty) + b * ty
     }
 
+    /// Pareil, mais juste aussi loin de la grille
+    pub(crate) fn far_sd(&self, p: Vec2) -> f32 {
+        let end = self.origin + Vec2::new(self.w as f32, self.h as f32) * PAINT_CELL;
+        self.sd(p) + (self.origin - p).max(p - end).max(Vec2::ZERO).length()
+    }
+
     /// Direction (à plat) dans laquelle on sort de la piste
     pub(crate) fn outward(&self, p: Vec2) -> Vec2 {
         let e = PAINT_CELL;

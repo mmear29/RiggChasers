@@ -104,7 +104,7 @@ fn windowed() {
     }
     // BANC_TOUCHES="1-4:gaz+frein+droite" : conduite par horaire
     if ["BANC_TOUCHES", "BANC_PLACE", "BANC_EVENEMENT"].iter().any(|v| std::env::var(v).is_ok()) {
-        app.add_systems(Update, keys.in_set(GameSet::Input).after(keyboard_controls));
+        app.add_systems(Update, keys.in_set(GameSet::Input).after(keyboard_controls).after(simulation::sim_player));
     }
     // BANC_EXPLOSIONS="devant,droite[,s]" : une explosion là toutes les s secondes (3)
     if std::env::var("BANC_EXPLOSIONS").is_ok() {
@@ -600,21 +600,23 @@ fn lay_mine(mut playing: Local<f32>, time: Res<Time>, state: Res<State<AppState>
     net.mines.push(MineObj { id: 900_000, pos, owner: 0 });
 }
 
-/// BANC_FOULE=1 : ce que la foule du Colisée fait entendre
+/// BANC_FOULE=1 : ce que la foule du Colisée (ou la mer du lagon) fait entendre
 fn crowd_log(
     real: Res<Time<Real>>,
     roar: Res<crate::world::scenery::colosseum::Roar>,
     music: Query<&AudioSink, With<RaceMusic>>,
     crowd: Query<(&crate::world::scenery::colosseum::CrowdNoise, &AudioSink)>,
+    sea: Query<&AudioSink, With<crate::world::scenery::lagoon::SeaNoise>>,
     mut next: Local<f32>,
 ) {
     if real.elapsed_secs() < *next {
         return;
     }
     *next = real.elapsed_secs() + 0.5;
+    let sea: f32 = sea.iter().map(|s| s.volume()).sum();
     let of = |ola: bool| crowd.iter().filter(|c| c.0.0 == ola).map(|c| c.1.volume()).sum::<f32>();
     let music: f32 = music.iter().map(|s| s.volume()).sum();
-    println!("FOULE t={:.1} cris={:.2} musique={music:.4} grondement={:.4} ola={:.4}", real.elapsed_secs(), roar.0, of(false), of(true));
+    println!("FOULE t={:.1} cris={:.2} musique={music:.4} grondement={:.4} ola={:.4} mer={sea:.4}", real.elapsed_secs(), roar.0, of(false), of(true));
 }
 
 /// BANC_HUD=1 : de quoi voir tout le HUD (roquette choisie, chat, éliminations)

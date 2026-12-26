@@ -27,6 +27,7 @@ fn race_music_file() -> &'static str {
         Theme::Moon => "sounds/musique_lune.ogg",
         Theme::Attic => "sounds/musique_grenier.ogg",
         Theme::Colosseum => "sounds/musique_colisee.ogg",
+        Theme::Lagoon => "sounds/musique_lagon.ogg",
         Theme::None => "sounds/musique_course.ogg",
     }
 }
@@ -76,7 +77,11 @@ pub(crate) fn ambience_audio(
     let wanted = race_music_file();
     let changing = race_music.iter().any(|(_, m, _)| m.0 != wanted);
     // (Colisée : plus forte, mais couverte par la foule pendant une ola)
-    let music_volume = if theme() == Theme::Colosseum { (RACE_MUSIC.get() * COLISEE_MUSIC.get()).min(1.0) * (1.0 - 0.9 * roar.0) } else { RACE_MUSIC.get() };
+    let music_volume = match theme() {
+        Theme::Colosseum => (RACE_MUSIC.get() * COLISEE_MUSIC.get()).min(1.0) * (1.0 - 0.9 * roar.0),
+        Theme::Lagoon => (RACE_MUSIC.get() * LAGOON_MUSIC.get()).min(1.0),
+        _ => RACE_MUSIC.get(),
+    };
     let targets = [
         if playing { 0.0 } else { 0.4 },
         // (changement de décor : l'ancienne musique s'éteint d'abord)

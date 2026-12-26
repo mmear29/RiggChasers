@@ -1,4 +1,4 @@
-// Dessine les ciels « lune », « grenier » et « colisee », au même format que ciels.c et
+// Dessine les ciels « lune », « grenier », « colisee » et « lagon », au même format que ciels.c et
 // ciels3d.c : un cube de 6 faces empilées (+X -X +Y -Y +Z -Z), l'astre peint à
 // l'azimut 0, tout en gros pixels.
 //
@@ -230,6 +230,84 @@ fn colisee(d: V) -> V {
     c
 }
 
+/// Lagon : azur profond, gros cumulus blancs au ras de la mer, îles hautes au
+/// loin. Sous l'horizon : la couleur de la mer du décor (`lagon.wgsl`, `HAZE`)
+fn lagon(d: V) -> V {
+    let sun = dirp(0.0, 50.0);
+    let (az, el) = azel(d);
+    let haze = rgb(0x9fdcec);
+    if d[1] < -0.0005 { return mix(haze, rgb(0x2a9fc4), ss(0.0, 6.0, -el)); }
+    let band = (el / 1.2).floor() * 1.2;
+    let mut c = mix(haze, rgb(0x55b9ea), ss(0.0, 17.0, band));
+    c = mix(c, rgb(0x1a78d6), ss(12.0, 48.0, band));
+    c = mix(c, rgb(0x0d52b4), ss(45.0, 88.0, band));
+    let g = dot(d, sun).min(1.0).acos().to_degrees();
+    c = add(c, mul(rgb(0xfff2c8), 0.50 * (-g / 8.0).exp()));
+    if disque(d, sun, 4.0, 7.0).is_some_and(|(i, j)| i * i + j * j < 1.05) { return rgb(0xfffdf0); }
+    let far = |a: f32| (az - a + 540.0).rem_euclid(360.0) - 180.0;
+    // voiles légers, très haut
+    if d[1] > 0.12 {
+        let h = 1.0 / (d[1] + 0.10);
+        let q = |v: f32| (v * h / 0.04).floor() * 0.04;
+        let n = fbm([q(d[0]) * 0.55 + 3.0, q(d[2]) * 2.6 + 8.0, 6.0], 5);
+        c = mix(c, rgb(0xffffff), ss(0.56, 0.78, n) * 0.55 * ss(0.12, 0.35, d[1]));
+    }
+    // cumulus : des tas de boules à base plate, du plus lointain au plus proche
+    for (k, (base, cells, big)) in [(2.2_f32, 26, 5.0_f32), (4.6, 15, 8.5), (10.0, 9, 11.0)].into_iter().enumerate() {
+        let k = k as i32;
+        let cells: i32 = cells;
+        let step = [0.35, 0.5, 0.7][k as usize];
+        let (a, e) = (((az / step).floor() + 0.5) * step, ((el / step).floor() + 0.5) * step);
+        if e < base || e > base + big * 1.7 { continue; }
+        let wide = 360.0 / cells as f32;
+        let mut best: Option<(f32, f32)> = None;
+        for n in -1..=cells {
+            let r = |s: i32| rnd(n.rem_euclid(cells), s, 900 + k);
+            if r(0) > 0.72 { continue; }
+            let mid = -180.0 + (n as f32 + 0.2 + 0.6 * r(1)) * wide;
+            let size = big * (0.45 + 0.65 * r(2));
+            for b in 0..11 {
+                let t = |s: i32| rnd(n.rem_euclid(cells) * 31 + b, s, 950 + k);
+                let off = (t(1) - 0.5) * 2.0;
+                let (x, y) = (off * size * 1.25, t(2) * size * 0.75 * (1.0 - off * off));
+                let rad = size * (0.26 + 0.24 * t(3)) * (1.15 - 0.5 * off.abs());
+                let (u, v) = (((a - mid + 540.0).rem_euclid(360.0) - 180.0 - x) / rad, (e - base - y) / rad);
+                let r2 = u * u + v * v;
+                if r2 < 1.0 {
+                    // (éclairé par le haut, du côté du soleil)
+                    let side = if far(0.0) > 0.0 { -1.0 } else { 1.0 };
+                    let lit = 0.52 + 0.42 * v + 0.16 * u * side + 0.25 * ((e - base) / size);
+                    let near = r2 - y / size * 0.4;
+                    if best.is_none_or(|b| near < b.0) { best = Some((near, lit)); }
+                }
+            }
+        }
+        if let Some((_, lit)) = best {
+            let lit = (lit.clamp(0.0, 1.0) * 5.0).floor() / 5.0;
+            let cloud = mix(rgb(0x9cc3e0), rgb(0xffffff), ss(0.05, 0.75, lit));
+            c = mix(c, cloud, [0.80, 0.93, 0.97][k as usize]);
+        }
+    }
+    // îles hautes, bleuies par la distance, et leurs palmiers
+    let step = 0.3;
+    let (a, e) = ((az / step).floor() * step, (el / step).floor() * step);
+    for (at, w, h, peak, fade) in [(-128.0_f32, 15.0_f32, 7.5_f32, 0.28_f32, 0.52_f32), (-104.0, 7.0, 3.0, 0.0, 0.62), (74.0, 11.0, 5.2, -0.3, 0.56), (38.0, 5.0, 1.6, 0.1, 0.70), (152.0, 12.0, 4.4, 0.35, 0.60)] {
+        let q = (a - at + 540.0).rem_euclid(360.0) - 180.0;
+        let u = q / w;
+        if u.abs() >= 1.0 { continue; }
+        // deux flancs doux et un piton
+        let slope = (1.0 - u.abs()).powf(1.5) * 0.62 + 0.52 * (1.0 - ((u - peak) / 0.22).abs()).max(0.0).powf(0.7);
+        let top = ((h * (slope + 0.16 * (noise(a * 0.9, at, 3.0) - 0.5))) / step).floor() * step;
+        if e < top {
+            let rock = ss(0.55, 0.85, e / h);
+            let light = 0.80 + 0.36 * noise(a * 1.1 + e * 0.5, e * 0.9, at) + if top - e <= step { 0.08 } else { 0.0 };
+            let land = mul(mix(rgb(0x3f9a58), rgb(0x6f8f7a), rock), light);
+            c = mix(if e < step { rgb(0xf3e3b5) } else { land }, haze, fade * ss(9.0, 0.0, e).max(0.72));
+        }
+    }
+    c
+}
+
 fn png(path: &str, w: usize, h: usize, px: &[u8]) {
     let mut table = [0u32; 256];
     for (n, t) in table.iter_mut().enumerate() { let mut c = n as u32; for _ in 0..8 { c = if c & 1 != 0 { 0xEDB88320 ^ (c >> 1) } else { c >> 1 }; } *t = c; }
@@ -253,7 +331,7 @@ fn png(path: &str, w: usize, h: usize, px: &[u8]) {
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let shade: fn(V) -> V = match a[1].as_str() { "lune" => lune, "colisee" => colisee, _ => grenier };
+    let shade: fn(V) -> V = match a[1].as_str() { "lune" => lune, "colisee" => colisee, "lagon" => lagon, _ => grenier };
     let cube = a[2] == "cube";
     let w: usize = a[3].parse().unwrap();
     let h = if cube { w * 6 } else { a[4].parse().unwrap() };
