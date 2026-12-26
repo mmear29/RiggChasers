@@ -600,13 +600,15 @@ fn lay_mine(mut playing: Local<f32>, time: Res<Time>, state: Res<State<AppState>
     net.mines.push(MineObj { id: 900_000, pos, owner: 0 });
 }
 
-/// BANC_FOULE=1 : ce que la foule du Colisée (ou la mer du lagon) fait entendre
+/// BANC_FOULE=1 : ce que la foule du Colisée (ou la mer du lagon, ou la guerre) fait entendre
 fn crowd_log(
     real: Res<Time<Real>>,
     roar: Res<crate::world::scenery::colosseum::Roar>,
     music: Query<&AudioSink, With<RaceMusic>>,
     crowd: Query<(&crate::world::scenery::colosseum::CrowdNoise, &AudioSink)>,
     sea: Query<&AudioSink, With<crate::world::scenery::lagoon::SeaNoise>>,
+    war: Query<(&crate::world::scenery::war::WarNoise, &AudioSink)>,
+    (tanks, choppers): (Query<&crate::world::scenery::war::Tank>, Query<&crate::world::scenery::war::Chopper>),
     mut next: Local<f32>,
 ) {
     if real.elapsed_secs() < *next {
@@ -617,6 +619,10 @@ fn crowd_log(
     let of = |ola: bool| crowd.iter().filter(|c| c.0.0 == ola).map(|c| c.1.volume()).sum::<f32>();
     let music: f32 = music.iter().map(|s| s.volume()).sum();
     println!("FOULE t={:.1} cris={:.2} musique={music:.4} grondement={:.4} ola={:.4} mer={sea:.4}", real.elapsed_secs(), roar.0, of(false), of(true));
+    if !war.is_empty() {
+        let of = |n: usize| war.iter().filter(|w| w.0.0 == n).map(|w| w.1.volume()).sum::<f32>();
+        println!("GUERRE front={:.4} helico={:.4} chars={} sur {}, helicopteres={} sur {}", of(0), of(1), tanks.iter().filter(|t| t.alive()).count(), tanks.iter().len(), choppers.iter().filter(|c| c.alive()).count(), choppers.iter().len());
+    }
 }
 
 /// BANC_HUD=1 : de quoi voir tout le HUD (roquette choisie, chat, éliminations)

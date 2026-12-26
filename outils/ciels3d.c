@@ -9,6 +9,13 @@
 //   ciels3d apo|volcan|alien cube 1280 sortie.bmp                    le ciel
 //   ciels3d nom vue 560 210 azimut hauteur champ sortie.bmp      une vignette
 //   ciels3d nom pano 1800 330 60 -6 sortie.bmp            tout le tour (essai)
+//   ciels3d volcan lave 1280 sortie.bmp      la carte de sa lave (skies/volcan_lave.png) :
+//       rouge = matière (255 et 200 coulée, 140 veine, 90 lac), vert = hauteur
+//       (une case = 1,6), bleu = lueur autour ; animée par shaders/ciel_lave.wgsl
+//   ciels3d apo feux 1280 sortie.bmp         ses incendies (skies/apocalypse_feux.png) :
+//       rouge = distance (cases ; 255 : le ciel), vert = fenêtre en feu, bleu =
+//       lueur des feux. Écrit aussi la liste des foyers, à recopier dans
+//       world/scenery/war_sky.rs ; animée par shaders/ciel_guerre.wgsl
 //
 // Hauteur de l'astre (`sun_el`) : la même que `elevation` dans world/sky.rs.
 #include <math.h>
@@ -52,7 +59,7 @@ static int sky; static V sun; static float sun_el;
 #define H 150
 #define C 13.f
 #define MID (N/2)
-static unsigned char *vox;
+static unsigned char *vox, *coule;
 #define VX(i,k,j) vox[((size_t)(k)*N+(j))*N+(i)]
 static void put(int i,int k,int j,int m){ if(i<0||j<0||k<0||i>=N||j>=N||k>=H) return; float x=i-MID,z=j-MID; if(x*x+z*z>216*216||x*x+z*z<22*22) return; VX(i,k,j)=m; }
 static int get(int i,int k,int j){ return i<0||j<0||k<0||i>=N||j>=N||k>=H?0:VX(i,k,j); }
@@ -64,8 +71,8 @@ static float RR(float a,float b){ return a+(b-a)*R(); }
 enum { M_=0, BETON, BETON2, ROUILLE, GRAVAT, FUMEE, FEU, MOUSSE, BASALTE, LAVE, LAVE2, CROUTE, CERAM, INDIGO, TEAL, CYAN, MAGENTA, OR, ROCHE, NUAGE, VERRE, HERBE };
 static int emis(int m){ return m==FEU||m==LAVE||m==LAVE2||m==CYAN||m==MAGENTA||m==OR; }
 static V mcol(int m){ switch(m){
- case BETON: return rgb(0x8c8273); case BETON2: return rgb(0x6f675f); case ROUILLE: return rgb(0x8f4a2a); case GRAVAT: return rgb(0x75644f);
- case FUMEE: return rgb(0x39322f); case FEU: return rgb(0xff9a35); case MOUSSE: return rgb(0x5f6b3a);
+ case BETON: return rgb(0x8a7f70); case BETON2: return rgb(0x625a51); case ROUILLE: return rgb(0x66412f); case GRAVAT: return rgb(0x5c4c3b);
+ case FUMEE: return rgb(0x39322f); case FEU: return rgb(0xff9a35); case MOUSSE: return rgb(0x57503c);
  case BASALTE: return rgb(0x4b3c42); case LAVE: return rgb(0xffb636); case LAVE2: return rgb(0xff5a1c); case CROUTE: return rgb(0x33262b);
  case CERAM: return rgb(0xc9bdec); case INDIGO: return rgb(0x4b3f92); case TEAL: return rgb(0x3d8fa6); case CYAN: return rgb(0x6ffff0);
  case MAGENTA: return rgb(0xff62d2); case OR: return rgb(0xffe07a); case ROCHE: return rgb(0x6a4f86); case NUAGE: return rgb(0xe6b9e6);
@@ -82,17 +89,24 @@ static void ruine(int ci,int cj,int w,int d,int h,float dmg,float lean,int id){
     int pot=per&&((abs(a)==w&&abs(b)==d)||(abs(a)==w?(b+d)%3==0:(a+w)%3==0)); float ht=top+dmg*13*rnd(a+id,5,b);
     if(k>top){ if(pot&&k<ht) put(x,k,z,ROUILLE); else if(per&&k%4==0&&k<top+dmg*6) put(x,k,z,ROUILLE); continue; }
     if(!per&&!floor_) continue;
-    if(per&&!pot&&!floor_&&fbm(x*.21f+id,k*.19f,z*.21f,3)>.60f) continue;
+    if(per&&!pot&&!floor_&&fbm(x*.21f+id,k*.19f,z*.21f,3)>.545f) continue;
     put(x,k,z,k<3&&rnd(x,k,z)<.35f?MOUSSE:(floor_&&per?BETON2:m));
   }
 }
-static void fumee(float az,float r,int hmax,float r0){
-  int ci,cj; pol(az,r,&ci,&cj); float tx=cosf(az*DEG),tz=sinf(az*DEG);
-  for(int k=1;k<hmax;k++){ float q=(float)k/hmax, rad=r0+q*q*13+3*(noise(k*.16f,az,1)-.5f), off=q*q*46;
-    float cx=ci-tx*off+3*(noise(k*.12f,az,5)-.5f)*2, cz=cj-tz*off;
-    for(int a=-20;a<=20;a++) for(int b=-20;b<=20;b++) if(a*a+b*b<rad*rad*(.55f+.9f*noise((cx+a)*.3f,k*.3f,(cz+b)*.3f))) put(cx+a,k,cz+b,FUMEE); }
-  for(int a=-3;a<=3;a++) for(int b=-3;b<=3;b++) for(int k=0;k<4;k++) if(rnd(a,k,b+ci)<.6f-.12f*k) put(ci+a,k,cj+b,FEU);
-}
+// Les foyers : un par part de tour, au sommet d'un immeuble qu'on voit bien
+#define FEUX 16
+static struct { int i,k,j; float az,r; } feu[FEUX]; static int nfeu;
+static int sommet(int i,int j){ int k=H-1; while(k>0&&!get(i,k,j)) k--; return k; }
+static void foyers(void){
+  for(int n=0;n<FEUX;n++){ float best=-1; int bi=0,bj=0,bk=0; float ba=0,br=0;
+    for(int t=0;t<260;t++){ float az=-180+(n+.15f+.7f*RR(0,1))*360.f/FEUX, r=RR(70,185); int i,j; if(az>-28&&az<-1) continue; /* la grande roue */ pol(az,r,&i,&j); int k=sommet(i,j); if(k<9||k>52) continue;
+      int m=get(i,k,j); if(m!=BETON&&m!=BETON2&&m!=ROUILLE) continue;
+      int cache=0; for(float q=36;q<r-6;q+=1){ int a,b; pol(az,q,&a,&b); if(sommet(a,b)*r/q>k+2) cache=1; } if(cache) continue;
+      // (haut dans l'image, sans être toujours les mêmes tours)
+      float note=k/r*(.6f+.8f*R()); if(note>best){ best=note; bi=i;bj=j;bk=k;ba=az;br=r; } }
+    if(best>0){ feu[nfeu].i=bi; feu[nfeu].k=bk; feu[nfeu].j=bj; feu[nfeu].az=ba; feu[nfeu].r=br; nfeu++; } } }
+// force des feux reçue en un point (0 à 1), et part de feu de cette fenêtre
+static float chauffe(float x,float y,float z,float porte){ float s=0; for(int n=0;n<nfeu;n++){ float a=x-feu[n].i,b=(y-feu[n].k)*.75f,c=z-feu[n].j; s+=expf(-(a*a+b*b+c*c)/(porte*porte)); } return cl(s); }
 static void build_apo(void){
   for(int j=0;j<N;j++) for(int i=0;i<N;i++){ float x=i-MID,z=j-MID,r=sqrtf(x*x+z*z); if(r<34) continue;
     int h=(int)((fbm(i*.06f,2,j*.06f,4)-.44f)*17*ss(34,80,r)+ss(150,210,r)*fbm(i*.03f,9,j*.03f,3)*16); for(int k=0;k<h;k++) put(i,k,j,rnd(i,k,j)<.08f?ROUILLE:rnd(i,k,j)<.16f?MOUSSE:GRAVAT); }
@@ -115,7 +129,7 @@ static void build_apo(void){
     for(int s=0;s<10;s++){ if(s==1||s==2) continue; float t=s*.62832f; for(float u=0;u<15;u+=.5f) put(i+roundf(tx*cosf(t)*u),18+roundf(sinf(t)*u),j+roundf(tz*cosf(t)*u),BETON2);
       for(int k=0;k<2;k++) put(i+roundf(tx*cosf(t)*17),17+roundf(sinf(t)*16)-k,j+roundf(tz*cosf(t)*17),s%2?FEU*0+MOUSSE:ROUILLE); }
     for(int k=0;k<18;k++) for(int s=-1;s<=1;s+=2) put(i+roundf(tx*s*(18-k)*.45f),k,j+roundf(tz*s*(18-k)*.45f),BETON2); }
-  fumee(-52,170,120,3); fumee(84,150,105,2.5f); fumee(150,175,125,3.5f); fumee(-160,140,90,2);
+  foyers();
 }
 // ───────── volcan ─────────
 static const float chute[9][3]={{-24,5.5f,1},{17,3.2f,.8f},{58,7,1},{83,2.5f,.7f},{128,5,1},{171,3.5f,.9f},{-142,7.5f,1},{-98,3,.75f},{-62,4,1}};
@@ -129,7 +143,7 @@ static void build_volcan(void){
     if(s<=0){ // lac de lave et croûte
       float n=fbm(i*.07f,5,j*.07f,3); if(r>40) put(i,0,j,n>.56f?CROUTE:n>.5f?LAVE2:LAVE); if(n>.64f) put(i,1,j,CROUTE); if(n>.7f) put(i,2,j,CROUTE); continue; }
     for(int k=0;k<h;k++){ int m=BASALTE; float n=fbm(i*.055f,k*.05f,j*.055f,3); if(fabsf(n-.5f)<.011f&&fbm(i*.03f,k*.03f+9,j*.03f,2)>.5f) m=LAVE2; else if((k/5+(int)(noise(i*.05f,1,j*.05f)*4))%3==0) m=CROUTE;
-      for(int c=0;c<9;c++) if(k<rim*chute[c][2]+4){ float d=az-chute[c][0]-3.2f*(noise(k*.07f,c*9,2)-.5f)*2; if(d>180)d-=360; if(d<-180)d+=360; d=fabsf(d)*DEG*r; float w=chute[c][1]*(.62f+.9f*noise(k*.13f,c*5,8)+.9f*(k<7?(7-k)/7.f:0)); if(d<w) m=d<w*.55f?LAVE:LAVE2; }
+      for(int c=0;c<9;c++) if(k<rim*chute[c][2]+4){ float d=az-chute[c][0]-3.2f*(noise(k*.07f,c*9,2)-.5f)*2; if(d>180)d-=360; if(d<-180)d+=360; d=fabsf(d)*DEG*r; float w=chute[c][1]*(.62f+.9f*noise(k*.13f,c*5,8)+.9f*(k<7?(7-k)/7.f:0)); if(d<w){ m=d<w*.55f?LAVE:LAVE2; if(k<H) coule[((size_t)k*N+j)*N+i]=1; } }
       put(i,k,j,m); } }
   // aiguilles d'orgues basaltiques
   for(int n=0;n<34;n++){ float az=n<8?-150+n*43+RR(-9,9):RR(-180,180),r=n<8?RR(52,72):RR(75,118); int ci,cj; pol(az,r,&ci,&cj); int nb=3+R()*9; float hh=RR(6,n%4==0?34:20);
@@ -249,17 +263,56 @@ static V monde(V d,V back){ float x=MID+.513f,y=.25f,z=MID+.517f; int i=x,k=0,j=
         if(ax!=1){ float u=(ax==0?hz:hx)*2,q=hy*2,fu=u-floorf(u),fq=q-floorf(q); int in=fu>.2f&&fu<.8f&&fq>.2f&&fq<.8f;
           if((m==BETON||m==BETON2)&&k>0&&k%4&&in&&rnd((int)u,(int)q,ax)<.72f) c=mul(c,.45f);
           if((m==CERAM||m==INDIGO||m==TEAL)&&in&&rnd((int)u,(int)q,ax+5)<(m==INDIGO?.3f:.16f)){ c=rnd((int)u,(int)q,9)<.7f?rgb(0xa8fff2):rgb(0xffe3a0); li=v(1,1,1); } }
-        c=mul(c,1+w*(m==BASALTE||m==CROUTE||m==GRAVAT?.22f:.10f)); c=v(c.x*li.x,c.y*li.y,c.z*li.z); c=mul(c,sky==ALIEN?1.0f:sky==APO?1.12f:1.15f); }
-      float far_=(sky==APO?1900:sky==VOLCAN?4300:3300)*(e?1.5f:1); if(m==NUAGE) far_*=.8f; if(m==FUMEE) far_*=2.6f;
+        if(sky==APO){ // suie des incendies, traînées sombres, poussière claire en bas
+          float s=ss(.50f,.72f,fbm(i*.09f,k*.05f,j*.09f,3)); c=mul(c,1-.42f*s-.30f*chauffe(hx,hy-4,hz,13)); c=mix(c,rgb(0x8a6f50),.45f*ss(14,0,k)); }
+        c=mul(c,1+w*(m==BASALTE||m==CROUTE||m==GRAVAT?.22f:.10f)); c=v(c.x*li.x,c.y*li.y,c.z*li.z); c=mul(c,sky==ALIEN?1.0f:sky==APO?1.02f:1.15f); }
+      float far_=(sky==APO?2100:sky==VOLCAN?4300:3300)*(e?1.5f:1); if(m==NUAGE) far_*=.8f; if(m==FUMEE) far_*=2.6f;
       return mix(hor,c,expf(-powf(r/far_,1.6f))); }
     if(tx<ty&&tx<tz){t=tx;tx+=ix;i+=si;ax=0;} else if(ty<tz){t=ty;ty+=iy;k+=sk;ax=1;} else {t=tz;tz+=iz;j+=sj;ax=2;} }
   return back; }
 static V shade(V d){ V sol=sky==APO?rgb(0x7c6547):sky==VOLCAN?rgb(0x3a2a2e):rgb(0x6d62b0); if(d.y<0&&d.y<-.0005f) return sol; V c=clouds(d,backdrop(d)); c=monde(d,c);
   if(sky==VOLCAN){ float b; for(int k=0;k<2;k++) if(grains(d,k?54:34,.10f,700+k*300,&b)) c=mix(c,b<.5f?rgb(0xff7a2a):rgb(0xffcf6a),(.5f+.5f*b)*(1-ss(.25f,.8f,d.y))); }
   return c; }
+// ───────── la carte des incendies ─────────
+static void feux(V d,unsigned char*c){ float x=MID+.513f,y=.25f,z=MID+.517f; int i=x,k=0,j=z,ax=0,si=d.x>0?1:-1,sk=d.y>0?1:-1,sj=d.z>0?1:-1;
+  float ix=fabsf(1/(d.x+1e-9f)),iy=fabsf(1/(d.y+1e-9f)),iz=fabsf(1/(d.z+1e-9f)),tx=(d.x>0?i+1-x:x-i)*ix,ty=(d.y>0?1-y:y)*iy,tz=(d.z>0?j+1-z:z-j)*iz,t=0;
+  c[0]=255; c[1]=c[2]=0; if(d.y<-.0005f){ c[0]=0; return; }
+  while(i>=0&&j>=0&&k>=0&&i<N&&j<N&&k<H){ int m=VX(i,k,j); if(m){ float hx=x+d.x*t,hy=y+d.y*t,hz=z+d.z*t; c[0]=(unsigned char)fminf(250,t*hypotf(d.x,d.z)); c[2]=(unsigned char)(255*chauffe(hx,hy,hz,15));
+      if(ax!=1&&(m==BETON||m==BETON2)&&k>0&&k%4){ float u=(ax==0?hz:hx)*2,q=hy*2,fu=u-floorf(u),fq=q-floorf(q),h=chauffe(hx,hy,hz,11); if(fu>.2f&&fu<.8f&&fq>.2f&&fq<.8f&&rnd((int)u,(int)q,ax+31)<h*1.3f) c[1]=(unsigned char)(90+165*rnd((int)u,(int)q,ax+37)); }
+      return; }
+    if(tx<ty&&tx<tz){t=tx;tx+=ix;i+=si;ax=0;} else if(ty<tz){t=ty;ty+=iy;k+=sk;ax=1;} else {t=tz;tz+=iz;j+=sj;ax=2;} } }
+static V dcube(int f,float p,float q);
+static void carte_feux(int W,unsigned char*o){ int y;
+  #pragma omp parallel for schedule(dynamic,8)
+  for(y=0;y<W*6;y++) for(int x=0;x<W;x++){ int f=y/W; feux(dcube(f,2*(x+.5f)/W-1,2*(y-f*W+.5f)/W-1),o+3*((size_t)y*W+x)); }
+  for(int n=0;n<nfeu;n++) printf("    (%.0f.0, %.0f.0, %d.0),\n",feu[n].az,feu[n].r,feu[n].k); }
+// ───────── la carte de la lave ─────────
+// Première case touchée : 0 rien, sinon la matière ; `up` : hauteur (cases)
+static int lave(V d,float*up){ float x=MID+.513f,y=.25f,z=MID+.517f; int i=x,k=0,j=z,si=d.x>0?1:-1,sk=d.y>0?1:-1,sj=d.z>0?1:-1;
+  float ix=fabsf(1/(d.x+1e-9f)),iy=fabsf(1/(d.y+1e-9f)),iz=fabsf(1/(d.z+1e-9f)),tx=(d.x>0?i+1-x:x-i)*ix,ty=(d.y>0?1-y:y)*iy,tz=(d.z>0?j+1-z:z-j)*iz,t=0;
+  if(d.y<-.0005f) return 0;
+  while(i>=0&&j>=0&&k>=0&&i<N&&j<N&&k<H){ int m=VX(i,k,j); if(m){ *up=y+d.y*t; if(m!=LAVE&&m!=LAVE2) return 0; if(k==0) return 90; if(coule[((size_t)k*N+j)*N+i]) return m==LAVE?255:200; return 140; }
+    if(tx<ty&&tx<tz){t=tx;tx+=ix;i+=si;} else if(ty<tz){t=ty;ty+=iy;k+=sk;} else {t=tz;tz+=iz;j+=sj;} }
+  return 0; }
+static V dcube(int f,float p,float q){ V c=f==0?v(1,-q,-p):f==1?v(-1,-q,p):f==2?v(p,1,q):f==3?v(p,-1,-q):f==4?v(p,-q,1):v(-p,-q,-1); c.z=-c.z; return norm(c); }
+static void carte(int W,unsigned char*o){ const int G=W/16+1; float*g=calloc((size_t)G*G*6,sizeof(float)); int q;
+  // lueur : part de lave dans un cône autour de chaque direction
+  #pragma omp parallel for schedule(dynamic,2)
+  for(q=0;q<6*G;q++) for(int a=0;a<G;a++){ int f=q/G; V d=dcube(f,2.f*a/(G-1)-1,2.f*(q%G)/(G-1)-1); V r=norm(fabsf(d.y)<.9f?v(-d.z,0,d.x):v(1,0,0)),u=v(d.y*r.z-d.z*r.y,d.z*r.x-d.x*r.z,d.x*r.y-d.y*r.x); float s=0;
+    for(int n=0;n<240;n++){ float an=n*2.39996f,ra=.17f*powf((n+.5f)/240,.8f),h; V e=norm(add(d,add(mul(r,cosf(an)*ra),mul(u,sinf(an)*ra)))); int m=lave(e,&h); s+=m>150?1:m?.35f:0; }
+    g[(size_t)q*G+a]=s/240; }
+  int y;
+  #pragma omp parallel for schedule(dynamic,8)
+  for(y=0;y<W*6;y++) for(int x=0;x<W;x++){ int f=y/W; float h=0,p=2*(x+.5f)/W-1,k=2*(y-f*W+.5f)/W-1; int m=lave(dcube(f,p,k),&h);
+    float gx=(p+1)*.5f*(G-1),gy=(k+1)*.5f*(G-1); int a=gx,b=gy; if(a>G-2)a=G-2; if(b>G-2)b=G-2; gx-=a; gy-=b; float*t=g+((size_t)f*G+b)*G+a;
+    float l=(t[0]*(1-gx)+t[1]*gx)*(1-gy)+(t[G]*(1-gx)+t[G+1]*gx)*gy; unsigned char*c=o+3*((size_t)y*W+x); c[0]=m; c[1]=m?(unsigned char)fminf(255,h*1.6f):0; c[2]=(unsigned char)(255*cl(l*1.6f)); }
+  free(g); }
 static void ecrire(const char*f,unsigned char*o,int W,int Hh){ int st=(W*3+3)&~3; unsigned char h[54]={'B','M'}; *(int*)(h+2)=54+st*Hh;*(int*)(h+10)=54;*(int*)(h+14)=40;*(int*)(h+18)=W;*(int*)(h+22)=-Hh;*(short*)(h+26)=1;*(short*)(h+28)=24; FILE*F=fopen(f,"wb"); fwrite(h,1,54,F); unsigned char*l=calloc(st,1); for(int y=0;y<Hh;y++){ for(int x=0;x<W;x++) for(int c=0;c<3;c++) l[x*3+c]=o[((size_t)y*W+x)*3+2-c]; fwrite(l,1,st,F);} fclose(F); }
 int main(int n,char**a){ sky=!strcmp(a[1],"apo")?APO:!strcmp(a[1],"volcan")?VOLCAN:ALIEN; sun_el=sky==APO?17:sky==VOLCAN?44:31; sun=v(0,sinf(sun_el*DEG),cosf(sun_el*DEG));
-  vox=calloc((size_t)N*N*H,1); if(sky==APO)build_apo(); else if(sky==VOLCAN)build_volcan(); else build_alien(); build_clouds(); glow();
+  vox=calloc((size_t)N*N*H,1); coule=calloc((size_t)N*N*H,1); if(sky==APO)build_apo(); else if(sky==VOLCAN)build_volcan(); else build_alien();
+  if(a[2][0]=='l'){ int W=atoi(a[3]); unsigned char*o=malloc((size_t)W*W*18); carte(W,o); ecrire(a[n-1],o,W,W*6); return 0; }
+  if(a[2][0]=='f'){ int W=atoi(a[3]); unsigned char*o=malloc((size_t)W*W*18); carte_feux(W,o); ecrire(a[n-1],o,W,W*6); return 0; }
+  build_clouds(); glow();
   int mode=a[2][0],W=atoi(a[3]),Hh=mode=='c'?W*6:atoi(a[4]); const int AA=3; float A=n>5?atof(a[5]):0,B=n>6?atof(a[6]):0,F=n>7?atof(a[7]):0; unsigned char*o=malloc((size_t)W*Hh*3); int y;
   V fw=dirp(A,B),ri=v(-cosf(A*DEG),0,-sinf(A*DEG)),up=v(sinf(A*DEG)*sinf(B*DEG),cosf(B*DEG),-cosf(A*DEG)*sinf(B*DEG)); float tf=tanf(F*DEG/2);
   #pragma omp parallel for schedule(dynamic,4)

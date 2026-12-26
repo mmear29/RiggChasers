@@ -271,6 +271,7 @@ CHORDS = {
     "Am": "A C E", "F": "F A C", "C": "C E G", "G": "G B D", "Dm": "D F A", "Em": "E G B", "E": "E G# B",
     "Dmaj": "D F# A C#", "E/D": "D E G# B", "Bm": "B D F# A", "Gmaj": "G B D F#", "A": "A C# E", "D": "D F# A",
     "Bb": "A# D F", "Gm": "G A# D", "G7": "G B D F", "A7": "A C# E G", "D7": "D F# A C",
+    "Eb": "D# G A#", "Cm": "C D# G",
 }
 
 
@@ -909,6 +910,195 @@ def vagues():
     save("vagues", (x / np.abs(x).max() * 0.8))
 
 
+# ───────────── la guerre ─────────────
+
+def tambour(g=1.0, d=0.22):
+    """Caisse claire de défilé : peau tendue et timbre"""
+    t = tt(d)
+    x = filt(noise(d), 9000, 1500) * np.exp(-t * 19) * 0.8 + filt(noise(d), 1500, 250) * np.exp(-t * 34) * 0.5
+    return (x + np.sin(2 * np.pi * (205 + 60 * np.exp(-t * 80)) * t) * np.exp(-t * 32) * 0.55) * g
+
+
+def roulement(d):
+    """Roulement de caisse claire, qui enfle"""
+    x = np.zeros(int((d + 0.25) * SR))
+    k = 0.0
+    while k < d:
+        y = tambour(0.22 + 0.78 * (k / d) ** 1.6, 0.13)
+        i = int(k * SR)
+        x[i:i + len(y)] += y
+        k += rng.uniform(0.028, 0.036)
+    return x
+
+
+def guerre():
+    """Champ de bataille : marche patriotique. Tambours de défilé, cors et
+    trompettes, chœur d'hommes, puis l'hymne en majeur. Sol mineur, 104."""
+    s = Song(104, 52)
+    dark = ["Gm", "Gm", "Cm", "D7", "Gm", "Bb", "Eb", "D7"]
+    bright = ["Bb", "Bb", "Eb", "F", "Eb", "Bb", "F", "Bb"]
+    parts = (  # (partie, accords, demi-tons en plus)
+        ("veille", ["Gm", "Gm", "Eb", "D7"], 0),                       # 0-3
+        ("marche", dark, 0),                                          # 4-11
+        ("assaut", dark, 0),                                          # 12-19
+        ("hymne", bright, 0),                                         # 20-27
+        ("memoire", ["Gm", "Bb", "F", "Gm", "Eb", "Cm", "F", "F"], 0),  # 28-35
+        ("hymne", bright, 0),                                         # 36-43
+        ("gloire", bright[:-1] + ["D7"], 2),                          # 44-51
+    )
+    # frappes du tambour (en doubles croches : force)
+    step = {0: 1.0, 2: 0.35, 3: 0.40, 4: 0.85, 6: 0.35, 7: 0.40, 8: 1.0, 10: 0.45, 11: 0.35, 12: 0.85, 13: 0.40, 14: 0.55, 15: 0.45}
+    bar, starts = 0, []
+    for name, chords, up in parts:
+        starts.append((name, bar * 4, up))
+        big = name in ("hymne", "gloire")
+        calm = name in ("veille", "memoire")
+        for n_, ch in enumerate(chords):
+            at = bar * 4
+            if name == "gloire" and ch == "D7":  # (ramène au début : sol mineur)
+                up = 0
+            root = 31 + (NAMES[CHORDS[ch].split()[0][0]] + (1 if "#" in CHORDS[ch].split()[0] else 0) - 7) % 12 + up
+            tones = [n + up for n in voicing(ch, 55)]
+            for n in tones:
+                s.put(pad(hz(n), 4 * s.beat, 1500 if big else 950, 0.3, 0.8), at, 0.34 if big else 0.30, wet=0.45)
+            # basses : une-deux, une-deux
+            for b in range(4):
+                n = root + (0 if b % 2 == 0 else 7 if root < 38 else -5)
+                if not calm:
+                    s.put(tuba(hz(n), 0.6 * s.beat), at + b, 0.62, -0.1, 0.12)
+                    s.put(strings_bass(hz(n), 0.5 * s.beat, 420), at + b, 0.36, 0.1, 0.06)
+            if calm:
+                s.put(tuba(hz(root), 3.8 * s.beat), at, 0.42, 0, 0.3)
+            # tambours
+            soft = 0.30 if name == "veille" else 0.24 if name == "memoire" else 0.52 if name == "marche" else 0.62
+            for k, g in step.items():
+                s.put(tambour(g * rng.uniform(0.9, 1.05)), at + k / 4, soft, 0.18, 0.22)
+            if n_ % 4 == 3:
+                s.put(roulement(1.9 * s.beat), at + 2, soft * 0.9, -0.15, 0.25)
+            for b in ((0, 2) if not calm else (0,)):
+                s.put(taiko(58, 1.0), at + b, 0.62 if not calm else 0.42, 0, 0.35)
+                s.put(timbale(hz(root + 12), 1.2), at + b, 0.45 if not calm else 0.3, -0.25, 0.35)
+            if big or name == "assaut":
+                for b in (1, 3):
+                    s.put(timbale(hz(root + 7), 0.8), at + b, 0.26, -0.25, 0.3)
+            if (big and n_ % 4 == 0) or (name == "assaut" and n_ == 0):
+                s.put(cymbale(3.0), at, 0.34, 0.3, 0.5)
+            if big and n_ % 4 == 3:
+                s.put(cymbale(2.0), at + 2, 0.18, -0.3, 0.5)
+            # cordes qui galopent
+            if not calm:
+                run = [root + 12, root + 12, tones[0], tones[1], tones[2], tones[1], tones[0], tones[1]] * 2
+                for k, n in enumerate(run):
+                    s.put(spiccato(hz(n + (12 if big else 0)), 0.25 * s.beat), at + k / 4, 0.34 if k % 4 == 0 else 0.21, 0.4, 0.2)
+            # chœur d'hommes
+            if name in ("assaut", "hymne", "gloire"):
+                for n in tones:
+                    s.put(choir(hz(n), 3.8 * s.beat), at, 0.32 if big else 0.22, 0.4 * np.sin(n), 0.7)
+            if name == "assaut":
+                for b, g in ((0, 1.0), (2, 0.8), (3, 0.6)):
+                    for note, pan in (("G2", -0.3), ("D3", 0.3), ("G3", 0)):
+                        s.put(homme(hz(midi(note)), 0.22), at + b, 0.44 * g, pan, 0.45)
+            bar += 1
+    call = "-:4 D4:3 D4:1 | G4:6 D4:2 | G4:3 A4:1 Bb4:4 | A4:8"
+    theme = ("D4:3 D4:1 G4:2 A4:2 | Bb4:3 A4:1 G4:4 | C5:3 Bb4:1 A4:2 G4:2 | A4:6 D4:2 |"
+             "G4:3 A4:1 Bb4:2 C5:2 | D5:4 Bb4:4 | Eb5:3 D5:1 C5:2 Bb4:2 | A4:4 D5:4")
+    hymn = ("Bb4:3 C5:1 D5:2 Bb4:2 | F5:6 D5:2 | Eb5:3 D5:1 C5:2 G5:2 | F5:8 |"
+            "G5:3 F5:1 Eb5:2 G5:2 | F5:4 D5:2 Bb4:2 | C5:3 D5:1 Eb5:2 A4:2 | Bb4:8")
+    under = ("F4:4 F4:4 | Bb4:6 Bb4:2 | G4:4 G4:2 Bb4:2 | A4:8 | Bb4:4 G4:2 Bb4:2 | Bb4:4 F4:4 | A4:4 A4:2 F4:2 | F4:8")
+    high = "D6:8 | F6:8 | G6:4 Eb6:4 | F6:8 | G6:4 Eb6:4 | D6:8 | C6:4 Eb6:4 | D6:8"
+    grief = "G4:4 Bb4:4 | D5:6 C5:2 | C5:4 A4:4 | G4:8 | Eb5:4 D5:4 | C5:6 Eb5:2 | C5:4 F5:4 | A5:8"
+    last = "|".join(hymn.split("|")[:7])
+    for name, at, up in starts:
+        if name == "veille":
+            s.line(call, trompette, at, 0.36, 0.2, 0.9)
+        elif name == "marche":
+            s.line(theme, cor, at, 0.80, -0.15, 0.4)
+            s.line(theme, cor, at, 0.50, 0.2, 0.4, shift=-12)
+        elif name == "assaut":
+            for v, g, k in ((trompette, 0.52, 0), (cor, 0.66, -12), (trompette, 0.24, -5), (homme, 0.42, -12)):
+                s.line(theme, v, at, g, 0.15 + 0.02 * k, 0.45, shift=k)
+        elif name == "memoire":
+            s.line(grief, trompette, at, 0.40, 0.1, 0.9)
+            s.line("G5:8 | F5:8 | F5:8 | D5:8 | G5:8 | G5:8 | A5:8 | A5:8", choir, at, 0.30, -0.2, 0.9)
+        else:
+            tune = last if name == "gloire" else hymn
+            for v, g, k in ((trompette, 0.60, 0), (cor, 0.66, -12), (homme, 0.50, -12), (choir, 0.36, 0)):
+                s.line(tune, v, at, g, 0.1 + 0.01 * k, 0.5, shift=up + k)
+            s.line("|".join(under.split("|")[:7]) if name == "gloire" else under, trompette, at, 0.34, -0.3, 0.45, shift=up)
+            s.line("|".join(high.split("|")[:7]) if name == "gloire" else high, choir, at, 0.22, 0.2, 0.9, shift=up)
+            if name == "gloire":
+                s.line(last, trompette, at, 0.22, 0.4, 0.6, shift=up + 12)
+                s.line("A4:4 D5:4", trompette, at + 28, 0.52, 0.1, 0.5)
+                s.line("A3:4 D4:4", cor, at + 28, 0.62, -0.1, 0.5)
+    s.finish(2.4, 5600, "musique_guerre", 0.21)
+
+
+def front():
+    """Le front, au loin (boucle) : canonnade, rafales, feux qui crépitent, vent"""
+    n = int(26 * SR)
+    t = np.arange(n) / SR
+    x = 0.16 * filt(rng.standard_normal(n), 380, 60) * (0.75 + 0.25 * np.sin(2 * np.pi * t * 3 / 26))
+
+    def at(y, when, g):
+        x[(int(when * SR) + np.arange(len(y))) % n] += y * g
+
+    for _ in range(17):  # canons au loin : un choc, puis le roulement
+        d = rng.uniform(1.6, 3.0)
+        u = tt(d)
+        far = rng.uniform(0.3, 1.0)
+        y = filt(noise(d), 110 + 160 * far, 28) * np.minimum(u * 60, 1) * np.exp(-u * rng.uniform(1.6, 2.8)) * 4.0
+        at(y + np.sin(2 * np.pi * 42 * u) * np.exp(-u * 6) * 0.7, rng.uniform(0, 26), 0.26 * far)
+    for _ in range(9):  # rafales
+        when, rate, g = rng.uniform(0, 26), rng.uniform(0.075, 0.12), rng.uniform(0.05, 0.13)
+        for k in range(rng.integers(4, 13)):
+            u = tt(0.16)
+            at(filt(noise(0.16), 1700, 260) * np.exp(-u * 42), when + k * rate, g * rng.uniform(0.8, 1.1))
+    for when in rng.uniform(0, 26, 520):  # crépitements
+        u = tt(0.02)
+        at(filt(noise(0.02), 6500, 1300) * np.exp(-u * 260), when, 0.11 * rng.random() ** 2.5)
+    save("front", x / np.abs(x).max() * 0.85)
+
+
+def helico():
+    """Pales d'hélicoptère et turbine (boucle)"""
+    rate, blades = 11.0, 22
+    n = int(blades / rate * SR)
+    t = np.arange(n) / SR
+    x = 0.10 * filt(rng.standard_normal(n), 2600, 400)
+    x += 0.035 * np.sin(2 * np.pi * 700 * t) + 0.02 * np.sin(2 * np.pi * 1130 * t)
+    for k in range(blades):
+        u = tt(0.10)
+        y = np.sin(2 * np.pi * (58 + 50 * np.exp(-u * 60)) * u) * np.exp(-u * 30) + 0.55 * filt(noise(0.10), 900, 120) * np.exp(-u * 45)
+        x[(int(k / rate * SR) + np.arange(len(y))) % n] += y * (1.0 if k % 2 else 0.82)
+    save("helico", x / np.abs(x).max() * 0.8)
+
+
+def canon():
+    """Tir d'un char"""
+    t = tt(1.5)
+    low = np.sin(2 * np.pi * np.cumsum(44 + 130 * np.exp(-t * 26)) / SR) * np.exp(-t * 5)
+    crack = filt(noise(1.5), 5200, 300) * np.exp(-t * 36)
+    tail = filt(noise(1.5), 420, 50) * np.exp(-t * 3.6) * 1.3
+    save("canon", fade(np.tanh(2.4 * (low + crack * 0.9 + tail * 0.6)) * 0.85, 0.3))
+
+
+def dca():
+    """Rafale d'un canon antiaérien : 14 coups en 2 s, puis l'écho"""
+    out = np.zeros(int(2.9 * SR))
+    for k in range(14):
+        t = tt(0.5)
+        low = np.sin(2 * np.pi * np.cumsum(72 + 150 * np.exp(-t * 42)) / SR) * np.exp(-t * 17)
+        crack = filt(noise(0.5), 4200, 500) * np.exp(-t * 48)
+        tail = filt(noise(0.5), 700, 90) * np.exp(-t * 9) * 0.5
+        a = int((0.14 * k + 0.004 * np.sin(k * 5.1) + 0.005) * SR)
+        x = (low + crack * 0.8 + tail) * (0.86 + 0.14 * np.cos(k * 2.3))
+        out[a:a + len(x)] += x[:len(out) - a]
+    echo = np.zeros_like(out)
+    d = int(0.21 * SR)
+    echo[d:] = filt(out, 900, 80)[:-d] * 0.35
+    save("dca", fade(np.tanh(1.8 * (out + echo)) * 0.8, 0.4))
+
+
 # ───────────── bruitages ─────────────
 
 def fade(x, end=0.03):
@@ -996,7 +1186,7 @@ def manche():
     save("manche", fade(x / np.abs(x).max() * 0.7, 0.2))
 
 
-ALL = {f.__name__: f for f in (nuit, volcan, lune, grenier, colisee, lagon, vagues, foule_boucle, foule_ola, foule_clameur, foule_oh, cornu, fleau_choc, fleau_sol, fleau_roule, fleau_lache, plein, patate_tic, patate_passe, manche)}
+ALL = {f.__name__: f for f in (nuit, volcan, lune, grenier, colisee, lagon, vagues, guerre, front, helico, canon, dca, foule_boucle, foule_ola, foule_clameur, foule_oh, cornu, fleau_choc, fleau_sol, fleau_roule, fleau_lache, plein, patate_tic, patate_passe, manche)}
 wanted = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else list(ALL)
 for name in wanted:
     ALL[name]()

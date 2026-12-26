@@ -3,7 +3,9 @@
 //! l'alimentent.
 
 use super::*;
-use bevy::render::render_resource::{AsBindGroup, ShaderRef};
+use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
+use bevy::render::mesh::MeshVertexBufferLayoutRef;
+use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderRef, ShaderType, SpecializedMeshPipelineError, TextureViewDescriptor, TextureViewDimension};
 
 /// Côté d'une case des falaises, et hauteur d'une marche (m)
 const CELL: f32 = 6.0;
@@ -41,6 +43,111 @@ pub(crate) fn update_lava(mut lavas: ResMut<Assets<LavaMaterial>>, mut last: Loc
             m.params = now;
         }
     }
+}
+
+// ───────────────────────── La lave peinte dans le ciel ─────────────────────────
+
+#[derive(Clone, Copy, Debug, PartialEq, ShaderType)]
+struct SkyLava {
+    params: Vec4,
+    turn: Vec4,
+}
+
+/// Les coulées et les veines du panorama, qui se mettent à couler et à luire
+/// (assets/shaders/ciel_lave.wgsl)
+#[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
+pub(crate) struct SkyLavaMaterial {
+    #[uniform(0)]
+    lava: SkyLava,
+    #[texture(1, dimension = "cube")]
+    #[sampler(2)]
+    chart: Handle<Image>,
+}
+
+impl Material for SkyLavaMaterial {
+    fn vertex_shader() -> ShaderRef {
+        "shaders/ciel_lave.wgsl".into()
+    }
+    fn fragment_shader() -> ShaderRef {
+        "shaders/ciel_lave.wgsl".into()
+    }
+    // (la lave remplace le ciel, sa lueur s'y ajoute)
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Premultiplied
+    }
+    // (avant tous les autres effets transparents)
+    fn depth_bias(&self) -> f32 {
+        -200_000.0
+    }
+    fn specialize(_: &MaterialPipeline<Self>, d: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+        d.primitive.cull_mode = None;
+        Ok(())
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct SkyLavaCube;
+
+/// La carte d'un ciel animé (6 faces empilées, comme le panorama), prête à
+/// servir ; None tant qu'elle charge
+pub(super) fn sky_chart(asset_server: &AssetServer, images: &mut Assets<Image>, chart: &mut Option<Handle<Image>>, file: &'static str) -> Option<Handle<Image>> {
+    let handle = chart.get_or_insert_with(|| {
+        asset_server.load_with_settings(file, |s: &mut bevy::image::ImageLoaderSettings| {
+            s.is_srgb = false;
+            s.sampler = ImageSampler::nearest();
+        })
+    });
+    if images.get(&*handle)?.texture_descriptor.array_layer_count() == 1 {
+        let img = images.get_mut(&*handle)?;
+        if img.height() == img.width() * 6 {
+            img.reinterpret_stacked_2d_as_array(6);
+            img.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
+        }
+        return None;
+    }
+    Some(handle.clone())
+}
+
+/// Pose la lave du ciel quand le panorama est celui du volcan
+pub(crate) fn update_sky_lava(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    (mut images, mut meshes, mut mats): (ResMut<Assets<Image>>, ResMut<Assets<Mesh>>, ResMut<Assets<SkyLavaMaterial>>),
+    (screen, ret): (Res<State<AppState>>, Res<SettingsReturn>),
+    cube: Query<(Entity, &MeshMaterial3d<SkyLavaMaterial>), With<SkyLavaCube>>,
+    mut chart: Local<Option<Handle<Image>>>,
+) {
+    let wanted = theme() == Theme::Lava && LAVA_SKY.get() && in_match(screen.get(), &ret);
+    if !wanted {
+        for (e, _) in &cube {
+            commands.entity(e).despawn();
+        }
+        *chart = None;
+        return;
+    }
+    let turn = SUN_AZIMUTH.get().to_radians();
+    let lava = SkyLava {
+        params: Vec4::new(LAVA_SKY_SPEED.get(), LAVA_GLOW.get(), LAVA_SKY_GLOW.get(), SKY_BRIGHTNESS.get()),
+        turn: Vec4::new(turn.cos(), turn.sin(), 0.0, 0.0),
+    };
+    if let Ok((_, m)) = cube.get_single() {
+        if mats.get(&m.0).is_some_and(|m| m.lava != lava) {
+            if let Some(m) = mats.get_mut(&m.0) {
+                m.lava = lava;
+            }
+        }
+        return;
+    }
+    let Some(chart) = sky_chart(&asset_server, &mut images, &mut chart, "skies/volcan_lave.png") else { return };
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::from_length(2.0))),
+        MeshMaterial3d(mats.add(SkyLavaMaterial { lava, chart })),
+        Transform::default(),
+        bevy::pbr::NotShadowCaster,
+        bevy::pbr::NotShadowReceiver,
+        bevy::render::view::NoFrustumCulling,
+        SkyLavaCube,
+    ));
 }
 
 /// Le lac : tout ce qui n'est ni la piste ni sa berge

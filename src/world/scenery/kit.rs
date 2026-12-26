@@ -105,6 +105,8 @@ pub(crate) struct Kit {
     pub(crate) bright: Shape,
     pub(crate) glow: Shape,
     pub(crate) lamps: Vec<Lamp>,
+    /// Ne projette pas d'ombre (tours lointaines qui assombriraient la piste)
+    pub(crate) shadeless: bool,
 }
 
 /// Repère d'un objet : sa place, tournée autour de la verticale
@@ -132,7 +134,7 @@ impl Spot {
 
 impl Kit {
     pub(crate) fn new(center: Vec2) -> Self {
-        Kit { center, lit: (0..SECTORS).map(|_| Shape::default()).collect(), bright: default(), glow: default(), lamps: Vec::new() }
+        Kit { center, lit: (0..SECTORS).map(|_| Shape::default()).collect(), bright: default(), glow: default(), lamps: Vec::new(), shadeless: false }
     }
     pub(crate) fn at(&mut self, p: Vec3) -> &mut Shape {
         let a = (p.x - self.center.x).atan2(p.z - self.center.y) / TAU + 0.5;
@@ -207,6 +209,9 @@ impl Kit {
             }
             let mesh = Mesh3d(w.meshes.add(shape.mesh()));
             let mut e = w.commands.spawn((mesh, Transform::default(), SceneryEntity, CircuitEntity));
+            if self.shadeless {
+                e.insert(bevy::pbr::NotShadowCaster);
+            }
             match k {
                 0..SECTORS => e.insert(MeshMaterial3d(mats.lit.clone())),
                 SECTORS => e.insert((MeshMaterial3d(mats.bright.clone()), bevy::pbr::NotShadowCaster)),

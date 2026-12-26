@@ -28,6 +28,7 @@ fn race_music_file() -> &'static str {
         Theme::Attic => "sounds/musique_grenier.ogg",
         Theme::Colosseum => "sounds/musique_colisee.ogg",
         Theme::Lagoon => "sounds/musique_lagon.ogg",
+        Theme::War => "sounds/musique_guerre.ogg",
         Theme::None => "sounds/musique_course.ogg",
     }
 }
@@ -80,6 +81,7 @@ pub(crate) fn ambience_audio(
     let music_volume = match theme() {
         Theme::Colosseum => (RACE_MUSIC.get() * COLISEE_MUSIC.get()).min(1.0) * (1.0 - 0.9 * roar.0),
         Theme::Lagoon => (RACE_MUSIC.get() * LAGOON_MUSIC.get()).min(1.0),
+        Theme::War => (RACE_MUSIC.get() * WAR_MUSIC.get()).min(1.0),
         _ => RACE_MUSIC.get(),
     };
     let targets = [

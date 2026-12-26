@@ -1,6 +1,7 @@
 //! Décors en vraie 3D autour du circuit, selon son ciel : la ville la nuit
 //! (`city.rs`), le volcan (`lava.rs`), la lune (`moon.rs`), le grenier
-//! (`attic.rs`), le Colisée (`colosseum.rs`) et le lagon (`lagoon.rs`). Les autres ciels gardent l'herbe et le panorama seul.
+//! (`attic.rs`), le Colisée (`colosseum.rs`), le lagon (`lagoon.rs`) et le champ
+//! de bataille (`war.rs`). Les autres ciels gardent l'herbe et le panorama seul.
 //!
 //! Rien ici ne touche au jeu : pas de collision, pas de changement de
 //! conduite, rien en réseau. L'option graphique « Décor 3D » ne garde que le
@@ -19,6 +20,11 @@ pub(crate) mod attic;
 pub(crate) mod colosseum;
 #[allow(dead_code)] // (code produit par les dérivations de Bevy)
 pub(crate) mod lagoon;
+#[allow(dead_code)] // (code produit par les dérivations de Bevy)
+pub(crate) mod war;
+#[allow(dead_code)] // (code produit par les dérivations de Bevy)
+pub(crate) mod war_sky;
+pub(crate) mod war_flak;
 
 use crate::*;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
@@ -36,6 +42,7 @@ pub(crate) enum Theme {
     Attic,
     Colosseum,
     Lagoon,
+    War,
 }
 
 static THEME: AtomicU8 = AtomicU8::new(0);
@@ -49,6 +56,7 @@ pub(crate) fn theme() -> Theme {
         4 => Theme::Attic,
         5 => Theme::Colosseum,
         6 => Theme::Lagoon,
+        7 => Theme::War,
         _ => Theme::None,
     }
 }
@@ -61,6 +69,7 @@ pub(crate) fn refresh_theme() -> Theme {
         Some("grenier") => Theme::Attic,
         Some("colisee") => Theme::Colosseum,
         Some("lagon") => Theme::Lagoon,
+        Some("apocalypse") => Theme::War,
         _ => Theme::None,
     };
     THEME.store(t as u8, Ordering::Relaxed);
@@ -70,7 +79,7 @@ pub(crate) fn refresh_theme() -> Theme {
 impl Theme {
     /// Pas d'herbe ni d'arbres dans ce décor
     pub(crate) fn no_green(self) -> bool {
-        matches!(self, Theme::Lava | Theme::Moon | Theme::Attic | Theme::Colosseum | Theme::Lagoon)
+        matches!(self, Theme::Lava | Theme::Moon | Theme::Attic | Theme::Colosseum | Theme::Lagoon | Theme::War)
     }
 }
 
@@ -88,11 +97,13 @@ pub(crate) fn theme_palette(usual: [Vec3; 7]) -> [Vec3; 7] {
         Theme::Attic => (of(&ATTIC_SOIL), of(&ATTIC_DIRT), of(&ATTIC_RED)),
         Theme::Colosseum => (of(&COLISEE_SOIL), of(&COLISEE_DIRT), of(&COLISEE_RED)),
         Theme::Lagoon => (of(&LAGOON_SOIL), of(&LAGOON_DIRT), of(&LAGOON_RED)),
+        Theme::War => (of(&WAR_SOIL), of(&WAR_DIRT), of(&WAR_RED)),
         _ => return usual,
     };
     let paved = match theme() {
         Theme::Colosseum => of(&COLISEE_STONE),
         Theme::Lagoon => of(&LAGOON_STONE),
+        Theme::War => of(&WAR_STONE),
         _ => usual[2],
     };
     [green, dirt, paved, red, usual[4], dirt * 0.42, red * 0.35]
@@ -105,6 +116,8 @@ pub(crate) fn theme_wall(usual: ([Vec3; 2], Vec3)) -> ([Vec3; 2], Vec3) {
         Theme::Colosseum => ([rgb(0.62, 0.13, 0.09), rgb(0.93, 0.86, 0.74)], rgb(0.62, 0.50, 0.36)),
         // corail et blanc, comme les bouées
         Theme::Lagoon => ([rgb(0.98, 0.42, 0.34), rgb(0.99, 0.96, 0.88)], rgb(0.86, 0.76, 0.58)),
+        // béton noirci et jaune de chantier usé
+        Theme::War => ([rgb(0.74, 0.55, 0.14), rgb(0.27, 0.255, 0.24)], rgb(0.36, 0.33, 0.29)),
         _ => usual,
     }
 }
@@ -347,6 +360,9 @@ pub(crate) fn ground_height(theme: Theme, lay: &TrackLayout, p: Vec2) -> f32 {
     if theme == Theme::Lagoon {
         return lagoon::beach(lay, p, usual);
     }
+    if theme == Theme::War {
+        return war::ground(lay, p, usual);
+    }
     if !matches!(theme, Theme::Lava | Theme::Moon) {
         return usual;
     }
@@ -380,6 +396,7 @@ fn ground_texture(theme: Theme) -> (Image, f32) {
         Theme::Moon => 26.0,
         Theme::Colosseum => 22.0,
         Theme::Lagoon => 18.0,
+        Theme::War => 24.0,
         _ => 20.0,
     };
     let mut data = Vec::with_capacity((N * N * 4) as usize * 4 / 3 + 16);
@@ -444,6 +461,22 @@ fn ground_texture(theme: Theme) -> (Image, f32) {
                         Vec3::new(1.0, 0.98, 0.94)
                     } else {
                         Vec3::new(0.95, 0.86, 0.68) * if wave { k * 0.95 } else { k }
+                    }
+                }
+                Theme::War => {
+                    // boue séchée, gravats, plaques d'asphalte et ornières
+                    let k = 0.62 + 0.34 * ring(x, y, 8, 1) + 0.20 * ring(x, y, 32, 2) + 0.10 * grain;
+                    let slab = ring(x, y, 32, 3) > 0.66;
+                    let crack = (ring(x, y, 32, 4) - 0.5).abs() < 0.025;
+                    let rut = (x as f32 + 9.0 * ring(x / 4, y, 8, 5)).rem_euclid(64.0) < 5.0 && y % 6 < 4;
+                    let bit = dice(x / 2, y / 2, 6);
+                    let c = if slab { Vec3::new(0.225, 0.215, 0.205) } else { Vec3::new(0.295, 0.255, 0.205) };
+                    if bit > 0.985 {
+                        Vec3::new(0.52, 0.47, 0.39) * k
+                    } else if bit < 0.006 {
+                        Vec3::new(0.30, 0.17, 0.11) * k
+                    } else {
+                        c * if crack || rut { k * 0.62 } else { k }
                     }
                 }
                 _ => {
@@ -547,7 +580,7 @@ pub(crate) fn update_scenery(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    (mut lavas, mut crowds, mut seas): (ResMut<Assets<lava::LavaMaterial>>, ResMut<Assets<colosseum::CrowdMaterial>>, ResMut<Assets<lagoon::SeaMaterial>>),
+    (mut lavas, mut crowds, mut seas, mut wars): (ResMut<Assets<lava::LavaMaterial>>, ResMut<Assets<colosseum::CrowdMaterial>>, ResMut<Assets<lagoon::SeaMaterial>>, ResMut<Assets<war::WarMaterial>>),
     mut images: ResMut<Assets<Image>>,
     asset_server: Res<AssetServer>,
     g: Res<Graphics>,
@@ -598,6 +631,10 @@ pub(crate) fn update_scenery(
             Theme::Attic => attic::spawn(&mut w),
             Theme::Colosseum => colosseum::spawn(&mut w),
             Theme::Lagoon => lagoon::spawn(&mut w),
+            Theme::War => {
+                let mat = wars.add(war::material());
+                war::spawn(&mut w, mat, &mut materials, &asset_server);
+            }
             Theme::None => {}
         }
     }
@@ -610,8 +647,9 @@ pub(crate) struct SceneryPlugin;
 
 impl Plugin for SceneryPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<colosseum::Roar>().add_plugins((MaterialPlugin::<lava::LavaMaterial>::default(), MaterialPlugin::<colosseum::CrowdMaterial> { prepass_enabled: false, ..default() }, MaterialPlugin::<lagoon::SeaMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }))
-            .add_systems(Update, (update_scenery.after(crate::world::build::apply_circuit), animate_scenery, lava::update_lava, colosseum::update_crowd, lagoon::update_sea, lagoon::sea_noise));
+        app.init_resource::<colosseum::Roar>().init_resource::<war_sky::SkyBlast>().add_plugins((MaterialPlugin::<lava::LavaMaterial>::default(), MaterialPlugin::<lava::SkyLavaMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }, MaterialPlugin::<colosseum::CrowdMaterial> { prepass_enabled: false, ..default() }, MaterialPlugin::<lagoon::SeaMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }, MaterialPlugin::<war_sky::SkyWarMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }, MaterialPlugin::<war::WarMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }))
+            .add_systems(Update, (update_scenery.after(crate::world::build::apply_circuit), animate_scenery, lava::update_lava, lava::update_sky_lava, colosseum::update_crowd, lagoon::update_sea, lagoon::sea_noise))
+            .add_systems(Update, (war::battle, war::flicker, war::update_war_material, war::war_haze, war::war_noise, war_sky::big_blast, war_sky::update_war_sky, war_sky::dogfights, war_flak::flak).after(update_scenery));
     }
 }
 

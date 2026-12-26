@@ -1429,6 +1429,15 @@ crate::knobs! {
     LAVA_EMBERS: KU = KU::new(140), [0.0, 1000.0], Next,
         "Volcan : étincelles",
         "Nombre de braises qui montent du lac.";
+    LAVA_SKY: KB = KB::new(true), [0.0, 1.0], Live,
+        "Volcan : lave du ciel animée",
+        "Les coulées peintes sur les parois lointaines s'écoulent et luisent.";
+    LAVA_SKY_SPEED: KF = KF::new(7.0), [0.0, 40.0], Live,
+        "Volcan : vitesse des coulées du ciel",
+        "Vitesse des grandes coulées des parois lointaines (en gros voxels par seconde).";
+    LAVA_SKY_GLOW: KF = KF::new(1.0), [0.0, 4.0], Live,
+        "Volcan : lueur des coulées du ciel",
+        "Force de la lueur orangée qui palpite sur la roche autour des coulées (0 : aucune).";
     LAVA_SOIL: KC = KC::color(0.27, 0.22, 0.22), [0.0, 1.0], Live,
         "Volcan : sol de la zone verte",
         "Couleur de la cendre qui remplace l'herbe de la piste.";
@@ -1573,6 +1582,90 @@ crate::knobs! {
     LAGOON_RED: KC = KC::color(0.80, 0.34, 0.26), [0.0, 1.0], Live,
         "Lagon : zone rouge",
         "Couleur du sable corail de la zone rouge.";
+    WAR_TANKS: KU = KU::new(12), [0.0, 40.0], Next,
+        "Guerre : chars",
+        "Nombre de chars autour du circuit. Décor seulement : ils n'approchent jamais de la piste.";
+    WAR_CHOPPERS: KU = KU::new(7), [0.0, 20.0], Next,
+        "Guerre : hélicoptères",
+        "Nombre d'hélicoptères qui attaquent les chars.";
+    WAR_FRONTS: KU = KU::new(3), [0.0, 8.0], Next,
+        "Guerre : fronts au loin",
+        "Places dans la ville où se battent la plupart des chars et des hélicoptères (0 : tous au bord du circuit).";
+    WAR_FRONT_FAR: KF = KF::new(92.0), [80.0, 200.0], Next,
+        "Guerre : distance des fronts (m)",
+        "Distance entre le circuit et le milieu de chaque front.";
+    WAR_DOGFIGHTS: KU = KU::new(2), [0.0, 6.0], Next,
+        "Guerre : combats d'avions",
+        "Nombre de duels d'avions de chasse au-dessus de la ville.";
+    WAR_FLAK_GUNS: KU = KU::new(4), [0.0, 10.0], Next,
+        "Guerre : postes de DCA",
+        "Canons antiaériens : le premier près du circuit, le deuxième à mi-distance, les autres au loin dans la ville.";
+    WAR_FLAK: KF = KF::new(1.0), [0.0, 5.0], Live,
+        "Guerre : cadence de la DCA",
+        "Multiplie le nombre de rafales des canons antiaériens (0 : ils se taisent).";
+    WAR_BIG_BLAST: KF = KF::new(55.0), [0.0, 600.0], Live,
+        "Guerre : explosion géante (toutes les ... s)",
+        "Temps moyen entre deux explosions géantes dans la ville au loin (0 : aucune).";
+    WAR_BIG_BLAST_SIZE: KF = KF::new(1.0), [0.3, 2.5], Live,
+        "Guerre : taille de l'explosion géante",
+        "Multiplie la hauteur et la largeur du champignon.";
+    WAR_SKY_FIRE: KF = KF::new(1.0), [0.0, 3.0], Live,
+        "Guerre : incendies du ciel",
+        "Éclat des flammes et des fenêtres en feu de la ville au loin (0 : éteints).";
+    WAR_INTENSITY: KF = KF::new(1.0), [0.1, 5.0], Live,
+        "Guerre : cadence des tirs",
+        "Multiplie le nombre de tirs des chars et des hélicoptères.";
+    WAR_HIT: KF = KF::new(0.3), [0.0, 1.0], Live,
+        "Guerre : adresse des chars",
+        "Part des obus qui touchent leur hélicoptère (il tombe au 3e).";
+    WAR_BARRAGE: KF = KF::new(22.0), [0.0, 200.0], Live,
+        "Guerre : artillerie (explosions par minute)",
+        "Explosions au hasard autour du circuit, toujours loin des murets (0 : aucune).";
+    WAR_PROPS: KU = KU::new(60), [0.0, 200.0], Next,
+        "Guerre : objets au bord de la piste",
+        "Voitures brûlées, sacs de sable, barbelés, fûts en feu...";
+    WAR_FLAGS: KU = KU::new(6), [0.0, 40.0], Next,
+        "Guerre : drapeaux",
+        "Nombre de drapeaux déchirés au bord de la piste.";
+    WAR_LIGHTS: KU = KU::new(6), [0.0, 60.0], Next,
+        "Guerre : feux qui éclairent la piste",
+        "Nombre de feux dont la lumière tremble sur la piste (plus = plus coûteux).";
+    WAR_FIRE_GLOW: KF = KF::new(1.0), [0.0, 3.0], Live,
+        "Guerre : éclat des feux",
+        "Luminosité des flammes, et de leur lumière sur la piste.";
+    WAR_SMOKE: KF = KF::new(1.0), [0.0, 1.5], Live,
+        "Guerre : épaisseur des fumées",
+        "Opacité des colonnes de fumée (0 : aucune).";
+    WAR_WIND: KF = KF::new(1.0), [0.0, 3.0], Live,
+        "Guerre : vent",
+        "À quel point les colonnes de fumée penchent.";
+    WAR_ASH: KU = KU::new(160), [0.0, 1000.0], Next,
+        "Guerre : cendres et braises",
+        "Nombre de cendres et de braises qui volent au-dessus du circuit.";
+    WAR_HAZE: KF = KF::new(620.0), [0.0, 3000.0], Live,
+        "Guerre : brume dorée (m)",
+        "Distance où la poussière cache le décor (0 : pas de brume). Plus petit = plus dense.";
+    WAR_HAZE_COLOR: KC = KC::color(0.66, 0.50, 0.33), [0.0, 1.0], Live,
+        "Guerre : couleur de la brume",
+        "Couleur de la poussière au loin.";
+    WAR_MUSIC: KF = KF::new(2.6), [0.0, 6.0], Live,
+        "Guerre : force de la musique",
+        "Multiplie le volume de la musique en course, dans ce décor seulement.";
+    WAR_VOLUME: KF = KF::new(0.6), [0.0, 3.0], Live,
+        "Guerre : volume de la bataille",
+        "Explosions, canons, hélicoptères et front au loin, par rapport au volume des bruitages.";
+    WAR_SOIL: KC = KC::color(0.27, 0.255, 0.215), [0.0, 1.0], Live,
+        "Guerre : sol de la zone verte",
+        "Couleur de la terre brûlée qui remplace l'herbe de la piste.";
+    WAR_DIRT: KC = KC::color(0.20, 0.165, 0.13), [0.0, 1.0], Live,
+        "Guerre : chemin du camion",
+        "Couleur de la boue où passe le camion.";
+    WAR_STONE: KC = KC::color(0.27, 0.265, 0.26), [0.0, 1.0], Live,
+        "Guerre : zone neutre",
+        "Couleur de la route défoncée.";
+    WAR_RED: KC = KC::color(0.36, 0.15, 0.11), [0.0, 1.0], Live,
+        "Guerre : zone rouge",
+        "Couleur de la terre rougie de la zone rouge.";
 
     [Graphics, "Ombres et distances d'affichage"]
     SHADOW_CASCADES: KU = KU::new(2), [1.0, 4.0], Live,

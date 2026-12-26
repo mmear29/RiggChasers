@@ -90,13 +90,13 @@ pub(crate) fn update_sea(mut seas: ResMut<Assets<SeaMaterial>>, mut last: Local<
 
 /// Distance au bord de la piste, routes ajoutées au pinceau comprises, même
 /// loin d'elles (`edge_distance` ne les connaît que tout près)
-fn from_track(lay: &TrackLayout, p: Vec2) -> f32 {
+pub(super) fn from_track(lay: &TrackLayout, p: Vec2) -> f32 {
     let edge = lay.edge_distance(p);
     lay.mask.as_ref().map_or(edge, |m| edge.min(m.far_sd(p)))
 }
 
 /// Distance à la terre ferme : la piste, les stations, les objets posés
-fn shore(lay: &TrackLayout, p: Vec2) -> f32 {
+pub(super) fn shore(lay: &TrackLayout, p: Vec2) -> f32 {
     let props = lay.data.props.objects.iter().filter(|o| o.model != PROP_TREE).map(|o| p.distance(Vec2::new(o.pos[0], o.pos[2])) - 3.0 * o.scale.max(1.0));
     let stations = lay.data.stations.iter().map(|s| p.distance(Vec2::new(s.x, s.z)) - 13.0);
     props.chain(stations).fold(from_track(lay, p) - 0.6, f32::min)
@@ -183,7 +183,7 @@ pub(crate) fn spawn_water(w: &mut Maker, lo: Vec2, hi: Vec2, scenery: bool) {
 
 // ───────────────────────────── Le plan ─────────────────────────────
 
-fn middle(lay: &TrackLayout) -> (Vec2, Vec2) {
+pub(super) fn middle(lay: &TrackLayout) -> (Vec2, Vec2) {
     ((lay.bounds.0 + lay.bounds.1) * 0.5, (lay.bounds.1 - lay.bounds.0) * 0.5)
 }
 
@@ -461,7 +461,7 @@ fn bungalow(kit: &mut Kit, s: Spot, color: Vec3, fires: &mut Vec<Vec3>) {
 }
 
 /// Un morceau de maillage par modèle qui bouge
-fn model(w: &mut Maker, build: impl FnOnce(&mut Kit)) -> Vec<Handle<Mesh>> {
+pub(super) fn model(w: &mut Maker, build: impl FnOnce(&mut Kit)) -> Vec<Handle<Mesh>> {
     let mut kit = Kit::new(Vec2::new(0.0, 1000.0));
     build(&mut kit);
     kit.into_lit().map(|s| w.meshes.add(s.mesh())).collect()
