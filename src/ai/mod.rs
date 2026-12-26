@@ -293,6 +293,8 @@ pub(crate) fn bot_think(
     world.rockets = net.rockets.iter().filter(|r| r.dir != Vec2::ZERO).map(|r| (r.id, r.pos, r.dir)).collect();
     world.oil = net.oil.iter().map(|o| o.pos).collect();
     world.mines = net.mines.iter().map(|m| m.pos).collect();
+    // (la borne d'essence du camion s'évite de la même façon)
+    world.mines.extend(ground.obstacles.iter().filter(|o| o.passing).map(|o| o.pivot));
     world.smoke = if smoke.is_empty() { default() } else { smoke.columns() };
 
     // ── Chaque PNJ décide ──

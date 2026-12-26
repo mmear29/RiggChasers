@@ -707,6 +707,11 @@ pub(crate) fn race_hud(
             }
         }
 
+        if on && playing && event.active == Some(TruckEventKind::Double) {
+            pen.at(0.5, 0.0);
+            draw_special(&mut pen, event.age);
+        }
+
         // ── En bas à droite : carte, tour, zone, chat, camion ──
         pen.at(1.0, 1.0);
         if on && settings.show_minimap {
@@ -751,7 +756,7 @@ pub(crate) fn race_hud(
             top = top.min(y);
         }
         if let Some(kind) = event.active.filter(|_| on && playing && watched.is_some()) {
-            let text = format!("Camion : {}, {:.0} s", kind.label().to_lowercase(), event.time_left.max(0.0).ceil());
+            let text = format!("Camion : {}, {:.0} s", kind.label().to_lowercase(), event.countdown().ceil());
             pen.text(1735.0, top - 34.0, &text, ink(22.0, GOLD).mid());
         }
         if play.on() && playing {

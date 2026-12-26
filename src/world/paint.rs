@@ -9,7 +9,10 @@
 //! collisions. Hors de la zone touchée par le pinceau, rien ne change : le
 //! jeu y fait exactement les mêmes calculs qu'avant (murs du ruban).
 //!
-//! La piste ajoutée est une zone neutre, en asphalte (comme la zone grise).
+//! Un coup de pinceau est un rond, un trait droit (`to`) ou un cercle
+//! (`ring`). Sans couleur, la piste ajoutée est une zone neutre, en asphalte ;
+//! avec (`zone`), tout ce qui est dessous prend la règle et le sol de la zone.
+//! Les nouveaux coups (`smooth`) se raccordent en arrondi à ce qu'ils touchent.
 
 use crate::*;
 use serde::{Deserialize, Serialize};
@@ -22,6 +25,74 @@ pub(crate) struct TrackBrush {
     pub(crate) radius: f32,
     /// vrai : ajoute de la piste ; faux : en retire (gomme)
     pub(crate) add: bool,
+    /// Trait droit : son autre bout, et son rayon là-bas s'il est différent
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) to: Option<[f32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) radius_to: Option<f32>,
+    /// Cercle : son rayon (`radius` est alors la demi-largeur de la bande)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) ring: Option<f32>,
+    /// Couleur de zone donnée à tout ce qui est dessous (absente : la piste
+    /// garde sa zone, la piste ajoutée est neutre)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) zone: Option<ZoneKind>,
+    /// Ne change que la couleur de zone, pas la forme de la piste
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) tint: bool,
+    /// Raccords arrondis (absent des circuits d'avant : rien n'y change)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) smooth: bool,
+}
+
+impl TrackBrush {
+    pub(crate) fn dab(at: Vec2, radius: f32) -> Self {
+        TrackBrush { x: at.x, z: at.y, radius, add: true, to: None, radius_to: None, ring: None, zone: None, tint: false, smooth: true }
+    }
+
+    pub(crate) fn start(&self) -> Vec2 {
+        Vec2::new(self.x, self.z)
+    }
+
+    pub(crate) fn end(&self) -> Vec2 {
+        self.to.map_or(self.start(), Vec2::from)
+    }
+
+    pub(crate) fn end_radius(&self) -> f32 {
+        self.radius_to.unwrap_or(self.radius)
+    }
+
+    /// Point du trait (de son axe) le plus proche de `p`, et demi-largeur là
+    pub(crate) fn axis(&self, p: Vec2) -> (Vec2, f32) {
+        let a = self.start();
+        if let Some(r) = self.ring {
+            return (a + (p - a).normalize_or(Vec2::X) * r, self.radius);
+        }
+        let ab = self.end() - a;
+        let t = ((p - a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+        (a + ab * t, self.radius + (self.end_radius() - self.radius) * t)
+    }
+
+    /// Distance (m) de `p` au bord de ce coup de pinceau (négative dedans)
+    pub(crate) fn beyond(&self, p: Vec2) -> f32 {
+        let (q, r) = self.axis(p);
+        p.distance(q) - r
+    }
+
+    /// Rectangle qui le contient
+    pub(crate) fn bounds(&self) -> (Vec2, Vec2) {
+        let (a, b) = (self.start(), self.end());
+        let r = Vec2::splat(self.radius.max(self.end_radius()) + self.ring.unwrap_or(0.0));
+        (a.min(b) - r, a.max(b) + r)
+    }
+}
+
+/// Rayon des raccords arrondis d'un circuit neuf (m), et le plus grand permis
+pub(crate) const PAINT_ROUND: f32 = 3.0;
+pub(crate) const PAINT_ROUND_MAX: f32 = 5.0;
+
+pub(crate) fn default_round() -> f32 {
+    PAINT_ROUND
 }
 
 /// Taille d'une case de la grille de peinture (m)
@@ -50,6 +121,20 @@ pub(crate) struct PaintMask {
     touched: Vec<bool>,
     /// Murs dessinés ici (zone touchée un peu élargie)
     walls: Vec<bool>,
+    /// Couleur de zone de chaque case (0 : pas peinte ; 1 verte, 2 neutre,
+    /// 3 rouge). Vide si rien n'est colorié.
+    zones: Vec<u8>,
+    /// Sols fondus autour des couleurs : herbe, asphalte, boue, et « le sol
+    /// de la piste d'origine ». Vide si rien n'est colorié.
+    mix: Vec<[u8; 4]>,
+}
+
+fn zone_code(z: ZoneKind) -> u8 {
+    match z {
+        ZoneKind::Pickup => 1,
+        ZoneKind::Neutral => 2,
+        ZoneKind::Use => 3,
+    }
 }
 
 impl PaintMask {
@@ -60,10 +145,11 @@ impl PaintMask {
         }
         let mut lo = Vec2::splat(f32::MAX);
         let mut hi = Vec2::splat(f32::MIN);
+        let round = if strokes.iter().any(|s| s.smooth && !s.tint) { lay.data.paint_round.clamp(0.0, PAINT_ROUND_MAX) } else { 0.0 };
         for s in strokes {
-            let c = Vec2::new(s.x, s.z);
-            lo = lo.min(c - Vec2::splat(s.radius + GRID_MARGIN));
-            hi = hi.max(c + Vec2::splat(s.radius + GRID_MARGIN));
+            let (a, b) = s.bounds();
+            lo = lo.min(a - Vec2::splat(GRID_MARGIN + round));
+            hi = hi.max(b + Vec2::splat(GRID_MARGIN + round));
         }
         let w = ((hi.x - lo.x) / PAINT_CELL).ceil() as usize + 1;
         let h = ((hi.y - lo.y) / PAINT_CELL).ceil() as usize + 1;
@@ -87,33 +173,63 @@ impl PaintMask {
         }
         let mut touched = vec![false; w * h];
         let mut walls = vec![false; w * h];
+        let colored = strokes.iter().any(|s| s.zone.is_some() && s.add);
+        let mut zones = if colored { vec![0u8; w * h] } else { Vec::new() };
+        // (là où les raccords arrondis ont le droit d'ajouter de la piste)
+        let mut may_fill = if round > 0.0 { vec![false; w * h] } else { Vec::new() };
         for s in strokes {
-            let c = Vec2::new(s.x, s.z);
-            let reach = s.radius + TOUCH_MARGIN + WALL_MARGIN_EXTRA;
-            let (i0, j0) = (((c.x - reach - lo.x) / PAINT_CELL).floor().max(0.0) as usize, ((c.y - reach - lo.y) / PAINT_CELL).floor().max(0.0) as usize);
-            let (i1, j1) = ((((c.x + reach - lo.x) / PAINT_CELL).ceil() as usize).min(w - 1), (((c.y + reach - lo.y) / PAINT_CELL).ceil() as usize).min(h - 1));
+            let extra = if s.smooth { round } else { 0.0 };
+            let reach = if s.tint { 0.0 } else { TOUCH_MARGIN + WALL_MARGIN_EXTRA + extra };
+            let (a, b) = s.bounds();
+            let (i0, j0) = (((a.x - reach - lo.x) / PAINT_CELL).floor().max(0.0) as usize, ((a.y - reach - lo.y) / PAINT_CELL).floor().max(0.0) as usize);
+            let (i1, j1) = ((((b.x + reach - lo.x) / PAINT_CELL).ceil() as usize).min(w - 1), (((b.y + reach - lo.y) / PAINT_CELL).ceil() as usize).min(h - 1));
             for j in j0..=j1 {
                 for i in i0..=i1 {
-                    let d = center(i, j).distance(c);
+                    let d = s.beyond(center(i, j));
                     let k = j * w + i;
-                    if d <= s.radius {
-                        state[k] = if !s.add {
-                            CELL_EMPTY
-                        } else if ribbon[k] {
-                            CELL_TRACK
+                    if d <= 0.0 {
+                        if s.tint {
+                            if state[k] == CELL_EMPTY {
+                                continue;
+                            }
+                        } else if !s.add {
+                            state[k] = CELL_EMPTY;
                         } else {
-                            CELL_ADDED
-                        };
+                            state[k] = if ribbon[k] { CELL_TRACK } else { CELL_ADDED };
+                        }
+                        if colored {
+                            match s.zone.filter(|_| s.add) {
+                                Some(z) => zones[k] = zone_code(z),
+                                None if !s.add => zones[k] = 0,
+                                None => {}
+                            }
+                        }
                     }
-                    if d <= s.radius + TOUCH_MARGIN {
+                    if s.tint {
+                        continue;
+                    }
+                    if d <= TOUCH_MARGIN + extra {
                         touched[k] = true;
                     }
                     if d <= reach {
                         walls[k] = true;
                     }
+                    if round > 0.0 {
+                        // (la gomme garde ses bords nets : on ne rebouche
+                        // pas ce qu'elle vient d'enlever)
+                        if !s.add && d <= 0.0 {
+                            may_fill[k] = false;
+                        } else if s.add && s.smooth && d <= round {
+                            may_fill[k] = true;
+                        }
+                    }
                 }
             }
         }
+        if round > 0.0 {
+            round_corners(&mut state, &mut zones, &may_fill, w, h, round);
+        }
+        let mix = if colored { soften(&state, &zones, w, h) } else { Vec::new() };
         // distances au bord : depuis chaque case de piste jusqu'à la case
         // vide la plus proche, et inversement
         let on: Vec<bool> = state.iter().map(|s| *s != CELL_EMPTY).collect();
@@ -129,7 +245,7 @@ impl PaintMask {
                 }
             })
             .collect();
-        Some(PaintMask { origin: lo, w, h, state, sdf, touched, walls })
+        Some(PaintMask { origin: lo, w, h, state, sdf, touched, walls, zones, mix })
     }
 
     fn cell(&self, p: Vec2) -> Option<usize> {
@@ -159,6 +275,46 @@ impl PaintMask {
     /// Piste ajoutée au pinceau en ce point ?
     pub(crate) fn added(&self, p: Vec2) -> bool {
         self.state(p) == Some(CELL_ADDED)
+    }
+
+    /// Zone de jeu décidée par le pinceau en ce point (None : celle de la
+    /// piste d'origine)
+    pub(crate) fn zone(&self, p: Vec2) -> Option<Zone> {
+        let k = self.cell(p)?;
+        match self.zones.get(k).copied().unwrap_or(0) {
+            1 => Some(Zone::Pickup),
+            2 => Some(Zone::Neutral),
+            3 => Some(Zone::Use),
+            _ => (self.state[k] == CELL_ADDED).then_some(Zone::Neutral),
+        }
+    }
+
+    /// Des couleurs de zone sont-elles peintes ?
+    pub(crate) fn colored(&self) -> bool {
+        !self.zones.is_empty()
+    }
+
+    /// Part de chaque sol près d'une couleur peinte (herbe, asphalte, boue,
+    /// sol d'origine ; somme = 1). None : rien de peint ici.
+    fn soils(&self, p: Vec2) -> Option<[f32; 4]> {
+        if self.mix.is_empty() {
+            return None;
+        }
+        self.cell(p)?;
+        let f = (p - self.origin) / PAINT_CELL - Vec2::splat(0.5);
+        let (i0, j0) = ((f.x.floor().max(0.0) as usize).min(self.w - 2), (f.y.floor().max(0.0) as usize).min(self.h - 2));
+        let (tx, ty) = ((f.x - i0 as f32).clamp(0.0, 1.0), (f.y - j0 as f32).clamp(0.0, 1.0));
+        let mut out = [0.0_f32; 4];
+        for (di, dj, share) in [(0, 0, (1.0 - tx) * (1.0 - ty)), (1, 0, tx * (1.0 - ty)), (0, 1, (1.0 - tx) * ty), (1, 1, tx * ty)] {
+            for (o, v) in out.iter_mut().zip(self.mix[(j0 + dj) * self.w + i0 + di]) {
+                *o += v as f32 * share;
+            }
+        }
+        let sum: f32 = out.iter().sum();
+        if sum < 1.0 || out[3] >= sum - 0.5 {
+            return None;
+        }
+        Some(out.map(|v| v / sum))
     }
 
     /// Distance signée (m) au bord de la piste, interpolée (négative dessus)
@@ -221,21 +377,126 @@ impl PaintMask {
         chain_segments(segs)
     }
 
-    /// Cases de la grille (pour dessiner la piste ajoutée) : centre et état,
-    /// une case sur `step`
-    pub(crate) fn cells(&self, step: usize) -> impl Iterator<Item = (Vec2, u8, bool)> + '_ {
+    /// Image de la grille, une case sur `step` : largeur, hauteur, et pour
+    /// chaque case son état, sa couleur de zone (0 à 3) et si la grille y décide
+    pub(crate) fn picture(&self, step: usize) -> (usize, usize, Vec<(u8, u8, bool)>) {
         let step = step.max(1);
-        (0..self.h).step_by(step).flat_map(move |j| {
-            (0..self.w).step_by(step).map(move |i| {
-                let k = j * self.w + i;
-                (self.origin + Vec2::new(i as f32 + 0.5, j as f32 + 0.5) * PAINT_CELL, self.state[k], self.touched[k])
-            })
-        })
+        let cells = (0..self.h)
+            .step_by(step)
+            .flat_map(|j| (0..self.w).step_by(step).map(move |i| j * self.w + i))
+            .map(|k| (self.state[k], self.zones.get(k).copied().unwrap_or(0), self.touched[k]))
+            .collect();
+        (self.w.div_ceil(step), self.h.div_ceil(step), cells)
     }
 
     pub(crate) fn bounds(&self) -> (Vec2, Vec2) {
         (self.origin, self.origin + Vec2::new(self.w as f32, self.h as f32) * PAINT_CELL)
     }
+}
+
+/// Raccords arrondis : remplit les coins rentrants entre deux morceaux de
+/// piste, comme si un disque de rayon `round` (m) roulait le long du bord. Un
+/// long espace entre deux routes parallèles n'est pas un coin : il reste.
+fn round_corners(state: &mut [u8], zones: &mut [u8], may_fill: &[bool], w: usize, h: usize, round: f32) {
+    let r2 = (round / PAINT_CELL).powi(2);
+    let on: Vec<bool> = state.iter().map(|s| *s != CELL_EMPTY).collect();
+    let to_track = edt(&on, w, h);
+    let far: Vec<bool> = to_track.iter().map(|d| *d > r2).collect();
+    let to_far = edt(&far, w, h);
+    let mut fill: Vec<bool> = (0..w * h).map(|k| may_fill[k] && !on[k] && to_far[k] >= r2).collect();
+    // d'un seul tenant et trop grand : ce n'est pas un coin
+    let limit = (8.0 * r2) as usize;
+    let mut seen = vec![false; w * h];
+    let around = |k: usize| {
+        let (i, j) = (k % w, k / w);
+        [(i > 0).then(|| k - 1), (i + 1 < w).then(|| k + 1), (j > 0).then(|| k - w), (j + 1 < h).then(|| k + w)].into_iter().flatten()
+    };
+    for start in 0..w * h {
+        if !fill[start] || seen[start] {
+            continue;
+        }
+        let mut patch = vec![start];
+        seen[start] = true;
+        let mut next = 0;
+        while next < patch.len() {
+            let k = patch[next];
+            next += 1;
+            for n in around(k) {
+                if fill[n] && !seen[n] {
+                    seen[n] = true;
+                    patch.push(n);
+                }
+            }
+        }
+        // (une simple fente, elle, est toujours rebouchée)
+        let deep = patch.iter().map(|k| to_track[*k]).fold(0.0, f32::max).sqrt() * PAINT_CELL;
+        if patch.len() > limit && deep > 0.6 {
+            patch.iter().for_each(|k| fill[*k] = false);
+        }
+    }
+    // chaque case prend la couleur de la piste voisine (peinte de préférence)
+    let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    for painted in [true, false] {
+        queue.extend((0..w * h).filter(|k| on[*k] && zones.get(*k).is_some_and(|z| *z > 0) == painted && around(*k).any(|n| fill[n])));
+    }
+    while let Some(k) = queue.pop_front() {
+        for n in around(k) {
+            if fill[n] {
+                fill[n] = false;
+                state[n] = CELL_ADDED;
+                if !zones.is_empty() {
+                    zones[n] = zones[k];
+                }
+                queue.push_back(n);
+            }
+        }
+    }
+}
+
+/// Sols fondus sur environ deux mètres de chaque côté d'une couleur peinte
+fn soften(state: &[u8], zones: &[u8], w: usize, h: usize) -> Vec<[u8; 4]> {
+    const REACH: usize = 4;
+    let mut v: Vec<[f32; 4]> = state
+        .iter()
+        .zip(zones)
+        .map(|(s, z)| {
+            let mut c = [0.0; 4];
+            match (*s, *z) {
+                (CELL_EMPTY, _) => {}
+                (_, z) if z > 0 => c[z as usize - 1] = 255.0,
+                (CELL_ADDED, _) => c[1] = 255.0,
+                _ => c[3] = 255.0,
+            }
+            c
+        })
+        .collect();
+    let mut line: Vec<[f32; 4]> = Vec::new();
+    let mut blur = |v: &mut [[f32; 4]], first: usize, step: usize, n: usize| {
+        line.clear();
+        line.extend((0..n).map(|k| v[first + k * step]));
+        let mut sum = [0.0_f32; 4];
+        for c in line.iter().take(REACH.min(n)) {
+            (0..4).for_each(|m| sum[m] += c[m]);
+        }
+        for k in 0..n {
+            if k + REACH < n {
+                (0..4).for_each(|m| sum[m] += line[k + REACH][m]);
+            }
+            if k > REACH {
+                (0..4).for_each(|m| sum[m] -= line[k - REACH - 1][m]);
+            }
+            v[first + k * step] = sum.map(|s| s / (2 * REACH + 1) as f32);
+        }
+    };
+    for _ in 0..2 {
+        for j in 0..h {
+            blur(&mut v, j * w, 1, w);
+        }
+        for i in 0..w {
+            blur(&mut v, i, w, h);
+        }
+    }
+    v.into_iter().map(|c| c.map(|x| x.clamp(0.0, 255.0).round() as u8)).collect()
 }
 
 /// Distance euclidienne au carré (en cases) de chaque case à la case
@@ -366,9 +627,24 @@ impl TrackLayout {
         self.edge_distance(p) <= 0.0
     }
 
-    /// Piste ajoutée au pinceau en `p` (zone neutre, asphalte)
-    pub(crate) fn added_at(&self, p: Vec2) -> bool {
-        self.mask.as_ref().is_some_and(|m| m.added(p))
+    /// Zone de jeu en `p` (`u` : sa place le long de la piste), couleurs
+    /// peintes comprises ; la piste ajoutée sans couleur est neutre
+    pub(crate) fn zone_xy(&self, p: Vec2, u: f32) -> Zone {
+        self.mask.as_ref().and_then(|m| m.zone(p)).unwrap_or_else(|| self.zone_kind(u))
+    }
+
+    /// Part de chaque sol (herbe, asphalte, boue) en `p`, couleurs peintes
+    /// comprises ; asphalte sur la piste ajoutée sans couleur
+    pub(crate) fn soil_mix_xy(&self, p: Vec2, u: f32, r: f32) -> [f32; 3] {
+        let Some(mask) = &self.mask else { return self.soil_mix(u, r) };
+        match mask.soils(p) {
+            Some(s) => {
+                let own = if s[3] > 0.0 { self.soil_mix(u, r) } else { [0.0; 3] };
+                [0, 1, 2].map(|k| s[k] + own[k] * s[3])
+            }
+            None if mask.added(p) => [0.0, 1.0, 0.0],
+            None => self.soil_mix(u, r),
+        }
     }
 
     /// Contact avec un mur : si `p` est à moins de `m` du bord (ou au-delà),
@@ -434,22 +710,75 @@ impl TrackLayout {
     }
 }
 
-/// Zone de jeu en un point du monde : la piste ajoutée au pinceau est neutre
+/// Zone de jeu en un point du monde
 pub(crate) fn zone_at_point(p: Vec2) -> Zone {
     let lay = layout();
-    if lay.added_at(p) {
-        return Zone::Neutral;
-    }
-    lay.zone_kind(lay.uv(p).0)
+    lay.zone_xy(p, lay.uv(p).0)
 }
 
-/// Part de chaque sol (herbe, béton/asphalte, boue) en un point du monde :
-/// asphalte sur la piste ajoutée au pinceau
+/// Part de chaque sol (herbe, béton/asphalte, boue) en un point du monde
 pub(crate) fn soil_mix_at(p: Vec2) -> [f32; 3] {
     let lay = layout();
-    if lay.added_at(p) {
-        return [0.0, 1.0, 0.0];
-    }
     let (u, r) = lay.uv(p);
-    lay.soil_mix(u, r)
+    lay.soil_mix_xy(p, u, r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paint(strokes: Vec<TrackBrush>) -> TrackLayout {
+        let mut c = CircuitData::from_preset(ShapePreset::Ring, 1.0, 1.0);
+        c.paint = strokes;
+        TrackLayout::build(&c)
+    }
+
+    fn line(a: [f32; 2], b: [f32; 2], radius: f32) -> TrackBrush {
+        TrackBrush { to: Some(b), ..TrackBrush::dab(a.into(), radius) }
+    }
+
+    #[test]
+    fn traits_et_cercles_font_de_la_piste() {
+        // (anneau de 40 m de rayon, 16 m de large : l'intérieur est vide)
+        let l = paint(vec![line([-20.0, 0.0], [20.0, 0.0], 3.0), TrackBrush { ring: Some(12.0), ..TrackBrush::dab(Vec2::ZERO, 2.0) }]);
+        assert!(l.drivable(Vec2::new(5.0, 2.0)) && l.drivable(Vec2::new(0.0, 12.0)));
+        assert!(!l.drivable(Vec2::new(0.0, 7.0)) && !l.drivable(Vec2::new(0.0, 20.0)));
+        // un trait de gomme
+        let l = paint(vec![line([-20.0, 0.0], [20.0, 0.0], 3.0), TrackBrush { add: false, ..line([0.0, -9.0], [0.0, 9.0], 1.5) }]);
+        assert!(!l.drivable(Vec2::ZERO) && l.drivable(Vec2::new(6.0, 0.0)));
+    }
+
+    #[test]
+    fn les_couleurs_changent_la_zone_et_le_sol() {
+        let red = TrackBrush { zone: Some(ZoneKind::Use), ..line([-20.0, 0.0], [20.0, 0.0], 4.0) };
+        // (u = 0.1 du tour : zone verte ; on la colorie en neutre)
+        let spot = paint(vec![]).point(0.1 * TAU, paint(vec![]).mid_r);
+        let grey = TrackBrush { zone: Some(ZoneKind::Neutral), tint: true, ..TrackBrush::dab(spot, 5.0) };
+        let l = paint(vec![red, grey]);
+        let at = |p: Vec2| (l.zone_xy(p, l.uv(p).0), l.soil_mix_xy(p, l.uv(p).0, l.uv(p).1));
+        assert!(matches!(at(Vec2::ZERO).0, Zone::Use) && at(Vec2::ZERO).1[2] > 0.99);
+        assert!(matches!(at(spot).0, Zone::Neutral) && at(spot).1[1] > 0.99);
+        // (colorier n'ajoute pas de piste et ne touche pas aux murs)
+        assert!(!l.mask.as_ref().unwrap().touched(spot));
+    }
+
+    #[test]
+    fn les_coins_s_arrondissent_mais_pas_les_vieux_circuits() {
+        let cross = |smooth: bool| {
+            let s = |a, b| TrackBrush { smooth, ..line(a, b, 3.0) };
+            paint(vec![s([-15.0, 0.0], [15.0, 0.0]), s([0.0, -15.0], [0.0, 15.0])])
+        };
+        let corner = Vec2::splat(3.4);
+        assert!(cross(true).drivable(corner) && !cross(false).drivable(corner));
+        // deux routes parallèles à 4 m l'une de l'autre restent séparées
+        let l = paint(vec![line([-18.0, -4.0], [18.0, -4.0], 2.0), line([-18.0, 4.0], [18.0, 4.0], 2.0)]);
+        assert!(!l.drivable(Vec2::ZERO));
+    }
+
+    #[test]
+    fn un_vieux_coup_de_pinceau_se_relit() {
+        let old: TrackBrush = serde_json::from_str(r#"{"x":1.0,"z":2.0,"radius":3.0,"add":true}"#).unwrap();
+        assert!(!old.smooth && old.zone.is_none() && old.beyond(Vec2::new(1.0, 6.0)) == 1.0);
+        assert_eq!(serde_json::to_string(&old).unwrap(), r#"{"x":1.0,"z":2.0,"radius":3.0,"add":true}"#);
+    }
 }

@@ -1164,6 +1164,70 @@ def plein():
     save("plein", fade(x, 0.1) * 0.8)
 
 
+def special():
+    """Annonce d'un événement spécial : montée, deux coups, accord tenu"""
+    n = int(2.4 * SR)
+    x = np.zeros(n)
+
+    def add(c, at, g):
+        i = int(at * SR)
+        c = c[: n - i]
+        x[i:i + len(c)] += c * g
+
+    t = tt(0.3)
+    add(filt(noise(0.3), 6000, 700) * (t / 0.3) ** 2, 0.0, 0.35)
+    for at, notes, d in ((0.05, ("D3", "A3", "D4"), 0.18), (0.30, ("F3", "C4", "F4"), 0.18), (0.55, ("G3", "D4", "G4", "B4"), 1.1)):
+        for m in notes:
+            add(brass(hz(m), d), at, 0.5)
+        u = tt(0.5)
+        add(np.sin(2 * np.pi * np.cumsum(46 + 120 * np.exp(-u * 30)) / SR) * np.exp(-u * 8), at, 1.0)
+        add(filt(noise(0.5), 7000, 1500) * np.exp(-u * 14), at, 0.3)
+    for k in range(6):
+        add(bell(hz(midi("G5") + (0, 4, 7, 12, 16, 19)[k]), 1, 2.76, 1.2, 0.3), 0.62 + 0.07 * k, 0.16)
+    x = np.tanh(1.5 * x / np.abs(x).max())
+    save("special", fade(x, 0.4) * 0.75)
+
+
+def borne():
+    """La borne sort du sol : pierre qui racle, moteur qui force, butée"""
+    d = 1.75
+    t = tt(d)
+    up = np.minimum(t / 0.1, 1) * (t < 1.48) + np.exp(-np.maximum(t - 1.48, 0) * 30) * (t >= 1.48)
+    grind = filt(noise(d), 900, 90) * (0.6 + 0.4 * np.sin(2 * np.pi * 17 * t) * np.sin(2 * np.pi * 2.3 * t))
+    motor = saw(1.0, np.cumsum(62 + 26 * t / d) / SR) * 0.35
+    x = (grind * 1.1 + filt(motor, 700)) * up
+    i = int(1.47 * SR)
+    u = tt(d)[: len(t) - i]
+    x[i:] += 1.1 * np.sin(2 * np.pi * np.cumsum(70 + 90 * np.exp(-u * 40)) / SR) * np.exp(-u * 16)
+    save("borne", fade(x / np.abs(x).max() * 0.75, 0.05))
+
+
+def pompe():
+    """Le plein : moteur de pompe qui ronronne, essence qui glougloute, compteur (boucle)"""
+    d = 4.0
+    n = int(d * SR)
+    t = np.arange(n) / SR
+    x = np.zeros(n)
+    # ronron (nombres entiers de tours : la boucle est parfaite)
+    for k, g in ((1, 0.5), (2, 0.35), (3, 0.22), (5, 0.1)):
+        x += g * np.sin(2 * np.pi * 54 * k * t + 0.4 * np.sin(2 * np.pi * 6 * t))
+    x *= 0.34 * (0.85 + 0.15 * np.sin(2 * np.pi * 13.5 * t))
+    x += filt(rng.standard_normal(n), 1500, 350) * 0.045 * (0.7 + 0.3 * np.sin(2 * np.pi * 1.5 * t))
+    # glouglous irréguliers, de plus en plus aigus puis on recommence
+    for k in range(26):
+        s = 0.09 + 0.05 * rng.random()
+        u = tt(s)
+        f = 190 + 210 * ((k * 0.37) % 1) + 90 * rng.random()
+        c = np.sin(2 * np.pi * np.cumsum(f + 300 * u / s) / SR) * np.sin(np.pi * u / s) ** 1.4
+        x[(int((k + 0.35 * rng.random()) * d / 26 * SR) + np.arange(len(c))) % n] += c * (0.32 + 0.2 * rng.random())
+    # le compteur qui tourne
+    for k in range(20):
+        u = tt(0.03)
+        c = np.sin(2 * np.pi * 2300 * u) * np.exp(-u * 190)
+        x[(int(k * d / 20 * SR) + np.arange(len(c))) % n] += c * (0.16 if k % 5 else 0.32)
+    save("pompe", x / np.abs(x).max() * 0.75)
+
+
 def patate_tic():
     t = tt(0.09)
     save("patate_tic", fade(np.sin(2 * np.pi * 1500 * t) * np.exp(-t * 70) + 0.5 * np.sin(2 * np.pi * 620 * t) * np.exp(-t * 55), 0.01) * 0.7)
@@ -1186,7 +1250,7 @@ def manche():
     save("manche", fade(x / np.abs(x).max() * 0.7, 0.2))
 
 
-ALL = {f.__name__: f for f in (nuit, volcan, lune, grenier, colisee, lagon, vagues, guerre, front, helico, canon, dca, foule_boucle, foule_ola, foule_clameur, foule_oh, cornu, fleau_choc, fleau_sol, fleau_roule, fleau_lache, plein, patate_tic, patate_passe, manche)}
+ALL = {f.__name__: f for f in (nuit, volcan, lune, grenier, colisee, lagon, vagues, guerre, front, helico, canon, dca, foule_boucle, foule_ola, foule_clameur, foule_oh, cornu, fleau_choc, fleau_sol, fleau_roule, fleau_lache, plein, special, borne, pompe, patate_tic, patate_passe, manche)}
 wanted = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else list(ALL)
 for name in wanted:
     ALL[name]()

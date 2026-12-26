@@ -29,6 +29,9 @@ pub(crate) struct TruckSounds {
     pub(crate) smoke: Handle<AudioSource>,
     pub(crate) crate_drag: Handle<AudioSource>,
     pub(crate) crate_hit: Handle<AudioSource>,
+    pub(crate) special: Handle<AudioSource>,
+    pub(crate) pump_rise: Handle<AudioSource>,
+    pub(crate) pump_fill: Handle<AudioSource>,
 }
 
 pub(crate) fn load_sfx(mut commands: Commands, asset_server: Res<AssetServer>) {
@@ -55,6 +58,9 @@ pub(crate) fn insert_sfx(commands: &mut Commands, asset_server: &AssetServer) {
         smoke: asset_server.load(asset_path("sounds/fumee.ogg")),
         crate_drag: asset_server.load(asset_path("sounds/caisse_trainee.ogg")),
         crate_hit: asset_server.load(asset_path("sounds/caisse_choc.ogg")),
+        special: asset_server.load(asset_path("sounds/special.ogg")),
+        pump_rise: asset_server.load(asset_path("sounds/borne.ogg")),
+        pump_fill: asset_server.load(asset_path("sounds/pompe.ogg")),
     });
 }
 

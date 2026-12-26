@@ -1,5 +1,5 @@
 //! Station essence : un décor en voxels posé sur la piste (éditeur, onglet
-//! « Bosses »), avec ses collisions (îlot, pompes, piliers, auvent,
+//! « Déployables »), avec ses collisions (îlot, pompes, piliers, auvent,
 //! boutique...), une petite plateforme de 20 cm entourée de rampes, et 4
 //! places de stationnement autour des deux pompes.
 //!
@@ -199,6 +199,7 @@ pub(crate) fn station_obstacles(lay: &TrackLayout, s: &StationData) -> [Obstacle
         slope_rate: 0.0,
         segments: along,
         carrier: false,
+        passing: false,
     };
     // Obstacle « b » : avant = +b, droite = +a (rampes des deux grands côtés ;
     // côté boutique, de part et d'autre de la boutique)
@@ -222,6 +223,7 @@ pub(crate) fn station_obstacles(lay: &TrackLayout, s: &StationData) -> [Obstacle
         slope_rate: 0.0,
         segments: across,
         carrier: false,
+        passing: false,
     };
     [a_obs, b_obs]
 }

@@ -1,6 +1,7 @@
 //! La vue de dessus de l'éditeur : dessin du circuit et manipulations à la souris.
 
 use super::panels::zone_color;
+use super::strokes::{hand, Snap, StrokeAct, StrokeTool};
 use super::*;
 
 type Pos2 = egui::Pos2;
@@ -161,7 +162,13 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
                 // (un booster est collé sur le tremplin : encore avant)
                 let hit_booster = st.data.boosters.iter().rposition(|b| b.contains(mouse, 0.0));
                 let hit = hit_booster.map(Sel::Booster).or(hit_tremplin.map(Sel::Tremplin)).or(hit_bump.map(Sel::Bump)).or(hit_station.map(Sel::Station));
-                if let Some((i, k)) = handle {
+                let grip = st.single_box().and_then(|s| {
+                    let (_, k, _) = box_handles(st, s, px).into_iter().find(|(p, _, _)| p.distance(mouse) < 10.0 * px)?;
+                    Some((s, k))
+                });
+                if let Some((s, k)) = grip {
+                    st.drag = Drag::BoxHandle(s, k);
+                } else if let Some((i, k)) = handle {
                     st.drag = Drag::BumpHandle(i, k);
                 } else if let Some(sel) = hit {
                     pick(st, sel, shift);
@@ -218,8 +225,18 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
             }
             Tool::Sky => {}
             Tool::Brush => {
-                brush_at(st, mouse);
-                st.drag = Drag::Brush;
+                let from = st.snap_at(mouse, px).unwrap_or(Snap::free(mouse));
+                match st.stroke_tool {
+                    StrokeTool::Hand => {
+                        st.hand_start = st.data.paint.len();
+                        st.drag_last = from.at;
+                        brush_at(st, from.at);
+                        st.drag = Drag::Brush;
+                    }
+                    StrokeTool::Line => st.drag = Drag::Line,
+                    StrokeTool::Circle => st.drag = Drag::Circle(from.at),
+                }
+                st.stroke_from = Some(from);
             }
             Tool::Props => match st.prop_mode {
                 PropMode::Paint | PropMode::Erase => {
@@ -333,6 +350,11 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
                     }
                 }
             }
+            Drag::BoxHandle(sel, kind) => {
+                if delta.length_squared() > 0.0 {
+                    pull_handle(st, sel, kind, mouse, px, shift);
+                }
+            }
             Drag::Station(i) => {
                 if let Some(s) = st.data.stations.get_mut(i) {
                     s.x += delta.x;
@@ -406,6 +428,25 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
             set_primary(st, Sel::Booster(i));
             st.message = "Booster posé".into();
         }
+        if matches!(st.drag, Drag::Line | Drag::Circle(_)) {
+            let made = st.pulled(mouse, px, shift);
+            st.message = match (made.is_empty(), st.stroke_tool) {
+                (true, StrokeTool::Circle) => "Glisse depuis le centre pour tracer un cercle".into(),
+                (true, _) => "Glisse d'un bout à l'autre pour tracer un trait".into(),
+                _ => format!("{} : {:.0} m", if st.stroke_tool == StrokeTool::Circle { "Cercle" } else { "Trait" }, EditorState::stroke_length(&made)),
+            };
+            st.data.paint.extend(made);
+            st.stroke_from = None;
+        }
+        if st.drag == Drag::Brush {
+            // tracé à main levée fini : lissé, et accroché à ce qui est au bout
+            let made: Vec<TrackBrush> = st.data.paint.split_off(st.hand_start.min(st.data.paint.len()));
+            let pts: Vec<Vec2> = made.iter().map(|b| b.start()).collect();
+            let from = st.stroke_from.take().unwrap_or(Snap::free(mouse));
+            let end = if pts.len() > 3 { st.snap_at(mouse, px).filter(|s| s.at.distance(from.at) > 2.0) } else { None };
+            let made: Vec<TrackBrush> = hand(&pts, from, end, st.track_brush_radius).into_iter().map(|b| st.dress(b)).collect();
+            st.data.paint.extend(made);
+        }
         if let Drag::BoxSelect(start) = st.drag {
             let (lo, hi) = (start.min(mouse), start.max(mouse));
             let inside = |p: Vec2| p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y;
@@ -465,6 +506,16 @@ fn pick(st: &mut EditorState, sel: Sel, shift: bool) {
     };
 }
 
+impl EditorState {
+    /// Le tremplin, le booster ou la station choisi, seul
+    fn single_box(&self) -> Option<Sel> {
+        if self.selection.len() > 1 {
+            return None;
+        }
+        self.selected_booster.map(Sel::Booster).or(self.selected_tremplin.map(Sel::Tremplin)).or(self.selected_station.map(Sel::Station))
+    }
+}
+
 fn set_primary(st: &mut EditorState, sel: Sel) {
     st.selected_bump = None;
     st.selected_station = None;
@@ -482,7 +533,146 @@ fn set_primary(st: &mut EditorState, sel: Sel) {
 
 /// Un coup de pinceau de piste
 fn brush_at(st: &mut EditorState, at: Vec2) {
-    st.data.paint.push(TrackBrush { x: at.x, z: at.y, radius: st.track_brush_radius, add: st.track_brush_add });
+    let b = st.dress(TrackBrush::dab(at, st.track_brush_radius));
+    st.data.paint.push(b);
+}
+
+/// Couleur du pinceau de piste
+fn stroke_color(add: bool, zone: Option<ZoneKind>, alpha: u8) -> egui::Color32 {
+    let c = match (add, zone) {
+        (false, _) => egui::Color32::from_rgb(34, 70, 38),
+        (true, None | Some(ZoneKind::Neutral)) => SOIL_FILL[1],
+        (true, Some(ZoneKind::Pickup)) => SOIL_FILL[0],
+        (true, Some(ZoneKind::Use)) => SOIL_FILL[2],
+    };
+    egui::Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha)
+}
+
+/// Un coup de pinceau pas encore dans la piste
+fn draw_brush(painter: &egui::Painter, xf: &Xf, b: &TrackBrush) {
+    let c = stroke_color(b.add, b.zone, 255);
+    let a = xf.s(b.start());
+    if let Some(r) = b.ring {
+        painter.circle_stroke(a, r * xf.zoom, egui::Stroke::new(b.radius * 2.0 * xf.zoom, c));
+        return;
+    }
+    let (ra, rb) = (b.radius * xf.zoom, b.end_radius() * xf.zoom);
+    painter.circle_filled(a, ra, c);
+    if b.to.is_some() {
+        let z = xf.s(b.end());
+        painter.circle_filled(z, rb, c);
+        let d = (z - a).normalized();
+        let n = egui::vec2(-d.y, d.x);
+        painter.add(egui::Shape::convex_polygon(vec![a + n * ra, z + n * rb, z - n * rb, a - n * ra], c, egui::Stroke::NONE));
+    }
+}
+
+/// Image de la piste peinte : ajoutée, coloriée ou gommée
+fn paint_picture(mask: &PaintMask, ctx: &egui::Context) -> egui::TextureHandle {
+    let (lo, hi) = mask.bounds();
+    let step = (((hi - lo).max_element() / PAINT_CELL / 2000.0).ceil() as usize).max(1);
+    let (w, h, cells) = mask.picture(step);
+    let mut image = egui::ColorImage::new([w, h], egui::Color32::TRANSPARENT);
+    for (pixel, (state, zone, touched)) in image.pixels.iter_mut().zip(cells) {
+        let zone = [None, Some(ZoneKind::Pickup), Some(ZoneKind::Neutral), Some(ZoneKind::Use)][zone as usize & 3];
+        if state == CELL_EMPTY {
+            if touched {
+                *pixel = stroke_color(false, None, 255);
+            }
+        } else if state == CELL_ADDED || zone.is_some() {
+            *pixel = stroke_color(true, zone, 255);
+        }
+    }
+    ctx.load_texture("piste_peinte", image, egui::TextureOptions::LINEAR)
+}
+
+/// Un déployable à poignées : centre, axes (avant, droite), longueur, largeur,
+/// et si sa taille se règle
+fn box_of(st: &EditorState, s: Sel) -> Option<(Vec2, Vec2, Vec2, f32, f32, bool)> {
+    match s {
+        Sel::Tremplin(i) => st.data.tremplins.get(i).map(|t| (t.center(), t.axes().0, t.axes().1, t.size().0, t.size().1, true)),
+        Sel::Booster(i) => st.data.boosters.get(i).map(|b| (b.center(), b.axes().0, b.axes().1, b.size().0, b.size().1, true)),
+        Sel::Station(i) => st.data.stations.get(i).map(|s| (s.center(), s.axes().0, s.axes().1, STATION_A.1 - STATION_A.0, STATION_B.1 - STATION_B.0, false)),
+        _ => None,
+    }
+}
+
+/// Écart (pixels) entre le bord et ses poignées de taille, et longueur de la
+/// tige de rotation
+const GRIP_GAP: f32 = 10.0;
+const TURN_STEM: f32 = 40.0;
+
+/// Poignées d'un déployable : (position, poignée, direction)
+fn box_handles(st: &EditorState, s: Sel, px: f32) -> Vec<(Vec2, BoxHandle, Vec2)> {
+    let Some((c, f, r, l, w, sized)) = box_of(st, s) else { return Vec::new() };
+    let mut out = vec![(c + f * (l * 0.5 + TURN_STEM * px), BoxHandle::Turn, f)];
+    if sized {
+        let (l, w) = (l * 0.5 + GRIP_GAP * px, w * 0.5 + GRIP_GAP * px);
+        out.extend([(c + f * l, BoxHandle::Length, f), (c - f * l, BoxHandle::Length, -f), (c + r * w, BoxHandle::Width, r), (c - r * w, BoxHandle::Width, -r)]);
+    }
+    out
+}
+
+/// On tire une poignée : taille autour du centre, comme les bosses, ou
+/// rotation (Maj : par pas de 15° ; aimantée au sens de la piste sinon)
+fn pull_handle(st: &mut EditorState, s: Sel, kind: BoxHandle, mouse: Vec2, px: f32, shift: bool) {
+    let Some((c, f, r, ..)) = box_of(st, s) else { return };
+    let d = mouse - c;
+    let r1 = |v: f32| (v * 10.0).round() / 10.0;
+    let lay = st.layout.clone();
+    let angle = |along: f32, straight: Vec2| {
+        // (`along` : l'orientation qui suit la course ; `straight` : l'avant à 0°)
+        let mut a = straight.perp_dot(d).atan2(straight.dot(d)).to_degrees();
+        // (z vers le bas : les angles du jeu tournent dans l'autre sens)
+        a = -a;
+        if shift {
+            a = (a / 15.0).round() * 15.0;
+        } else {
+            for quarter in 0..4 {
+                let to = along + quarter as f32 * 90.0;
+                let gap = (a - to + 180.0).rem_euclid(360.0) - 180.0;
+                if gap.abs() < 4.0 {
+                    a -= gap;
+                }
+            }
+        }
+        r1((a + 180.0).rem_euclid(360.0) - 180.0)
+    };
+    let (length, width) = (2.0 * (d.dot(f).abs() - GRIP_GAP * px), 2.0 * (d.dot(r).abs() - GRIP_GAP * px));
+    let size = |l: &mut f32, w: &mut f32, ls: (f32, f32), ws: (f32, f32)| {
+        match kind {
+            BoxHandle::Length => *l = r1(length.clamp(ls.0, ls.1)),
+            _ => *w = r1(width.clamp(ws.0, ws.1)),
+        }
+        format!("{:.1} × {:.1} m", *l, *w)
+    };
+    let turn = kind == BoxHandle::Turn;
+    st.message = match s {
+        Sel::Tremplin(i) => {
+            let t = &mut st.data.tremplins[i];
+            if turn {
+                t.yaw = angle(TremplinData::yaw_along(&lay, c), Vec2::NEG_Y);
+                format!("Tremplin : {:.0}°", t.yaw)
+            } else {
+                format!("Tremplin : {}", size(&mut t.length, &mut t.width, TREMPLIN_LENGTHS, TREMPLIN_WIDTHS))
+            }
+        }
+        Sel::Booster(i) => {
+            let b = &mut st.data.boosters[i];
+            if turn {
+                b.yaw = angle(TremplinData::yaw_along(&lay, c), Vec2::NEG_Y);
+                format!("Booster : {:.0}°", b.yaw)
+            } else {
+                format!("Booster : {}", size(&mut b.length, &mut b.width, BOOST_PAD_LENGTHS, BOOST_PAD_WIDTHS))
+            }
+        }
+        Sel::Station(i) => {
+            let s = &mut st.data.stations[i];
+            s.yaw = angle(StationData::yaw_along(&lay, c), Vec2::X);
+            format!("Station : {:.0}°", s.yaw)
+        }
+        _ => return,
+    };
 }
 
 /// Le point est-il sur l'emprise de la station ?
@@ -613,29 +803,26 @@ fn draw(st: &mut EditorState, painter: &egui::Painter, xf: &Xf, hover: Option<Po
     }
     // piste retouchée au pinceau : ajoutée (asphalte) et gommée (herbe)
     if let Some(mask) = lay.mask.clone() {
-        let cell_px = PAINT_CELL * xf.zoom;
-        let step = ((3.0 / cell_px).ceil() as usize).max(1);
-        let size = PAINT_CELL * step as f32 * xf.zoom + 0.6;
-        let view = painter.clip_rect().expand(size);
-        for (p, state, touched) in mask.cells(step) {
-            let c = if state == CELL_ADDED {
-                SOIL_FILL[1]
-            } else if touched && state == CELL_EMPTY {
-                egui::Color32::from_rgb(34, 70, 38)
-            } else {
-                continue;
-            };
-            let s = xf.s(p);
-            if !view.contains(s) {
-                continue;
-            }
-            painter.rect_filled(egui::Rect::from_center_size(s, egui::vec2(size, size)), 0.0, c);
+        if st.paint_picture.as_ref().is_none_or(|(l, _)| !Arc::ptr_eq(l, &lay)) {
+            // (même peinture qu'avant, ailleurs un réglage a changé : l'image reste bonne)
+            let same = st.paint_picture.take().filter(|(l, _)| l.mask.as_ref().is_some_and(|m| Arc::ptr_eq(m, &mask)));
+            st.paint_picture = Some((lay.clone(), same.map_or_else(|| paint_picture(&mask, painter.ctx()), |(_, t)| t)));
+        }
+        if let Some((_, picture)) = &st.paint_picture {
+            let (lo, hi) = mask.bounds();
+            let uv = egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+            painter.image(picture.id(), egui::Rect::from_min_max(xf.s(lo), xf.s(hi)), uv, egui::Color32::WHITE);
         }
     }
     // coups de pinceau pas encore pris en compte (pendant le tracé)
     for b in st.data.paint.iter().skip(lay.data.paint.len()) {
-        let c = if b.add { egui::Color32::from_rgba_unmultiplied(70, 70, 75, 200) } else { egui::Color32::from_rgba_unmultiplied(34, 70, 38, 220) };
-        painter.circle_filled(xf.s(Vec2::new(b.x, b.z)), b.radius * xf.zoom, c);
+        draw_brush(painter, xf, b);
+    }
+    // trait droit ou cercle en train d'être tiré
+    let (px, shift) = (1.0 / xf.zoom, painter.ctx().input(|i| i.modifiers.shift));
+    let pulled = st.mouse_world.map(|m| st.pulled(m, px, shift)).unwrap_or_default();
+    for b in &pulled {
+        draw_brush(painter, xf, b);
     }
     // bords (murs), avec la couleur de la zone de jeu sur le bord extérieur ;
     // les morceaux de bord qui passeraient sur la piste (virage trop serré)
@@ -901,6 +1088,23 @@ fn draw(st: &mut EditorState, painter: &egui::Painter, xf: &Xf, hover: Option<Po
         painter.add(egui::Shape::line(pts, line(3.0, egui::Color32::YELLOW)));
         painter.line_segment([xf.s(*st.drawing.last().unwrap()), xf.s(st.drawing[0])], line(1.0, egui::Color32::from_rgba_unmultiplied(255, 255, 0, 120)));
     }
+    // poignées du tremplin, du booster ou de la station choisie
+    if let Some(s) = st.single_box().filter(|_| st.tool == Tool::Bumps) {
+        for (p, kind, dir) in box_handles(st, s, px) {
+            let c = xf.s(p);
+            let d = egui::vec2(dir.x, dir.y) * 9.0;
+            if kind == BoxHandle::Turn {
+                painter.line_segment([c - d * (TURN_STEM / 9.0), c], line(1.5, egui::Color32::from_white_alpha(160)));
+                painter.circle(c, 8.0, egui::Color32::from_rgb(255, 210, 63), line(1.5, egui::Color32::BLACK));
+                // (petit arc fléché : ça tourne)
+                let arc: Vec<Pos2> = (0..=10).map(|k| c + egui::Vec2::angled(-2.6 + 4.4 * k as f32 / 10.0) * 4.2).collect();
+                painter.add(egui::Shape::line(arc, line(1.6, egui::Color32::BLACK)));
+            } else {
+                let n = egui::vec2(-d.y, d.x) * 0.7;
+                painter.add(egui::Shape::convex_polygon(vec![c + d, c - d * 0.3 + n, c - d * 0.3 - n], egui::Color32::WHITE, line(1.0, egui::Color32::BLACK)));
+            }
+        }
+    }
     // poignées de taille de la bosse choisie (flèches à glisser)
     if st.tool == Tool::Bumps && st.selection.len() <= 1 {
         if let Some(b) = st.selected_bump.and_then(|i| st.data.bumps.get(i)) {
@@ -929,8 +1133,35 @@ fn draw(st: &mut EditorState, painter: &egui::Painter, xf: &Xf, hover: Option<Po
     // pinceau de piste
     if st.tool == Tool::Brush {
         if let Some(h) = hover {
-            let c = if st.track_brush_add { egui::Color32::from_rgb(220, 220, 220) } else { egui::Color32::from_rgb(255, 90, 90) };
-            painter.circle_stroke(h, st.track_brush_radius * xf.zoom, line(1.5, c));
+            let c = match (st.stroke_act, st.stroke_zone) {
+                (StrokeAct::Erase, _) => egui::Color32::from_rgb(255, 90, 90),
+                (_, Some(z)) => zone_color(z),
+                _ => egui::Color32::from_rgb(220, 220, 220),
+            };
+            let circle = st.stroke_tool == StrokeTool::Circle;
+            // (disque plein : l'épaisseur du trait ne sert pas)
+            if !(circle && st.circle_full) {
+                painter.circle_stroke(h, st.track_brush_radius * xf.zoom, line(1.5, c));
+            }
+            // ce que l'aimant va accrocher
+            let snap = st.snap_at(xf.w(h), px);
+            for s in snap.iter().chain(st.stroke_from.iter().filter(|s| s.radius.is_some())) {
+                let at = xf.s(s.at);
+                let yellow = egui::Color32::from_rgb(255, 230, 80);
+                if s.radius.is_some() {
+                    painter.circle(at, 6.0, yellow, line(1.5, egui::Color32::BLACK));
+                } else {
+                    painter.circle_stroke(at, 6.0, line(2.5, yellow));
+                }
+            }
+            if !pulled.is_empty() {
+                let text = match (pulled[0].ring, st.stroke_tool) {
+                    (Some(r), _) => format!("rayon {r:.1} m"),
+                    (None, StrokeTool::Circle) => format!("rayon {:.1} m", pulled[0].radius),
+                    _ => format!("{:.0} m", EditorState::stroke_length(&pulled)),
+                };
+                painter.text(h + egui::vec2(14.0, -14.0), egui::Align2::LEFT_BOTTOM, text, egui::FontId::proportional(15.0), egui::Color32::WHITE);
+            }
         }
     }
     // pinceau

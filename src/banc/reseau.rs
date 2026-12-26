@@ -53,7 +53,7 @@ pub(super) fn network_match(
     }
     // les manches et les boules, vues d'ici
     let q = &game.series;
-    let seen = format!("manche {} gagnées {:?} sortis {:?} vainqueur {:?} champion {:?} boules {} écran {:?}", q.round, q.wins, game.out, game.winner, q.champion, flails.list.len(), screen.get());
+    let seen = format!("manche {} gagnées {:?} sortis {:?} vainqueur {:?} champion {:?} boules {} écran {:?} événement {:?} borne {:?}", q.round, q.wins, game.out, game.winner, q.champion, flails.list.len(), screen.get(), ev.active, ev.pump);
     if *news != seen {
         println!("MANCHE {:.2} {seen}", clock());
         *news = seen;

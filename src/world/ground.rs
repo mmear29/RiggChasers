@@ -67,6 +67,8 @@ pub(crate) struct Obstacle {
     /// Il emporte ce qui est posé dessus (le camion) ; faux pour un décor
     /// fixe comme la station essence
     pub(crate) carrier: bool,
+    /// Posé là le temps d'un événement (la borne d'essence)
+    pub(crate) passing: bool,
 }
 
 impl Obstacle {

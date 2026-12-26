@@ -231,6 +231,8 @@ pub(crate) fn rebuild_screen_ui(
                         menu_note(c, f, &format!("Une toutes les {} s, en travers de la bosse", TEST_ROCKET_INTERVAL.get() as i32));
                         menu_button(c, f, &format!("{}  Événements camion rapides", mark(settings.fast_truck_events)), MenuAction::ToggleFastTruckEvents);
                         menu_note(c, f, &format!("Un toutes les {} s au lieu de {} s", TRUCK_EVENT_TEST_INTERVAL.get() as i32, TRUCK_EVENT_INTERVAL.get() as i32));
+                        menu_note(c, f, "En lancer un tout de suite, au pavé numérique : 1 caisse, 2 fumée, 3 huile,");
+                        menu_note(c, f, "4 invisible, 5 spécial ×2, 6 essence (option cochée : aussi 1 à 6 en haut du clavier)");
                         menu_note(c, f, "F1 pendant un essai de circuit (éditeur) : menu de debug, tous les réglages en direct");
                     });
                 } else {

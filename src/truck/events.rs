@@ -1,6 +1,6 @@
 //! Événements du camion : toutes les `TRUCK_EVENT_INTERVAL` secondes, le
 //! camion klaxonne, accélère un peu et lance pendant `TRUCK_EVENT_DURATION`
-//! secondes un événement tiré au sort :
+//! secondes un événement tiré au sort (sac mélangé : voir `draw`) :
 //! - Caisse : il traîne une caisse métallique au bout d'un câble ; elle
 //!   laboure la boue, et un coup franc de caisse fait `CRATE_HIT_DAMAGE` PV ;
 //! - Fumée : une fumée épaisse et lourde, larguée derrière le plateau, qui
@@ -8,7 +8,10 @@
 //! - Huile : il lâche une flaque d'huile toutes les `TRUCK_EVENT_OIL_EVERY`
 //!   secondes (elles sèchent en `TRUCK_EVENT_OIL_LIFE` secondes) ;
 //! - Invisible : on ne voit plus le camion, seulement ses fumées, la boue et
-//!   les étincelles de ses rampes ; on l'entend toujours (truck/splash.rs).
+//!   les étincelles de ses rampes ; on l'entend toujours (truck/splash.rs) ;
+//! - ×2, l'événement spécial : une minute à double vitesse, récompenses
+//!   doublées (`TruckEvent::reward`), lame de chasse-neige (truck/plough.rs) ;
+//! - Essence : il s'arrête faire le plein à une borne (truck/pump.rs).
 //! Pendant l'événement, les soins du plateau sont multipliés par
 //! `TRUCK_EVENT_HEAL_MULT`. Tout est réglable dans `config/tuning.rs`.
 
@@ -20,15 +23,44 @@ pub(crate) enum TruckEventKind {
     Fumee,
     Huile,
     Invisible,
+    Double,
+    Essence,
 }
 
 impl TruckEventKind {
+    /// Tous, dans l'ordre des raccourcis d'essai (1, 2, 3...) et du réseau
+    pub(crate) const ALL: [TruckEventKind; 6] =
+        [TruckEventKind::Caisse, TruckEventKind::Fumee, TruckEventKind::Huile, TruckEventKind::Invisible, TruckEventKind::Double, TruckEventKind::Essence];
+
+    /// Peut-il être tiré au sort ? (réglages du menu F1)
+    fn enabled(self) -> bool {
+        match self {
+            TruckEventKind::Caisse => TRUCK_EVENT_CRATE_ON.get(),
+            TruckEventKind::Fumee => TRUCK_EVENT_SMOKE_ON.get(),
+            TruckEventKind::Huile => TRUCK_EVENT_OIL_ON.get(),
+            TruckEventKind::Invisible => TRUCK_EVENT_GHOST_ON.get(),
+            TruckEventKind::Double => TRUCK_EVENT_DOUBLE_ON.get(),
+            TruckEventKind::Essence => TRUCK_EVENT_FUEL_ON.get(),
+        }
+    }
+
+    fn duration(self) -> f32 {
+        match self {
+            TruckEventKind::Double => DOUBLE_DURATION.get(),
+            // (le décompte ne part qu'une fois le camion arrêté)
+            TruckEventKind::Essence => PUMP_FILL_TIME.get() + PUMP_RISE_TIME.get(),
+            _ => TRUCK_EVENT_DURATION.get(),
+        }
+    }
+
     pub(crate) fn label(self) -> &'static str {
         match self {
             TruckEventKind::Caisse => "Caisse",
             TruckEventKind::Fumee => "Fumée",
             TruckEventKind::Huile => "Huile",
             TruckEventKind::Invisible => "Invisible",
+            TruckEventKind::Double => "×2",
+            TruckEventKind::Essence => "Essence",
         }
     }
 }
@@ -45,6 +77,19 @@ pub(crate) struct TruckEvent {
     /// Le klaxon sonne : temps depuis qu'il a commencé (s). Les cheminées
     /// crachent en rythme (fx/smoke.rs), qui l'efface à la fin du son.
     pub(crate) horn: Option<f32>,
+    /// Temps depuis le début de l'événement en cours (s)
+    pub(crate) age: f32,
+    /// Événement à lancer tout de suite (banc d'essai)
+    pub(crate) forced: Option<TruckEventKind>,
+    /// Essence : où le camion s'arrête (place le long du circuit), et de quel
+    /// côté est la borne (1 : droite, -1 : gauche)
+    pub(crate) pump: Option<(f32, f32)>,
+    /// Essence : il est arrêté à la borne
+    pub(crate) parked: bool,
+    /// Les événements qui restent dans le sac, le dernier sorti, le hasard
+    bag: Vec<TruckEventKind>,
+    last: Option<TruckEventKind>,
+    seed: u32,
     epoch: Option<u32>,
     oil_timer: f32,
     smoke_timer: f32,
@@ -59,6 +104,47 @@ impl TruckEvent {
     /// Multiplicateur des effets du camion pendant un événement (soins...)
     pub(crate) fn mult(&self, base: f32) -> f32 {
         if self.active.is_some() { base } else { 1.0 }
+    }
+
+    /// Multiplicateur de TOUT ce qu'on gagne en tenant sur le camion : soins,
+    /// secondes, buts... Une nouvelle récompense doit être multipliée par ça.
+    pub(crate) fn reward(&self) -> f32 {
+        if self.active == Some(TruckEventKind::Double) { DOUBLE_REWARD.get() } else { 1.0 }
+    }
+
+    /// Multiplicateur de la vitesse du camion
+    pub(crate) fn speed(&self) -> f32 {
+        match self.active {
+            Some(TruckEventKind::Double) => DOUBLE_SPEED.get(),
+            Some(TruckEventKind::Essence) => 1.0,
+            _ => self.mult(TRUCK_EVENT_SPEED_MULT.get()),
+        }
+    }
+
+    /// Temps restant à afficher (s)
+    pub(crate) fn countdown(&self) -> f32 {
+        let after = if self.active == Some(TruckEventKind::Essence) { PUMP_RISE_TIME.get() } else { 0.0 };
+        (self.time_left - after).max(0.0)
+    }
+
+    /// Tire un événement au hasard parmi `kinds`, comme dans un sac : chacun
+    /// sort une fois avant que le sac soit rempli de nouveau, dans un autre
+    /// ordre, et jamais deux fois de suite le même.
+    fn draw(&mut self, kinds: &[TruckEventKind]) -> Option<TruckEventKind> {
+        self.bag.retain(|k| kinds.contains(k));
+        if self.bag.is_empty() {
+            self.bag = kinds.to_vec();
+            for k in (1..self.bag.len()).rev() {
+                let other = (crate::ai::steering::bot_rand(&mut self.seed) * (k + 1) as f32) as usize;
+                self.bag.swap(k, other.min(k));
+            }
+            // (on tire par la fin : le dernier sorti va au début)
+            if self.bag.len() > 1 && self.bag.last().copied() == self.last {
+                self.bag.rotate_right(1);
+            }
+        }
+        self.last = self.bag.pop();
+        self.last
     }
 }
 
@@ -108,7 +194,7 @@ pub(crate) fn run_truck_events(
     settings: Res<Settings>,
     sounds: Res<TruckSounds>,
     ground: Res<Ground>,
-    truck: Query<Entity, With<Truck>>,
+    truck: Query<(Entity, &Truck)>,
     things: Query<Entity, With<TruckEventThing>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -120,7 +206,15 @@ pub(crate) fn run_truck_events(
         for e in &things {
             commands.entity(e).despawn_recursive();
         }
-        *ev = TruckEvent { epoch: Some(setup.epoch), next_in: interval(&settings), ..default() };
+        // (le sac continue d'une manche à l'autre ; vrai hasard, sauf graine
+        // imposée par le banc d'essai)
+        let old = std::mem::take(&mut *ev);
+        let (bag, last, seed) = match (setup.seed, old.seed) {
+            (Some(s), _) => (Vec::new(), None, s.wrapping_mul(2_654_435_761) | 1),
+            (None, 0) => (Vec::new(), None, crate::ai::seed_from_clock().wrapping_mul(2_654_435_761) | 1),
+            (None, s) => (old.bag, old.last, s),
+        };
+        *ev = TruckEvent { epoch: Some(setup.epoch), next_in: interval(&settings), forced: old.forced, bag, last, seed, ..default() };
     }
     let dt = time.delta_secs();
     // (en réseau, la partie continue pendant qu'on est dans les paramètres)
@@ -135,10 +229,15 @@ pub(crate) fn run_truck_events(
     // l'option de test raccourcit l'attente en cours
     ev.next_in = ev.next_in.min(interval(&settings));
     match ev.active {
-        Some(_) => {
-            ev.time_left = news.map_or(ev.time_left - dt, |n| n.time_left);
+        Some(kind) => {
+            ev.age += dt;
+            // (en route vers la borne, le temps ne compte pas encore ; s'il
+            // n'arrive jamais, il compte quand même)
+            let waits = kind == TruckEventKind::Essence && !ev.parked && ev.age < 12.0;
+            ev.time_left = news.map_or(ev.time_left - if waits { 0.0 } else { dt }, |n| n.time_left);
             if news.map_or(ev.time_left <= 0.0, |n| n.event != ev.active) {
                 ev.active = None;
+                (ev.pump, ev.parked) = (None, false);
                 ev.next_in = interval(&settings);
                 for e in &things {
                     commands.entity(e).despawn_recursive();
@@ -147,24 +246,24 @@ pub(crate) fn run_truck_events(
         }
         None => {
             // raccourcis de debug, pendant un essai de circuit seulement (éditeur) :
-            // pavé numérique 1 à 4, ou 1 à 4 du haut
+            // pavé numérique 1 à 6 (ordre de `ALL`), ou 1 à 6 du haut
             // du clavier quand l'option « Événements camion rapides » est cochée
             // (sauf si le profil du joueur s'en sert pour changer de voiture).
             // Ils ne marchent que si aucun événement n'est en cours (on est dans `None`).
             let top_row = settings.fast_truck_events && !local_profile.get_single().is_ok_and(|p| p.powers().car_swap);
-            let pressed = |pad: KeyCode, top: KeyCode| testing() && (keys.just_pressed(pad) || (top_row && keys.just_pressed(top)));
-            let forced = if let Some(n) = news {
-                n.event
-            } else if pressed(KeyCode::Numpad1, KeyCode::Digit1) {
-                Some(TruckEventKind::Caisse)
-            } else if pressed(KeyCode::Numpad2, KeyCode::Digit2) {
-                Some(TruckEventKind::Fumee)
-            } else if pressed(KeyCode::Numpad3, KeyCode::Digit3) {
-                Some(TruckEventKind::Huile)
-            } else if pressed(KeyCode::Numpad4, KeyCode::Digit4) {
-                Some(TruckEventKind::Invisible)
-            } else {
-                None
+            let pressed = |(pad, top): &(KeyCode, KeyCode)| testing() && (keys.just_pressed(*pad) || (top_row && keys.just_pressed(*top)));
+            const KEYS: [(KeyCode, KeyCode); 6] = [
+                (KeyCode::Numpad1, KeyCode::Digit1),
+                (KeyCode::Numpad2, KeyCode::Digit2),
+                (KeyCode::Numpad3, KeyCode::Digit3),
+                (KeyCode::Numpad4, KeyCode::Digit4),
+                (KeyCode::Numpad5, KeyCode::Digit5),
+                (KeyCode::Numpad6, KeyCode::Digit6),
+            ];
+            let bench = ev.forced.take();
+            let forced = match news {
+                Some(n) => n.event,
+                None => bench.or_else(|| KEYS.iter().position(pressed).map(|k| TruckEventKind::ALL[k])),
             };
             ev.next_in = news.map_or(ev.next_in - dt, |n| n.next_in);
             if news.is_some() && forced.is_none() {
@@ -174,41 +273,23 @@ pub(crate) fn run_truck_events(
             if !active_mode().rules.truck_events && forced.is_none() {
                 ev.next_in = ev.next_in.max(1.0);
             } else if ev.next_in <= 0.0 || forced.is_some() {
-                // tirage au sort (suite fixe : le même chez tous les joueurs)
-                let mut x = ev.count.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
-                x ^= x >> 16;
-                x = x.wrapping_mul(0x7FEB_352D);
-                x ^= x >> 15;
-                x = x.wrapping_mul(0x846C_A68B);
-                x ^= x >> 16;
-                let r = x as f32 / u32::MAX as f32;
-                let kinds: Vec<TruckEventKind> = [
-                    (TruckEventKind::Caisse, TRUCK_EVENT_CRATE_ON.get()),
-                    (TruckEventKind::Fumee, TRUCK_EVENT_SMOKE_ON.get()),
-                    (TruckEventKind::Huile, TRUCK_EVENT_OIL_ON.get()),
-                    (TruckEventKind::Invisible, TRUCK_EVENT_GHOST_ON.get()),
-                ]
-                .into_iter()
-                .filter(|(_, on)| *on)
-                .map(|(k, _)| k)
-                .collect();
-                let kind = match forced {
-                    Some(k) => k,
-                    None if kinds.is_empty() => {
-                        ev.next_in = interval(&settings);
-                        return;
-                    }
-                    None => kinds[((r * kinds.len() as f32) as usize).min(kinds.len() - 1)],
+                // tirage au sort, chez l'hôte seulement
+                let kinds: Vec<TruckEventKind> = TruckEventKind::ALL.into_iter().filter(|k| k.enabled()).collect();
+                let Some(kind) = forced.or_else(|| ev.draw(&kinds)) else {
+                    ev.next_in = interval(&settings);
+                    return;
                 };
+                let Ok((truck_e, truck)) = truck.get_single() else { return };
                 ev.count = news.map_or(ev.count + 1, |n| n.count);
                 ev.active = Some(kind);
-                ev.time_left = news.map_or(TRUCK_EVENT_DURATION.get(), |n| n.time_left);
+                ev.time_left = news.map_or(kind.duration(), |n| n.time_left);
+                ev.age = 0.0;
+                ev.parked = false;
                 ev.oil_timer = 0.0;
                 ev.smoke_timer = 0.0;
                 // klaxon pour annoncer l'événement (on l'entend de partout)
                 play_at(&mut commands, &sounds.horn, TRUCK_HORN_VOLUME.get() * settings.sfx_gain(), 1.0);
                 ev.horn = Some(0.0);
-                let Ok(truck_e) = truck.get_single() else { return };
                 match kind {
                     TruckEventKind::Caisse => {
                         if let Some(obs) = ground.obstacles.first() {
@@ -227,13 +308,25 @@ pub(crate) fn run_truck_events(
                             .id();
                         commands.entity(truck_e).add_child(v);
                     }
+                    TruckEventKind::Double => {
+                        play_at(&mut commands, &sounds.special, SPECIAL_VOLUME.get() * settings.sfx_gain(), 1.0);
+                        spawn_plough(&mut commands, truck_e, &mut meshes, &mut materials);
+                    }
+                    TruckEventKind::Essence => {
+                        // (en réseau, l'hôte dit où)
+                        let stop = news.map_or_else(|| Some(choose_stop(truck.angle, &ground)), |n| n.pump);
+                        ev.pump = stop;
+                        if let Some(stop) = stop {
+                            spawn_pump(&mut commands, stop, &ground, &mut meshes, &mut materials);
+                        }
+                    }
                     TruckEventKind::Huile | TruckEventKind::Invisible => {}
                 }
             }
         }
     }
     // soins du plateau renforcés pendant l'événement
-    heal.1 = ev.mult(TRUCK_EVENT_HEAL_MULT.get());
+    heal.1 = if ev.reward() > 1.0 { ev.reward() } else { ev.mult(TRUCK_EVENT_HEAL_MULT.get()) };
 }
 
 fn spawn_crate(
@@ -624,6 +717,31 @@ pub(crate) fn truck_event_emitters(
                 }
             }
         }
-        TruckEventKind::Caisse | TruckEventKind::Invisible => {}
+        TruckEventKind::Caisse | TruckEventKind::Invisible | TruckEventKind::Double | TruckEventKind::Essence => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn le_sac_melange_les_evenements() {
+        let mut orders = std::collections::HashSet::new();
+        for seed in 1..40_u32 {
+            let mut ev = TruckEvent { seed: seed.wrapping_mul(2_654_435_761) | 1, ..default() };
+            let out: Vec<TruckEventKind> = (0..18).filter_map(|_| ev.draw(&TruckEventKind::ALL)).collect();
+            assert!(out.windows(2).all(|w| w[0] != w[1]), "deux fois de suite");
+            for round in out.chunks(6) {
+                assert!(TruckEventKind::ALL.iter().all(|k| round.contains(k)), "un événement manque");
+            }
+            orders.insert(format!("{:?}", &out[..6]));
+        }
+        // d'une partie à l'autre, l'ordre change vraiment
+        assert!(orders.len() > 30, "{} ordres", orders.len());
+        // un seul événement permis : il revient ; aucun : rien
+        let mut ev = TruckEvent { seed: 5, ..default() };
+        assert!((0..4).all(|_| ev.draw(&[TruckEventKind::Huile]) == Some(TruckEventKind::Huile)));
+        assert_eq!(ev.draw(&[]), None);
     }
 }

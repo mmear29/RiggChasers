@@ -19,6 +19,8 @@ pub(crate) struct Truck {
     pub(crate) wobble_phase: f32,
     /// En train de prendre un tremplin (montée, vol, retombée)
     pub(crate) jump: Option<TruckJump>,
+    /// Hauteur de la lame de chasse-neige (None : pas de lame)
+    pub(crate) plough: Option<f32>,
 }
 
 /// Le camion sur un tremplin : hauteur et vitesse verticale au-dessus de ses
@@ -140,6 +142,7 @@ pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_ang
         slope_rate: 0.0,
         segments,
         carrier: true,
+        passing: false,
     }
 }
 
@@ -182,6 +185,7 @@ pub(crate) fn spawn_truck(commands: &mut Commands, asset_server: &AssetServer, m
                 oil_time: 0.0,
                 wobble_phase: 0.0,
                 jump: None,
+                plough: None,
             },
         ))
         .with_children(|p| {
@@ -349,7 +353,7 @@ pub(crate) fn update_truck(
     net: Res<Net>,
     settings: Res<Settings>,
     mut smoke: SmokeMaker,
-    event: Res<TruckEvent>,
+    mut event: ResMut<TruckEvent>,
     (news, game): (Res<crate::teams::sync::HostNews>, Res<TeamGame>),
     mut smoke_timer: Local<f32>,
     mut q: Query<(&mut Transform, &mut Truck, &mut SpinSpeed)>,
@@ -394,7 +398,7 @@ pub(crate) fn update_truck(
     if let Some(c) = convoy.as_mut().filter(|_| game.riders == [0, 0] && !can_climb(&truck, &ground)) {
         c.0 = CONVOY_CREEP.get();
     }
-    let cruise = convoy.map_or(TRUCK_SPEED.get(), |c| c.0) * event.mult(TRUCK_EVENT_SPEED_MULT.get());
+    let cruise = convoy.map_or(TRUCK_SPEED.get(), |c| c.0) * event.speed();
     let target_speed = if oily { cruise * TRUCK_OIL_SPEED_FACTOR.get() } else { cruise };
     // perd vite sa vitesse sur l'huile, la reprend doucement ensuite
     let rate = if oily { 3.0 } else { convoy.map_or(0.8, |c| c.1) };
@@ -411,7 +415,24 @@ pub(crate) fn update_truck(
                 truck.speed += (wish - truck.speed) * (1.0 - (-8.0 * dt).exp());
             }
         }
-        None => truck.speed += (target_speed - truck.speed) * (1.0 - (-rate * dt).exp()),
+        None => match event.pump_stop() {
+            // Essence : il freine d'un coup régulier jusqu'à la borne
+            Some(stop) => {
+                let left = wrap_pi_f(stop - truck.angle) * mid_r();
+                if event.parked || left < 0.03 {
+                    event.parked = true;
+                    truck.speed = 0.0;
+                } else {
+                    let pace = cruise.max(5.0);
+                    let brake = pace * (left / pump_way()).min(1.0).sqrt();
+                    truck.speed = (truck.speed + 8.0 * dt).min(brake.max(0.4)).min(left / dt);
+                }
+            }
+            None => truck.speed += (target_speed - truck.speed) * (1.0 - (-rate * dt).exp()),
+        },
+    }
+    if news.is_some() {
+        event.parked = event.pump_stop().is_some_and(|stop| truck.speed.abs() < 0.3 && (wrap_pi_f(stop - truck.angle) * mid_r()).abs() < 0.5);
     }
     truck.wobble_phase += dt * TRUCK_WOBBLE_RATE;
     // Chasse de l'arrière : oscillation qui s'éteint avec le temps d'huile
@@ -485,8 +506,14 @@ pub(crate) fn update_truck(
     // même sens de rotation que `Quat::from_rotation_y` sur (x, z)
     let anchor = cab + Vec2::new(rel.x * c + rel.y * s, -rel.x * s + rel.y * c);
 
+    // la lame de chasse-neige suit le relief devant la cabine
+    truck.plough = (event.active == Some(TruckEventKind::Double)).then(|| plough_height(truck.plough, &truck, &probe, &ground, event.age, dt));
     if let Some(obs) = ground.obstacles.get_mut(0) {
         *obs = build_truck_obstacle(truck.angle, base_y, body_slope, truck.ramp_angles);
+        if let Some(lift) = truck.plough {
+            obs.segments.extend(plough_segments(lift));
+            obs.half_width = PLOUGH_HALF;
+        }
         obs.anchor = anchor;
         obs.yaw += wobble;
         let (lin_vel, w) = truck_motion(truck.angle, truck.speed);
@@ -503,6 +530,12 @@ pub(crate) fn update_truck(
     tf.translation = Vec3::new(anchor.x, base_y, anchor.y);
     let heading = probe.yaw + wobble;
     tf.rotation = Quat::from_rotation_y(heading) * Quat::from_rotation_x(body_slope.atan());
+    if event.filling() {
+        // il tremblote pendant le plein (seulement le modèle)
+        let (t, k) = (time.elapsed_secs(), PUMP_SHAKE.get());
+        tf.translation.y += k * (0.6 * (t * 71.0).sin() + 0.4 * (t * 113.0).sin());
+        tf.rotation *= Quat::from_rotation_z(k * 0.35 * (t * 59.0).sin());
+    }
 
     // Fumée des pneus arrière qui patinent sur l'huile
     *smoke_timer -= dt;

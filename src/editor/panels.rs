@@ -1,5 +1,6 @@
 //! Panneaux de l'éditeur : barre du haut, outils, barre d'état, fenêtres de confirmation.
 
+use super::strokes::{StrokeAct, StrokeTool};
 use super::*;
 
 pub(crate) enum Action {
@@ -169,7 +170,7 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, st: &EditorState) {
 
 pub(crate) fn tool_panel(ui: &mut egui::Ui, st: &mut EditorState) {
     ui.horizontal_wrapped(|ui| {
-        for (t, label) in [(Tool::Shape, "Forme"), (Tool::Brush, "Pinceau"), (Tool::Start, "Départ"), (Tool::Zones, "Zones"), (Tool::Bumps, "Bosses"), (Tool::Props, "Décor"), (Tool::Sky, "Ciel")] {
+        for (t, label) in [(Tool::Shape, "Forme"), (Tool::Brush, "Pinceau"), (Tool::Start, "Départ"), (Tool::Zones, "Zones"), (Tool::Bumps, "Déployables"), (Tool::Props, "Décor"), (Tool::Sky, "Ciel")] {
             if ui.selectable_label(st.tool == t, egui::RichText::new(label).size(16.0)).clicked() {
                 st.tool = t;
                 st.drawing.clear();
@@ -385,16 +386,55 @@ fn zones_panel(ui: &mut egui::Ui, st: &mut EditorState) {
     ui.small("Sols : terre + herbe (marque un peu), béton (lisse, rien ne s'y marque), boue (très molle, ornières et éclaboussures).");
 }
 
-/// Onglet « Pinceau » : ajouter ou gommer de la piste
+/// Onglet « Pinceau » : ajouter, colorier ou gommer de la piste, à main levée,
+/// en traits droits ou en cercles
 fn brush_panel(ui: &mut egui::Ui, st: &mut EditorState) {
     ui.label(egui::RichText::new("Pinceau de piste").strong());
-    ui.small("Clic gauche glissé dans la vue. Ajouter : routes secondaires, élargissements (zone neutre, asphalte). Gommer : rétrécir la piste par endroits. Les murs suivent tout seuls ; bosses, creux et stations se posent aussi sur la piste ajoutée.");
-    ui.horizontal(|ui| {
-        ui.radio_value(&mut st.track_brush_add, true, "➕ Ajouter de la piste");
-        ui.radio_value(&mut st.track_brush_add, false, "➖ Gommer");
+    ui.horizontal_wrapped(|ui| {
+        for (t, label) in [(StrokeTool::Hand, "Main levée"), (StrokeTool::Line, "Trait droit"), (StrokeTool::Circle, "Cercle")] {
+            if ui.selectable_label(st.stroke_tool == t, egui::RichText::new(label).size(15.0)).clicked() {
+                st.stroke_tool = t;
+            }
+        }
     });
-    ui.add(egui::Slider::new(&mut st.track_brush_radius, 1.0..=30.0).text(if st.track_brush_add { "Rayon du pinceau (m)" } else { "Rayon de la gomme (m)" }));
+    ui.small(match st.stroke_tool {
+        StrokeTool::Hand => "Clic gauche glissé dans la vue.",
+        StrokeTool::Line => "Glisse d'un bout à l'autre. Maj : angles de 15 en 15 degrés.",
+        StrokeTool::Circle => "Glisse du centre vers le bord.",
+    });
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.radio_value(&mut st.stroke_act, StrokeAct::Add, "➕ Ajouter");
+        ui.radio_value(&mut st.stroke_act, StrokeAct::Tint, "Colorier").on_hover_text("Change seulement la zone (règle et sol) de la piste déjà là, sans toucher à sa forme");
+        ui.radio_value(&mut st.stroke_act, StrokeAct::Erase, "➖ Gommer");
+    });
+    if st.stroke_act != StrokeAct::Erase {
+        ui.label("Couleur de zone :");
+        ui.horizontal_wrapped(|ui| {
+            for (z, label) in [(ZoneKind::Pickup, "Verte"), (ZoneKind::Neutral, "Neutre"), (ZoneKind::Use, "Rouge")] {
+                let on = st.stroke_zone == Some(z) || (st.stroke_act == StrokeAct::Tint && st.stroke_zone.is_none() && z == ZoneKind::Neutral);
+                if ui.selectable_label(on, egui::RichText::new(label).color(zone_color(z)).strong()).clicked() {
+                    st.stroke_zone = Some(z);
+                }
+            }
+            if st.stroke_act == StrokeAct::Add && ui.selectable_label(st.stroke_zone.is_none(), "Sans").on_hover_text("La piste déjà là garde sa zone ; la piste ajoutée est neutre").clicked() {
+                st.stroke_zone = None;
+            }
+        });
+    }
+    if st.stroke_tool == StrokeTool::Circle {
+        ui.checkbox(&mut st.circle_full, "Disque plein").on_hover_text("Sinon : seulement la bande du cercle, large comme le pinceau");
+    }
+    if !(st.stroke_tool == StrokeTool::Circle && st.circle_full) {
+        let mut wide = st.track_brush_radius * 2.0;
+        if ui.add(egui::Slider::new(&mut wide, 2.0..=60.0).text("Largeur du trait (m)")).changed() {
+            st.track_brush_radius = wide * 0.5;
+        }
+    }
+    ui.checkbox(&mut st.stroke_snap, "Aimant").on_hover_text("Accroche le trait au bout (rond jaune plein) ou au milieu (rond jaune vide) d'un autre. Au bout, il le prolonge : même direction, même largeur, puis passage en douceur.");
+    ui.add(egui::Slider::new(&mut st.data.paint_round, 0.0..=PAINT_ROUND_MAX).fixed_decimals(1).text("Raccords arrondis (m)")).on_hover_text("Arrondit les coins là où deux traits se rejoignent. 0 : coins vifs. Sans effet sur la peinture des anciens circuits.");
     ui.add_space(6.0);
+    ui.small("Les murs suivent tout seuls. Bosses, creux et stations se posent aussi sur la piste ajoutée. Vert : objets, herbe ; neutre : asphalte ; rouge : tir, boue.");
     ui.small(format!("{} coup(s) de pinceau", st.data.paint.len()));
     if ui.add_enabled(!st.data.paint.is_empty(), egui::Button::new("Tout effacer (retour au tracé d'origine)")).clicked() {
         st.data.paint.clear();
@@ -404,8 +444,8 @@ fn brush_panel(ui: &mut egui::Ui, st: &mut EditorState) {
 }
 
 fn bumps_panel(ui: &mut egui::Ui, st: &mut EditorState) {
-    ui.label(egui::RichText::new("Bosses, creux, stations, tremplins, boosters").strong());
-    ui.small("Clique sur la piste pour poser (tremplin et booster : partout ; booster : trace son rectangle), sur un élément pour le choisir ; glisse-le pour le déplacer. Flèches d'une bosse choisie : longueur et largeur. Maj + clic (ou Maj + glisser) : plusieurs à la fois. Ctrl+C / Ctrl+V : copier / coller le groupe. Suppr pour supprimer.");
+    ui.label(egui::RichText::new("Déployables").strong());
+    ui.small("Clique sur la piste pour poser (tremplin et booster : partout ; booster : trace son rectangle), sur un élément pour le choisir ; glisse-le pour le déplacer. Flèches blanches : longueur et largeur ; rond jaune : tourner (Maj : de 15 en 15 degrés). Maj + clic (ou Maj + glisser) : plusieurs à la fois. Ctrl+C / Ctrl+V : copier / coller le groupe. Suppr pour supprimer.");
     ui.horizontal_wrapped(|ui| {
         ui.label("Poser :");
         ui.radio_value(&mut st.new_item, NewItem::Bump, "Bosse");

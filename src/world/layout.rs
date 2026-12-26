@@ -55,6 +55,9 @@ pub(crate) struct CircuitData {
     /// circuits faits avant le pinceau)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) paint: Vec<TrackBrush>,
+    /// Rayon (m) des raccords arrondis entre les traits du pinceau
+    #[serde(default = "default_round")]
+    pub(crate) paint_round: f32,
     /// Stations essence posées sur la piste
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) stations: Vec<StationData>,
@@ -261,6 +264,7 @@ impl CircuitData {
             bumps: Vec::new(),
             props: PropsData::default(),
             paint: Vec::new(),
+            paint_round: PAINT_ROUND,
             stations: Vec::new(),
             tremplins: Vec::new(),
             boosters: Vec::new(),
@@ -305,7 +309,11 @@ impl CircuitData {
             b.x = r2(b.x);
             b.z = r2(b.z);
             b.radius = r2(b.radius);
+            b.to = b.to.map(|p| p.map(r2));
+            b.radius_to = b.radius_to.map(r2);
+            b.ring = b.ring.map(r2);
         }
+        c.paint_round = r2(c.paint_round);
         for s in &mut c.stations {
             s.x = r2(s.x);
             s.z = r2(s.z);
@@ -936,8 +944,9 @@ impl TrackLayout {
         l.bumps = bumps;
         l.start_u = data.start.rem_euclid(1.0) * TAU;
         l.truck_u = data.truck_start.rem_euclid(1.0) * TAU;
-        if data.paint != self.data.paint {
+        if data.paint != self.data.paint || data.paint_round != self.data.paint_round {
             l.mask = None;
+            l.data.paint_round = data.paint_round;
             l.mask = PaintMask::build(&l, &data.paint).map(Arc::new);
             l.extend_bounds();
         }
@@ -1361,10 +1370,10 @@ impl TrackLayout {
     /// comprises (négative sur la piste), et zone de ce point
     pub(crate) fn map_point(&self, p: Vec2) -> (f32, Zone) {
         let (u, r) = self.uv(p);
+        let zone = self.zone_xy(p, u);
         match self.mask.as_ref().filter(|k| k.touched(p)) {
-            Some(mask) if mask.added(p) => (mask.sd(p), Zone::Neutral),
-            Some(mask) => (mask.sd(p), self.zone_kind(u)),
-            None => ((r - self.mid_r).abs() - self.half_w, self.zone_kind(u)),
+            Some(mask) => (mask.sd(p), zone),
+            None => ((r - self.mid_r).abs() - self.half_w, zone),
         }
     }
 

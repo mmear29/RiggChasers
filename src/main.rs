@@ -81,6 +81,8 @@ pub(crate) use physics::vehicle::*;
 pub(crate) use truck::truck::*;
 pub(crate) use truck::ramps::*;
 pub(crate) use truck::events::*;
+pub(crate) use truck::plough::*;
+pub(crate) use truck::pump::*;
 pub(crate) use teams::*;
 pub(crate) use net::lobby::*;
 pub(crate) use social::chat::*;

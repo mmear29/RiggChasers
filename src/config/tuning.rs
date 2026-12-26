@@ -1034,6 +1034,60 @@ crate::knobs! {
     TRUCK_EVENT_GHOST_ON: KB = KB::new(true), [0.0, 1.0], Live,
         "Événement : camion invisible",
         "Le camion invisible peut être tiré au sort : on ne voit que ses fumées, la boue et les étincelles de ses rampes.";
+    TRUCK_EVENT_DOUBLE_ON: KB = KB::new(true), [0.0, 1.0], Live,
+        "Événement spécial : ×2",
+        "L'événement spécial ×2 peut être tiré au sort : double vitesse, récompenses doublées, lame de chasse-neige.";
+    TRUCK_EVENT_FUEL_ON: KB = KB::new(true), [0.0, 1.0], Live,
+        "Événement : essence",
+        "L'arrêt à la borne d'essence peut être tiré au sort.";
+    DOUBLE_DURATION: KF = KF::new(60.0), [2.0, 300.0], Live,
+        "×2 : durée",
+        "Durée (s) de l'événement spécial ×2.";
+    DOUBLE_SPEED: KF = KF::new(2.0), [0.5, 4.0], Live,
+        "×2 : vitesse du camion",
+        "Multiplie la vitesse du camion pendant l'événement ×2 (à la place de celle des autres événements).";
+    DOUBLE_REWARD: KF = KF::new(2.0), [1.0, 5.0], Live,
+        "×2 : récompenses",
+        "Multiplie tout ce qu'on gagne en tenant sur le camion : soins, secondes du Maître du camion, buts, plein du baril. Au chariot, c'est la double vitesse qui double le chemin fait.";
+    PLOUGH_DAMAGE: KI = KI::new(15), [0.0, 100.0], Live,
+        "Lame : dégâts",
+        "PV perdus par une voiture prise franchement par la lame de chasse-neige.";
+    PLOUGH_HIT_SPEED: KF = KF::new(7.0), [0.0, 40.0], Live,
+        "Lame : choc franc",
+        "Vitesse de choc (m/s) à partir de laquelle la lame projette une voiture. En dessous, elle la pousse seulement.";
+    PLOUGH_LIFT: KF = KF::new(17.0), [4.0, 40.0], Live,
+        "Lame : envol",
+        "Vitesse (m/s) à laquelle la voiture percutée monte dans les airs.";
+    PLOUGH_HEIGHT: KF = KF::new(5.6), [4.5, 15.0], Live,
+        "Lame : hauteur du vol",
+        "Hauteur (m) à laquelle la voiture passe au-dessus du camion. Trop bas, elle accroche les cheminées.";
+    PLOUGH_PULL: KF = KF::new(19.0), [5.0, 60.0], Live,
+        "Lame : aspiration",
+        "Vitesse (m/s, par rapport au camion) à laquelle la voiture est aspirée vers l'arrière.";
+    PLOUGH_SPIN: KF = KF::new(5.0), [0.0, 20.0], Live,
+        "Lame : vrille",
+        "Vitesse de rotation (rad/s) de la voiture projetée.";
+    PUMP_AHEAD: KF = KF::new(10.0), [4.0, 60.0], Live,
+        "Essence : distance de la borne",
+        "Distance (m) entre l'avant du camion et la borne quand elle sort du sol.";
+    PUMP_RISE_TIME: KF = KF::new(1.5), [0.2, 10.0], Live,
+        "Essence : sortie de la borne",
+        "Temps (s) que met la borne à sortir du sol, puis à y rentrer.";
+    PUMP_FILL_TIME: KF = KF::new(30.0), [1.0, 300.0], Live,
+        "Essence : durée du plein",
+        "Temps (s) que le camion passe arrêté à la borne.";
+    PUMP_SHAKE: KF = KF::new(0.022), [0.0, 0.2], Live,
+        "Essence : tremblement",
+        "Force (m) du tremblement du camion pendant le plein.";
+    PUMP_VOLUME: KF = KF::new(0.6), [0.0, 1.5], Live,
+        "Essence : bruit de la pompe",
+        "Volume du bruit de la pompe pendant le plein (on l'entend de près).";
+    SPECIAL_VOLUME: KF = KF::new(0.6), [0.0, 1.5], Live,
+        "« Special Event » : volume",
+        "Volume du son qui annonce un événement spécial (on l'entend de partout).";
+    SPECIAL_TIME: KF = KF::new(2.0), [0.0, 10.0], Live,
+        "« Special Event » : durée",
+        "Temps (s) d'affichage de l'annonce « Special Event ». 0 = pas d'annonce.";
     CRATE_SIZE: KF = KF::new(1.0), [0.3, 3.0], Next,
         "Caisse : taille",
         "Côté (m) de la caisse tractée.";

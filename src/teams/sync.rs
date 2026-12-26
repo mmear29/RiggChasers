@@ -25,6 +25,8 @@ pub(crate) struct TruckNews {
     pub(crate) time_left: f32,
     pub(crate) next_in: f32,
     pub(crate) count: u32,
+    /// Événement essence : arrêt du camion, et côté de la borne
+    pub(crate) pump: Option<(f32, f32)>,
 }
 
 /// Dernières nouvelles de l'hôte (vide chez l'hôte et hors réseau)
@@ -33,7 +35,10 @@ pub(crate) struct HostNews {
     pub(crate) truck: Option<TruckNews>,
 }
 
-const EVENTS: [TruckEventKind; 4] = [TruckEventKind::Caisse, TruckEventKind::Fumee, TruckEventKind::Huile, TruckEventKind::Invisible];
+const EVENTS: [TruckEventKind; 6] = TruckEventKind::ALL;
+
+/// Nombres qui parlent du camion, avant ceux de la partie
+const TRUCK_NUMBERS: usize = 11;
 
 pub(crate) fn send_news(net: Res<Net>, lobby: Res<Lobby>, game: Res<TeamGame>, event: Res<TruckEvent>, truck: Query<&Truck>) {
     if !net.enabled || !matches!(net.role, Role::Host) || !net.send_timer.just_finished() {
@@ -41,7 +46,9 @@ pub(crate) fn send_news(net: Res<Net>, lobby: Res<Lobby>, game: Res<TeamGame>, e
     }
     let Ok(t) = truck.get_single() else { return };
     let kind = event.active.map_or(0, |k| 1 + EVENTS.iter().position(|e| *e == k).unwrap_or(0));
-    let mut n = vec![lobby.info.epoch as f32, t.angle, t.speed, t.oil_time, t.wobble_phase, kind as f32, event.time_left, event.next_in, event.count as f32];
+    let (stop, side) = event.pump.unwrap_or((0.0, 0.0));
+    let mut n = vec![lobby.info.epoch as f32, t.angle, t.speed, t.oil_time, t.wobble_phase, kind as f32, event.time_left, event.next_in, event.count as f32, stop, side];
+    debug_assert_eq!(n.len(), TRUCK_NUMBERS);
     n.extend(pack_game(&game));
     let mut msg = vec![TAG_NEWS];
     n.iter().for_each(|v| msg.extend_from_slice(&v.to_le_bytes()));
@@ -114,14 +121,14 @@ fn unpack_game(n: &[f32], g: &mut TeamGame) {
 pub(crate) fn read_news(mut net: ResMut<Net>, lobby: Res<Lobby>, setup: Res<MatchSetup>, mut news: ResMut<HostNews>, mut game: ResMut<TeamGame>) {
     let guest = net.enabled && matches!(net.role, Role::Client(_));
     let (fresh, age) = match &net.news {
-        Some((n, at)) if guest && n.len() >= 9 && lobby.started_epoch == Some(n[0] as u32) => (n, at.elapsed().as_secs_f32()),
+        Some((n, at)) if guest && n.len() >= TRUCK_NUMBERS && lobby.started_epoch == Some(n[0] as u32) => (n, at.elapsed().as_secs_f32()),
         _ => {
             net.news = None;
             *news = HostNews::default();
             return;
         }
     };
-    if age > STALE || fresh[1..9].iter().any(|v| !v.is_finite()) {
+    if age > STALE || fresh[1..TRUCK_NUMBERS].iter().any(|v| !v.is_finite()) {
         news.truck = None;
         return;
     }
@@ -135,10 +142,11 @@ pub(crate) fn read_news(mut net: ResMut<Net>, lobby: Res<Lobby>, setup: Res<Matc
         time_left: fresh[6] - age,
         next_in: fresh[7] - age,
         count: fresh[8] as u32,
+        pump: (fresh[10] != 0.0).then_some((fresh[9], fresh[10])),
     });
     // (l'état de la partie repart de zéro avec elle : `run_team_game`)
     if game.epoch == Some(setup.epoch) {
-        unpack_game(&fresh[9..], &mut game);
+        unpack_game(&fresh[TRUCK_NUMBERS..], &mut game);
     }
 }
 

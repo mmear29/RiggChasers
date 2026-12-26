@@ -357,6 +357,9 @@ fn added_track_mesh(terrain: &Terrain, mask: &PaintMask) -> Option<Mesh> {
     let mut positions: Vec<[f32; 3]> = Vec::new();
     let mut colors: Vec<[f32; 4]> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
+    // (asphalte, terre ; boue, usure : la matière du sol)
+    let mut soils: Vec<[f32; 2]> = Vec::new();
+    let mut wears: Vec<[f32; 2]> = Vec::new();
     let mut index: std::collections::HashMap<(usize, usize), u32> = std::collections::HashMap::new();
     let mut vertex = |i: usize, j: usize, positions: &mut Vec<[f32; 3]>, colors: &mut Vec<[f32; 4]>| -> u32 {
         *index.entry((i, j)).or_insert_with(|| {
@@ -364,7 +367,13 @@ fn added_track_mesh(terrain: &Terrain, mask: &PaintMask) -> Option<Mesh> {
             let below = if mask.added(p) { 0.0 } else { 0.02 };
             positions.push([p.x, terrain.height(p.x, p.y) - below, p.y]);
             let n = (p.x * 3.1).sin() * (p.y * 2.3).cos() * 0.03;
-            let c = pal[2] * (0.96 + n);
+            // (juste au bord, la case voisine est vide : elle prend le sol de la piste)
+            let (u, r) = terrain.layout.uv(p);
+            let w = terrain.layout.soil_mix_xy(p, u, r);
+            let w = if mask.added(p) || mask.colored() { w } else { [0.0, 1.0, 0.0] };
+            let c = (pal[0] * w[0] + pal[2] * w[1] + pal[3] * w[2]) * (0.96 + n);
+            soils.push([w[1], 0.0]);
+            wears.push([w[2], 0.0]);
             colors.push([c.x, c.y, c.z, 1.0]);
             (positions.len() - 1) as u32
         })
@@ -383,13 +392,11 @@ fn added_track_mesh(terrain: &Terrain, mask: &PaintMask) -> Option<Mesh> {
     if indices.is_empty() {
         return None;
     }
-    let n = positions.len();
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-        // (tout en asphalte, sans usure)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[1.0_f32, 0.0]; n])
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.0_f32, 0.0]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, soils)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, wears)
         .with_inserted_indices(Indices::U32(indices));
     mesh.compute_smooth_normals();
     Some(mesh)

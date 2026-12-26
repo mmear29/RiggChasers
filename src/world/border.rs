@@ -123,8 +123,10 @@ fn smoothed(line: &[Vec2]) -> Vec<Vec2> {
         .map(|i| {
             // (les bouts d'une ligne ouverte ne bougent pas)
             let reach = if ring { REACH } else { REACH.min(i).min(n - 1 - i) };
-            let sum: Vec2 = (0..=2 * reach).map(|k| line[(i + n - 1 + k - reach) % (n - 1).max(1)]).sum();
-            if reach == 0 { line[i] } else { sum / (2 * reach + 1) as f32 }
+            // (un tour complet : le dernier point est aussi le premier)
+            let at = |k: usize| if ring { line[(i + n - 1 + k - reach) % (n - 1)] } else { line[i + k - reach] };
+            let sum: Vec2 = (0..=2 * reach).map(at).sum();
+            sum / (2 * reach + 1) as f32
         })
         .collect()
 }
@@ -333,4 +335,18 @@ pub(crate) fn grass_mesh(lay: &TrackLayout, lo: Vec2, hi: Vec2, tile: f32, groun
         .with_inserted_indices(Indices::U32(index));
     mesh.compute_smooth_normals();
     mesh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn le_lissage_ne_replie_pas_les_bouts() {
+        // une ligne ouverte bien droite reste droite, jusqu'à ses deux bouts
+        let line: Vec<Vec2> = (0..60).map(|k| Vec2::new(k as f32 * 0.2, 3.0)).collect();
+        for (a, b) in line.iter().zip(smoothed(&line)) {
+            assert!(a.distance(b) < 1e-3, "{a} {b}");
+        }
+    }
 }

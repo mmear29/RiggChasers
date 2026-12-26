@@ -140,7 +140,7 @@ pub(crate) fn spawn_decor(
         let a = rnd(&mut seed) * TAU;
         let r = lay.inner_r() + 0.8 + rnd(&mut seed) * (lay.half_w * 2.0 - 1.6);
         let near_start = (wrap_pi_f(a - lay.start_u) * lay.mid_r).abs() < 1.0;
-        if lay.soil_mix(a, r)[0] < 0.95 || (r - lay.mid_r).abs() < DIRT_PATH_HALF.get() + 0.6 || near_start {
+        if lay.soil_mix_xy(lay.point(a, r), a, r)[0] < 0.95 || (r - lay.mid_r).abs() < DIRT_PATH_HALF.get() + 0.6 || near_start {
             continue;
         }
         let p = lay.point(a, r);
@@ -181,7 +181,7 @@ pub(crate) fn spawn_decor(
         let a = (k as f32 + 0.5) * step;
         let r = r + if k % 2 == 0 { -lane } else { lane };
         // (pas sur les bosses ni les creux, ni là où la piste est gommée)
-        if lay.zone_kind(a) != Zone::Neutral || lay.soil_mix(a, r)[1] < 0.97 || lay.base_height(a, r).abs() > 0.05 || !lay.drivable(lay.point(a, r)) || on_station(&lay, lay.point(a, r)) || on_tremplin(&lay, lay.point(a, r)) || on_boost_pad(&lay, lay.point(a, r), 0.3) {
+        if lay.zone_xy(lay.point(a, r), a) != Zone::Neutral || lay.soil_mix_xy(lay.point(a, r), a, r)[1] < 0.97 || lay.base_height(a, r).abs() > 0.05 || !lay.drivable(lay.point(a, r)) || on_station(&lay, lay.point(a, r)) || on_tremplin(&lay, lay.point(a, r)) || on_boost_pad(&lay, lay.point(a, r), 0.3) {
             continue;
         }
         let p = lay.point(a, r);

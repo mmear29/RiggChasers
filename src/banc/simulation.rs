@@ -24,6 +24,7 @@ pub(super) fn run() {
         .add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(Duration::ZERO))
         .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(1.0 / 60.0)))
         .add_plugins(GamePlugin)
+        .add_systems(Update, sim_truck_specials.after(GameSet::Physics))
         .add_systems(Update, (sim_control, sim_impacts, sim_trace, sim_trace2, sim_mask, sim_flap, sim_dump, sim_rfx, sim_state, sim_debris_truck, sim_bounds, sim_reverse, sim_voxrule, sim_truckev, sim_ram, sim_station, sim_tremplin, sim_truck_jump, sim_paint, sim_booster).after(GameSet::Physics))
         .add_systems(Update, smoke_script.after(GameSet::NetReceive).before(GameSet::Items))
         .add_systems(Update, sim_reset.after(GameSet::Hud))
@@ -72,6 +73,7 @@ fn sim_control(
 ) {
     *frame += 1;
     let f = *frame;
+    super::forced_knobs();
     let frames: u32 = env_or("SIM_FRAMES", 3600);
     let scenario: String = env_or("SIM_SCENARIO", "race".to_string());
     if f == 2 {
@@ -791,6 +793,57 @@ fn sim_tremplin(
     if step == SPAN - 1 {
         let climb = if m[1] > f32::MIN { format!("ecart {:.3}..{:.3} secousse {:.2} vitesse mini {:.1}", m[0], m[1], m[2], m[3]) } else { "n'est pas monté".into() };
         println!("TREMPLIN {name:<17} {climb} | haut max {:.2} penche {:.0}° enfonce {:.2} fin u={u:.1} v={side:.1} PV {}{}", m[4], (1.0 - m[5]).clamp(-1.0, 1.0).acos().to_degrees(), m[8], hp.hp, if body.flipped { " RETOURNÉ" } else { "" });
+    }
+}
+
+/// Lame de chasse-neige (`SIM_SCENARIO=lame`) : toutes les 6 s, notre voiture
+/// est posée devant le camion, chaque fois autrement ; son vol est mesuré.
+/// Borne (`SIM_SCENARIO=essence`) : l'arrêt et le départ du camion.
+fn sim_truck_specials(
+    truck: Query<&Truck>,
+    mut me: Query<(&mut Transform, &mut VehicleBody, &mut Health, &mut Lives), With<LocalCar>>,
+    ground: Res<Ground>,
+    mut ev: ResMut<TruckEvent>,
+    mut f: Local<u32>,
+    // (plus haut, PV au départ, plus en arrière, passage le plus bas)
+    mut m: Local<(f32, i32, f32, f32)>,
+) {
+    let what = env_or("SIM_SCENARIO", "race".to_string());
+    if what != "lame" && what != "essence" { return; }
+    *f += 1;
+    let (Ok(truck), Some(obs), Ok((mut tf, mut body, mut hp, mut lives))) = (truck.get_single(), ground.obstacles.first(), me.get_single_mut()) else { return };
+    if what == "essence" {
+        if *f == 60 { ev.forced = Some(TruckEventKind::Essence); }
+        if *f % 30 == 0 || (*f > 60 && *f < 200 && *f % 6 == 0) {
+            println!("f{} {:?} reste={:.1} vitesse={:.2} place={:.2} arret={:?} gare={} borne={:.2} obstacles={}", *f, ev.active, ev.time_left, truck.speed, truck.angle * mid_r(), ev.pump.map(|p| p.0 * mid_r()), ev.parked, ev.pump_out(), ground.obstacles.len());
+        }
+        return;
+    }
+    if ev.active.is_none() { ev.forced = Some(TruckEventKind::Double); }
+    if *f < 120 { return; }
+    let (turn, t) = ((*f - 120) / 360, (*f - 120) % 360);
+    let (u, v) = obs.local(tf.translation.x, tf.translation.z);
+    if t == 0 {
+        // à l'arrêt en long, en travers, de face, sur le bord, puis en fuite
+        let (yaw, aside, speed) = [(0.0, 0.0, 0.0), (FRAC_PI_2, 0.4, 0.0), (PI, -0.6, 8.0), (0.3, 1.7, 0.0), (0.0, 0.0, 26.0)][turn as usize % 5];
+        // (là où la lame passera dans une seconde)
+        let (anchor, face, fwd, _) = truck_pose(truck.angle + truck.speed / mid_r());
+        let p = anchor + fwd * 15.0 + Vec2::new(-fwd.y, fwd.x) * aside;
+        (hp.hp, hp.dead, hp.immune, lives.0) = (100, false, 0.0, 3);
+        body.place(&mut tf, Vec3::new(p.x, ground_height_at(&ground, p.x, p.y) + 0.05, p.y), face + yaw);
+        body.vel = body.forward() * speed;
+        *m = (0.0, 100, 99.0, 99.0);
+        return;
+    }
+    let above = tf.translation.y - obs.base_y - obs.slope * u;
+    if v.abs() < 6.0 { m.0 = m.0.max(above); }
+    m.2 = m.2.min(u);
+    if (0.0..11.4).contains(&u) && v.abs() < 3.0 { m.3 = m.3.min(above); }
+    if env_or("SIM_DETAIL", 0u8) == 1 && t % 4 == 0 && t < 240 {
+        println!("  t{t} u={u:.1} v={v:.1} haut={above:.2} vit={:.1?} camion={:.1} PV {}", body.vel, truck.speed, hp.hp);
+    }
+    if t == 359 {
+        println!("LAME essai {} : plus haut {:.1} m, au-dessus du camion au plus bas {:.1} m, derriere {:.1} m, PV {} -> {}", turn % 5, m.0, m.3, m.2, m.1, hp.hp);
     }
 }
 

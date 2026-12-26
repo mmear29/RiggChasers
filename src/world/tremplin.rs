@@ -1,5 +1,5 @@
 //! Tremplin métallique rouillé en voxels, posé n'importe où depuis l'éditeur
-//! (onglet « Bosses »), avec sa longueur, sa largeur, sa hauteur et son
+//! (onglet « Déployables »), avec sa longueur, sa largeur, sa hauteur et son
 //! orientation.
 //!
 //! Le modèle est fabriqué ici à la taille demandée (jamais étiré : les voxels
@@ -240,6 +240,7 @@ pub(crate) fn tremplin_obstacle(lay: &TrackLayout, t: &TremplinData) -> Obstacle
         slope_rate: 0.0,
         segments,
         carrier: false,
+        passing: false,
     }
 }
 

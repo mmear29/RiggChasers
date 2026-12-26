@@ -215,12 +215,7 @@ fn bench(
             }
         }
     }
-    // BANC_REGLAGES="NOM=valeur,NOM=valeur" : réglages du menu F1 forcés
-    for pair in env_or("BANC_REGLAGES", String::new()).split(',').filter_map(|p| p.split_once('=')) {
-        if let (Some(e), Ok(v)) = (crate::config::knobs::find_knob(pair.0.trim()), pair.1.trim().parse::<f64>()) {
-            e.knob.set_value(&crate::config::knobs::KnobVal::Num(v), e.min, e.max);
-        }
-    }
+    forced_knobs();
     // BANC_VOLUTES : style des fumées (1 réaliste, 2 voxel)
     if let Some(style) = std::env::var("BANC_VOLUTES").ok().and_then(|v| v.parse::<i32>().ok()) {
         if VOLUTE_STYLE.get() != style {
@@ -371,6 +366,7 @@ fn jump_shots(time: Res<Time>, trucks: Query<&Truck>, mut state: Local<Option<(f
 /// BANC_CLICS="4:900,20 5:910,60" : clics de souris (instant depuis le
 /// lancement, place dans la fenêtre) pour les écrans faits avec egui (éditeur,
 /// salon...) ; la vraie souris ne bouge pas. Écrit l'écran et le nombre de PNJ.
+/// « 4:900,20>950,60 » : glisse de l'un à l'autre.
 /// BANC_EDITEUR=1 : ouvre l'éditeur au lieu de lancer une partie.
 fn clicks(
     real: Res<Time<Real>>,
@@ -389,6 +385,7 @@ fn clicks(
     }
     let all = env_or("BANC_CLICS", String::new());
     let Some((at, place)) = all.split_whitespace().nth(local.0).and_then(|c| c.split_once(':')) else { return };
+    let (place, to) = place.split_once('>').map_or((place, None), |(a, b)| (a, Some(b)));
     let (Ok(at), Some((x, y)), Ok(window)) = (at.parse::<f32>(), place.split_once(','), window.get_single()) else { return };
     if real.elapsed_secs() < at {
         return;
@@ -396,16 +393,24 @@ fn clicks(
     // une étape par image : la souris arrive, appuie, relâche
     use bevy::input::ButtonState::{Pressed, Released};
     let position = Vec2::new(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0));
+    let to = to.and_then(|t| t.split_once(',')).map(|(x, y)| Vec2::new(x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0)));
+    // (glissé : douze étapes en plus, bouton tenu)
+    const PULL: u8 = 12;
+    let last = if to.is_some() { 2 + PULL } else { 2 };
     match local.1 {
         0 => {
             moves.send(CursorMoved { window, position, delta: None });
         }
-        n => {
+        n if n == 1 || n == last => {
             buttons.send(bevy::input::mouse::MouseButtonInput { button: MouseButton::Left, state: if n == 1 { Pressed } else { Released }, window });
+        }
+        n => {
+            let position = position.lerp(to.unwrap_or(position), (n - 1) as f32 / PULL as f32);
+            moves.send(CursorMoved { window, position, delta: None });
         }
     }
     local.1 += 1;
-    if local.1 > 2 {
+    if local.1 > last {
         (local.0, local.1) = (local.0 + 1, 0);
     }
 }
@@ -466,9 +471,14 @@ fn keys(
     let before = *playing;
     *playing += time.delta_secs();
     if before < 1.0 && *playing >= 1.0 && env_or("BANC_EVENEMENT", 0u8) > 0 {
-        event.active = Some(if env_or("BANC_EVENEMENT", 0u8) == 2 { TruckEventKind::Invisible } else { TruckEventKind::Fumee });
-        event.time_left = 60.0;
-        event.horn = Some(0.0);
+        event.forced = Some(match env_or("BANC_EVENEMENT", 0u8) {
+            2 => TruckEventKind::Invisible,
+            3 => TruckEventKind::Double,
+            4 => TruckEventKind::Essence,
+            5 => TruckEventKind::Caisse,
+            6 => TruckEventKind::Huile,
+            _ => TruckEventKind::Fumee,
+        });
     }
     if let Some(at) = std::env::var("BANC_PLACE").ok().and_then(|v| v.parse::<f32>().ok()).filter(|_| before < 0.3) {
         let lay = layout();
@@ -730,5 +740,17 @@ fn no_hud(mut roots: Query<&mut Visibility, (With<Node>, Without<Parent>)>, mut 
     }
     for mut v in &mut roots {
         v.set_if_neq(Visibility::Hidden);
+    }
+}
+
+/// BANC_REGLAGES="NOM=valeur,NOM=valeur" : réglages du menu F1 forcés (fenêtre
+/// et simulation)
+pub(crate) fn forced_knobs() {
+    for pair in env_or("BANC_REGLAGES", String::new()).split(',').filter_map(|p| p.split_once('=')) {
+        if let (Some(e), Ok(v)) = (crate::config::knobs::find_knob(pair.0.trim()), pair.1.trim().parse::<f64>()) {
+            // (cases à cocher : 0 ou 1)
+            e.knob.set_value(&crate::config::knobs::KnobVal::Num(v), e.min, e.max);
+            e.knob.set_value(&crate::config::knobs::KnobVal::Bool(v != 0.0), e.min, e.max);
+        }
     }
 }

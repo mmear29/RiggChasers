@@ -1,5 +1,5 @@
 //! Booster posable : une plaque de voxels lumineuse, dessinée comme un
-//! rectangle dans l'éditeur (onglet « Bosses ») et collée au terrain comme un
+//! rectangle dans l'éditeur (onglet « Déployables ») et collée au terrain comme un
 //! autocollant (bosses, creux, tremplins). Rouler dessus donne le même boost
 //! que l'objet, dans le sens des flèches.
 //!

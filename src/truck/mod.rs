@@ -5,6 +5,8 @@ pub(crate) mod ramps;
 pub(crate) mod events;
 pub(crate) mod stacks;
 pub(crate) mod splash;
+pub(crate) mod plough;
+pub(crate) mod pump;
 
 use crate::*;
 
@@ -15,7 +17,17 @@ impl Plugin for TruckPlugin {
         app.init_resource::<TruckEvent>()
             .add_systems(
                 Update,
-                (run_truck_events, update_truck, update_truck_ramps, update_truck_wheels, truck_event_emitters, splash::hide_truck)
+                (
+                    run_truck_events,
+                    update_truck,
+                    pump::update_pump,
+                    update_truck_ramps,
+                    update_truck_wheels,
+                    truck_event_emitters,
+                    splash::hide_truck,
+                    plough::pose_plough,
+                    plough::plough_cars,
+                )
                     .chain()
                     .in_set(GameSet::Truck),
             )

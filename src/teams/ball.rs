@@ -73,8 +73,9 @@ pub(crate) fn hold() -> f32 {
     if barrel() { BARREL_FILL_TIME.get() } else { BALL_SCORE_TIME.get() }
 }
 
-/// Un pas de jeu ; rend la voiture qui vient de marquer (ou de faire le plein)
-pub(crate) fn play(game: &mut TeamGame, cars: &[Player], throws: &[Throw], knocks: &[u8], booms: &[Boom], ground: &Ground, chat: &mut Chat, dt: f32) -> Option<u8> {
+/// Un pas de jeu (`fill` : vitesse du plein) ; rend la voiture qui vient de marquer (ou de faire le plein)
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn play(game: &mut TeamGame, cars: &[Player], throws: &[Throw], knocks: &[u8], booms: &[Boom], ground: &Ground, chat: &mut Chat, dt: f32, fill: f32) -> Option<u8> {
     game.ball.lock.1 = (game.ball.lock.1 - dt).max(0.0);
     match game.ball.phase {
         BallPhase::Waiting => {
@@ -128,7 +129,7 @@ pub(crate) fn play(game: &mut TeamGame, cars: &[Player], throws: &[Throw], knock
                 return None;
             }
             // assez longtemps sur le camion (ou dans la station) : c'est gagné
-            game.ball.timer = if c.scoring { game.ball.timer + dt } else { 0.0 };
+            game.ball.timer = if c.scoring { game.ball.timer + dt * fill } else { 0.0 };
             if game.ball.timer >= hold() {
                 let wait = if barrel() { BARREL_RESPAWN.get() } else { BALL_RESPAWN.get() };
                 game.ball = Ball { timer: wait, pos: c.pos, ..default() };

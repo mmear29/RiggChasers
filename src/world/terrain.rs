@@ -56,12 +56,15 @@ impl Terrain {
     pub(crate) fn new(layout: Arc<TrackLayout>) -> Self {
         let (na, nr) = (layout.na, layout.nr);
         let mut heights = Vec::with_capacity(na * nr);
+        // (zones coloriées au pinceau : le sol change aussi en travers)
+        let colored = layout.mask.as_ref().is_some_and(|m| m.colored());
         for ia in 0..na {
             let a = ia as f32 * TAU / na as f32;
             let flat = layout.soil_mix(a, layout.mid_r)[1];
             for ir in 0..nr {
                 // (le béton est lisse : pas d'irrégularités)
                 let r = layout.terrain_r(ir);
+                let flat = if colored { layout.soil_mix_xy(layout.point(a, r), a, r)[1] } else { flat };
                 heights.push(layout.base_height(a, r) + irregularity(&layout, a, r) * (1.0 - flat));
             }
         }
@@ -256,7 +259,7 @@ impl Terrain {
                 // béton : rien ne bouge ; boue : ça marque davantage. Le
                 // facteur varie en douceur d'une zone à l'autre : le creux
                 // reste continu à cheval sur deux zones
-                let w = lay.soil_mix(va, vr);
+                let w = lay.soil_mix_xy(lay.point(va, vr), va, vr);
                 let soft = w[0] * SOIL_GREEN.get() + w[1] * SOIL_GREY.get() + w[2] * SOIL_RED.get();
                 if soft <= 0.001 {
                     continue;
@@ -361,6 +364,7 @@ pub(crate) fn build_chunk_mesh(t: &Terrain, chunk: usize) -> Mesh {
     // positions de toutes les colonnes utiles (une de plus de chaque côté
     // pour les normales), calculées une seule fois
     let nr = t.nr;
+    let colored = t.layout.mask.as_ref().is_some_and(|m| m.colored());
     let base = i0 + t.na - 1; // (colonne i0 - 1, sans passer sous zéro)
     let grid: Vec<Vec3> = (0..cols + 2).flat_map(|c| (0..nr).map(move |ir| (c, ir))).map(|(c, ir)| t.point(base + c, ir)).collect();
     let at = |c: usize, ir: usize| grid[c * nr + ir];
@@ -368,9 +372,10 @@ pub(crate) fn build_chunk_mesh(t: &Terrain, chunk: usize) -> Mesh {
         let ia = i0 + ci;
         let c = ci + 1;
         let a = (ia % t.na) as f32 * TAU / t.na as f32;
-        let w = t.layout.soil_mix(a, t.layout.mid_r);
+        let column = t.layout.soil_mix(a, t.layout.mid_r);
         for ir in 0..nr {
             positions.push(at(c, ir).to_array());
+            let w = if colored { t.layout.soil_mix_xy(at(c, ir).xz(), a, t.layout.terrain_r(ir)) } else { column };
             // même calcul que `Terrain::normal`
             let t_a = at(c + 1, ir) - at(c - 1, ir);
             let t_r = at(c, (ir + 1).min(nr - 1)) - at(c, ir.saturating_sub(1));

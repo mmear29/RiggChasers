@@ -2,7 +2,7 @@
 //!
 //! On y choisit la forme de la piste (formes de base ou dessin à main
 //! levée), sa largeur, la ligne de départ, les zones (règle de jeu et sol),
-//! les bosses et creux, et le décor (arbres peints au pinceau, objets
+//! les déployables (bosses, creux, stations, tremplins, boosters), et le décor (arbres peints au pinceau, objets
 //! importés posés un par un). Annuler / rétablir, enregistrer, supprimer, et
 //! tester le circuit en jeu.
 //!
@@ -12,10 +12,12 @@
 
 mod canvas;
 mod panels;
+pub(crate) mod strokes;
 
 use crate::*;
 use bevy_egui::{egui, EguiContexts};
 use std::sync::Arc;
+use strokes::{Snap, StrokeAct, StrokeTool};
 
 pub(crate) struct EditorPlugin;
 
@@ -74,7 +76,7 @@ pub(crate) enum Tool {
     Sky,
 }
 
-/// Ce que pose un clic sur la piste dans l'onglet « Bosses »
+/// Ce que pose un clic sur la piste dans l'onglet « Déployables »
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum NewItem {
     Bump,
@@ -89,6 +91,15 @@ pub(crate) enum NewItem {
 pub(crate) enum BumpHandle {
     Length,
     Width,
+}
+
+/// Poignée d'un tremplin, d'un booster ou d'une station : bout (longueur),
+/// côté (largeur), rond au bout de sa tige (rotation)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum BoxHandle {
+    Length,
+    Width,
+    Turn,
 }
 
 /// Un élément sélectionné (plusieurs à la fois avec Maj)
@@ -134,6 +145,11 @@ pub(crate) enum Drag {
     Brush,
     /// Poignée de taille d'une bosse
     BumpHandle(usize, BumpHandle),
+    /// Poignée de taille ou de rotation d'un autre déployable
+    BoxHandle(Sel, BoxHandle),
+    /// Trait droit et cercle (son centre) du pinceau de piste
+    Line,
+    Circle(Vec2),
     Station(usize),
     Tremplin(usize),
     Booster(usize),
@@ -192,10 +208,21 @@ pub(crate) struct EditorState {
     pub(crate) selected_booster: Option<usize>,
     pub(crate) new_item: NewItem,
     // pinceau de piste
-    pub(crate) track_brush_add: bool,
+    pub(crate) stroke_tool: StrokeTool,
+    pub(crate) stroke_act: StrokeAct,
+    /// Couleur de zone du pinceau (None : ne pas changer la zone)
+    pub(crate) stroke_zone: Option<ZoneKind>,
+    pub(crate) stroke_snap: bool,
+    pub(crate) circle_full: bool,
+    /// D'où part le trait en cours
+    pub(crate) stroke_from: Option<Snap>,
+    /// Main levée : le début du trait en cours dans `data.paint`
+    pub(crate) hand_start: usize,
     pub(crate) track_brush_radius: f32,
     /// Murs de la piste peinte, calculés une fois par tracé
     pub(crate) wall_cache: Option<(Arc<TrackLayout>, Arc<Vec<Vec<Vec2>>>)>,
+    /// Image de la piste peinte, une fois par tracé
+    pub(crate) paint_picture: Option<(Arc<TrackLayout>, egui::TextureHandle)>,
     // sélection multiple et presse-papier
     pub(crate) selection: Vec<Sel>,
     pub(crate) clipboard: Vec<ClipItem>,
@@ -256,9 +283,16 @@ impl Default for EditorState {
             selected_tremplin: None,
             selected_booster: None,
             new_item: NewItem::Bump,
-            track_brush_add: true,
+            stroke_tool: StrokeTool::Hand,
+            stroke_act: StrokeAct::Add,
+            stroke_zone: None,
+            stroke_snap: true,
+            circle_full: false,
+            stroke_from: None,
+            hand_start: 0,
             track_brush_radius: 4.0,
             wall_cache: None,
+            paint_picture: None,
             selection: Vec::new(),
             clipboard: Vec::new(),
             mouse_world: None,

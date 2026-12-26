@@ -261,6 +261,50 @@ pub(crate) fn draw_teams(pen: &Pen, game: &TeamGame, me: Option<u8>) {
     }
 }
 
+/// « SPECIAL EVENT » : les mots tombent en grand l'un après l'autre et
+/// claquent, une bande rayée défile dessous, puis tout s'ouvre et s'efface.
+/// Le crayon est au milieu, en haut.
+pub(crate) fn draw_special(pen: &mut Pen, age: f32) {
+    let long = SPECIAL_TIME.get();
+    if age >= long {
+        return;
+    }
+    let end = ((long - age) / 0.3).clamp(0.0, 1.0);
+    let k = (age / 0.18).min(1.0) * end;
+    // bandes jaunes et noires qui défilent en sens contraire
+    let half = 760.0 * k;
+    pen.fade = 0.8 * k;
+    pen.rect(960.0 - half, 352.0, half * 2.0, 236.0, 0.0, Color32::from_rgb(12, 14, 26));
+    pen.fade = k;
+    for (y, way) in [(338.0, 1.0), (580.0, -1.0)] {
+        pen.rect(960.0 - half, y, half * 2.0, 22.0, 0.0, GOLD);
+        let shift = (age * 150.0 * way).rem_euclid(56.0);
+        let mut x = 960.0 - half - 56.0 + shift;
+        while x < 960.0 + half {
+            let cut = |x: f32| x.clamp(960.0 - half, 960.0 + half);
+            pen.shape(&[(cut(x), y + 22.0), (cut(x + 28.0), y + 22.0), (cut(x + 50.0), y), (cut(x + 22.0), y)], Color32::BLACK);
+            x += 56.0;
+        }
+    }
+    // chaque mot arrive trois fois trop grand, et tremble en se posant
+    for (word, x, start) in [("SPECIAL", 716.0, 0.05), ("EVENT", 1246.0, 0.3)] {
+        let t = age - start;
+        if t <= 0.0 {
+            continue;
+        }
+        let drop = (1.0 - t / 0.16).max(0.0);
+        let shake = if drop > 0.0 { 0.0 } else { 9.0 * (-(t - 0.16) * 9.0).exp() * (t * 70.0).sin() };
+        let beat = 1.0 + 0.035 * (age * 11.0).sin();
+        let size = 128.0 * (beat + 2.2 * drop * drop) * (1.0 + 0.25 * (1.0 - end));
+        let color = blend(&[GOLD, Color32::WHITE, GOLD, Color32::from_rgb(255, 96, 40), GOLD], (age * 1.3).fract());
+        pen.fade = (t / 0.08).min(1.0) * end;
+        pen.text(x + shake, 498.0 + size * 0.02 - shake * 0.6, word, ink(size, color).mid().edge(8.0));
+    }
+    pen.fade = ((age - 0.6) * 6.0).clamp(0.0, 1.0) * end;
+    pen.text(960.0, 558.0, "Camion ×2 : vitesse et récompenses doublées !", ink(32.0, Color32::WHITE).mid().edge(3.0));
+    pen.fade = 1.0;
+}
+
 /// Annonce, et temps à tenir sur le camion. Le crayon est au milieu, en haut.
 pub(crate) fn draw_flash(pen: &mut Pen, game: &TeamGame, me: Option<u8>) {
     if let Some((text, team, age)) = &game.flash {
