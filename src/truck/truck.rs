@@ -44,17 +44,21 @@ pub(crate) struct TruckWheel {
     pub(crate) steers: bool,
 }
 
-/// Pose du camion quand le milieu de ses essieux arrière est en `u` sur la
-/// ligne centrale (et l'essieu de la cabine aussi, plus loin) : ancre (bout
-/// arrière des rampes), cap, direction de l'avant, point de référence
-/// (milieu des essieux arrière)
+/// Pose du camion quand le milieu de ses essieux arrière est en `u` sur son
+/// trajet (la ligne centrale, ou d'autres routes : `world/roads.rs`), et
+/// l'essieu de la cabine aussi, plus loin : ancre (bout arrière des rampes),
+/// cap, direction de l'avant, point de référence (milieu des essieux arrière)
 pub(crate) fn truck_pose(u: f32) -> (Vec2, f32, Vec2, Vec2) {
-    let lay = layout();
+    truck_pose_on(&layout(), u)
+}
+
+/// Pareil, sur un tracé donné (éditeur)
+pub(crate) fn truck_pose_on(lay: &TrackLayout, u: f32) -> (Vec2, f32, Vec2, Vec2) {
     let rear_u = TRUCK_RAMP_LEN + TRUCK_BED_LEN * 0.5;
     let cab_u = TRUCK_RAMP_LEN + TRUCK_BED_LEN + TRUCK_CAB_LEN / 2.0;
-    let p_rear = lay.point(u, lay.mid_r);
-    let p_cab = lay.point(u + (cab_u - rear_u) / lay.mid_r, lay.mid_r);
-    let fwd = (p_cab - p_rear).normalize_or(lay.frame(u).1);
+    let (p_rear, along, _, _) = lay.truck_frame(u);
+    let p_cab = lay.truck_frame(u + (cab_u - rear_u) / lay.truck_r).0;
+    let fwd = (p_cab - p_rear).normalize_or(along);
     let anchor = p_rear - fwd * rear_u;
     let yaw = (-fwd.x).atan2(-fwd.y);
     (anchor, yaw, fwd, p_rear)
@@ -66,8 +70,19 @@ pub(crate) fn truck_pose(u: f32) -> (Vec2, f32, Vec2, Vec2) {
 pub(crate) fn truck_motion(u: f32, speed: f32) -> (Vec2, f32) {
     let dt = 0.05;
     let (a1, y1, _, _) = truck_pose(u);
-    let (a2, y2, _, _) = truck_pose(u + speed * dt / mid_r());
+    let (a2, y2, _, _) = truck_pose(u + speed * dt / layout().truck_r);
     ((a2 - a1) / dt, -wrap_pi_f(y2 - y1) / dt)
+}
+
+/// Vitesse à laquelle il peut prendre les virages qui arrivent. Seulement sur
+/// un trajet déplacé : ses carrefours sont bien plus serrés qu'un circuit.
+fn turn_limit(u: f32) -> f32 {
+    let lay = layout();
+    if lay.truck_path.is_none() {
+        return f32::MAX;
+    }
+    let bend = (0..=10).map(|k| lay.truck_frame(u + k as f32 * 2.0 / lay.truck_r).3.abs()).fold(0.0, f32::max);
+    if bend < 0.05 { f32::MAX } else { (TRUCK_TURN_G.get() / bend).sqrt().max(3.0) }
 }
 
 /// Peut-on monter sur le camion là où il est ? Non s'il est perché sur une
@@ -169,7 +184,7 @@ pub(crate) fn spawn_truck(commands: &mut Commands, asset_server: &AssetServer, m
     let truck_steer = 0.0;
     let start_u = layout().truck_u;
     let (anchor, yaw, _, _) = truck_pose(start_u);
-    let start_pos = Vec3::new(anchor.x, track_height(start_u), anchor.y);
+    let start_pos = Vec3::new(anchor.x, layout().truck_height(start_u), anchor.y);
 
     commands
         .spawn((
@@ -179,7 +194,7 @@ pub(crate) fn spawn_truck(commands: &mut Commands, asset_server: &AssetServer, m
             Truck {
                 angle: start_u,
                 ramp_angles: [RAMP_REST_ANGLE.get(); 2],
-                base_y: track_height(start_u),
+                base_y: layout().truck_height(start_u),
                 slope: 0.0,
                 speed: TRUCK_SPEED.get(),
                 oil_time: 0.0,
@@ -234,7 +249,7 @@ pub(crate) fn update_truck_wheels(
     let wheelbase = TRUCK_BED_LEN * 0.5 + TRUCK_CAB_LEN * 0.5;
     let lay = layout();
     let decks = truck_decks(&lay, truck_tf.translation.xz());
-    let k = lay.curvature(truck.angle + wheelbase * 0.5 / lay.mid_r, lay.mid_r);
+    let k = lay.truck_frame(truck.angle + wheelbase * 0.5 / lay.truck_r).3;
     let steer = -(wheelbase * k).atan();
     for (parent, mut tf, mut wheel, mut rot) in &mut wheel_q {
         if parent.get() != truck_entity {
@@ -398,15 +413,16 @@ pub(crate) fn update_truck(
     if let Some(c) = convoy.as_mut().filter(|_| game.riders == [0, 0] && !can_climb(&truck, &ground)) {
         c.0 = CONVOY_CREEP.get();
     }
-    let cruise = convoy.map_or(TRUCK_SPEED.get(), |c| c.0) * event.speed();
+    let truck_r = layout().truck_r;
+    let cruise = (convoy.map_or(TRUCK_SPEED.get(), |c| c.0) * event.speed()).min(turn_limit(truck.angle));
     let target_speed = if oily { cruise * TRUCK_OIL_SPEED_FACTOR.get() } else { cruise };
     // perd vite sa vitesse sur l'huile, la reprend doucement ensuite
-    let rate = if oily { 3.0 } else { convoy.map_or(0.8, |c| c.1) };
+    let rate = if oily || truck.speed > turn_limit(truck.angle) { 3.0 } else { convoy.map_or(0.8, |c| c.1) };
     match news {
         // chez un joueur en réseau : on rejoint en douceur le camion de l'hôte
         // (trop loin : on saute à sa place)
         Some(n) => {
-            let gap = wrap_pi_f(n.angle - truck.angle) * mid_r();
+            let gap = wrap_pi_f(n.angle - truck.angle) * truck_r;
             if gap.abs() > 12.0 {
                 truck.angle = normalize_angle(n.angle);
                 truck.speed = n.speed;
@@ -418,7 +434,7 @@ pub(crate) fn update_truck(
         None => match event.pump_stop() {
             // Essence : il freine d'un coup régulier jusqu'à la borne
             Some(stop) => {
-                let left = wrap_pi_f(stop - truck.angle) * mid_r();
+                let left = wrap_pi_f(stop - truck.angle) * truck_r;
                 if event.parked || left < 0.03 {
                     event.parked = true;
                     truck.speed = 0.0;
@@ -432,7 +448,7 @@ pub(crate) fn update_truck(
         },
     }
     if news.is_some() {
-        event.parked = event.pump_stop().is_some_and(|stop| truck.speed.abs() < 0.3 && (wrap_pi_f(stop - truck.angle) * mid_r()).abs() < 0.5);
+        event.parked = event.pump_stop().is_some_and(|stop| truck.speed.abs() < 0.3 && (wrap_pi_f(stop - truck.angle) * truck_r).abs() < 0.5);
     }
     truck.wobble_phase += dt * TRUCK_WOBBLE_RATE;
     // Chasse de l'arrière : oscillation qui s'éteint avec le temps d'huile
@@ -446,7 +462,7 @@ pub(crate) fn update_truck(
         truck.oil_time = 0.0;
         spin.0 = 0.0;
     }
-    truck.angle = normalize_angle(truck.angle + (truck.speed / mid_r()) * dt);
+    truck.angle = normalize_angle(truck.angle + (truck.speed / truck_r) * dt);
 
     // Le camion repose sur ses roues. On cherche la ligne de caisse
     // (hauteur à l'arrière + pente) qui passe par les essieux, puis on la

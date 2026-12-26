@@ -69,6 +69,8 @@ pub(crate) enum Tool {
     /// Pinceau : ajouter ou gommer de la piste
     Brush,
     Start,
+    /// Départ et trajet du camion
+    Truck,
     Zones,
     Bumps,
     Props,
@@ -139,6 +141,10 @@ pub(crate) enum Drag {
     ZoneEdge(usize, bool),
     Start,
     TruckStart,
+    /// Trajet du camion attrapé ici
+    TruckPath(Vec2),
+    /// Étape du trajet du camion
+    TruckVia(usize),
     Draw,
     Paint,
     /// Pinceau de piste
@@ -197,8 +203,8 @@ pub(crate) struct EditorState {
     pub(crate) freehand: bool,
     pub(crate) drawing: Vec<Vec2>,
     pub(crate) influence: f32,
-    // départ
-    pub(crate) place_truck: bool,
+    // trajet du camion pendant qu'on le tire : souris, et résultat
+    pub(crate) reroute: Option<(Vec2, Result<Arc<TrackLayout>, &'static str>)>,
     // zones
     pub(crate) selected_zone: Option<usize>,
     // bosses, creux, stations et tremplins
@@ -276,7 +282,7 @@ impl Default for EditorState {
             freehand: false,
             drawing: Vec::new(),
             influence: 12.0,
-            place_truck: false,
+            reroute: None,
             selected_zone: None,
             selected_bump: None,
             selected_station: None,

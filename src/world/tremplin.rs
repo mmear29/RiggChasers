@@ -134,19 +134,19 @@ pub(crate) fn tremplin_on_truck_path(lay: &TrackLayout, t: &TremplinData) -> boo
     let (l, w, _) = t.size();
     (0..=10).flat_map(|i| (0..=10).map(move |j| (i, j))).any(|(i, j)| {
         let p = t.world(l * (i as f32 / 10.0 - 0.5), w * (j as f32 / 10.0 - 0.5));
-        (lay.uv(p).1 - lay.mid_r).abs() < TRUCK_HALF_WIDTH + 0.8
+        lay.truck_off(p) < TRUCK_HALF_WIDTH + 0.8
     })
 }
 
-/// Le camion peut-il prendre ce tremplin ? Il suit toujours la ligne centrale :
+/// Le camion peut-il prendre ce tremplin ? Il suit toujours son trajet :
 /// il faut une montée dans son sens, pas trop raide, et assez de largeur pour
 /// ses roues d'un bout à l'autre
 pub(crate) fn truck_takes(lay: &TrackLayout, t: &TremplinData) -> bool {
     let (l, w, _) = t.size();
-    let along = lay.frame(lay.uv(t.center()).0).1;
+    let along = lay.truck_frame(lay.truck_uv(t.center()).0).1;
     t.angle() <= TREMPLIN_STEEP
         && t.axes().0.dot(along) > 0.94
-        && [-0.5, 0.0, 0.5].iter().all(|k| (lay.uv(t.world(l * k, 0.0)).1 - lay.mid_r).abs() + TRUCK_HALF_WIDTH <= w * 0.5 + 0.2)
+        && [-0.5, 0.0, 0.5].iter().all(|k| lay.truck_off(t.world(l * k, 0.0)) + TRUCK_HALF_WIDTH <= w * 0.5 + 0.2)
 }
 
 /// Les tremplins que le camion peut prendre près de `p`, avec la hauteur de

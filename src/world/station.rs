@@ -151,7 +151,7 @@ pub(crate) fn station_on_truck_path(lay: &TrackLayout, s: &StationData) -> bool 
     let (b0, b1) = STATION_B;
     (0..=8).flat_map(|i| (0..=8).map(move |j| (i, j))).any(|(i, j)| {
         let p = s.world(a0 + (a1 - a0) * i as f32 / 8.0, b0 + (b1 - b0) * j as f32 / 8.0);
-        (lay.uv(p).1 - lay.mid_r).abs() < TRUCK_HALF_WIDTH + 0.8
+        lay.truck_off(p) < TRUCK_HALF_WIDTH + 0.8
     })
 }
 

@@ -73,12 +73,14 @@ pub(crate) fn apply_circuit(
     set_layout(lay.clone());
     // (le décor donne la couleur du sol)
     refresh_theme();
+    // (les PNJ s'en serviront : mieux vaut maintenant qu'en pleine course)
+    lay.net();
     for e in &old {
         commands.entity(e).despawn_recursive();
     }
     ground.terrain = Terrain::new(lay.clone());
     if let Some(obs) = ground.obstacles.get_mut(0) {
-        *obs = build_truck_obstacle(lay.truck_u, track_height(lay.truck_u), 0.0, [RAMP_REST_ANGLE.get(); 2]);
+        *obs = build_truck_obstacle(lay.truck_u, lay.truck_height(lay.truck_u), 0.0, [RAMP_REST_ANGLE.get(); 2]);
     }
     // le camion reste le premier obstacle ; les stations et les
     // tremplins viennent après
@@ -371,8 +373,10 @@ fn added_track_mesh(terrain: &Terrain, mask: &PaintMask) -> Option<Mesh> {
             let (u, r) = terrain.layout.uv(p);
             let w = terrain.layout.soil_mix_xy(p, u, r);
             let w = if mask.added(p) || mask.colored() { w } else { [0.0, 1.0, 0.0] };
-            let c = (pal[0] * w[0] + pal[2] * w[1] + pal[3] * w[2]) * (0.96 + n);
-            soils.push([w[1], 0.0]);
+            // (le chemin de terre du camion, s'il passe par ici)
+            let trail = if w[0] > 0.0 && terrain.layout.truck_path.is_some() { dirt_trail(terrain.layout.truck_off(p), u) } else { 0.0 };
+            let c = (pal[0].lerp(pal[1], trail) * w[0] + pal[2] * w[1] + pal[3] * w[2]) * (0.96 + n);
+            soils.push([w[1], w[0] * trail]);
             wears.push([w[2], 0.0]);
             colors.push([c.x, c.y, c.z, 1.0]);
             (positions.len() - 1) as u32

@@ -170,7 +170,7 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, st: &EditorState) {
 
 pub(crate) fn tool_panel(ui: &mut egui::Ui, st: &mut EditorState) {
     ui.horizontal_wrapped(|ui| {
-        for (t, label) in [(Tool::Shape, "Forme"), (Tool::Brush, "Pinceau"), (Tool::Start, "Départ"), (Tool::Zones, "Zones"), (Tool::Bumps, "Déployables"), (Tool::Props, "Décor"), (Tool::Sky, "Ciel")] {
+        for (t, label) in [(Tool::Shape, "Forme"), (Tool::Brush, "Pinceau"), (Tool::Start, "Départ"), (Tool::Truck, "Camion"), (Tool::Zones, "Zones"), (Tool::Bumps, "Déployables"), (Tool::Props, "Décor"), (Tool::Sky, "Ciel")] {
             if ui.selectable_label(st.tool == t, egui::RichText::new(label).size(16.0)).clicked() {
                 st.tool = t;
                 st.drawing.clear();
@@ -183,6 +183,7 @@ pub(crate) fn tool_panel(ui: &mut egui::Ui, st: &mut EditorState) {
         Tool::Shape => shape_panel(ui, st),
         Tool::Brush => brush_panel(ui, st),
         Tool::Start => start_panel(ui, st),
+        Tool::Truck => truck_panel(ui, st),
         Tool::Zones => zones_panel(ui, st),
         Tool::Bumps => bumps_panel(ui, st),
         Tool::Props => props_panel(ui, st),
@@ -332,11 +333,48 @@ fn pct(ui: &mut egui::Ui, v: &mut f32, text: &str) -> bool {
 fn start_panel(ui: &mut egui::Ui, st: &mut EditorState) {
     ui.label(egui::RichText::new("Ligne de départ / arrivée").strong());
     ui.small("Clique sur la piste pour placer la ligne (ou glisse-la). Les voitures partent juste derrière.");
-    ui.horizontal(|ui| {
-        ui.radio_value(&mut st.place_truck, false, "Ligne de départ");
-        ui.radio_value(&mut st.place_truck, true, "Départ du camion");
-    });
     pct(ui, &mut st.data.start, "Ligne de départ");
+}
+
+/// Avertissement orange
+fn caution(ui: &mut egui::Ui, text: &str) {
+    ui.label(egui::RichText::new(text).color(egui::Color32::from_rgb(255, 170, 60)));
+}
+
+/// Onglet « Camion » : d'où il part, et par où il passe
+fn truck_panel(ui: &mut egui::Ui, st: &mut EditorState) {
+    ui.label(egui::RichText::new("Trajet du camion").strong());
+    ui.small("Attrape la ligne bleue, tire-la sur une autre route et lâche : le trajet est recalculé et passe par là, toujours au milieu de la route.");
+    ui.small("Une étape est un rond blanc : tu peux la déplacer. Remets-la sur le reste du trajet pour l'enlever.");
+    ui.add_space(4.0);
+    let lay = st.layout.clone();
+    ui.label(format!("Tour du camion : {:.0} m", lay.truck_r * TAU));
+    if lay.net().is_empty() {
+        ui.small("Ce circuit n'a pas d'autre route. Traces-en une avec le pinceau, reliée à la piste aux deux bouts.");
+    }
+    if !st.data.truck_via.is_empty() {
+        let n = lay.net().via_spots(&st.data.truck_via, lay.truck_path.as_deref()).iter().flatten().count();
+        ui.label(format!("{n} étape(s)"));
+        let lost = lay.net().lost_vias(&st.data.truck_via);
+        if lost > 0 {
+            caution(ui, &format!("⚠ {lost} étape(s) sans effet : la route a été gommée, ou ne rejoint plus le trajet"));
+        }
+        if ui.button("Revenir à la piste d'origine").clicked() {
+            let l = lay.rerouted(Vec::new());
+            st.data.truck_via.clear();
+            st.data.truck_start = l.data.truck_start;
+        }
+    }
+    let blocked = (0..400).any(|k| lay.edge_distance(lay.truck_frame(k as f32 / 400.0 * TAU).0) > -TRUCK_HALF_WIDTH);
+    if blocked {
+        caution(ui, "⚠ Une partie du trajet est gommée ou trop étroite : le camion passerait à travers les murs");
+    }
+    if st.data.stations.iter().any(|s| station_on_truck_path(&lay, s)) {
+        caution(ui, "⚠ Le trajet traverse une station : le camion ne l'évite pas");
+    }
+    ui.add_space(8.0);
+    ui.label(egui::RichText::new("Départ du camion").strong());
+    ui.small("Glisse le camion bleu le long de son trajet.");
     pct(ui, &mut st.data.truck_start, "Camion");
 }
 
@@ -440,7 +478,7 @@ fn brush_panel(ui: &mut egui::Ui, st: &mut EditorState) {
         st.data.paint.clear();
     }
     ui.add_space(6.0);
-    ui.small("⚠ Le camion suit toujours le tracé d'origine (son chemin de terre) : ne le gomme pas. Les PNJ restent sur le tracé d'origine et évitent ce qui est gommé ; ils ne prennent pas les routes ajoutées.");
+    ui.small("Une route reliée à la piste aux deux bouts sert de raccourci aux PNJ, et le camion peut y passer (onglet « Camion »). Ne gomme pas la piste là où passe le camion.");
 }
 
 fn bumps_panel(ui: &mut egui::Ui, st: &mut EditorState) {
@@ -508,7 +546,7 @@ fn bumps_panel(ui: &mut egui::Ui, st: &mut EditorState) {
             warn(ui, "⚠ Très raide : les voitures risquent de s'y cogner au lieu de monter");
         }
         if ui.button("Mettre sur le chemin du camion").on_hover_text("Le centre sur la ligne que suit le camion, dans le sens de la course : il le prendra à chaque tour.").clicked() {
-            let p = lay.point(lay.uv(t.center()).0, lay.mid_r);
+            let p = lay.truck_frame(lay.truck_uv(t.center()).0).0;
             (t.x, t.z) = (p.x, p.y);
             t.yaw = TremplinData::yaw_along(&lay, p);
         }

@@ -66,6 +66,113 @@ fn frac_at(lay: &TrackLayout, p: Vec2) -> (f32, f32) {
     (u / TAU, r - lay.mid_r)
 }
 
+/// Ce que la souris attraperait dans l'onglet « Camion »
+enum TruckGrab {
+    Truck,
+    Via(usize),
+    /// Le trajet, en ce point
+    Path(Vec2),
+}
+
+fn truck_grab(lay: &TrackLayout, mouse: Vec2, px: f32) -> Option<TruckGrab> {
+    let vias = lay.net().via_spots(&lay.data.truck_via, lay.truck_path.as_deref());
+    if let Some(k) = vias.iter().position(|p| p.is_some_and(|p| p.distance(mouse) < 10.0 * px)) {
+        return Some(TruckGrab::Via(k));
+    }
+    let (anchor, _, fwd, _) = truck_pose_on(lay, lay.truck_u);
+    let d = mouse - anchor;
+    let (along, side) = (d.dot(fwd), d.dot(Vec2::new(-fwd.y, fwd.x)));
+    if (-4.0 * px..TRUCK_RAMP_LEN + TRUCK_BED_LEN + TRUCK_CAB_LEN + 4.0 * px).contains(&along) && side.abs() < TRUCK_HALF_WIDTH + 4.0 * px {
+        return Some(TruckGrab::Truck);
+    }
+    let (u, off) = lay.truck_uv(mouse);
+    (off.abs() < (12.0 * px).max(2.0)).then(|| TruckGrab::Path(lay.truck_frame(u).0))
+}
+
+/// Le trajet du camion tiré jusqu'à la souris, recalculé en direct
+fn pull_truck_path(st: &mut EditorState, mouse: Vec2) {
+    let from = match st.drag {
+        Drag::TruckPath(p) => p,
+        Drag::TruckVia(k) => st.layout.net().via_spots(&st.data.truck_via, st.layout.truck_path.as_deref())[k].unwrap_or(mouse),
+        _ => return,
+    };
+    // (pas encore tiré, ou la souris n'a pas bougé)
+    if st.reroute.is_none() && mouse.distance(from) < 1.0 || st.reroute.as_ref().is_some_and(|(at, _)| *at == mouse) {
+        return;
+    }
+    let (net, vias) = (st.layout.net(), &st.data.truck_via);
+    let made = match st.drag {
+        Drag::TruckVia(k) => net.move_via(vias, k, mouse),
+        _ => net.add_via(vias, TruckVia { from: from.into(), to: mouse.into() }),
+    };
+    st.reroute = Some((mouse, made.map(|v| Arc::new(st.layout.rerouted(v)))));
+}
+
+const TRUCK_BLUE: egui::Color32 = egui::Color32::from_rgb(66, 133, 244);
+
+/// Trajet du camion : discret d'habitude, épais et manipulable dans son onglet
+fn draw_truck_path(st: &EditorState, painter: &egui::Painter, xf: &Xf) {
+    let lay = &st.layout;
+    let open = st.tool == Tool::Truck;
+    if !open && lay.truck_path.is_none() {
+        return;
+    }
+    let trace = |l: &TrackLayout, width: f32, color: egui::Color32| {
+        let n = ((l.truck_r * TAU / 1.0) as usize).clamp(200, 3000);
+        let mut pts: Vec<Pos2> = (0..n).map(|k| xf.s(l.truck_frame(k as f32 / n as f32 * TAU).0)).collect();
+        pts.push(pts[0]);
+        painter.add(egui::Shape::line(pts, egui::Stroke::new(width, color)));
+    };
+    if !open {
+        trace(lay, 2.0, TRUCK_BLUE.gamma_multiply(0.7));
+        return;
+    }
+    // les routes par où il peut passer
+    for (a, b) in lay.net().side_segments() {
+        painter.line_segment([xf.s(a), xf.s(a.lerp(b, 0.6))], egui::Stroke::new(2.0_f32, egui::Color32::from_rgba_unmultiplied(160, 200, 255, 150)));
+    }
+    let dot = |p: Vec2, r: f32| {
+        painter.circle(xf.s(p), r, egui::Color32::WHITE, egui::Stroke::new(2.5_f32, TRUCK_BLUE));
+    };
+    let pulling = matches!(st.drag, Drag::TruckPath(_) | Drag::TruckVia(_));
+    let shown = match &st.reroute {
+        Some((_, Ok(l))) if pulling => {
+            // l'ancien reste visible, estompé
+            trace(lay, 4.0, TRUCK_BLUE.gamma_multiply(0.35));
+            l.clone()
+        }
+        _ => lay.clone(),
+    };
+    trace(&shown, 7.0, egui::Color32::from_rgb(20, 60, 150));
+    trace(&shown, 4.5, TRUCK_BLUE);
+    let meters = shown.truck_r * TAU;
+    for k in 0..(meters / 25.0).max(4.0) as usize {
+        let (p, d, _, _) = shown.truck_frame(k as f32 * 25.0 / shown.truck_r);
+        let (tip, back) = (xf.s(p) + egui::vec2(d.x, d.y) * 6.0, xf.s(p) - egui::vec2(d.x, d.y) * 4.0);
+        let side = egui::vec2(-d.y, d.x) * 5.0;
+        painter.add(egui::Shape::convex_polygon(vec![tip, back + side, back - side], egui::Color32::WHITE, egui::Stroke::NONE));
+    }
+    for p in shown.net().via_spots(&shown.data.truck_via, shown.truck_path.as_deref()).into_iter().flatten() {
+        dot(p, 6.0);
+    }
+    let Some(mouse) = st.mouse_world else { return };
+    if pulling {
+        dot(mouse, 7.0);
+        if let Some((_, Err(why))) = &st.reroute {
+            painter.text(xf.s(mouse) + egui::vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, *why, egui::FontId::proportional(14.0), egui::Color32::from_rgb(255, 190, 90));
+        }
+    } else if st.drag == Drag::None {
+        match truck_grab(lay, mouse, 1.0 / xf.zoom) {
+            Some(TruckGrab::Path(p)) => {
+                dot(p, 6.0);
+                painter.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            Some(_) => painter.ctx().set_cursor_icon(egui::CursorIcon::Grab),
+            None => {}
+        }
+    }
+}
+
 fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
     let primary_pressed = resp.drag_started_by(egui::PointerButton::Primary) || resp.clicked_by(egui::PointerButton::Primary);
     let primary_down = resp.dragged_by(egui::PointerButton::Primary) || resp.is_pointer_button_down_on();
@@ -113,15 +220,16 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
             Tool::Start => {
                 if on_track {
                     let (f, _) = frac_at(&lay, mouse);
-                    if st.place_truck {
-                        st.data.truck_start = f;
-                        st.drag = Drag::TruckStart;
-                    } else {
-                        st.data.start = f;
-                        st.drag = Drag::Start;
-                    }
+                    st.data.start = f;
+                    st.drag = Drag::Start;
                 }
             }
+            Tool::Truck => match truck_grab(&lay, mouse, px) {
+                Some(TruckGrab::Truck) => st.drag = Drag::TruckStart,
+                Some(TruckGrab::Via(k)) => st.drag = Drag::TruckVia(k),
+                Some(TruckGrab::Path(p)) => st.drag = Drag::TruckPath(p),
+                None => {}
+            },
             Tool::Zones => {
                 // poignées des lignes de début / fin
                 let mut best: Option<(f32, usize, bool)> = None;
@@ -303,14 +411,9 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
                     st.data.shape.preset = "libre".into();
                 }
             }
-            Drag::Start | Drag::TruckStart => {
-                let (f, _) = frac_at(&lay, mouse);
-                if st.drag == Drag::Start {
-                    st.data.start = f;
-                } else {
-                    st.data.truck_start = f;
-                }
-            }
+            Drag::Start => st.data.start = frac_at(&lay, mouse).0,
+            Drag::TruckStart => st.data.truck_start = lay.truck_uv(mouse).0 / TAU,
+            Drag::TruckPath(_) | Drag::TruckVia(_) => pull_truck_path(st, mouse),
             Drag::ZoneEdge(i, is_start) => {
                 if let Some(z) = st.data.zones.get_mut(i) {
                     let (f, _) = frac_at(&lay, mouse);
@@ -420,6 +523,21 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
         }
         if matches!(st.drag, Drag::Point(_)) {
             st.reset_shape_base();
+        }
+        if matches!(st.drag, Drag::TruckPath(_) | Drag::TruckVia(_)) {
+            // (un simple clic, sans tirer, ne change rien)
+            if st.reroute.is_some() {
+                pull_truck_path(st, mouse);
+            }
+            match st.reroute.take() {
+                Some((_, Ok(l))) => {
+                    st.message = format!("Trajet du camion recalculé : {:.0} m par tour", l.truck_r * TAU);
+                    st.data.truck_via = l.data.truck_via.clone();
+                    st.data.truck_start = l.data.truck_start;
+                }
+                Some((_, Err(why))) => st.message = why.into(),
+                None => {}
+            }
         }
         if let Drag::NewBooster(start) = st.drag {
             st.data.boosters.push(BoostPadData::drawn(&lay, start, mouse));
@@ -1009,8 +1127,8 @@ fn draw(st: &mut EditorState, painter: &egui::Painter, xf: &Xf, hover: Option<Po
         }
         painter.text(xf.s(lay.point(a, lay.outer_r() + 4.0)), egui::Align2::CENTER_CENTER, "Départ", egui::FontId::proportional(14.0), egui::Color32::WHITE);
         // camion : un rectangle bleu dans le sens de la course
-        let (_, yaw, fwd, pivot) = truck_pose(lay.truck_u);
-        let _ = yaw;
+        draw_truck_path(st, painter, xf);
+        let (_, _, fwd, pivot) = truck_pose_on(&lay, lay.truck_u);
         let right = Vec2::new(-fwd.y, fwd.x);
         let rear = pivot - fwd * (TRUCK_RAMP_LEN + TRUCK_BED_LEN * 0.5);
         let len = TRUCK_RAMP_LEN + TRUCK_BED_LEN + TRUCK_CAB_LEN;

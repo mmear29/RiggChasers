@@ -822,6 +822,9 @@ crate::knobs! {
     TRUCK_SPEED: KF = KF::new(15.0), [0.0, 40.0], Live,
         "Vitesse du camion",
         "Vitesse de croisière (m/s) du camion qui fait le tour du circuit.";
+    TRUCK_TURN_G: KF = KF::new(8.0), [1.0, 40.0], Live,
+        "Trajet déplacé : allure en virage",
+        "Quand son trajet passe par des routes ajoutées, le camion ralentit dans les carrefours serrés pour ne pas dépasser cette accélération de côté (m/s²). Plus haut : il ralentit moins.";
     RAMP_REST_ANGLE: KF = KF::new(0.22), [0.0, 1.2], Next,
         "Angle de repos des rampes",
         "Angle de départ des rampes (rad, vers le bas par rapport au plateau).";
@@ -1189,6 +1192,20 @@ crate::knobs! {
     DIRT_PATH_HALF: KF = KF::new(2.1), [0.0, 8.0], Next,
         "Chemin de terre du camion",
         "Demi-largeur (m) du chemin de terre de la zone verte, là où passe le camion.";
+
+    [Gameplay, "PNJ : raccourcis"]
+    BOT_SHORTCUTS: KB = KB::new(true), [0.0, 1.0], Live,
+        "Prendre les routes ajoutées",
+        "Les PNJ passent par les routes ajoutées au pinceau quand elles raccourcissent leur chemin. Décoché : ils n'y vont que si leur but s'y trouve.";
+    BOT_SHORTCUT_GAIN: KF = KF::new(0.08), [0.0, 1.0], Live,
+        "Gain minimal",
+        "Un mètre de route ajoutée compte pour 1 + cette valeur : plus haut, ils ne quittent la piste que pour un vrai raccourci.";
+    BOT_STROLL: KF = KF::new(0.35), [0.0, 1.0], Live,
+        "Envie de flâner",
+        "Hors des courses en tours, chance qu'un PNJ sans but précis fasse un détour par une route ajoutée (tirée toutes les 8 s environ). 0 : jamais.";
+    BOT_ROAD_GRIP: KF = KF::new(14.0), [3.0, 40.0], Live,
+        "Allure dans les carrefours",
+        "Accélération de côté (m/s²) que les PNJ s'autorisent dans les virages des routes ajoutées. Plus bas : ils ralentissent davantage.";
 
     [Gameplay, "PNJ facile"]
     BOT_EASY_REACTION: KF = KF::new(0.45), [0.0, 2.0], Live,

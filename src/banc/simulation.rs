@@ -35,7 +35,7 @@ pub(super) fn run() {
         .add_systems(Update, sim_god)
         .add_systems(Update, sim_killbot.after(GameSet::Physics))
         .add_systems(Update, sim_bot_idle.after(crate::ai::bot_think).before(GameSet::Physics))
-        .add_systems(Last, (sim_census, sim_teams));
+        .add_systems(Last, (sim_census, sim_teams, sim_routes));
     super::sound(&mut app);
     app.run();
 }
@@ -827,7 +827,7 @@ fn sim_truck_specials(
         // à l'arrêt en long, en travers, de face, sur le bord, puis en fuite
         let (yaw, aside, speed) = [(0.0, 0.0, 0.0), (FRAC_PI_2, 0.4, 0.0), (PI, -0.6, 8.0), (0.3, 1.7, 0.0), (0.0, 0.0, 26.0)][turn as usize % 5];
         // (là où la lame passera dans une seconde)
-        let (anchor, face, fwd, _) = truck_pose(truck.angle + truck.speed / mid_r());
+        let (anchor, face, fwd, _) = truck_pose(truck.angle + truck.speed / layout().truck_r);
         let p = anchor + fwd * 15.0 + Vec2::new(-fwd.y, fwd.x) * aside;
         (hp.hp, hp.dead, hp.immune, lives.0) = (100, false, 0.0, 3);
         body.place(&mut tf, Vec3::new(p.x, ground_height_at(&ground, p.x, p.y) + 0.05, p.y), face + yaw);
@@ -1169,6 +1169,57 @@ fn sim_teams(mut f: Local<u32>, game: Res<TeamGame>, ground: Res<Ground>, truck:
         *last = Some(now);
         let goals: Vec<String> = bots.iter().map(|(d, b)| format!("{}{}:{:?}/{}", d.slot, if game.team(d.slot) == Some(0) { "B" } else { "R" }, b.brain.goal, b.brain.note)).collect();
         println!("[{:6.1}s] EQUIPES {:?} porteur={:?} points={:?} tours=[{:.2}, {:.2}] dessus={:?} camion={:.1} m/s gagnant={:?} jauges={:?} sortis={:?} manche={} gagnées={:?} champion={:?} boules={} coups={} | {}", *f as f32 / 60.0, game.ball.phase, game.carrier(), game.goals, game.laps[0], game.laps[1], game.riders, truck.single().speed, game.winner, game.gauge.iter().map(|(s, v)| format!("{s}:{v:.2}")).collect::<Vec<_>>(), game.out, game.series.round, game.series.wins, game.series.champion, flails.list.len(), flails.hits, goals.join("  "));
+    }
+}
+
+/// Circuits avec des routes ajoutées, toutes les 10 s : par PNJ, part du temps
+/// passé hors de la piste d'origine, part du temps presque à l'arrêt et tours ;
+/// pour le camion, écart le plus grand à son trajet, place libre la plus
+/// petite sous lui et vitesse la plus basse.
+fn sim_routes(
+    bots: Query<(&DrivenCar, &Transform, &VehicleBody, &Health, &RaceProgress, &crate::ai::Bot, &VehicleControls)>,
+    trucks: Query<&Truck>,
+    mut seen: Local<HashMap<u8, (u32, u32)>>,
+    mut worst: Local<(f32, f32, f32)>,
+    mut f: Local<u32>,
+) {
+    let lay = layout();
+    if lay.net().is_empty() {
+        return;
+    }
+    *f += 1;
+    if *f == 1 {
+        *worst = (0.0, f32::MAX, f32::MAX);
+    }
+    for (d, tf, body, h, _, bot, c) in &bots {
+        // SIM_SUIVI=1 : ce PNJ, quatre fois par seconde
+        if env_or("SIM_SUIVI", 0u8) == d.slot && *f % 15 == 0 {
+            println!("[{:6.2}s] SUIVI {:.0},{:.0} h{:.1} {:.1} m/s volant {:.2} gaz {} frein {} {}", *f as f32 / 60.0, tf.translation.x, tf.translation.z, tf.translation.y, body.speed, c.steer, c.throttle as u8, c.brake as u8, bot.brain.trace());
+        }
+        let e = seen.entry(d.slot).or_default();
+        e.0 += ((track_r(tf.translation.xz()) - lay.mid_r).abs() > lay.half_w + 1.0) as u32;
+        e.1 += (body.speed.abs() < 1.0 && !h.dead) as u32;
+        if body.speed.abs() < 1.0 && !h.dead && *f % 180 == 0 {
+            println!("[{:6.1}s] ARRET {} en {:.0},{:.0} cap {:?} retournée {}", *f as f32 / 60.0, d.slot, tf.translation.x, tf.translation.z, body.forward().xz(), body.flipped);
+        }
+    }
+    if let Ok(t) = trucks.get_single() {
+        let (anchor, _, fwd, _) = truck_pose(t.angle);
+        for k in 0..=6 {
+            let p = anchor + fwd * (k as f32 / 6.0 * (TRUCK_RAMP_LEN + TRUCK_BED_LEN + TRUCK_CAB_LEN));
+            worst.0 = worst.0.max(lay.truck_off(p));
+            worst.1 = worst.1.min(-lay.edge_distance(p));
+        }
+        if *f > 300 {
+            worst.2 = worst.2.min(t.speed);
+        }
+    }
+    if *f % 600 == 0 {
+        let mut all: Vec<_> = bots.iter().map(|(d, _, _, _, race, _, _)| (d.slot, seen[&d.slot], race.laps)).collect();
+        all.sort_by_key(|a| a.0);
+        let part = |n: u32| n * 100 / *f;
+        let all: Vec<String> = all.iter().map(|(s, (off, slow), laps)| format!("{s}: hors piste {}% arrêt {}% tours {laps}", part(*off), part(*slow))).collect();
+        println!("[{:6.1}s] ROUTES {} | camion écart {:.2} place {:.2} vitesse min {:.1}", *f as f32 / 60.0, all.join(", "), worst.0, worst.1, worst.2);
     }
 }
 

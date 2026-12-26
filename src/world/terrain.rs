@@ -20,6 +20,9 @@ pub(crate) struct Terrain {
     /// où la piste se chevauche : virage plus serré que la demi-largeur...).
     /// Vide si la piste ne se chevauche nulle part.
     pub(crate) owned: Vec<bool>,
+    /// Écart de chaque point au trajet du camion, pour son chemin de terre.
+    /// Vide s'il suit la ligne centrale.
+    trail: Vec<f32>,
 }
 
 /// Points de la grille qui appartiennent à leur partie de piste (voir
@@ -69,8 +72,13 @@ impl Terrain {
             }
         }
         let owned = owned_grid(&layout);
+        let trail = match &layout.truck_path {
+            Some(_) => (0..na * nr).map(|k| layout.truck_off(layout.point((k / nr) as f32 * TAU / na as f32, layout.terrain_r(k % nr)))).collect(),
+            None => Vec::new(),
+        };
         Terrain {
             owned,
+            trail,
             na,
             nr,
             chunks: layout.chunks,
@@ -80,6 +88,11 @@ impl Terrain {
             dirty: vec![false; na / TERRAIN_CHUNK],
             heights,
         }
+    }
+
+    /// Écart (m) d'un point de la grille au trajet du camion
+    fn truck_off(&self, ia: usize, ir: usize) -> f32 {
+        self.trail.get(self.idx(ia, ir)).copied().unwrap_or_else(|| (self.layout.terrain_r(ir) - self.layout.mid_r).abs())
     }
 
     /// Ce point de la grille est-il bien sur sa partie de piste ?
@@ -168,8 +181,7 @@ impl Terrain {
         let n2 = (97.0 * a + 2.1 * r).sin() * (5.3 * r - 3.0 * a).cos();
         // Herbe, et chemin de terre là où passe le camion (bords irréguliers)
         let grass = pal[0] * (0.9 + 0.08 * n1 + 0.05 * n2);
-        let edge = DIRT_PATH_HALF.get() + 0.35 * (13.0 * a).sin() + 0.2 * (41.0 * a + 1.0).sin();
-        let path = (((edge - (r - lay.mid_r).abs()) / 0.6) + 0.5).clamp(0.0, 1.0);
+        let path = dirt_trail(self.truck_off(ia, ir), a);
         let dirt = pal[1] * (0.92 + 0.08 * n2);
         let green = grass.lerp(dirt, path);
         // Asphalte, avec les bandes blanches d'une autoroute : une continue
@@ -192,10 +204,8 @@ impl Terrain {
     /// Part de chaque sol en un point (asphalte, terre, boue ; le reste est de
     /// l'herbe) et son usure : ce que lit la matière du sol (surface.rs)
     pub(crate) fn soil_uv(&self, ia: usize, ir: usize, w: [f32; 3]) -> ([f32; 2], [f32; 2]) {
-        let lay = &self.layout;
         let a = (ia % self.na) as f32 * TAU / self.na as f32;
-        let edge = DIRT_PATH_HALF.get() + 0.35 * (13.0 * a).sin() + 0.2 * (41.0 * a + 1.0).sin();
-        let path = (((edge - (lay.terrain_r(ir) - lay.mid_r).abs()) / 0.6) + 0.5).clamp(0.0, 1.0);
+        let path = dirt_trail(self.truck_off(ia, ir), a);
         let wear = self.wear[self.idx(ia, ir)].clamp(0.0, 1.0);
         // l'herbe labourée laisse voir la terre
         let dirt = w[0] * path.max(wear * 0.9);
@@ -293,6 +303,13 @@ impl Terrain {
             }
         }
     }
+}
+
+/// Part du chemin de terre du camion dans l'herbe (0 à 1), à `off` mètres de
+/// son trajet ; bords irréguliers le long de la piste (`a`)
+pub(crate) fn dirt_trail(off: f32, a: f32) -> f32 {
+    let edge = DIRT_PATH_HALF.get() + 0.35 * (13.0 * a).sin() + 0.2 * (41.0 * a + 1.0).sin();
+    (((edge - off) / 0.6) + 0.5).clamp(0.0, 1.0)
 }
 
 /// Couleur des bandes de la route (linéaire)

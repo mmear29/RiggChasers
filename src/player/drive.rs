@@ -974,6 +974,19 @@ pub(crate) fn safe_respawn_angle(ground: &Ground, wanted: f32) -> f32 {
     let front = obs.anchor + obs.forward() * u_max;
     let a_rear = track_angle(rear);
     let length = wrap(track_angle(front) - a_rear).abs();
+    // trajet déplacé par d'autres routes : on compte sur SON trajet, et s'il
+    // ne passe pas là, aucun risque
+    let lay = layout();
+    if lay.truck_path.is_some() {
+        let (spot, off) = lay.truck_uv(track_point(wanted, r));
+        if off.abs() > TRUCK_HALF_WIDTH + 3.0 {
+            return wanted;
+        }
+        let s = wrap(spot - lay.truck_uv(rear).0) * lay.truck_r;
+        let close = s > -RESPAWN_BEHIND_TRUCK.get() && s < u_max - u_min + RESPAWN_TRUCK_CLEAR.get();
+        // (en reculant sur la piste, pas sur la route d'où il vient)
+        return if close { wanted - (RESPAWN_BEHIND_TRUCK.get() + (u_max - u_min - s).max(0.0).min(s.max(0.0) + 1.0)) / r } else { wanted };
+    }
     // position de la réapparition par rapport à l'arrière du camion
     // (positive : devant lui, dans le sens de la course)
     let s = wrap(wanted - a_rear);

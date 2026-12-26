@@ -409,7 +409,7 @@ pub(crate) fn setup(
     spawn_truck(&mut commands, &asset_server, &mut meshes, &mut materials);
     let start_u = layout().truck_u;
     commands.insert_resource(Ground {
-        obstacles: vec![build_truck_obstacle(start_u, track_height(start_u), 0.0, [RAMP_REST_ANGLE.get(); 2])],
+        obstacles: vec![build_truck_obstacle(start_u, layout().truck_height(start_u), 0.0, [RAMP_REST_ANGLE.get(); 2])],
         terrain,
     });
 }

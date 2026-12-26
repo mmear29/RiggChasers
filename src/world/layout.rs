@@ -12,7 +12,7 @@
 
 use crate::*;
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, LazyLock, RwLock};
+use std::sync::{Arc, LazyLock, OnceLock, RwLock};
 
 // ───────────────────────────── Format de fichier ─────────────────────────────
 
@@ -43,7 +43,7 @@ pub(crate) struct CircuitData {
     pub(crate) track_width: f32,
     /// Ligne de départ / arrivée : position le long de la boucle (0..1)
     pub(crate) start: f32,
-    /// Position de départ du camion le long de la boucle (0..1)
+    /// Position de départ du camion le long de son trajet (0..1)
     pub(crate) truck_start: f32,
     /// Zones de la piste, chacune entre sa ligne de début et sa ligne de fin
     pub(crate) zones: Vec<ZoneData>,
@@ -58,6 +58,10 @@ pub(crate) struct CircuitData {
     /// Rayon (m) des raccords arrondis entre les traits du pinceau
     #[serde(default = "default_round")]
     pub(crate) paint_round: f32,
+    /// Trajet du camion déplacé par d'autres routes : ses étapes, dans l'ordre
+    /// (absent : il suit la piste d'origine)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) truck_via: Vec<TruckVia>,
     /// Stations essence posées sur la piste
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) stations: Vec<StationData>,
@@ -265,6 +269,7 @@ impl CircuitData {
             props: PropsData::default(),
             paint: Vec::new(),
             paint_round: PAINT_ROUND,
+            truck_via: Vec::new(),
             stations: Vec::new(),
             tremplins: Vec::new(),
             boosters: Vec::new(),
@@ -314,6 +319,10 @@ impl CircuitData {
             b.ring = b.ring.map(r2);
         }
         c.paint_round = r2(c.paint_round);
+        for v in &mut c.truck_via {
+            v.from = v.from.map(r2);
+            v.to = v.to.map(r2);
+        }
         for s in &mut c.stations {
             s.x = r2(s.x);
             s.z = r2(s.z);
@@ -824,6 +833,12 @@ pub(crate) struct TrackLayout {
     pub(crate) mask: Option<Arc<PaintMask>>,
     /// Boîte englobante du ruban seul (sans la piste ajoutée)
     ribbon_bounds: (Vec2, Vec2),
+    /// Réseau de routes (voir `net`)
+    pub(crate) roads: OnceLock<RoadNet>,
+    /// Trajet du camion (None : la ligne centrale), et mètres par radian de
+    /// son tour (comme `mid_r` pour la piste)
+    pub(crate) truck_path: Option<Arc<RoadLine>>,
+    pub(crate) truck_r: f32,
 }
 
 impl TrackLayout {
@@ -890,11 +905,15 @@ impl TrackLayout {
             circle: None,
             mask: None,
             ribbon_bounds: (lo, hi),
+            roads: OnceLock::new(),
+            truck_path: None,
+            truck_r: mid_r,
         };
         layout.circle = layout.detect_circle();
         layout.build_grid();
         layout.mask = PaintMask::build(&layout, &data.paint).map(Arc::new);
         layout.extend_bounds();
+        layout.refresh_truck_path();
         layout
     }
 
@@ -949,8 +968,18 @@ impl TrackLayout {
             l.data.paint_round = data.paint_round;
             l.mask = PaintMask::build(&l, &data.paint).map(Arc::new);
             l.extend_bounds();
+            l.roads = OnceLock::new();
         }
+        // (les routes contournent les stations, et comptent les tremplins et
+        // boosters à contresens)
+        if data.stations != self.data.stations || data.tremplins != self.data.tremplins || data.boosters != self.data.boosters {
+            l.roads = OnceLock::new();
+        }
+        let same_way = data.truck_via == self.data.truck_via && (data.truck_via.is_empty() || l.roads.get().is_some());
         l.data = data.clone();
+        if !same_way {
+            l.refresh_truck_path();
+        }
         l
     }
 

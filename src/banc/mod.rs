@@ -163,6 +163,7 @@ fn bench(
     mut net: ResMut<Net>,
     mut setup: ResMut<MatchSetup>,
     mut next: ResMut<NextState<AppState>>,
+    mut editor: ResMut<crate::editor::EditorState>,
     mut local: Query<(&mut DrivenCar, &mut CarModel), With<LocalCar>>,
     mut exit: EventWriter<AppExit>,
 ) {
@@ -189,6 +190,11 @@ fn bench(
     }
     if *frame == 5 && std::env::var("BANC_EDITEUR").is_ok() {
         next.set(AppState::Editor);
+        // (SIM_CIRCUIT : ce circuit, ouvert dans l'éditeur)
+        let file = std::env::var("SIM_CIRCUIT").ok().and_then(|f| std::fs::read_to_string(f).ok());
+        if let Some(data) = file.and_then(|t| serde_json::from_str::<CircuitData>(&t).ok()) {
+            editor.load("", data);
+        }
     }
     if *frame == 5 && ["BANC_EDITEUR", "BANC_GARAGE", "BANC_LOCAL", "BANC_RESEAU"].iter().all(|v| std::env::var(v).is_err()) {
         let model = env_or("BANC_VOITURE", 1u8).min(car_count().saturating_sub(1));
@@ -385,6 +391,7 @@ fn clicks(
     }
     let all = env_or("BANC_CLICS", String::new());
     let Some((at, place)) = all.split_whitespace().nth(local.0).and_then(|c| c.split_once(':')) else { return };
+    let (place, hold) = place.split_once('!').map_or((place, 0.0), |(a, h)| (a, h.parse::<f32>().unwrap_or(0.0)));
     let (place, to) = place.split_once('>').map_or((place, None), |(a, b)| (a, Some(b)));
     let (Ok(at), Some((x, y)), Ok(window)) = (at.parse::<f32>(), place.split_once(','), window.get_single()) else { return };
     if real.elapsed_secs() < at {
@@ -397,6 +404,10 @@ fn clicks(
     // (glissé : douze étapes en plus, bouton tenu)
     const PULL: u8 = 12;
     let last = if to.is_some() { 2 + PULL } else { 2 };
+    // (« !2 » à la fin d'un glissé : le bouton n'est lâché que 2 s après)
+    if local.1 == last && real.elapsed_secs() < at + hold {
+        return;
+    }
     match local.1 {
         0 => {
             moves.send(CursorMoved { window, position, delta: None });
@@ -440,7 +451,7 @@ fn lap_shots(
         }
         return;
     };
-    let left = (lap as f32 + place - *done) * TAU * mid_r();
+    let left = (lap as f32 + place - *done) * TAU * layout().truck_r;
     let speed = if left > truck.speed.max(1.0) * 2.0 { env_or("BANC_VITE", 1.0_f32).max(0.1) } else { 1.0 };
     if clock.relative_speed() != speed {
         clock.set_relative_speed(speed);

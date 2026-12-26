@@ -32,7 +32,7 @@ pub(crate) fn pump_way() -> f32 {
 /// Choisit l'arrêt : du côté où il y a de la place
 pub(crate) fn choose_stop(angle: f32, ground: &Ground) -> (f32, f32) {
     let lay = layout();
-    let stop = normalize_angle(angle + pump_way() / lay.mid_r);
+    let stop = normalize_angle(angle + pump_way() / lay.truck_r);
     let free = |side: f32| {
         let p = pump_spot(stop, side).0;
         lay.edge_distance(p) < -HALF && !ground.obstacles.iter().skip(1).any(|o| o.top_at(p.x, p.y).is_some())

@@ -140,7 +140,7 @@ pub(crate) fn spawn_decor(
         let a = rnd(&mut seed) * TAU;
         let r = lay.inner_r() + 0.8 + rnd(&mut seed) * (lay.half_w * 2.0 - 1.6);
         let near_start = (wrap_pi_f(a - lay.start_u) * lay.mid_r).abs() < 1.0;
-        if lay.soil_mix_xy(lay.point(a, r), a, r)[0] < 0.95 || (r - lay.mid_r).abs() < DIRT_PATH_HALF.get() + 0.6 || near_start {
+        if lay.soil_mix_xy(lay.point(a, r), a, r)[0] < 0.95 || lay.truck_off(lay.point(a, r)) < DIRT_PATH_HALF.get() + 0.6 || near_start {
             continue;
         }
         let p = lay.point(a, r);

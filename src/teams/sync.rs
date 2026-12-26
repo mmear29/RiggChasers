@@ -134,7 +134,7 @@ pub(crate) fn read_news(mut net: ResMut<Net>, lobby: Res<Lobby>, setup: Res<Matc
     }
     // (là où il est maintenant, d'après la vitesse qu'il avait)
     news.truck = Some(TruckNews {
-        angle: fresh[1] + fresh[2] * age.min(AHEAD) / mid_r(),
+        angle: fresh[1] + fresh[2] * age.min(AHEAD) / layout().truck_r,
         speed: fresh[2],
         oil_time: (fresh[3] - age).max(0.0),
         wobble_phase: fresh[4] + age * TRUCK_WOBBLE_RATE,

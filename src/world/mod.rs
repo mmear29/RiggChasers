@@ -10,6 +10,7 @@ pub(crate) mod booth;
 pub(crate) mod build;
 pub(crate) mod border;
 pub(crate) mod paint;
+pub(crate) mod roads;
 pub(crate) mod sky;
 pub(crate) mod scenery;
 pub(crate) mod station;

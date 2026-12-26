@@ -26,7 +26,7 @@ pub(super) fn network_match(
     *frame += 1;
     let host = env_or("BANC_RESEAU", String::new()) == "hote";
     if *frame == 10 && host {
-        let r = host_create(&mut net, &mut lobby, "", &env_or("BANC_MODE", "foot".to_string()));
+        let r = host_create(&mut net, &mut lobby, &env_or("BANC_CIRCUIT", String::new()), &env_or("BANC_MODE", "foot".to_string()));
         println!("RESEAU hôte : {r:?}");
         lobby.host_npc = env_or("BANC_PNJ", 0u8) > 0;
         lobby.host_bot_count = env_or("BANC_PNJ", 1u8).max(1);

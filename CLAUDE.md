@@ -63,6 +63,7 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 - `SIM_AUTEUR=0` (scénario `kill`) : les explosions sont signées par notre voiture (sinon personne)
 - `SIM_FRAMES` (60 = 1 s de jeu ; 3600 par défaut), `SIM_SEED`, `SIM_LEVEL` (0 à 2), `SIM_PMODEL` (voiture)
 - `SIM_MODE` : un mode (`foot`, `chariot`...), avec `SIM_PNJ` (1 à 7). Chaque changement est écrit sur une ligne `EQUIPES` ; `SIM_AUTOUR=1` donne en plus, chaque seconde, la place des voitures autour du camion et la hauteur du bout des rampes
+- Circuit avec routes ajoutées : une ligne `ROUTES` toutes les 10 s (temps des PNJ hors de la piste et à l'arrêt, écart et place du camion) ; `SIM_SUIVI=n` : le PNJ n pas à pas
 - Parties en manches : `SIM_MANCHES` (1, 3, 5, 7), `SIM_EQUIPES=1` ; règles raccourcies pour l'essai : `SIM_PLEIN` (secondes de gaz par plein), `SIM_TENIR` (temps sur le camion), `SIM_VIES`, `SIM_BUTS`, `SIM_TOURS` (tours du chariot). Valables aussi dans la fenêtre
 - `SIM_CIRCUIT` : un fichier `.json`, chemin complet (`assets/circuits/...`) (`station` et `paint` veulent `assets/circuits/test_station.json`)
 - `SIM_PLAYER` : `idle` (défaut), `drive`, `donut`, `burn`, `ram`, `reverse`, `oil`
@@ -92,8 +93,8 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 - `BANC_LOCAL="joueurs[,PNJ]"` : multijoueur local avec de fausses manettes, du menu à la course ; `BANC_LOCAL_SALON=1` ou `2` (reste au salon, ou au choix du nombre), `BANC_LOCAL_MORTS="place:seconde,..."`, `BANC_LOCAL_DEBRANCHE="place:seconde"`, `BANC_LOCAL_SUITE=1` (rejouer, pause, salon, menu)
 - `BANC_LOCAL_TOUCHES=1` (avec `BANC_LOCAL`) : chaque joueur change une touche en pause ; écrit que celles des autres et du jeu ne bougent pas
 - `BANC_TOUCHES` : `fleau` (la boule sort ; interdit en zone verte), `lache`, `station` (garé sur une place). Au foot : `balle` (on la reçoit), `choisirballe`, `tirballe`
-- `BANC_RESEAU=hote` et `BANC_RESEAU=joueur` : deux jeux sur ce PC, partie en réseau complète (`BANC_MODE`, `BANC_PNJ`), sur un port à part (34354) pour ne jamais rejoindre une vraie partie de l'auteur ; `outils/compare_reseau.py` compare ce qu'ils ont vu. Mettre les fenêtres côte à côte (`BANC_POSITION="x,y"`, `BANC_LARGEUR`, `BANC_HAUTEUR`) et `WGPU_BACKEND=dx12` : écran éteint, une fenêtre cachée tombe à 1 image/s et fausse la mesure
-- `BANC_EDITEUR=1` : ouvre l'éditeur ; `BANC_CLICS="4:1080,13 5:1135,99"` : clics de souris (instant, place dans la fenêtre) dans les écrans faits avec egui, et glissés (`6:500,300>700,350`) ; écrit `ECRAN` et le nombre de PNJ
+- `BANC_RESEAU=hote` et `BANC_RESEAU=joueur` : deux jeux sur ce PC, partie en réseau complète (`BANC_MODE`, `BANC_PNJ`, `BANC_CIRCUIT` : identifiant), sur un port à part (34354) pour ne jamais rejoindre une vraie partie de l'auteur ; `outils/compare_reseau.py` compare ce qu'ils ont vu. Mettre les fenêtres côte à côte (`BANC_POSITION="x,y"`, `BANC_LARGEUR`, `BANC_HAUTEUR`) et `WGPU_BACKEND=dx12` : écran éteint, une fenêtre cachée tombe à 1 image/s et fausse la mesure
+- `BANC_EDITEUR=1` : ouvre l'éditeur (avec `SIM_CIRCUIT`) ; `BANC_CLICS="4:1080,13 5:1135,99"` : clics de souris (instant, place dans la fenêtre) dans les écrans faits avec egui, et glissés (`6:500,300>700,350`, `!2` à la fin : lâché 2 s après) ; écrit `ECRAN` et le nombre de PNJ
 - `BANC_MANETTE=1` : lit la manette PlayStation branchée écrit ce que le jeu en reçoit, et la fait vibrer deux fois (à 4 s et 6 s)
 - Mesurer les images/s avec `--release`, sinon elles sont sous-estimées.
 
@@ -114,7 +115,10 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 - **Avant de la voiture = -Z.** Taille d'un voxel : 0,15 m.
 - **Station** : son sol et ses rampes ne sont pas des boîtes de collision (`ObstacleSegment.solid = false`), sinon les voitures cognent.
 - **Lumières de la station** (`world/station_lights.rs`, réglages « Station essence : lumières ») : ajoutées par le code au modèle ; les lettres sont repérées dans son maillage par leur couleur et leur place. La vitrine est un miroir filmé par une 2e `Camera3d` (`MirrorCamera`) : toute recherche des caméras du jeu passe par `PlayerView`. Pas de reflet en qualité basse.
-- **Camion et tremplins** : il prend ceux que `truck_takes` accepte (centrés sur son chemin, dans le sens de la course) ; saut dans `take_tremplin` (`truck/truck.rs`). Il passe à travers les autres. Essai : scénario `camionsaut` (`SIM_PASSAGER=1` : voiture sur le plateau).
+- **Réseau de routes** (`world/roads.rs`, `TrackLayout::net`) : piste d'origine et routes ajoutées, réduites à leur ligne du milieu, avec leurs carrefours. Calculé une fois par circuit, vide sans route ajoutée (tout reste alors comme avant). Culs-de-sac et passages de moins de 4 m retirés ; les stations sont contournées. `RoadLine` : une ligne à suivre (`frame`, `uv`).
+- **Trajet du camion** : onglet « Camion » de l'éditeur, on tire la ligne bleue sur une autre route. Le circuit garde des étapes (`truck_via` : endroit attrapé, endroit lâché), rejouées dans l'ordre. L'angle du camion est une fraction de SON tour : toujours `truck_frame`, `truck_uv`, `truck_r`, `truck_height`, jamais `mid_r` ni `uv`. Il ralentit dans les carrefours (`TRUCK_TURN_G`).
+- **PNJ et raccourcis** (`plan_route`, `ai/brain.rs`, réglages « PNJ : raccourcis ») : selon son but, un PNJ suit la piste ou un itinéraire (`Route`) ; dans le cerveau, distances et voies se demandent à `self.arc`, `self.r`, `self.lane_at`. Jamais à contresens sur la piste d'origine. Un tremplin ou un booster à contresens sur toute la largeur : sens unique (`one_way`). En course, un raccourci n'est pris que si le compteur de tours le compte (`lap_gain`).
+- **Camion et tremplins** : il prend ceux que `truck_takes` accepte (centrés sur son trajet, dans son sens) ; saut dans `take_tremplin` (`truck/truck.rs`). Il passe à travers les autres. Essai : scénario `camionsaut` (`SIM_PASSAGER=1` : voiture sur le plateau).
 - **Tremplin** (`world/tremplin.rs`) : modèle fabriqué par le code à la taille voulue. On roule sur UNE planche inclinée ; les blocs dessous (`ObstacleSegment.inside`) n'arrêtent que par les côtés et l'arrière, sinon ils font un effet d'escalier.
 - **Booster au sol** (`world/boost_pad.rs`) : une plaque collée au terrain, sans collision ; effet dans `drive_one` (même boost que l'objet). Flèches et halo : `assets/shaders/booster.wgsl`. Au passage d'une voiture dans le bon sens, le halo grandit et la suit (`flare_boost_pads`) : calculé chez chacun, rien en réseau. Le sol ne se creuse pas dessous (`Terrain::dig`). Pour poser quelque chose par terre, `Ground::fixed_height` (plaque comprise) ; `bare_height` sans elle.
 - **Mémoire vidéo** (`fx/mesh_memory.rs`) : Bevy 0.15 ne libère pas l'ancienne place d'un maillage modifié (sol, bosses, volutes) ; on le fait à sa place. À revoir au changement de version de Bevy.
@@ -168,9 +172,7 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 - Non testés : phares des autres joueurs en réseau, bouton « Phares » à la manette.
 - Jeu en ligne : essayé entre deux jeux du même PC, pas encore entre deux maisons ni par Tailscale.
 - Foot, chariot, Maître du camion, patate et baril se jouent en équipes. En ligne, 2 PNJ au plus (`MAX_NET_BOTS`). Au chariot, une partie entre PNJ est lente : ils ratent souvent la montée.
-- Le camion n'évite ni une station, ni un tremplin mal placé, ni une partie de piste effacée sur son trajet.
-- Les PNJ ne prennent pas les routes ajoutées au pinceau.
-- Une route ajoutée peut servir de raccourci : décision de l'auteur attendue.
+- Le camion n'évite ni une station sur la piste d'origine, ni un tremplin mal placé, ni une partie de piste effacée : déplacer son trajet dans l'éditeur.
 - Baril : qui ne roule pas ne consomme rien, une manche peut donc traîner (`BARREL_IDLE`).
 - Clic droit : tourne la caméra ET lâche le fléau.
 - Les phares ne suivent pas les déformations de la carrosserie.

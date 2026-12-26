@@ -75,7 +75,7 @@ pub(crate) fn reset_world_on_new_match(
     // le camion repart de sa place de départ
     for (mut tf, mut truck, mut spin) in &mut trucks {
         let start_u = layout().truck_u;
-        let base = track_height(start_u);
+        let base = layout().truck_height(start_u);
         let (anchor, yaw, _, _) = truck_pose(start_u);
         *tf = Transform::from_translation(Vec3::new(anchor.x, base, anchor.y)).with_rotation(Quat::from_rotation_y(yaw));
         truck.angle = start_u;

@@ -102,6 +102,19 @@ pub(crate) struct BotBrain {
     squat: Option<(Entity, f32)>,
     // garé sur le plateau sans être soigné (un autre est prioritaire) depuis...
     blocked_time: f32,
+    // itinéraire par les routes ajoutées (None : la piste d'origine)
+    route: Option<Route>,
+    /// Distance déjà parcourue dessus
+    at: f32,
+    replan_in: f32,
+    #[cfg(feature = "banc")]
+    last_fwd: Vec2,
+    /// Où il est, et demi-largeur de la route devant lui
+    here: Vec2,
+    half: f32,
+    /// Détour pour flâner : où, et temps restant ; puis délai avant un autre
+    stroll: Option<(Vec2, f32)>,
+    stroll_in: f32,
     /// Dernière raison de décision (pour le débogage)
     pub(crate) note: &'static str,
     /// Valeurs internes de la dernière image (pour le débogage) :
@@ -143,6 +156,15 @@ impl BotBrain {
             tow_left: 0.0,
             squat: None,
             blocked_time: 0.0,
+            route: None,
+            at: 0.0,
+            replan_in: 0.0,
+            #[cfg(feature = "banc")]
+            last_fwd: Vec2::X,
+            here: Vec2::ZERO,
+            half: layout().half_w,
+            stroll: None,
+            stroll_in: 4.0 + (seed % 7) as f32,
             note: "",
             debug: [0.0; 3],
         }
@@ -196,6 +218,39 @@ impl BotBrain {
             self.think(p, me, world);
         }
 
+        // ── Par où passer ──
+        self.here = me.car.pos2;
+        #[cfg(feature = "banc")]
+        {
+            self.last_fwd = me.car.fwd;
+        }
+        self.stroll_in -= dt;
+        self.stroll = self.stroll.map(|(p, t)| (p, t - dt)).filter(|(p, t)| *t > 0.0 && p.distance(me.car.pos2) > 8.0);
+        self.replan_in -= dt;
+        if self.replan_in <= 0.0 {
+            self.replan_in = 0.35;
+            let old = self.route.clone();
+            self.plan_route(me, world);
+            // le même chemin, un peu plus loin : on garde la ligne d'avant (la
+            // nouvelle, qui part de la voiture, aurait oublié le virage en cours)
+            let same = |o: &Route, n: &Route| !n.nodes.is_empty() && o.nodes.ends_with(&n.nodes);
+            match (&self.route, old) {
+                (Some(n), Some(o)) if same(&o, n) && self.along_from(&o, self.at).1.abs() < 5.0 => self.route = Some(o),
+                (Some(r), _) => self.at = if r.nodes.is_empty() { r.line.uv(self.here).0 } else { r.line.uv_within(self.here, 0.0, 40.0).0 },
+                _ => {}
+            }
+        }
+        if let Some(r) = &self.route {
+            self.at = self.along_from(r, self.at).0;
+        }
+        self.half = match &self.route {
+            Some(r) => {
+                let s = self.along(self.here).0;
+                (0..=3).map(|k| r.line.half(s + k as f32 * 4.0)).fold(f32::MAX, f32::min)
+            }
+            None => layout().half_w,
+        };
+
         // ── Conduite selon le but ──
         let (steer, throttle, brake, careful) = match self.goal {
             Goal::Heal => self.drive_truck(p, me, world, false, dt),
@@ -212,6 +267,14 @@ impl BotBrain {
         out.throttle = throttle;
         out.brake = brake;
         self.debug = [self.lane_target, steer, 0.0];
+        // (les carrefours sont bien plus serrés que la piste)
+        if !careful && me.speed > 5.0 {
+            let max = self.corner_speed(me.car.fwd);
+            if me.speed > max + 0.5 {
+                out.throttle = false;
+                out.brake = me.speed > max + 2.0;
+            }
+        }
 
         // ── Ne pas emboutir ce qu'on ne vise pas (voitures, camion) ──
         if !careful || self.goal == Goal::Collect {
@@ -276,7 +339,7 @@ impl BotBrain {
             .iter()
             .map(|v| {
                 let d = me.car.pos2.distance(*v);
-                let arc = if d < 7.0 { d } else { arc_ahead(me.car.pos2, *v) };
+                let arc = if d < 7.0 { d } else { way_ahead(me.car.pos2, *v) };
                 (*v, arc)
             })
             .filter(|(_, arc)| *arc < p.scavenge_range)
@@ -371,7 +434,7 @@ impl BotBrain {
         // Un seul de l'équipe monte sur le camion à la fois : le mieux placé
         // (les autres le défendent ; à plusieurs, ils se coinceraient)
         let my_turn = || {
-            let way = |p: Vec2| world.truck.map_or(0.0, |t| arc_ahead(p, t.world(t.u_tip, 0.0)));
+            let way = |p: Vec2| world.truck.map_or(0.0, |t| way_to_truck(p, t.world(t.u_tip, 0.0)));
             me.car.on_truck || !world.cars.iter().filter(mate).any(|c| c.on_truck || way(c.pos2) + 6.0 < way(me.car.pos2))
         };
         let goal = match world.win {
@@ -396,7 +459,7 @@ impl BotBrain {
                 let near = |c: &&CarView| {
                     // (devant nous d'abord : faire demi-tour coûte cher)
                     let d = c.pos2.distance(me.car.pos2);
-                    let ahead = arc_ahead(me.car.pos2, c.pos2);
+                    let ahead = way_ahead(me.car.pos2, c.pos2);
                     (d.min(ahead) + if c.immune || c.shielded { 40.0 } else { 0.0 }) as i32
                 };
                 if me.car.has_ball {
@@ -455,19 +518,205 @@ impl BotBrain {
         }
     }
 
+    // ───────────────────────────── Itinéraire ─────────────────────────────
+
+    /// Par où passer pour son but : la piste d'origine, ou les routes ajoutées
+    /// quand c'est plus court (ou quand le but s'y trouve)
+    fn plan_route(&mut self, me: &SelfView, world: &Perception) {
+        let lay = layout();
+        let net = lay.net();
+        if net.is_empty() {
+            self.route = None;
+            return;
+        }
+        let pos = me.car.pos2;
+        let old = self.route.take();
+        let laps = matches!(world.win, Some(WinRule::Laps));
+        let riding = |e: Entity| world.car(e).is_some_and(|c| c.on_truck);
+        let to_truck = matches!(self.goal, Goal::Heal | Goal::Score | Goal::Push | Goal::Evict(_)) || matches!(self.goal, Goal::Chase(e) if riding(e)) || me.car.on_truck;
+        let (mut goal, mut heading) = (None, None);
+        // (fraction du tour qu'un raccourci peut sauter)
+        let mut skip = 1.0;
+        if let (true, Some(t)) = (to_truck, world.truck) {
+            let tip = t.world(t.u_tip, 0.0);
+            // tout près de lui, on suit la même ligne que lui
+            if let Some(line) = &lay.truck_path {
+                let (s, off) = line.uv(pos);
+                if off.abs() < 9.0 && (-45.0..60.0).contains(&line.gap(s, line.uv(tip).0)) {
+                    self.route = Some(Route { line: line.clone(), nodes: Vec::new() });
+                    return;
+                }
+            }
+            // il avance : on vise là où il sera
+            let wait = ((pos.distance(tip) - 40.0).max(0.0) / me.speed.max(18.0)).min(12.0);
+            let (u, _) = lay.truck_uv(tip);
+            let (p, dir, _, _) = lay.truck_frame(u + t.speed() * wait / lay.truck_r);
+            (goal, heading) = (Some(p), Some(dir));
+        } else {
+            match self.goal {
+                Goal::Collect => goal = me.loose.iter().copied().min_by(|a, b| way_ahead(pos, *a).total_cmp(&way_ahead(pos, *b))),
+                Goal::Ball => goal = world.ball,
+                Goal::Chase(e) => goal = world.car(e).map(|c| c.pos2 + c.vel2 * (c.pos2.distance(pos) / 25.0).min(1.5)),
+                Goal::Fuel => {
+                    if let Some((bay, axis)) = nearest_bay(pos, world) {
+                        (goal, heading) = (Some(bay - axis * 8.0), Some(axis));
+                    }
+                }
+                // course en tours : la ligne d'arrivée (ou plus loin, si on y est)
+                Goal::Race if laps && BOT_SHORTCUTS.get() => {
+                    let u = lay.uv(pos).0;
+                    let mut left = (lay.start_u - u).rem_euclid(TAU);
+                    if left * lay.mid_r < 120.0 {
+                        left += PI;
+                    }
+                    skip = 0.48;
+                    let route = net.plan(&lay, pos, me.car.fwd, Some(lay.point(u + left, lay.mid_r)), Some(lay.frame(u + left).1), skip, 1.0 + BOT_SHORTCUT_GAIN.get(), old.as_ref());
+                    // (seulement si le raccourci compte vraiment dans le tour)
+                    if let Some(route) = route.filter(|r| lap_gain(&lay, &r.line, u + left) > left - 0.3) {
+                        self.route = Some(route);
+                        return;
+                    }
+                }
+                Goal::Race if !laps => {
+                    if self.stroll_in <= 0.0 {
+                        self.stroll_in = 6.0 + self.rand() * 4.0;
+                        let roll = self.rand();
+                        self.stroll = (BOT_SHORTCUTS.get() && roll < BOT_STROLL.get()).then(|| {
+                            let sides = net.pts.len() - net.main;
+                            (net.pts[net.main + (self.rand() * sides as f32) as usize % sides], 14.0)
+                        });
+                        self.stroll = self.stroll.filter(|(p, _)| p.distance(pos) < 90.0);
+                    }
+                    goal = self.stroll.map(|s| s.0);
+                }
+                _ => {}
+            }
+        }
+        // sans but précis : la piste, qu'on rejoint au plus court si on l'a quittée
+        if goal.is_none() && on_main_road(pos) {
+            return;
+        }
+        let side = if BOT_SHORTCUTS.get() { 1.0 + BOT_SHORTCUT_GAIN.get() } else { 4.0 };
+        self.route = net.plan(&lay, pos, me.car.fwd, goal, heading, skip, side, old.as_ref());
+    }
+
+    /// (pour le banc d'essai) but, itinéraire et place dessus
+    #[cfg(feature = "banc")]
+    pub(crate) fn trace(&self) -> String {
+        let (s, off) = self.along(self.here);
+        let way = self.route.as_ref().map_or("piste".into(), |r| format!("route {:.0} m, à {s:.0} écart {off:.1} demi {:.1} max {:.0}", r.line.length, self.half, self.corner_speed(self.last_fwd)));
+        format!("{:?} {way} / {}", self.goal, self.note)
+    }
+
+    /// Place d'un point le long de l'itinéraire, et écart
+    fn along(&self, p: Vec2) -> (f32, f32) {
+        match &self.route {
+            // (la voiture elle-même : là où elle en était, la ligne peut
+            // repasser au même endroit)
+            Some(r) if p == self.here => self.along_from(r, self.at),
+            Some(r) => r.line.uv(p),
+            None => track_uv(p),
+        }
+    }
+
+    /// La voiture sur cet itinéraire, autour de `at`
+    fn along_from(&self, r: &Route, at: f32) -> (f32, f32) {
+        if r.nodes.is_empty() { r.line.uv(self.here) } else { r.line.uv_within(self.here, (at - 12.0).max(0.0), at + 25.0) }
+    }
+
+    /// Comme `arc_signed`, le long de l'itinéraire. Un point qui n'est pas
+    /// dessus est « très loin devant ».
+    fn arc(&self, from: Vec2, to: Vec2) -> f32 {
+        let Some(route) = &self.route else { return arc_signed(from, to) };
+        let (a, b) = (self.along(from), self.along(to));
+        if a.1.abs() > 14.0 || b.1.abs() > 14.0 { 1000.0 } else { route.line.gap(a.0, b.0) }
+    }
+
+    /// Position en travers de la route, comme `track_r`
+    fn r(&self, p: Vec2) -> f32 {
+        if self.route.is_some() { mid_r() + self.along(p).1 } else { track_r(p) }
+    }
+
+    /// Comme `lane_r`, dans la largeur de la route suivie
+    fn lane_at(&self, frac: f32) -> f32 {
+        if self.route.is_some() { mid_r() + frac * self.half } else { lane_r(frac) }
+    }
+
+    /// Avance le long de l'itinéraire, en restant entre ses murs
+    fn follow_road(&mut self, line: &RoadLine, me: &SelfView, target_lane: f32, dt: f32) -> f32 {
+        let (s, off) = self.along(me.car.pos2);
+        let edge = (self.half - 1.6).max(0.0);
+        self.lane_target = target_lane;
+        let here = mid_r() + off;
+        self.lane = self.lane.clamp(here - 2.5, here + 2.5);
+        let step = 6.0 * dt;
+        self.lane += (self.lane_target - self.lane).clamp(-step, step);
+        let look = (me.speed.abs() * 0.45).clamp(6.0, 14.0);
+        let target = line.point(s + look, (self.lane - mid_r()).clamp(-edge, edge));
+        steer_towards(me.car.pos2, me.car.fwd, target, 2.4, false)
+    }
+
+    /// Vitesse à laquelle prendre les virages de l'itinéraire qui arrivent
+    fn corner_speed(&self, fwd: Vec2) -> f32 {
+        let Some(r) = &self.route else { return f32::MAX };
+        let s = self.along(self.here).0;
+        // de travers sur la route : doucement, le temps de se remettre dans l'axe
+        let off = signed_angle(fwd, (r.line.point(s + 9.0, 0.0) - self.here).normalize_or_zero()).abs();
+        let askew = if off > 0.45 { (16.0 - 9.0 * off).max(6.0) } else { f32::MAX };
+        // un tremplin avant le virage : en l'air, on ne freine pas
+        let lay = layout();
+        let jump = lay.data.tremplins.iter().filter_map(|t| {
+            let (at, away) = r.line.uv(t.center());
+            (away.abs() < t.size().1 * 0.5 + 1.0 && t.axes().0.dot(r.line.frame(at).1) > 0.6).then(|| r.line.gap(s, at))
+        });
+        let jump = jump.filter(|g| (-6.0..60.0).contains(g)).fold(f32::MAX, f32::min);
+        (0..=30)
+            .map(|k| {
+                let d = k as f32 * 2.0;
+                let bend = r.line.frame(s + d).3.abs().max(1e-3);
+                let turn = (BOT_ROAD_GRIP.get() / bend).sqrt().min(STEER_RATE.get() * 0.6 / bend).max(5.0);
+                let free = if d > jump { (d - 28.0).max(jump).max(0.0) } else { d };
+                (turn * turn + 2.0 * 9.0 * free).sqrt()
+            })
+            .fold(askew, f32::min)
+    }
+
+    /// Tremplins et boosters de l'itinéraire : comme `tremplin_lane_cost` et
+    /// `boost_pad_lane_cost`
+    fn road_lane_cost(&self, lane: f32) -> f32 {
+        let Some(route) = &self.route else { return 0.0 };
+        let lay = layout();
+        let s = self.along(self.here).0;
+        let cost = |c: Vec2, f: Vec2, side: Vec2, l: f32, w: f32, ramp: bool| {
+            let (at, off) = route.line.uv(c);
+            let (gap, reach) = (route.line.gap(s, at), (l + w) * 0.5);
+            if gap < -reach || gap > 40.0 + reach {
+                return 0.0;
+            }
+            let (_, dir, out, _) = route.line.frame(at);
+            let half = (f.dot(out) * l).abs() * 0.5 + (side.dot(out) * w).abs() * 0.5;
+            let miss = (mid_r() + off - lane).abs();
+            let hit = if ramp { miss < half + 1.6 && !(f.dot(dir) > 0.95 && miss < half - 1.2) } else { f.dot(dir) < 0.6 && miss < half + 1.2 };
+            if hit { 60.0 } else { 0.0 }
+        };
+        let ramps = lay.data.tremplins.iter().map(|t| cost(t.center(), t.axes().0, t.axes().1, t.size().0, t.size().1, true)).sum::<f32>();
+        ramps + lay.data.boosters.iter().map(|b| cost(b.center(), b.axes().0, b.axes().1, b.size().0, b.size().1, false)).sum::<f32>()
+    }
+
     // ───────────────────────────── Conduite ─────────────────────────────
 
     /// Choisit un rayon sur la piste : dégagé du camion, de l'huile et des
     /// autres voitures, proche du rayon préféré
     fn choose_lane(&self, me: &SelfView, world: &Perception, preferred: f32, ignore: Option<Entity>) -> f32 {
         let pos = me.car.pos2;
-        let here = track_r(pos);
+        let here = self.r(pos);
         let mid = mid_r();
-        let candidates = [preferred, lane_r(-0.65), lane_r(-0.45), lane_r(-0.15), lane_r(0.15), lane_r(0.45), lane_r(0.65)];
+        let candidates = [preferred, self.lane_at(-0.65), self.lane_at(-0.45), self.lane_at(-0.15), self.lane_at(0.15), self.lane_at(0.45), self.lane_at(0.65)];
         let mut best = (f32::MAX, preferred);
         for &lane in &candidates {
             let mut cost = (lane - preferred).abs() * 0.6 + (lane - here).abs() * 0.8;
-            if let Some(t) = &world.truck {
+            // (s'il roule sur notre route, et pas sur une autre)
+            if let Some(t) = world.truck.as_ref().filter(|t| (self.r(t.world(t.bed_start, 0.0)) - mid).abs() < 3.0) {
                 // à côté du camion : impossible de passer de l'autre côté
                 let (u, v) = t.local(pos);
                 let beside = u > t.u_tip - 4.0 && u < t.u_end + 4.0 && v.abs() < 7.0;
@@ -477,8 +726,8 @@ impl BotBrain {
                 // le camion occupe le centre de la piste sur toute sa longueur
                 let rear = t.world(t.u_tip, 0.0);
                 let front = t.world(t.u_end, 0.0);
-                let a_rear = arc_signed(pos, rear);
-                let a_front = arc_signed(pos, front);
+                let a_rear = self.arc(pos, rear);
+                let a_front = self.arc(pos, front);
                 let ahead = a_front > -6.0 && a_rear < 45.0;
                 if ahead && (lane - mid).abs() < t.half_width + 1.9 {
                     cost += 100.0;
@@ -492,11 +741,10 @@ impl BotBrain {
                     cost += 80.0;
                 }
             }
-            cost += tremplin_lane_cost(pos, lane);
-            cost += boost_pad_lane_cost(pos, lane);
+            cost += if self.route.is_some() { self.road_lane_cost(lane) } else { tremplin_lane_cost(pos, lane) + boost_pad_lane_cost(pos, lane) };
             for o in &world.oil {
-                let a = arc_signed(pos, *o);
-                if a > -2.0 && a < 40.0 && (track_r(*o) - lane).abs() < OIL_RADIUS.get() + 1.3 {
+                let a = self.arc(pos, *o);
+                if a > -2.0 && a < 40.0 && (self.r(*o) - lane).abs() < OIL_RADIUS.get() + 1.3 {
                     cost += 50.0;
                 }
             }
@@ -504,8 +752,8 @@ impl BotBrain {
                 if c.entity == me.car.entity || Some(c.entity) == ignore || c.dead && c.pos2.distance(pos) > 30.0 {
                     continue;
                 }
-                let a = arc_signed(pos, c.pos2);
-                if a > -1.0 && a < 22.0 && (track_r(c.pos2) - lane).abs() < 2.6 {
+                let a = self.arc(pos, c.pos2);
+                if a > -1.0 && a < 22.0 && (self.r(c.pos2) - lane).abs() < 2.6 {
                     cost += if c.dead { 60.0 } else { 18.0 };
                 }
             }
@@ -519,19 +767,28 @@ impl BotBrain {
     /// Coup de volant qu'il faut garder pour suivre la courbure de la piste
     /// là où se trouve `pos`, à la vitesse `speed` : sans lui, la voiture
     /// reste toujours un peu à l'extérieur de sa trajectoire
-    fn ring_feedforward(speed: f32, pos: Vec2) -> f32 {
-        let (u, r) = track_uv(pos);
-        let k = layout().curvature(u, r).clamp(-0.2, 0.2);
+    fn ring_feedforward(&self, speed: f32, pos: Vec2) -> f32 {
+        let k = match &self.route {
+            Some(r) => r.line.frame(self.along(pos).0).3,
+            None => {
+                let (u, r) = track_uv(pos);
+                layout().curvature(u, r)
+            }
+        }
+        .clamp(-0.2, 0.2);
         let ramp = (speed.abs() / 8.0).min(1.0).max(0.05);
         -(speed * k / (STEER_RATE.get() * ramp)).clamp(-0.6, 0.6)
     }
 
     /// Avance le long de la piste, sur la voie `self.lane` (position r)
     fn follow_lane(&mut self, me: &SelfView, target_lane: f32, dt: f32) -> f32 {
+        if let Some(route) = self.route.clone() {
+            return self.follow_road(&route.line, me, target_lane, dt);
+        }
         // Avant la bosse : pas trop près du mur extérieur (en l'air, la
         // voiture file tout droit et se rapproche du bord)
         let to_bump = layout().nearest_jump(track_angle(me.car.pos2)).unwrap_or(f32::MAX);
-        let mut target_lane = if (-3.0..45.0).contains(&to_bump) { target_lane.clamp(lane_r(-0.65), lane_r(-0.3)) } else { target_lane };
+        let mut target_lane = if (-3.0..45.0).contains(&to_bump) { target_lane.clamp(self.lane_at(-0.65), self.lane_at(-0.3)) } else { target_lane };
         // piste gommée au pinceau devant : on reste dans ce qui roule encore
         let lay = layout();
         if lay.mask.is_some() {
@@ -550,7 +807,7 @@ impl BotBrain {
         }
         self.lane_target = target_lane;
         // (le rayon visé part toujours d'où l'on est vraiment)
-        let here = track_r(me.car.pos2);
+        let here = self.r(me.car.pos2);
         self.lane = self.lane.clamp(here - 2.5, here + 2.5);
         let step = 6.0 * dt;
         self.lane += (self.lane_target - self.lane).clamp(-step, step);
@@ -564,6 +821,9 @@ impl BotBrain {
     /// Vitesse à ne pas dépasser à l'approche de la bosse (un saut trop
     /// rapide finit souvent en tonneau), et volant à garder droit au sommet
     fn bump_limit(&self, p: &BotProfile, me: &SelfView) -> (f32, bool) {
+        if !on_main_road(me.car.pos2) {
+            return (f32::MAX, false);
+        }
         let to_bump = layout().nearest_jump(track_angle(me.car.pos2)).unwrap_or(f32::MAX);
         let limit = if (-4.0..35.0).contains(&to_bump) { p.bump_speed } else { f32::MAX };
         (limit, (-6.0..10.0).contains(&to_bump))
@@ -578,7 +838,7 @@ impl BotBrain {
             let (th, br) = speed_control(me.speed, p.cruise * MAX_SPEED.get(), 0.5);
             return (steer, th, br, true);
         }
-        let lane = self.choose_lane(me, world, lane_r(-0.15), None);
+        let lane = self.choose_lane(me, world, self.lane_at(-0.15), None);
         let mut steer = self.follow_lane(me, lane, dt);
         let (limit, crest) = self.bump_limit(p, me);
         if crest {
@@ -592,24 +852,25 @@ impl BotBrain {
         let Some((v, arc)) = Self::nearest_loose(p, me) else {
             return self.drive_race(p, me, world, dt);
         };
-        let steer = if arc < 14.0 {
+        let direct = arc < 14.0 && in_sight(me.car.pos2, v);
+        let steer = if direct {
             steer_towards(me.car.pos2, me.car.fwd, v, 2.4, false)
         } else {
-            let lane = track_r(v).clamp(lane_r(-0.75), lane_r(0.75));
+            let lane = self.r(v).clamp(self.lane_at(-0.75), self.lane_at(0.75));
             self.follow_lane(me, lane, dt)
         };
         let target_speed = if arc < 20.0 { 17.0 } else { p.cruise * MAX_SPEED.get() };
         let (th, br) = speed_control(me.speed, target_speed, 0.5);
-        (steer, th, br, arc < 14.0)
+        (steer, th, br, direct)
     }
 
     /// Rouler sur la balle
     fn drive_ball(&mut self, p: &BotProfile, me: &SelfView, world: &Perception, dt: f32) -> (f32, bool, bool, bool) {
         let Some(ball) = world.ball else { return self.drive_race(p, me, world, dt) };
         let d = me.car.pos2.distance(ball);
-        let gap = arc_signed(me.car.pos2, ball);
+        let gap = self.arc(me.car.pos2, ball);
         let off = signed_angle(me.car.fwd, (ball - me.car.pos2).normalize_or_zero()).abs();
-        if d < 16.0 && off < 1.2 {
+        if d < 16.0 && off < 1.2 && in_sight(me.car.pos2, ball) {
             let steer = steer_towards(me.car.pos2, me.car.fwd, ball, 2.4, false);
             // (de travers : doucement, sinon on tourne autour)
             let (th, br) = speed_control(me.speed, if off > 0.5 { 9.0 } else { 18.0 }, 0.5);
@@ -621,7 +882,7 @@ impl BotBrain {
             let (th, br) = speed_control(me.speed, -6.0, 0.5);
             return (steer, th, br, true);
         }
-        let lane = if (0.0..45.0).contains(&gap) { track_r(ball).clamp(lane_r(-0.8), lane_r(0.8)) } else { self.choose_lane(me, world, lane_r(-0.15), None) };
+        let lane = if (0.0..45.0).contains(&gap) { self.r(ball).clamp(self.lane_at(-0.8), self.lane_at(0.8)) } else { self.choose_lane(me, world, self.lane_at(-0.15), None) };
         let steer = self.follow_lane(me, lane, dt);
         let (limit, _) = self.bump_limit(p, me);
         let (th, br) = speed_control(me.speed, (p.cruise * MAX_SPEED.get()).min(limit), 0.5);
@@ -635,7 +896,7 @@ impl BotBrain {
             return self.drive_evict(p, me, world, target, dt);
         }
         let d = tc.pos2.distance(me.car.pos2);
-        if (0.0..30.0).contains(&arc_signed(me.car.pos2, tc.pos2)) && d < 30.0 {
+        if (0.0..30.0).contains(&self.arc(me.car.pos2, tc.pos2)) && d < 30.0 && in_sight(me.car.pos2, tc.pos2) {
             let aim = tc.pos2 + tc.vel2 * (d / 30.0).min(0.5);
             let steer = steer_towards(me.car.pos2, me.car.fwd, aim, 2.6, false);
             let (th, br) = speed_control(me.speed, MAX_SPEED.get(), 0.5);
@@ -648,8 +909,8 @@ impl BotBrain {
     /// on lève le pied et on se tient de l'autre côté de la piste
     fn drive_flee(&mut self, p: &BotProfile, me: &SelfView, world: &Perception, target: Entity, dt: f32) -> (f32, bool, bool, bool) {
         let Some(tc) = world.car(target).copied() else { return self.drive_race(p, me, world, dt) };
-        let gap = arc_signed(me.car.pos2, tc.pos2);
-        let far_side = if track_r(tc.pos2) > mid_r() { lane_r(-0.6) } else { lane_r(0.6) };
+        let gap = self.arc(me.car.pos2, tc.pos2);
+        let far_side = if self.r(tc.pos2) > mid_r() { self.lane_at(-0.6) } else { self.lane_at(0.6) };
         let lane = self.choose_lane(me, world, far_side, Some(target));
         let steer = self.follow_lane(me, lane, dt);
         let (limit, _) = self.bump_limit(p, me);
@@ -662,18 +923,14 @@ impl BotBrain {
     /// piste ; ratée, on recule dans l'axe et on recommence
     fn drive_fuel(&mut self, p: &BotProfile, me: &SelfView, world: &Perception, dt: f32) -> (f32, bool, bool, bool) {
         let pos = me.car.pos2;
-        let way = |b: &&(Vec2, Vec2)| {
-            let gap = arc_signed(pos, b.0);
-            (if gap > -6.0 { gap.abs() } else { arc_ahead(pos, b.0) } * 10.0) as i32
-        };
-        let Some(&(bay, axis)) = world.bays.iter().min_by_key(way) else { return self.drive_truck(p, me, world, false, dt) };
+        let Some((bay, axis)) = nearest_bay(pos, world) else { return self.drive_truck(p, me, world, false, dt) };
         // (dans l'axe de la place : u devant, v sur le côté)
         let d = pos - bay;
         let side = Vec2::new(-axis.y, axis.x);
         let (u, v) = (d.dot(axis), d.dot(side));
-        let gap = arc_signed(pos, bay);
+        let gap = self.arc(pos, bay);
         if !(-9.0..26.0).contains(&gap) || d.length() > 32.0 {
-            let lane = if (0.0..60.0).contains(&gap) { track_r(bay).clamp(lane_r(-0.85), lane_r(0.85)) } else { self.choose_lane(me, world, lane_r(-0.15), None) };
+            let lane = if (0.0..60.0).contains(&gap) { self.r(bay).clamp(self.lane_at(-0.85), self.lane_at(0.85)) } else { self.choose_lane(me, world, self.lane_at(-0.15), None) };
             let steer = self.follow_lane(me, lane, dt);
             let (limit, _) = self.bump_limit(p, me);
             let cruise = if (0.0..60.0).contains(&gap) { 6.0 + (gap - 20.0).max(0.0) * 0.6 } else { p.cruise * MAX_SPEED.get() };
@@ -709,7 +966,7 @@ impl BotBrain {
             return false;
         }
         let pos = me.car.pos2;
-        let to_truck = |p: Vec2| world.truck.map_or(0.0, |t| arc_ahead(p, t.world(t.u_tip, 0.0)));
+        let to_truck = |p: Vec2| world.truck.map_or(0.0, |t| way_to_truck(p, t.world(t.u_tip, 0.0)));
         let chased = world.cars.iter().any(|c| c.foe_of(me.car) && !c.dead && c.pos2.distance(pos) < 10.0);
         let good = world.cars.iter().any(|c| {
             let to = c.pos2 - pos;
@@ -738,7 +995,7 @@ impl BotBrain {
                 self.leaving = false;
                 self.goal = Goal::Race;
                 self.clear_truck = 4.0;
-                self.lane = self.lane.min(lane_r(-0.4));
+                self.lane = self.lane.min(self.lane_at(-0.4));
                 self.note = "descendu du camion";
                 return self.drive_race(p, me, world, dt);
             }
@@ -765,7 +1022,7 @@ impl BotBrain {
             return (steer, throttle, brake, true);
         }
 
-        let gap = arc_signed(pos, t.world(t.u_tip, 0.0));
+        let gap = self.arc(pos, t.world(t.u_tip, 0.0));
         // Le camion est loin devant : on roule pour le rattraper
         if gap > 45.0 {
             let lane = self.choose_lane(me, world, mid_r(), None);
@@ -786,23 +1043,29 @@ impl BotBrain {
         }
         if climbing && self.retry <= 0.0 {
             let aim = t.world(u + 4.5, 0.0);
-            let ff = Self::ring_feedforward(me.speed, pos) * 0.8;
+            let ff = self.ring_feedforward(me.speed, pos) * 0.8;
             let steer = (steer_towards(pos, me.car.fwd, aim, 2.6, false) + ff).clamp(-1.0, 1.0);
             let (th, br) = speed_control(rel, if charge { 11.0 } else { 5.5 }, 0.4);
             return (steer, th, br, true);
         }
         // On est à côté de lui ou devant : on le laisse passer par le côté
         // (s'il est loin derrière, il revient plus vite en faisant un tour)
-        let front_gap = arc_signed(t.world(t.u_end, 0.0), pos);
+        let front_gap = self.arc(t.world(t.u_end, 0.0), pos);
         if u > t.u_tip - 1.0 && self.retry <= 0.0 {
             // (camion arrêté : inutile de l'attendre, on refait un tour)
             if front_gap > 40.0 || truck_speed < 5.0 {
-                let lane = self.choose_lane(me, world, lane_r(-0.15), None);
+                let lane = self.choose_lane(me, world, self.lane_at(-0.15), None);
                 let steer = self.follow_lane(me, lane, dt);
                 let (th, br) = speed_control(me.speed, p.cruise * MAX_SPEED.get(), 0.5);
                 return (steer, th, br, false);
             }
-            let side = if track_r(me.car.pos2) < mid_r() { lane_r(-0.55) } else { lane_r(0.55) };
+            // (route trop étroite pour qu'il nous double : on file devant)
+            if self.half < 5.5 {
+                let steer = self.follow_lane(me, mid_r(), dt);
+                let (th, br) = speed_control(me.speed, p.cruise * MAX_SPEED.get(), 0.5);
+                return (steer, th, br, false);
+            }
+            let side = if self.r(me.car.pos2) < mid_r() { self.lane_at(-0.55) } else { self.lane_at(0.55) };
             let steer = self.follow_lane(me, side, dt);
             let (th, br) = speed_control(me.speed, (truck_speed - 7.0).max(4.0), 0.5);
             self.note = "je laisse passer le camion";
@@ -819,7 +1082,7 @@ impl BotBrain {
         }
         let look = (5.0 + (u - t.u_tip).abs().min(20.0) * 0.25).clamp(4.0, 9.0);
         let aim = t.world(u + look, 0.0);
-        let ff = Self::ring_feedforward(me.speed, pos) * 0.8;
+        let ff = self.ring_feedforward(me.speed, pos) * 0.8;
         let steer = if self.retry > 0.0 && me.speed < 0.0 {
             // en reculant, on se remet dans l'axe
             steer_towards(pos, me.car.fwd, t.world(u - 7.0, 0.0), 2.0, true)
@@ -890,7 +1153,7 @@ impl BotBrain {
         // Une roquette prête : on se place pour tirer (voir `use_items`)
         if me.inv.rocket > 0 && me.race.zone == Zone::Use {
             if let Some(t) = world.truck {
-                let gap = arc_signed(me.car.pos2, tc.pos2);
+                let gap = self.arc(me.car.pos2, tc.pos2);
                 if gap > 6.0 && gap < 30.0 {
                     // roquette par le côté du camion : on vise depuis une voie latérale
                     self.hunt = Some(target);
@@ -903,7 +1166,7 @@ impl BotBrain {
         // De l'huile et le camion juste derrière nous : on la pose sur sa route
         if me.inv.oil > 0 && me.race.zone == Zone::Use {
             if let Some(t) = world.truck {
-                let behind = arc_signed(t.world(t.u_end, 0.0), me.car.pos2);
+                let behind = self.arc(t.world(t.u_end, 0.0), me.car.pos2);
                 if behind > 2.0 && behind < 40.0 {
                     let steer = self.follow_lane(me, mid_r(), dt);
                     let (th, br) = speed_control(me.speed, t.speed() + 3.0, 0.5);
@@ -1123,11 +1386,12 @@ impl BotBrain {
         // ── Huile : un adversaire nous colle, ou le camion arrive derrière ──
         // (jamais sur la route du camion, sauf exprès : il glisserait et
         // secouerait ceux qui se soignent dessus... dont nous, bientôt)
-        let on_truck_path = (track_r(pos) - mid_r()).abs() < TRUCK_HALF_WIDTH + OIL_RADIUS.get() + 0.5;
+        let truck_off = layout().truck_off(pos);
+        let on_truck_path = truck_off < TRUCK_HALF_WIDTH + OIL_RADIUS.get() + 0.5;
         if me.inv.oil > 0 && (!on_truck_path || blocking.is_some()) {
             for c in &opponents {
-                let behind = arc_signed(c.pos2, pos);
-                let same_lane = (track_r(c.pos2) - track_r(pos)).abs() < 2.3;
+                let behind = self.arc(c.pos2, pos);
+                let same_lane = (self.r(c.pos2) - self.r(pos)).abs() < 2.3;
                 if (3.0..22.0).contains(&behind) && same_lane && c.vel2.length() > 8.0 && self.rand() < 0.2 + p.aggression * 0.4 {
                     self.pending_item = Some((ItemKind::Oil, p.reaction * 0.5));
                     self.note = "de l'huile pour toi";
@@ -1135,15 +1399,15 @@ impl BotBrain {
                 }
             }
             if let (Some(_), Some(t)) = (blocking, world.truck) {
-                let behind = arc_signed(t.world(t.u_end, 0.0), pos);
-                if (4.0..24.0).contains(&behind) && (track_r(pos) - mid_r()).abs() < 1.6 {
+                let behind = self.arc(t.world(t.u_end, 0.0), pos);
+                if (4.0..24.0).contains(&behind) && truck_off < 1.6 {
                     self.pending_item = Some((ItemKind::Oil, p.reaction * 0.3));
                     self.note = "de l'huile devant le camion";
                     return;
                 }
             }
             // fin de la zone rouge : on pose quand même un piège si quelqu'un suit
-            if zone_ending && opponents.iter().any(|c| (0.0..60.0).contains(&arc_signed(c.pos2, pos))) && self.rand() < 0.3 {
+            if zone_ending && opponents.iter().any(|c| (0.0..60.0).contains(&self.arc(c.pos2, pos))) && self.rand() < 0.3 {
                 self.pending_item = Some((ItemKind::Oil, p.reaction * 0.5));
                 return;
             }
@@ -1153,11 +1417,11 @@ impl BotBrain {
         // jusqu'à ce que quelqu'un roule dessus) ──
         // (pas sur la route du camion : il la ferait sauter pour rien ;
         // ni à côté d'une autre mine)
-        let mine_spot_ok = (track_r(pos) - mid_r()).abs() > TRUCK_HALF_WIDTH + 1.0 && !world.mines.iter().any(|m| m.distance(pos) < 4.0);
+        let mine_spot_ok = truck_off > TRUCK_HALF_WIDTH + 1.0 && !world.mines.iter().any(|m| m.distance(pos) < 4.0);
         if me.inv.mine > 0 && mine_spot_ok {
             for c in &opponents {
-                let behind = arc_signed(c.pos2, pos);
-                let same_lane = (track_r(c.pos2) - track_r(pos)).abs() < 1.8;
+                let behind = self.arc(c.pos2, pos);
+                let same_lane = (self.r(c.pos2) - self.r(pos)).abs() < 1.8;
                 if (4.0..25.0).contains(&behind) && same_lane && c.vel2.length() > 6.0 && self.rand() < 0.15 + p.aggression * 0.4 {
                     self.pending_item = Some((ItemKind::Mine, p.reaction * 0.5));
                     self.note = "une mine pour toi";
@@ -1350,7 +1614,65 @@ impl BotBrain {
                 self.note = "coincé, je recule";
             }
         } else {
-            self.stuck_time = 0.0;
+            // (contre un mur, la voiture tremble : elle n'est pas libre pour autant)
+            self.stuck_time = if me.speed > 4.0 || parked { 0.0 } else { (self.stuck_time - dt).max(0.0) };
         }
     }
+}
+
+/// Sur la piste d'origine (et non sur une route ajoutée) ?
+fn on_main_road(p: Vec2) -> bool {
+    let lay = layout();
+    (lay.uv(p).1 - lay.mid_r).abs() < lay.half_w + 1.0
+}
+
+/// Distance à parcourir jusqu'à `to` : le long de la piste, ou à peu près si
+/// l'un des deux est sur une route ajoutée
+fn way_ahead(from: Vec2, to: Vec2) -> f32 {
+    if layout().net().is_empty() || on_main_road(from) && on_main_road(to) { arc_ahead(from, to) } else { from.distance(to) * 1.4 }
+}
+
+/// Distance jusqu'à l'arrière du camion, le long de son trajet
+fn way_to_truck(from: Vec2, tip: Vec2) -> f32 {
+    let lay = layout();
+    if lay.truck_path.is_none() {
+        return arc_ahead(from, tip);
+    }
+    let ((a, off), (b, _)) = (lay.truck_uv(from), lay.truck_uv(tip));
+    (b - a).rem_euclid(TAU) * lay.truck_r + off.abs()
+}
+
+/// Aucun mur entre ces deux points (toujours vrai sans route ajoutée : la
+/// piste seule se juge à l'angle)
+fn in_sight(from: Vec2, to: Vec2) -> bool {
+    let lay = layout();
+    let n = (from.distance(to) / 1.5).ceil().max(1.0);
+    lay.net().is_empty() || (1..n as i32).all(|k| lay.edge_distance(from.lerp(to, k as f32 / n)) < -0.4)
+}
+
+/// La place de station libre la plus proche (milieu, et sens où se garer)
+fn nearest_bay(pos: Vec2, world: &Perception) -> Option<(Vec2, Vec2)> {
+    let way = |b: &&(Vec2, Vec2)| {
+        let gap = if on_main_road(pos) && on_main_road(b.0) { arc_signed(pos, b.0) } else { -100.0 };
+        (if gap > -6.0 { gap.abs() } else { way_ahead(pos, b.0) } * 10.0) as i32
+    };
+    world.bays.iter().min_by_key(way).copied()
+}
+
+/// Ce que le compteur de tours compterait (rad) en suivant cette ligne
+/// jusqu'en `end`. Une route qui coupe par le milieu du circuit peut ne pas
+/// compter : on garde le pire de trois passages un peu décalés.
+fn lap_gain(lay: &TrackLayout, line: &RoadLine, end: f32) -> f32 {
+    let last = line.uv(lay.point(end, lay.mid_r)).0;
+    let run = |off: f32| {
+        let mut sum = 0.0;
+        let mut prev = lay.uv(line.point(8.0, off)).0;
+        for k in 9..=last.max(9.0) as i32 {
+            let u = lay.uv(line.point(k as f32, off)).0;
+            sum += wrap_pi(u - prev);
+            prev = u;
+        }
+        sum
+    };
+    [-2.5, 0.0, 2.5].into_iter().map(run).fold(f32::MAX, f32::min)
 }
