@@ -12,23 +12,33 @@
 
 use crate::world::surface::layered;
 use crate::*;
-use bevy::image::ImageLoaderSettings;
+use bevy::image::{ImageSampler, ImageType};
 use bevy::pbr::{MaterialPipeline, MaterialPipelineKey, NotShadowCaster};
 use bevy::render::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology};
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderRef, ShaderType, SpecializedMeshPipelineError};
 use bevy::render::view::NoFrustumCulling;
+use bevy::tasks::futures_lite::future::{block_on, poll_once};
+use bevy::tasks::{AsyncComputeTaskPool, Task};
 
-/// Les planches, dans l'ordre de [`Sheet`]
-const SHEETS: [&str; 8] = [
-    "textures/volutes_explosion.png",
-    "textures/volutes_gerbe.png",
-    "textures/volutes_chapelet.png",
-    "textures/volutes_couronne.png",
-    "textures/volutes_bouffee.png",
-    "textures/volutes_jet_droit.png",
-    "textures/volutes_jet_fou.png",
-    "textures/volutes_jet_pulse.png",
+/// Les planches, dans l'ordre de [`Sheet`]. Elles sont dans le programme
+/// lui-même, comme la matière : sur un autre PC, un fichier manquant ou abîmé
+/// ferait disparaître toutes les flammes
+const SHEETS: [&[u8]; 8] = [
+    include_bytes!("../../assets/textures/volutes_explosion.png"),
+    include_bytes!("../../assets/textures/volutes_gerbe.png"),
+    include_bytes!("../../assets/textures/volutes_chapelet.png"),
+    include_bytes!("../../assets/textures/volutes_couronne.png"),
+    include_bytes!("../../assets/textures/volutes_bouffee.png"),
+    include_bytes!("../../assets/textures/volutes_jet_droit.png"),
+    include_bytes!("../../assets/textures/volutes_jet_fou.png"),
+    include_bytes!("../../assets/textures/volutes_jet_pulse.png"),
 ];
+/// La matière (assets/shaders/volutes.wgsl), voir `setup_shader`
+const SHADER: Handle<Shader> = Handle::weak_from_u128(0x5269_6e67_566f_6c75_7465_7301);
+
+pub(crate) fn setup_shader(app: &mut App) {
+    bevy::asset::load_internal_asset!(app, SHADER, "../../assets/shaders/volutes.wgsl", Shader::from_wgsl);
+}
 /// Explosions et flammes de pot différentes : une est tirée au sort à chaque fois
 pub(crate) const BOOMS: u8 = 4;
 pub(crate) const JETS: u8 = 3;
@@ -188,10 +198,10 @@ pub(crate) struct VoluteMaterial {
 
 impl Material for VoluteMaterial {
     fn vertex_shader() -> ShaderRef {
-        "shaders/volutes.wgsl".into()
+        SHADER.into()
     }
     fn fragment_shader() -> ShaderRef {
-        "shaders/volutes.wgsl".into()
+        SHADER.into()
     }
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Blend
@@ -219,8 +229,10 @@ pub(crate) struct VoluteCloud {
     entity: Entity,
     mesh: Handle<Mesh>,
     material: Handle<VoluteMaterial>,
-    /// Planches en cours de chargement
-    loading: Vec<Handle<Image>>,
+    /// Planches en préparation, à côté du jeu
+    loading: Option<Task<Option<Image>>>,
+    /// Le maillage ne contient aucune volute
+    empty: bool,
 }
 
 fn empty_mesh() -> Mesh {
@@ -280,26 +292,24 @@ fn fill(mut mesh: Mesh, list: &[&Volute]) -> Mesh {
 
 pub(crate) fn setup_volutes(
     mut commands: Commands,
-    asset_server: Res<AssetServer>,
+    graphics: Res<Graphics>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<VoluteMaterial>>,
 ) {
-    let loading = SHEETS
-        .map(|f| {
-            asset_server.load_with_settings(f, |s: &mut ImageLoaderSettings| {
-                s.is_srgb = false;
-                s.asset_usage = RenderAssetUsages::MAIN_WORLD;
-            })
-        })
-        .to_vec();
+    // (petites configurations : images deux fois plus petites, quatre fois
+    // moins de mémoire graphique)
+    let small = graphics.smoke != SmokeSystem::Volumes;
+    let loading = Some(AsyncComputeTaskPool::get().spawn(async move { read_sheets(small) }));
+    // (jamais caché, même vide : la carte graphique prépare ainsi la matière dès
+    // le menu ; sinon, sur un PC lent, le premier booster finit avant ses flammes)
     let mesh = meshes.add(empty_mesh());
     // (en attendant les planches : rien de visible)
     let material = materials.add(VoluteMaterial { params: default(), sheets: images.add(layered(1, SHEETS.len() as u32, &[0; 4 * SHEETS.len()])) });
     let entity = commands
-        .spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden, NoFrustumCulling, NotShadowCaster))
+        .spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), Transform::default(), NoFrustumCulling, NotShadowCaster))
         .id();
-    commands.insert_resource(VoluteCloud { entity, mesh, material, loading });
+    commands.insert_resource(VoluteCloud { entity, mesh, material, loading, empty: true });
 }
 
 /// Des images carrées RGBA de côté `s`, réduites de moitié
@@ -315,38 +325,42 @@ fn halved(data: &[u8], s: usize) -> Vec<u8> {
     out
 }
 
+/// Toutes les planches, prêtes pour la carte graphique
+fn read_sheets(small: bool) -> Option<Image> {
+    let mut data = Vec::new();
+    let mut side = 0;
+    for (n, bytes) in SHEETS.iter().enumerate() {
+        let img = Image::from_buffer(bytes, ImageType::Extension("png"), default(), false, ImageSampler::Default, RenderAssetUsages::MAIN_WORLD).ok()?;
+        let s = img.width();
+        if !s.is_power_of_two() || (n > 0 && s != side) || img.data.len() != (s * s * 4) as usize {
+            return None;
+        }
+        side = s;
+        if small {
+            data.extend(halved(&img.data, s as usize));
+        } else {
+            data.extend(img.data);
+        }
+    }
+    Some(layered(if small { side / 2 } else { side }, SHEETS.len() as u32, &data))
+}
+
 /// Planches arrivées, ciel ou réglages changés : la matière suit
 pub(crate) fn update_volute_material(
     mut cloud: ResMut<VoluteCloud>,
-    asset_server: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<VoluteMaterial>>,
     ambient: Res<AmbientLight>,
-    graphics: Res<Graphics>,
     suns: Query<(&DirectionalLight, &Transform)>,
     mut last: Local<Option<VoluteParams>>,
 ) {
     let mut sheets = None;
-    if cloud.loading.iter().any(|h| asset_server.load_state(h).is_failed()) {
-        warn!("planches de fumée introuvables : pas de volutes");
-        cloud.loading.clear();
-    } else if !cloud.loading.is_empty() && cloud.loading.iter().all(|h| images.contains(h)) {
-        let all: Vec<&Image> = cloud.loading.iter().filter_map(|h| images.get(h)).collect();
-        let s = all[0].width();
-        if s.is_power_of_two() && all.iter().all(|i| i.width() == s && i.data.len() == (s * s * 4) as usize) {
-            let data: Vec<u8> = all.iter().flat_map(|i| i.data.iter().copied()).collect();
-            // (petites configurations : images deux fois plus petites, quatre
-            // fois moins de mémoire graphique)
-            sheets = Some(if graphics.smoke == SmokeSystem::Volumes {
-                layered(s, SHEETS.len() as u32, &data)
-            } else {
-                let half = halved(&data, s as usize);
-                layered(s / 2, SHEETS.len() as u32, &half)
-            });
-        } else {
+    if let Some(done) = cloud.loading.as_mut().and_then(|t| block_on(poll_once(t))) {
+        cloud.loading = None;
+        if done.is_none() {
             warn!("planches de fumée : taille ou format inattendu");
         }
-        cloud.loading.clear();
+        sheets = done;
     }
     // (l'image finale n'est pas en HDR : le plein jour vaut ici environ 1)
     let color = |c: Color, k: f32| {
@@ -375,11 +389,11 @@ pub(crate) fn update_volute_material(
 pub(crate) fn update_volutes(
     time: Res<Time>,
     mut commands: Commands,
-    cloud: Res<VoluteCloud>,
+    mut cloud: ResMut<VoluteCloud>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut q: Query<(Entity, &mut Volute)>,
     cam: Query<&Transform, (With<Camera3d>, With<PlayerView>)>,
-    mut place: Query<(&mut Transform, &mut Visibility), (With<MeshMaterial3d<VoluteMaterial>>, Without<Camera3d>)>,
+    mut place: Query<&mut Transform, (With<MeshMaterial3d<VoluteMaterial>>, Without<Camera3d>)>,
 ) {
     let dt = time.delta_secs();
     let extra = q.iter().len().saturating_sub(MAX);
@@ -408,16 +422,29 @@ pub(crate) fn update_volutes(
     let eyes: Vec<Vec3> = cam.iter().map(|t| t.translation).collect();
     let far = |p: Vec3| eyes.iter().map(|e| e.distance_squared(p)).min_by(f32::total_cmp).unwrap_or(0.0);
     let mut list: Vec<&Volute> = q.iter().map(|(_, v)| v).filter(|v| v.age < v.life).collect();
-    let Ok((mut tf, mut vis)) = place.get_mut(cloud.entity) else { return };
-    let want = if list.is_empty() { Visibility::Hidden } else { Visibility::Inherited };
-    if *vis != want {
-        *vis = want;
-    }
     if list.is_empty() {
+        if !std::mem::replace(&mut cloud.empty, true) {
+            meshes.insert(&cloud.mesh, empty_mesh());
+        }
         return;
     }
+    cloud.empty = false;
+    let Ok(mut tf) = place.get_mut(cloud.entity) else { return };
     list.sort_by(|a, b| far(b.pos).total_cmp(&far(a.pos)));
     // (sert seulement au tri avec les autres objets transparents : vitres, halos)
     tf.translation = list.iter().map(|v| v.pos).sum::<Vec3>() / list.len() as f32;
     meshes.insert(&cloud.mesh, fill(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()), &list));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Les huit planches du programme se lisent, en grand et en petit
+    #[test]
+    fn les_planches_se_lisent() {
+        let img = read_sheets(true).expect("planches illisibles");
+        assert_eq!(img.texture_descriptor.size.depth_or_array_layers, SHEETS.len() as u32);
+        assert!(img.width() >= 512);
+    }
 }

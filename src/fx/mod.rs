@@ -19,6 +19,7 @@ pub(crate) struct FxPlugin;
 
 impl Plugin for FxPlugin {
     fn build(&self, app: &mut App) {
+        volutes::setup_shader(app);
         app.add_plugins(MaterialPlugin::<volutes::VoluteMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() })
             .init_resource::<smoke_field::SmokeField>()
             .add_plugins((smoke_render::SmokeRenderPlugin, mesh_memory::MeshMemoryPlugin))
