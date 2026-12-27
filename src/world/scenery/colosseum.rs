@@ -60,6 +60,8 @@ pub(crate) struct CrowdState {
     main: Vec4,
     wave: Vec4,
     hot: [Vec4; HOTS],
+    /// x = 1 : éclairage simplifié
+    light: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
@@ -70,6 +72,9 @@ pub(crate) struct CrowdExt {
 
 impl MaterialExtension for CrowdExt {
     fn vertex_shader() -> ShaderRef {
+        "shaders/foule.wgsl".into()
+    }
+    fn fragment_shader() -> ShaderRef {
         "shaders/foule.wgsl".into()
     }
 }
@@ -262,7 +267,7 @@ pub(crate) fn update_crowd(
     };
     // (elle naît et meurt sur place)
     let force = if turn < 1.0 { (turn * 14.0).min((1.0 - turn) * 14.0).clamp(0.0, 1.0) } else { 0.0 };
-    let state = CrowdState { main: Vec4::new(t, m.level, arena.0.x, arena.0.y), wave: Vec4::new(from + turn, if m.ola.is_some() { 0.13 } else { 0.06 }, force, 1.0), hot };
+    let state = CrowdState { main: Vec4::new(t, m.level, arena.0.x, arena.0.y), wave: Vec4::new(from + turn, if m.ola.is_some() { 0.13 } else { 0.06 }, force, 1.0), hot, light: Vec4::X * light_scenery() as u8 as f32 };
     for (_, mat) in crowds.iter_mut() {
         mat.extension.state = state;
     }
@@ -1169,6 +1174,12 @@ pub(crate) fn spawn(w: &mut Maker) {
     });
     for shape in wedges.into_iter().chain([soft]).filter(|s| !s.index.is_empty()) {
         w.commands.spawn((Mesh3d(w.meshes.add(shape.mesh())), MeshMaterial3d(mat.clone()), Transform::default(), NotShadowCaster, SceneryEntity, CircuitEntity));
+    }
+    // allégé : la pierre prend la matière de la foule, bien moins chère
+    if light_scenery() {
+        for shape in kit.take_still() {
+            w.commands.spawn((Mesh3d(w.meshes.add(shape.mesh())), MeshMaterial3d(mat.clone()), Transform::default(), SceneryEntity, CircuitEntity));
+        }
     }
     w.commands.spawn((Arena(ring.center), SceneryEntity, CircuitEntity));
     kit.spawn(w);

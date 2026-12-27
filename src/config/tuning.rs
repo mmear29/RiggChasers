@@ -1486,7 +1486,7 @@ crate::knobs! {
         "Multiplie toutes les vraies lumières des décors (lampadaires, lave, balises, ampoules) qui éclairent la piste.";
     LIGHT_SCENERY: KB = KB::new(false), [0.0, 1.0], Next,
         "Décors allégés",
-        "Grenier et champ de bataille moins coûteux à dessiner : pas de projecteurs au grenier, immeubles lointains simplifiés et moins de fumées à la guerre. Toujours actif sur téléphone. Change au prochain lancement de partie.";
+        "Grenier, champ de bataille et Colisée moins coûteux à dessiner : éclairage simplifié des gradins, pas de projecteurs au grenier, immeubles lointains simplifiés et moins de fumées à la guerre. Toujours actif sur téléphone. Change au prochain lancement de partie.";
     CITY_LAMPS: KU = KU::new(26), [0.0, 80.0], Next,
         "Ville : lampadaires de la piste",
         "Nombre de lampadaires au bord de la piste. Ils l'éclairent vraiment : plus il y en a, plus c'est coûteux.";
@@ -1912,6 +1912,9 @@ crate::knobs! {
     SOIL_LIGHT: KB = KB::new(cfg!(target_os = "android")), [0.0, 1.0], Live,
         "Sol simplifié (téléphone)",
         "Même dessin et mêmes lumières, mais sans reflets brillants ni parallax : bien plus rapide à dessiner. Coché d'office sur un téléphone.";
+    PHONE_3D_HEIGHT: KU = KU::new(480), [0.0, 1080.0], Live,
+        "Téléphone couché : finesse de la 3D",
+        "Hauteur (en points) de l'image 3D, agrandie ensuite à l'écran, quand le téléphone est tenu couché. Plus petit : plus rapide mais plus flou. 0 : aussi fine que l'écran. Boutons et textes restent nets. Sans effet sur PC.";
     SOIL_POM_DEPTH: KF = KF::new(1.6), [0.0, 5.0], Live,
         "Parallax : profondeur",
         "Profondeur apparente du relief quand l'option « Parallax du sol » est cochée dans Paramètres > Graphismes.";

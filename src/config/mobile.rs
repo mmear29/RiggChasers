@@ -60,6 +60,7 @@ impl Plugin for MobilePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Update, sleep_sounds);
         super::last_pass::plug(app);
+        super::small_3d::plug(app);
     }
 }
 

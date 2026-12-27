@@ -198,6 +198,20 @@ impl Kit {
         self.lit.into_iter().filter(|s| !s.index.is_empty())
     }
 
+    /// Retire les objets éclairés, prêts pour la matière de la foule : des
+    /// « tissus » qui ne bougent pas (`foule.wgsl`)
+    pub(crate) fn take_still(&mut self) -> Vec<Shape> {
+        self.lit
+            .iter_mut()
+            .map(|s| {
+                s.color.iter_mut().for_each(|c| c[3] = 0.0);
+                s.uv.iter_mut().for_each(|uv| *uv = [0.0; 2]);
+                std::mem::take(s)
+            })
+            .filter(|s| !s.index.is_empty())
+            .collect()
+    }
+
     pub(crate) fn spawn(self, w: &mut Maker) {
         for lamp in &self.lamps {
             w.lamp(lamp);

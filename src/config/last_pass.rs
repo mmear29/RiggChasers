@@ -11,7 +11,8 @@
 use crate::*;
 use bevy::render::render_resource::*;
 use bevy::render::graph::CameraDriverLabel;
-use bevy::render::render_graph::{Node, NodeRunError, RenderGraph, RenderGraphContext, RenderLabel};
+use bevy_egui::render_systems::EguiPass;
+use bevy::render::render_graph::{Node, RenderGraphError, NodeRunError, RenderGraph, RenderGraphContext, RenderLabel};
 use bevy::render::renderer::{RenderContext, RenderDevice};
 use bevy::render::view::{prepare_view_attachments, prepare_windows, ExtractedWindows};
 use bevy::render::{Render, RenderApp, RenderSet};
@@ -64,8 +65,20 @@ pub(crate) fn plug(app: &mut App) {
     graph.add_node_edge(CameraDriverLabel, Show);
 }
 
-pub(crate) fn draw_aside(mut windows: ResMut<ExtractedWindows>, device: Res<RenderDevice>, mut last: ResMut<LastPass>) {
+pub(crate) fn draw_aside(mut windows: ResMut<ExtractedWindows>, device: Res<RenderDevice>, mut last: ResMut<LastPass>, mut graph: ResMut<RenderGraph>) {
     let Some(id) = windows.primary else { return };
+    // La copie vient après egui (HUD, boutons, menus), sinon il manque à
+    // l'image. À redemander à chaque image : egui refait son étape avec la
+    // fenêtre. Sans cet ordre assuré, on dessine droit à l'écran.
+    match graph.try_add_node_edge(EguiPass::from_window_entity(id), Show) {
+        Ok(()) => info!("Image finie en une fois : après l'interface"),
+        Err(RenderGraphError::EdgeAlreadyExists(_)) => {}
+        Err(e) => {
+            bevy::utils::warn_once!("Image finie en une fois : coupée ({e:?})");
+            last.copy = None;
+            return;
+        }
+    }
     let Some(window) = windows.windows.get_mut(&id) else { return };
     let size = UVec2::new(window.physical_width, window.physical_height);
     #[cfg(feature = "banc")]

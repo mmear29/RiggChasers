@@ -4,9 +4,18 @@
 // Sommet : couleur.a = 1 pour un spectateur, 0 pour un tissu.
 //   spectateur : uv = (tirage au sort 0..1, 1 au bout des bras)
 //   tissu      : uv = (décalage de l'onde, amplitude en mètres)
+//   pierre     : un tissu sans amplitude (décor allégé)
 
 #import bevy_pbr::{
-    forward_io::{Vertex, VertexOutput},
+    forward_io::{Vertex, VertexOutput, FragmentOutput},
+    pbr_fragment::pbr_input_from_standard_material,
+    pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
+    pbr_types::pbr_input_new,
+    pbr_bindings::material,
+    mesh_view_bindings::{view, lights},
+    mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
+    shadows::fetch_directional_shadow,
+    ambient::ambient_light,
     mesh_functions,
     view_transformations::position_world_to_clip,
 }
@@ -18,6 +27,8 @@ struct Crowd {
     wave: vec4<f32>,
     // ce qui excite les spectateurs autour : x, z, force, rayon
     hot: array<vec4<f32>, 12>,
+    // x = 1 : éclairage simplifié (décor allégé)
+    light: vec4<f32>,
 }
 @group(2) @binding(100) var<uniform> crowd: Crowd;
 
@@ -69,4 +80,43 @@ fn vertex(v: Vertex) -> VertexOutput {
     out.instance_index = v.instance_index;
 #endif
     return out;
+}
+
+// Décor allégé (téléphone) : le soleil et la lumière ambiante, sans reflets
+// ni recherche des lampes (il n'y en a pas dans les gradins)
+fn simple(in: VertexOutput) -> vec4<f32> {
+    let n = normalize(in.world_normal);
+    let p = in.world_position;
+    let view_z = dot(vec4(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), p);
+    var light = vec3(0.0);
+    for (var i = 0u; i < lights.n_directional_lights; i++) {
+        let facing = max(dot(n, lights.directional_lights[i].direction_to_light), 0.0);
+        if (facing > 0.0) {
+            var shadow = 1.0;
+            if ((lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
+                shadow = fetch_directional_shadow(i, p, n, view_z);
+            }
+            light += lights.directional_lights[i].color.rgb * facing * shadow;
+        }
+    }
+    let v = normalize(view.world_position.xyz - p.xyz);
+    let ambient = ambient_light(p, n, v, max(dot(n, v), 0.0001), in.color.rgb, vec3(0.0), 1.0, vec3(1.0));
+    return vec4((in.color.rgb * light / 3.14159265 + ambient) * view.exposure, 1.0);
+}
+
+@fragment
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    var o: FragmentOutput;
+    if (crowd.light.x > 0.5) {
+        var quick = pbr_input_new();
+        quick.material.flags = material.flags;
+        quick.world_position = in.world_position;
+        quick.frag_coord = in.position;
+        o.color = main_pass_post_lighting_processing(quick, simple(in));
+        return o;
+    }
+    var pbr = pbr_input_from_standard_material(in, is_front);
+    pbr.material.base_color = alpha_discard(pbr.material, pbr.material.base_color);
+    o.color = main_pass_post_lighting_processing(pbr, apply_pbr_lighting(pbr));
+    return o;
 }

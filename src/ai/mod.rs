@@ -295,7 +295,7 @@ pub(crate) fn bot_think(
     world.mines = net.mines.iter().map(|m| m.pos).collect();
     // (la borne d'essence du camion s'évite de la même façon)
     world.mines.extend(ground.obstacles.iter().filter(|o| o.passing).map(|o| o.pivot));
-    world.smoke = if smoke.is_empty() { default() } else { smoke.columns() };
+    world.smoke = smoke.columns();
 
     // ── Chaque PNJ décide ──
     for (entity, mut bot, mut controls, inv, race, effects) in &mut bots {

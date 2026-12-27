@@ -1296,7 +1296,7 @@ pub(crate) fn smoke_script(
     state: Res<State<AppState>>,
     ground: Res<Ground>,
     field: Res<crate::fx::smoke_field::SmokeField>,
-    mut settings: ResMut<Settings>,
+    (mut settings, mut graphics): (ResMut<Settings>, ResMut<Graphics>),
     mut net: ResMut<Net>,
     mut me: Query<(&Transform, &mut VehicleBody, &mut VehicleControls, &mut Inventory, &mut RaceProgress, &ActiveEffects), (With<LocalCar>, Without<Bot>)>,
     mut bots: Query<(&mut Transform, &mut VehicleBody, &mut Health), With<Bot>>,
@@ -1308,6 +1308,12 @@ pub(crate) fn smoke_script(
     }
     settings.freeze_npcs = true;
     set_testing(true);
+    // BANC_FUMEES=images : sans les volumes, seule la trace au sol existe (sans
+    // le signaler, sinon le choix serait enregistré pour les essais suivants)
+    let images = env_or("BANC_FUMEES", String::new()) == "images";
+    if env_or("SIM_SCENARIO", String::new()) == "fumee" {
+        graphics.bypass_change_detection().smoke = if images { SmokeSystem::Images } else { SmokeSystem::Volumes };
+    }
     let before = *t;
     *t += time.delta_secs();
     let now = *t;
@@ -1357,8 +1363,8 @@ pub(crate) fn smoke_script(
         let c = height(mid);
         let d = |p: Vec3| field.density(height(p) + Vec3::Y * 0.9).min(9.9);
         println!(
-            "[{now:5.2}s] volume {:6.0} m³, paquets {:4}, densité au milieu {:.2}, à 3 m à droite {:.2}, à 6 m {:.2}, à 1,9 m de haut {:.2}, 3,5 m {:.2}, max {:.1}, {:.2} ms/pas",
-            field.volume(), field.brick_count(), d(c), d(c + right * 3.0), d(c + right * 6.0), field.density(c + Vec3::Y * 1.9).min(9.9), field.density(c + Vec3::Y * 3.5).min(9.9), field.worst(), field.cost_ms
+            "[{now:5.2}s] volume {:6.0} m³, paquets {:4}, colonnes {:4}, densité au milieu {:.2}, à 3 m à droite {:.2}, à 6 m {:.2}, à 1,9 m de haut {:.2}, 3,5 m {:.2}, max {:.1}, {:.2} ms/pas",
+            field.volume(), field.brick_count(), field.columns().len(), d(c), d(c + right * 3.0), d(c + right * 6.0), field.density(c + Vec3::Y * 1.9).min(9.9), field.density(c + Vec3::Y * 3.5).min(9.9), field.worst(), field.cost_ms
         );
     }
 }

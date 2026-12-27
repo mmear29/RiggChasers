@@ -11,3 +11,5 @@ pub(crate) mod playstation;
 pub(crate) mod mobile;
 #[cfg(any(target_os = "android", feature = "banc"))]
 pub(crate) mod last_pass;
+#[cfg(any(target_os = "android", feature = "banc"))]
+pub(crate) mod small_3d;

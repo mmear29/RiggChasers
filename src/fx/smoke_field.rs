@@ -167,7 +167,27 @@ pub(crate) struct SmokeField {
     puffs: Vec<Puff>,
     /// Durée moyenne d'un pas (ms), pour le banc
     pub(crate) cost_ms: f32,
+    /// Fumées en images ou en boules : la trace au sol de chaque nuage (voir
+    /// `trace`), à la place de tout le reste
+    marks: Vec<Mark>,
+    holes: Vec<Hole>,
 }
+
+/// Un bout de traînée de l'objet « fumée », vu de dessus
+struct Mark {
+    at: Vec2,
+    age: f32,
+}
+
+/// Trou soufflé par une explosion, qui se referme
+struct Hole {
+    at: Vec2,
+    r: f32,
+    age: f32,
+}
+
+/// Temps (s) entre deux bouts de traînée
+const MARK_EVERY: f32 = 0.1;
 
 impl SmokeField {
     pub(crate) fn clear(&mut self) {
@@ -217,6 +237,7 @@ impl SmokeField {
     /// Cases de 1 m (vues de dessus) où l'on ne voit pas à travers, à hauteur de voiture
     pub(crate) fn columns(&self) -> HashSet<IVec2> {
         let mut set = HashSet::new();
+        self.trace(&mut set);
         for (b, gas) in self.bricks.iter().zip(&self.gas) {
             for (c, g) in gas.iter().enumerate() {
                 let (x, y, z) = xyz(c);
@@ -228,6 +249,30 @@ impl SmokeField {
             }
         }
         set
+    }
+
+    /// La même chose sans calcul de fumée : un rond autour de chaque bout de
+    /// traînée. Taille et durée réglées sur le vrai nuage (scénario `fumee`).
+    fn trace(&self, set: &mut HashSet<IVec2>) {
+        let end = FUMI_LIFE.get() - FUMI_FADE.get() * 1.15;
+        let wide = 3.7 * (FUMI_RATE.get() / 190.0).cbrt();
+        let refill = FUMI_REFILL.get().max(0.02);
+        for m in self.marks.iter().filter(|m| m.age < end) {
+            // (lâchée sur place, la fumée s'entasse : le nuage est plus large)
+            let near = self.marks.iter().filter(|o| o.at.distance_squared(m.at) < 4.0).count() as f32;
+            let r = wide * near.powf(0.11) * (1.0 - (-6.0 * m.age).exp());
+            let (lo, hi) = ((m.at - r).floor().as_ivec2(), (m.at + r).floor().as_ivec2());
+            for x in lo.x..=hi.x {
+                for y in lo.y..=hi.y {
+                    let p = IVec2::new(x, y);
+                    let c = p.as_vec2() + 0.5;
+                    let blown = || self.holes.iter().any(|h| c.distance(h.at) < h.r * (1.0 - h.age / refill));
+                    if c.distance_squared(m.at) < r * r && !blown() {
+                        set.insert(p);
+                    }
+                }
+            }
+        }
     }
 
     /// Crée le paquet s'il manque
@@ -788,7 +833,39 @@ pub(crate) fn update_smoke_field(
     cars: Query<(Entity, &Transform, &CarModel, &DrivenCar, &VehicleBody, &ActiveEffects), Without<RemoteCar>>,
     remotes: Query<(Entity, &Transform, &RemoteCar, &RemoteMotion), Without<DrivenCar>>,
     mut last: Local<HashMap<Entity, Vec3>>,
+    graphics: Res<Graphics>,
 ) {
+    // Fumées en images ou en boules (téléphone, qualité basse) : le nuage en
+    // volume ne serait jamais affiché, il ne sert qu'aux PNJ, pour savoir s'ils
+    // voient à travers. Sa trace au sol leur suffit et ne coûte presque rien.
+    if graphics.smoke != SmokeSystem::Volumes {
+        if !field.is_empty() || !field.puffs.is_empty() {
+            field.clear();
+        }
+        let dt = time.delta_secs();
+        field.late += dt;
+        let drop = field.late >= MARK_EVERY;
+        if drop {
+            field.late = (field.late - MARK_EVERY).min(MARK_EVERY);
+        }
+        let own = cars.iter().filter(|c| c.5.smoke_time > 0.0 && !c.3.out && c.3.placed_as.is_some()).map(|c| (c.1, c.2.0));
+        let far = remotes.iter().filter(|r| r.3.smoking).map(|r| (r.1, r.2.model));
+        if drop {
+            let new = own.chain(far).map(|(tf, model)| Mark { at: tf.transform_point(Vec3::Z * (car_dims(model).body.4 + 0.5)).xz(), age: 0.0 });
+            field.marks.extend(new);
+        }
+        field.marks.iter_mut().for_each(|m| m.age += dt);
+        field.marks.retain(|m| m.age < FUMI_LIFE.get());
+        let clouds = !field.marks.is_empty();
+        let blown = booms.read().filter(|_| clouds).map(|b| Hole { at: b.0.xz(), r: FUMI_BLAST_RADIUS.get() * b.1 * 0.9, age: 0.0 });
+        field.holes.extend(blown);
+        field.holes.iter_mut().for_each(|h| h.age += dt);
+        field.holes.retain(|h| h.age < FUMI_REFILL.get());
+        return;
+    }
+    if !field.marks.is_empty() {
+        field.clear();
+    }
     let size = FUMI_CELL.get().max(FUMI_CELL_MIN.get()).max(0.2);
     if field.cell != size {
         field.clear();

@@ -93,6 +93,10 @@ fn windowed() {
     if env_or("BANC_UN_PASSAGE", 0u8) == 1 {
         crate::config::last_pass::plug(&mut app);
     }
+    #[cfg(not(target_os = "android"))]
+    if touch_on() {
+        crate::config::small_3d::plug(&mut app);
+    }
     // BANC_ECRAN=modes : ouvre cet écran au lieu de lancer une partie
     if std::env::var("BANC_ECRAN").is_ok() && std::env::var("BANC_GARAGE").is_err() {
         app.add_systems(Update, open_screen);
