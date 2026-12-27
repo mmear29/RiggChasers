@@ -135,7 +135,7 @@ fn ground_params(parallax: bool, sky: Option<[f32; 3]>) -> GroundParams {
     );
     GroundParams {
         a: Vec4::new(SOIL_TILE.get().max(0.1), SOIL_BUMP.get(), SOIL_CONTRAST.get(), SOIL_WET.get()),
-        b: Vec4::new(parallax as u8 as f32, SOIL_POM_DEPTH.get(), SOIL_POM_DISTANCE.get().max(1.0), SOIL_POM_LAYERS.get().max(4) as f32),
+        b: Vec4::new(if SOIL_LIGHT.get() { 2.0 } else { parallax as u8 as f32 }, SOIL_POM_DEPTH.get(), SOIL_POM_DISTANCE.get().max(1.0), SOIL_POM_LAYERS.get().max(4) as f32),
         sky: sky.extend(SOIL_REFLECT.get()),
         // (les mêmes que dans outils/sols.c, pour un carreau de 1,6 m)
         depth: Vec4::new(0.022, 0.035, 0.045, 0.03),

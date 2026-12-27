@@ -180,6 +180,7 @@ pub(crate) fn build_stamp() -> String {
 /// vont `saves/`. On le cherche à partir du dossier courant, puis du projet,
 /// puis de l'exécutable, pour que le jeu trouve toujours son contenu, d'où
 /// qu'on le lance (`cargo run` dans un sous-dossier, double-clic sur le .exe...)
+#[cfg(not(target_os = "android"))]
 fn use_game_folder() {
     let mut candidates: Vec<std::path::PathBuf> = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
@@ -201,8 +202,12 @@ fn use_game_folder() {
     }
 }
 
+#[cfg_attr(target_os = "android", bevy_main)]
 fn main() {
     println!("Ring Racers {}", build_stamp());
+    #[cfg(target_os = "android")]
+    config::mobile::prepare();
+    #[cfg(not(target_os = "android"))]
     use_game_folder();
     #[cfg(feature = "banc")]
     banc::run();
@@ -212,8 +217,8 @@ fn main() {
 
 #[cfg(not(feature = "banc"))]
 fn run_game() {
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
+    let mut app = App::new();
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Ring Racers".into(),
                 // (dès l'ouverture : pas de petite fenêtre qui grandit)
@@ -228,6 +233,8 @@ fn run_game() {
         .add_plugins(GamePlugin)
         .add_plugins(crate::config::playstation::PlayStationPlugin)
         // éditeur de circuit (interface egui) et objets .obj importés
-        .add_plugins((bevy_egui::EguiPlugin, bevy_obj::ObjPlugin, editor::EditorPlugin))
-        .run();
+        .add_plugins((bevy_egui::EguiPlugin, bevy_obj::ObjPlugin, editor::EditorPlugin));
+    #[cfg(target_os = "android")]
+    app.add_plugins((config::mobile::MobilePlugin, player::touch::TouchPlugin));
+    app.run();
 }

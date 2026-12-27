@@ -1,0 +1,30 @@
+# Ring Racers pour Android : le MÊME code que sur PC (../src), compilé en
+# bibliothèque que la petite app Android lance. À part du projet principal,
+# pour que `cargo run` et `cargo check` sur PC ne changent pas.
+# Fabrication : python outils/exporter_android.py
+[package]
+name = "ring_racers_android"
+version = "0.1.0"
+edition = "2021"
+build = "../build.rs"
+
+[workspace]
+
+[lib]
+name = "ring_racers"
+path = "../src/main.rs"
+crate-type = ["cdylib"]
+
+# (mêmes versions que ../Cargo.toml)
+[dependencies]
+bevy = "0.15"
+bevy_egui = "0.33"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+bevy_obj = "0.15"
+
+[features]
+banc = []
+
+[profile.release]
+strip = "symbols"

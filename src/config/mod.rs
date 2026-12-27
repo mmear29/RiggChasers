@@ -7,3 +7,5 @@ pub(crate) mod knobs;
 pub(crate) mod configs;
 pub(crate) mod controls;
 pub(crate) mod playstation;
+#[cfg(target_os = "android")]
+pub(crate) mod mobile;

@@ -40,6 +40,30 @@ fn xyz(c: usize) -> (usize, usize, usize) {
     (c % B, c / B % B, c / (B * B))
 }
 
+/// Case voisine de chacune, dans les six directions (`DIRS`) : numéro de la
+/// case, et vrai si elle est dans le même paquet
+const LINKS: [[(u16, bool); 6]; N] = {
+    let mut t = [[(0, false); 6]; N];
+    let stride = [1, B, B * B];
+    let mut c = 0;
+    while c < N {
+        let mut k = 0;
+        while k < 6 {
+            let s = stride[k / 2];
+            let at = c / s % B;
+            t[c][k] = match (k % 2 == 0, at) {
+                (true, a) if a == B - 1 => ((c - s * (B - 1)) as u16, false),
+                (true, _) => ((c + s) as u16, true),
+                (false, 0) => ((c + s * (B - 1)) as u16, false),
+                (false, _) => ((c - s) as u16, true),
+            };
+            k += 1;
+        }
+        c += 1;
+    }
+    t
+};
+
 /// Une case remplie de fumée
 #[derive(Clone, Copy, Default)]
 struct Gas {
@@ -108,6 +132,10 @@ struct Brick {
     /// Paquets voisins (`DIRS`)
     near: [u32; 6],
     empty_for: f32,
+    /// Il y a de la fumée dedans (sinon, presque rien à calculer)
+    busy: bool,
+    /// Faces par où la fumée va sortir (un bit par direction)
+    leaks: u8,
 }
 
 /// Une voiture, vue par la fumée
@@ -230,7 +258,7 @@ impl SmokeField {
                 self.bricks[*n as usize].near[k ^ 1] = i;
             }
         }
-        self.bricks.push(Brick { key, fixed, solid: fixed, truck: false, home: [0.0; N], home_life: [0.0; N], near, empty_for: 0.0 });
+        self.bricks.push(Brick { key, fixed, solid: fixed, truck: false, home: [0.0; N], home_life: [0.0; N], near, empty_for: 0.0, busy: false, leaks: 0 });
         self.gas.push([Gas::default(); N]);
         self.next.push([Gas::default(); N]);
         self.out.push([[0.0; 6]; N]);
@@ -400,22 +428,23 @@ impl SmokeField {
         let size = self.cell * B as f32;
         for o in ground.obstacles.iter().filter(|o| o.carrier) {
             let reach = o.segments.iter().map(|s| s.u_start.abs().max(s.u_end.abs())).fold(0.0, f32::max) + o.half_width + size;
-            for (brick, gas) in self.bricks.iter_mut().zip(&mut self.gas) {
+            let cell = self.cell;
+            in_parallel(&mut pairs(&mut self.bricks, &mut self.gas), |_, (brick, gas)| {
                 let base = brick.key.as_vec3() * size;
                 let close = (base + size * 0.5).xz().distance(o.anchor) < reach;
                 if !close && !brick.truck {
-                    continue;
+                    return;
                 }
                 brick.truck = close;
                 for c in 0..N {
                     let (x, y, z) = xyz(c);
-                    let p = base + (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * self.cell;
+                    let p = base + (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * cell;
                     brick.solid[c] = brick.fixed[c] || close && o.solid_at(p.x, p.z, p.y);
                     if brick.solid[c] {
                         gas[c] = Gas::default();
                     }
                 }
-            }
+            });
         }
     }
 
@@ -446,30 +475,36 @@ impl SmokeField {
         let fade = FUMI_FADE.get().max(0.05);
         let t = self.clock;
         {
-            let bricks = &self.bricks;
             // vitesse : freinée, remuée
-            in_parallel(&mut self.gas, |i, gas| {
-                let brick = &bricks[i];
+            in_parallel(&mut pairs(&mut self.bricks, &mut self.gas), |_, (brick, gas)| {
+                brick.busy = gas.iter().any(|g| g.d > 0.0);
+                if !brick.busy {
+                    return;
+                }
+                // (les remous ne dépendent que d'un axe à la fois : calculés
+                // une fois par rangée, pas dans chaque case)
+                let waves = |from: i32, f: &dyn Fn(f32) -> [f32; 2]| -> [[f32; 2]; B] { std::array::from_fn(|n| f((from * B as i32 + n as i32) as f32 * h)) };
+                let wx = waves(brick.key.x, &|p| [(p * 1.2 + t * 0.6).cos(), (p * 1.0 - t * 0.9).sin()]);
+                let wy = waves(brick.key.y, &|p| [(p * 1.3 + t * 0.9).sin(), (p * 1.4 + t * 0.5).cos()]);
+                let wz = waves(brick.key.z, &|p| [(p * 0.9 - t * 0.7).cos(), (p * 1.1 + t * 0.8).sin()]);
                 for (c, g) in gas.iter_mut().enumerate() {
                     if g.d <= 0.0 {
                         continue;
                     }
                     let (x, y, z) = xyz(c);
-                    let p = (brick.key * B as i32 + IVec3::new(x as i32, y as i32, z as i32)).as_vec3() * h;
                     // (en se dispersant, la fumée remue et monte davantage)
                     let end = 1.0 + 3.0 * (1.0 - g.life / g.fade).clamp(0.0, 1.0);
-                    let curl = Vec3::new(
-                        (p.y * 1.3 + t * 0.9).sin() + (p.z * 0.9 - t * 0.7).cos(),
-                        (p.z * 1.1 + t * 0.8).sin() + (p.x * 1.2 + t * 0.6).cos(),
-                        (p.x * 1.0 - t * 0.9).sin() + (p.y * 1.4 + t * 0.5).cos(),
-                    );
+                    let curl = Vec3::new(wy[y][0] + wz[z][0], wz[z][1] + wx[x][0], wx[x][1] + wy[y][1]);
                     g.v = (g.v + curl * swirl * end + Vec3::Y * (rise * end + hot * g.look.w)) * slow;
                     g.look.w *= cool;
                 }
             });
-            let gas = &self.gas;
+            let (bricks, gas) = (&self.bricks, &self.gas);
             in_parallel(&mut self.out, |i, out| {
                 let brick = &bricks[i];
+                if !brick.busy {
+                    return; // (rien n'en sort : ses voisins ne le lisent pas)
+                }
                 for c in 0..N {
                     let g = &gas[i][c];
                     if g.d <= 0.0 {
@@ -500,17 +535,25 @@ impl SmokeField {
             let out = &self.out;
             in_parallel(&mut self.next, |i, next| {
                 let brick = &bricks[i];
+                let fed = brick.near.iter().any(|n| *n != NONE && bricks[*n as usize].busy);
+                if !brick.busy && !fed {
+                    next.fill(Gas::default());
+                    return;
+                }
                 for c in 0..N {
                     if brick.solid[c] {
                         next[c] = Gas::default();
                         continue;
                     }
                     let g = &gas[i][c];
-                    let keep = g.d - out[i][c].iter().sum::<f32>();
+                    let keep = if brick.busy { g.d - out[i][c].iter().sum::<f32>() } else { 0.0 };
                     let mut d = keep;
                     let mut sum = Gas { look: g.look * keep, v: g.v * keep, d, life: g.life * keep, fade: g.fade * keep, veil: g.veil * keep };
                     for k in 0..6 {
                         let Some((nb, nc)) = beside(brick, i, c, k) else { continue };
+                        if !bricks[nb].busy {
+                            continue;
+                        }
                         let f = out[nb][nc][k ^ 1];
                         if f > 0.0 {
                             let n = &gas[nb][nc];
@@ -538,10 +581,9 @@ impl SmokeField {
         let settle = 1.0 - (-STEP * 0.5_f32).exp();
         let full = FUMI_LIFE.get();
         let item = item_puff(Vec3::ZERO, Vec3::ZERO);
-        let gas = &mut self.gas;
         let cell = self.cell;
         let boxes: Vec<(Vec3, &Body)> = cars.iter().map(|b| (b.pos + b.inv.inverse() * b.mid, b)).collect();
-        for (brick, gas) in self.bricks.iter_mut().zip(gas) {
+        in_parallel(&mut pairs(&mut self.bricks, &mut self.gas), |_, (brick, gas)| {
             let mut any = false;
             let base = brick.key.as_vec3() * cell * B as f32;
             let size = cell * B as f32;
@@ -596,29 +638,13 @@ impl SmokeField {
                 any |= g.d > 0.0 || *left > fade;
             }
             brick.empty_for = if any { 0.0 } else { brick.empty_for + STEP };
-        }
+            brick.leaks = if any { leaks(brick, gas) } else { 0 };
+        });
 
         // ── Paquets voisins à ouvrir, paquets vides à rendre ──
         let mut wanted: Vec<IVec3> = Vec::new();
-        for (brick, gas) in self.bricks.iter().zip(&self.gas) {
-            for k in 0..6 {
-                if brick.near[k] != NONE {
-                    continue;
-                }
-                let edge = if k % 2 == 0 { B - 1 } else { 0 };
-                let full = (0..B * B).any(|m| {
-                    let (a, b) = (m % B, m / B);
-                    let c = match k / 2 {
-                        0 => idx(edge, a, b),
-                        1 => idx(a, edge, b),
-                        _ => idx(a, b, edge),
-                    };
-                    gas[c].d > 0.02
-                });
-                if full {
-                    wanted.push(brick.key + DIRS[k]);
-                }
-            }
+        for brick in self.bricks.iter().filter(|b| b.leaks != 0) {
+            wanted.extend((0..6).filter(|k| brick.leaks >> k & 1 == 1).map(|k| brick.key + DIRS[k]));
         }
         for key in wanted {
             self.ensure(key, ground);
@@ -695,16 +721,41 @@ fn smoke_floor(ground: &Ground, p: Vec2, cell: f32) -> f32 {
     crate::world::build::outside_height(lay, p)
 }
 
+/// Chaque paquet avec ses cases, pour les confier ensemble à un cœur
+fn pairs<'a>(bricks: &'a mut [Brick], gas: &'a mut [[Gas; N]]) -> Vec<(&'a mut Brick, &'a mut [Gas; N])> {
+    bricks.iter_mut().zip(gas).collect()
+}
+
+/// Faces sans paquet voisin où la fumée arrive (un bit par direction)
+fn leaks(brick: &Brick, gas: &[Gas; N]) -> u8 {
+    let mut bits = 0;
+    for k in 0..6 {
+        if brick.near[k] != NONE {
+            continue;
+        }
+        let edge = if k % 2 == 0 { B - 1 } else { 0 };
+        let full = (0..B * B).any(|m| {
+            let (a, b) = (m % B, m / B);
+            let c = match k / 2 {
+                0 => idx(edge, a, b),
+                1 => idx(a, edge, b),
+                _ => idx(a, b, edge),
+            };
+            gas[c].d > 0.02
+        });
+        bits |= (full as u8) << k;
+    }
+    bits
+}
+
 /// Case voisine dans la direction `k`
 fn beside(brick: &Brick, i: usize, c: usize, k: usize) -> Option<(usize, usize)> {
-    let stride = [1, B, B * B][k / 2];
-    let at = c / stride % B;
-    let (inside, step) = if k % 2 == 0 { (at < B - 1, stride as isize) } else { (at > 0, -(stride as isize)) };
+    let (cell, inside) = LINKS[c][k];
     if inside {
-        return Some((i, (c as isize + step) as usize));
+        return Some((i, cell as usize));
     }
     let n = brick.near[k];
-    (n != NONE).then(|| (n as usize, (c as isize - step * (B as isize - 1)) as usize))
+    (n != NONE).then_some((n as usize, cell as usize))
 }
 
 /// Le même travail sur chaque paquet, réparti sur les cœurs du processeur
@@ -738,7 +789,7 @@ pub(crate) fn update_smoke_field(
     remotes: Query<(Entity, &Transform, &RemoteCar, &RemoteMotion), Without<DrivenCar>>,
     mut last: Local<HashMap<Entity, Vec3>>,
 ) {
-    let size = FUMI_CELL.get().max(0.2);
+    let size = FUMI_CELL.get().max(FUMI_CELL_MIN.get()).max(0.2);
     if field.cell != size {
         field.clear();
         field.cell = size;

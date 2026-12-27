@@ -16,3 +16,9 @@ desktop.ini
 # Build à donner aux amis (outils/exporter.py)
 /export/
 *.blend1
+# App Android : fichiers refaits à chaque fabrication
+/android/target/
+/android/app/build/
+/android/build/
+/android/.gradle/
+/android/local.properties

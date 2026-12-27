@@ -7,6 +7,8 @@ pub(crate) mod input;
 pub(crate) mod inventory;
 pub(crate) mod local;
 pub(crate) mod race;
+#[cfg(any(target_os = "android", feature = "banc"))]
+pub(crate) mod touch;
 
 use crate::*;
 

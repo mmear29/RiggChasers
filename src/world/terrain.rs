@@ -14,8 +14,9 @@ pub(crate) struct Terrain {
     pub(crate) original: Vec<f32>,
     /// Usure du sol, 0..1 : sert à le teinter couleur boue là où on a roulé
     pub(crate) wear: Vec<f32>,
-    /// Morceaux de maillage à reconstruire
-    pub(crate) dirty: Vec<bool>,
+    /// Colonnes de maillage à recalculer : un nombre par morceau, un bit par
+    /// colonne (0 : rien à faire ; `u64::MAX` : tout le morceau)
+    pub(crate) dirty: Vec<u64>,
     /// Points de la grille qui appartiennent à leur partie de piste (faux là
     /// où la piste se chevauche : virage plus serré que la demi-largeur...).
     /// Vide si la piste ne se chevauche nulle part.
@@ -85,7 +86,7 @@ impl Terrain {
             layout,
             original: heights.clone(),
             wear: vec![0.0; heights.len()],
-            dirty: vec![false; na / TERRAIN_CHUNK],
+            dirty: vec![0; na / TERRAIN_CHUNK],
             heights,
         }
     }
@@ -256,24 +257,26 @@ impl Terrain {
                 let ia = (ca + da).rem_euclid(self.na as i64) as usize;
                 let va = ia as f32 * step_a;
                 let vr = lay.terrain_r(ir);
-                let d = lay.point(va, vr).distance(Vec2::new(x, z));
+                let at = lay.point(va, vr);
+                let d = at.distance(Vec2::new(x, z));
                 if d >= outer {
                     continue;
                 }
                 // (un booster protège le sol, un peu au-delà de ses bords :
                 // la grille interpole entre ses points)
-                if on_boost_pad(&lay, lay.point(va, vr), 1.0) {
+                if on_boost_pad(&lay, at, 1.0) {
                     continue;
                 }
                 let k = self.idx(ia, ir);
                 // béton : rien ne bouge ; boue : ça marque davantage. Le
                 // facteur varie en douceur d'une zone à l'autre : le creux
                 // reste continu à cheval sur deux zones
-                let w = lay.soil_mix_xy(lay.point(va, vr), va, vr);
+                let w = lay.soil_mix_xy(at, va, vr);
                 let soft = w[0] * SOIL_GREEN.get() + w[1] * SOIL_GREY.get() + w[2] * SOIL_RED.get();
                 if soft <= 0.001 {
                     continue;
                 }
+                let before = (self.heights[k], self.wear[k]);
                 let (depth, max_depth, wear, rim) = (depth * soft, max_depth * soft, wear * soft.min(1.4), rim * soft);
                 if d < radius {
                     // cuvette arrondie : profonde au centre, nulle au bord
@@ -293,13 +296,23 @@ impl Terrain {
                     }
                     self.wear[k] = (self.wear[k] + wear * 0.4 * (1.0 - t)).min(1.0);
                 }
-                // Ce point appartient à son morceau, et influe sur les normales
-                // des voisins : on marque aussi les morceaux adjacents.
-                let c = ia / TERRAIN_CHUNK;
-                let nc = self.chunks;
-                self.dirty[c] = true;
-                self.dirty[(c + 1) % nc] = true;
-                self.dirty[(c + nc - 1) % nc] = true;
+                if (self.heights[k], self.wear[k]) == before {
+                    continue; // déjà creusé et sali au maximum
+                }
+                self.mark(ia);
+            }
+        }
+    }
+
+    /// Un point de cette colonne a bougé : elle est à recalculer, avec ses
+    /// deux voisines (leurs normales en dépendent)
+    fn mark(&mut self, ia: usize) {
+        for ia in [ia + self.na - 1, ia, ia + 1] {
+            let (c, col) = ((ia % self.na) / TERRAIN_CHUNK, ia % TERRAIN_CHUNK);
+            self.dirty[c] |= 1 << col;
+            if col == 0 {
+                // (la première colonne est aussi la dernière du morceau d'avant)
+                self.dirty[(c + self.chunks - 1) % self.chunks] |= 1 << TERRAIN_CHUNK;
             }
         }
     }
@@ -363,9 +376,80 @@ pub(crate) fn refresh_ground_colors(mut ground: ResMut<Ground>, mut last: Local<
     let sig = (ground_palette(), [line.x, line.y, line.z, ROAD_LINE_WIDTH.get(), ROAD_SIDE_INSET.get(), ROAD_DASH_LEN.get(), ROAD_DASH_GAP.get()]);
     let pal = sig;
     if last.is_some_and(|l| l != pal) {
-        ground.terrain.dirty.iter_mut().for_each(|d| *d = true);
+        ground.terrain.dirty.iter_mut().for_each(|d| *d = u64::MAX);
     }
     *last = Some(pal);
+}
+
+/// Une colonne de sommets du maillage, avec les mêmes points que `points`
+struct Column<'a> {
+    normals: &'a mut [[f32; 3]],
+    colors: &'a mut [[f32; 4]],
+    soils: &'a mut [[f32; 2]],
+    wears: &'a mut [[f32; 2]],
+}
+
+/// Calcule la colonne `ia` ; `rows` : les points de la colonne d'avant, de
+/// celle-ci et de celle d'après
+fn fill_column(t: &Terrain, ia: usize, colored: bool, rows: [&[Vec3]; 3], out: Column) {
+    let [before, here, after] = rows;
+    let nr = t.nr;
+    let a = (ia % t.na) as f32 * TAU / t.na as f32;
+    let column = t.layout.soil_mix(a, t.layout.mid_r);
+    for ir in 0..nr {
+        let w = if colored { t.layout.soil_mix_xy(here[ir].xz(), a, t.layout.terrain_r(ir)) } else { column };
+        // même calcul que `Terrain::normal`
+        let t_a = after[ir] - before[ir];
+        let t_r = here[(ir + 1).min(nr - 1)] - here[ir.saturating_sub(1)];
+        out.normals[ir] = t_a.cross(t_r).try_normalize().unwrap_or(Vec3::Y).to_array();
+        out.colors[ir] = t.color_mix(ia, ir, w);
+        (out.soils[ir], out.wears[ir]) = t.soil_uv(ia, ir, w);
+    }
+}
+
+/// Recalcule, dans un maillage déjà construit, les seules colonnes marquées
+/// dans `Terrain::dirty` : une roue n'en touche que quelques-unes sur 41
+fn refresh_chunk_mesh(t: &Terrain, chunk: usize, mesh: &mut Mesh) {
+    use bevy::render::mesh::VertexAttributeValues::{Float32x2, Float32x3, Float32x4};
+    let (nr, bits) = (t.nr, t.dirty[chunk]);
+    let base = chunk * TERRAIN_CHUNK + t.na;
+    let row = |ia: usize| (0..nr).map(|ir| t.point(ia, ir)).collect::<Vec<Vec3>>();
+    let colored = t.layout.mask.as_ref().is_some_and(|m| m.colored());
+    // (les points d'une colonne servent aussi à ses voisines : gardés)
+    let mut rows: Vec<Option<Vec<Vec3>>> = vec![None; TERRAIN_CHUNK + 3];
+    let (mut points, mut normals, mut colors, mut soils, mut wears) = (None, None, None, None, None);
+    for (id, values) in mesh.attributes_mut() {
+        let i = id.id;
+        match values {
+            Float32x3(v) => {
+                if i == Mesh::ATTRIBUTE_POSITION.id { points = Some(v) } else if i == Mesh::ATTRIBUTE_NORMAL.id { normals = Some(v) }
+            }
+            Float32x4(v) => {
+                if i == Mesh::ATTRIBUTE_COLOR.id { colors = Some(v) }
+            }
+            Float32x2(v) => {
+                if i == Mesh::ATTRIBUTE_UV_0.id { soils = Some(v) } else if i == Mesh::ATTRIBUTE_UV_1.id { wears = Some(v) }
+            }
+            _ => {}
+        }
+    }
+    let (Some(points), Some(normals), Some(colors), Some(soils), Some(wears)) = (points, normals, colors, soils, wears) else { return };
+    for ci in (0..=TERRAIN_CHUNK).filter(|c| bits >> c & 1 == 1) {
+        for k in ci..ci + 3 {
+            rows[k].get_or_insert_with(|| row(base + k - 1));
+        }
+        let [Some(before), Some(here), Some(after)] = &rows[ci..ci + 3] else { continue };
+        let span = ci * nr..(ci + 1) * nr;
+        for (p, v) in points[span.clone()].iter_mut().zip(here) {
+            *p = v.to_array();
+        }
+        fill_column(t, base + ci, colored, [before, here, after], Column {
+            normals: &mut normals[span.clone()],
+            colors: &mut colors[span.clone()],
+            soils: &mut soils[span.clone()],
+            wears: &mut wears[span],
+        });
+    }
 }
 
 /// Construit le maillage d'un morceau de piste à partir de la grille.
@@ -373,11 +457,6 @@ pub(crate) fn build_chunk_mesh(t: &Terrain, chunk: usize) -> Mesh {
     let i0 = chunk * TERRAIN_CHUNK;
     let cols = TERRAIN_CHUNK + 1; // +1 : la dernière colonne rejoint le morceau suivant
     let n = cols * t.nr;
-    let mut positions: Vec<[f32; 3]> = Vec::with_capacity(n);
-    let mut normals: Vec<[f32; 3]> = Vec::with_capacity(n);
-    let mut colors: Vec<[f32; 4]> = Vec::with_capacity(n);
-    let mut soils: Vec<[f32; 2]> = Vec::with_capacity(n);
-    let mut wears: Vec<[f32; 2]> = Vec::with_capacity(n);
     // positions de toutes les colonnes utiles (une de plus de chaque côté
     // pour les normales), calculées une seule fois
     let nr = t.nr;
@@ -385,23 +464,17 @@ pub(crate) fn build_chunk_mesh(t: &Terrain, chunk: usize) -> Mesh {
     let base = i0 + t.na - 1; // (colonne i0 - 1, sans passer sous zéro)
     let grid: Vec<Vec3> = (0..cols + 2).flat_map(|c| (0..nr).map(move |ir| (c, ir))).map(|(c, ir)| t.point(base + c, ir)).collect();
     let at = |c: usize, ir: usize| grid[c * nr + ir];
+    let positions: Vec<[f32; 3]> = grid[nr..nr + n].iter().map(|p| p.to_array()).collect();
+    let (mut normals, mut colors) = (vec![[0.0; 3]; n], vec![[0.0; 4]; n]);
+    let (mut soils, mut wears) = (vec![[0.0; 2]; n], vec![[0.0; 2]; n]);
     for ci in 0..cols {
-        let ia = i0 + ci;
-        let c = ci + 1;
-        let a = (ia % t.na) as f32 * TAU / t.na as f32;
-        let column = t.layout.soil_mix(a, t.layout.mid_r);
-        for ir in 0..nr {
-            positions.push(at(c, ir).to_array());
-            let w = if colored { t.layout.soil_mix_xy(at(c, ir).xz(), a, t.layout.terrain_r(ir)) } else { column };
-            // même calcul que `Terrain::normal`
-            let t_a = at(c + 1, ir) - at(c - 1, ir);
-            let t_r = at(c, (ir + 1).min(nr - 1)) - at(c, ir.saturating_sub(1));
-            normals.push(t_a.cross(t_r).try_normalize().unwrap_or(Vec3::Y).to_array());
-            colors.push(t.color_mix(ia, ir, w));
-            let (s, v) = t.soil_uv(ia, ir, w);
-            soils.push(s);
-            wears.push(v);
-        }
+        let span = ci * nr..(ci + 1) * nr;
+        fill_column(t, i0 + ci, colored, [0, 1, 2].map(|k| &grid[(ci + k) * nr..(ci + k + 1) * nr]), Column {
+            normals: &mut normals[span.clone()],
+            colors: &mut colors[span.clone()],
+            soils: &mut soils[span.clone()],
+            wears: &mut wears[span],
+        });
     }
     let mut indices: Vec<u32> = Vec::with_capacity(TERRAIN_CHUNK * (t.nr - 1) * 6);
     for ci in 0..TERRAIN_CHUNK {
@@ -448,27 +521,57 @@ pub(crate) struct TerrainChunk(pub(crate) usize);
 /// Reconstruit les morceaux de piste modifiés depuis la dernière frame.
 /// (Au plus ~12 fois par seconde : largement assez pour voir les ornières
 /// se former, et ça évite de tout reconstruire à chaque image.)
+/// Avec `TERRAIN_PER_FRAME`, quelques morceaux seulement par image : d'abord
+/// ceux près d'une caméra, ou qui attendent depuis longtemps.
 pub(crate) fn update_terrain_meshes(
     time: Res<Time>,
     mut since_last: Local<f32>,
     mut ground: ResMut<Ground>,
     mut meshes: ResMut<Assets<Mesh>>,
     q: Query<(&TerrainChunk, &Mesh3d)>,
+    cameras: Query<&GlobalTransform, With<PlayerView>>,
+    mut waiting: Local<Vec<f32>>,
 ) {
+    let limit = TERRAIN_PER_FRAME.get();
+    if limit > 0 {
+        let ground = &mut *ground;
+        let t = &ground.terrain;
+        waiting.resize(t.dirty.len(), 0.0);
+        for (w, d) in waiting.iter_mut().zip(&t.dirty) {
+            *w = if *d != 0 { *w + time.delta_secs() } else { 0.0 };
+        }
+        let mut todo: Vec<(f32, usize, &Mesh3d)> = q
+            .iter()
+            .filter(|(c, _)| t.dirty.get(c.0).is_some_and(|d| *d != 0))
+            .map(|(c, mesh)| {
+                let middle = t.point(c.0 * TERRAIN_CHUNK + TERRAIN_CHUNK / 2, t.nr / 2);
+                let far = cameras.iter().map(|g| g.translation().distance(middle)).fold(1000.0, f32::min);
+                (waiting[c.0] / (10.0 + far), c.0, mesh)
+            })
+            .collect();
+        todo.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (_, chunk, mesh3d) in todo.into_iter().take(limit as usize) {
+            if let Some(mesh) = meshes.get_mut(&mesh3d.0) {
+                refresh_chunk_mesh(&ground.terrain, chunk, mesh);
+            }
+            ground.terrain.dirty[chunk] = 0;
+        }
+        return;
+    }
     *since_last += time.delta_secs();
-    if *since_last < 0.08 || !ground.terrain.dirty.iter().any(|d| *d) {
+    if *since_last < 0.08 || ground.terrain.dirty.iter().all(|d| *d == 0) {
         return;
     }
     *since_last = 0.0;
     for (chunk, mesh3d) in &q {
-        if ground.terrain.dirty.get(chunk.0).copied().unwrap_or(false) {
+        if ground.terrain.dirty.get(chunk.0).is_some_and(|d| *d != 0) {
             if let Some(mesh) = meshes.get_mut(&mesh3d.0) {
-                *mesh = build_chunk_mesh(&ground.terrain, chunk.0);
+                refresh_chunk_mesh(&ground.terrain, chunk.0, mesh);
             }
         }
     }
     for d in ground.terrain.dirty.iter_mut() {
-        *d = false;
+        *d = 0;
     }
 }
 
@@ -539,6 +642,45 @@ pub(crate) fn carve_ruts(
             let slip = 1.0 - (step / dist).dot(fwd).abs();
             let amount = dist * (RUT_PER_METER.get() + RUT_SLIP_BONUS.get() * slip);
             ground.terrain.carve(p.x, p.y, amount);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Recalculer les colonnes marquées donne le même maillage que tout refaire
+    #[test]
+    fn les_ornieres_ne_changent_pas_le_maillage() {
+        for painted in [false, true] {
+            let mut c = CircuitData::from_preset(ShapePreset::Ring, 1.0, 1.0);
+            if painted {
+                // (un trait colorié en travers de l'anneau)
+                c.paint = vec![TrackBrush { to: Some([45.0, 0.0]), zone: Some(ZoneKind::Use), ..TrackBrush::dab(Vec2::new(-45.0, 0.0), 4.0) }];
+            }
+            let mut t = Terrain::new(Arc::new(TrackLayout::build(&c)));
+            let mut kept: Vec<Mesh> = (0..t.chunks).map(|c| build_chunk_mesh(&t, c)).collect();
+            for k in 0..240 {
+                let u = k as f32 * 0.0263;
+                let p = t.layout.point(u, t.layout.mid_r + (k % 9) as f32 - 4.0);
+                if k % 7 == 0 { t.crater(p.x, p.y) } else { t.carve(p.x, p.y, 0.05) }
+                if k % 5 == 0 {
+                    for (c, mesh) in kept.iter_mut().enumerate() {
+                        if t.dirty[c] != 0 {
+                            refresh_chunk_mesh(&t, c, mesh);
+                            t.dirty[c] = 0;
+                        }
+                    }
+                }
+            }
+            for (c, mesh) in kept.iter_mut().enumerate() {
+                refresh_chunk_mesh(&t, c, mesh);
+                let whole = build_chunk_mesh(&t, c);
+                for id in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL, Mesh::ATTRIBUTE_COLOR, Mesh::ATTRIBUTE_UV_0, Mesh::ATTRIBUTE_UV_1] {
+                    assert!(mesh.attribute(id).unwrap().get_bytes() == whole.attribute(id).unwrap().get_bytes(), "morceau {c}, {}", id.name);
+                }
+            }
         }
     }
 }

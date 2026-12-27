@@ -9,14 +9,21 @@
 #import bevy_pbr::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+    pbr_types::pbr_input_new,
+    pbr_bindings::material,
     forward_io::{VertexOutput, FragmentOutput},
-    mesh_view_bindings::view,
+    mesh_view_bindings::{view, lights, clusterable_objects},
+    mesh_view_types::{POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE, DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT},
+    clustered_forward::{fragment_cluster_index, unpack_offset_and_counts, get_clusterable_object_id},
+    shadows::fetch_directional_shadow,
+    lighting::getDistanceAttenuation,
+    ambient::ambient_light,
 }
 
 struct SolParams {
     // taille d'un carreau (m), force du relief, contraste, boue mouillée
     a: vec4<f32>,
-    // parallax (0/1), profondeur du parallax, distance max (m), nombre de couches
+    // parallax (0/1 ; 2 : sol simplifié), profondeur du parallax, distance max (m), nombre de couches
     b: vec4<f32>,
     // couleur du ciel reflété par la boue, force du reflet
     sky: vec4<f32>,
@@ -41,8 +48,94 @@ fn creux(uv: vec2<f32>, w: vec4<f32>, lod: f32) -> f32 {
     return d;
 }
 
+// Sol simplifié (téléphone, réglage SOIL_LIGHT) : même dessin et mêmes
+// lumières, mais sans reflets brillants ni filtrage coûteux au loin
+fn simple(in: VertexOutput) -> vec4<f32> {
+    var w = clamp(vec4(in.uv.x, in.uv.y, in.uv_b.x, 0.0), vec4(0.0), vec4(1.0));
+    w.w = max(0.0, 1.0 - w.x - w.y - w.z);
+    w /= max(w.x + w.y + w.z + w.w, 0.001);
+    let usure = clamp(in.uv_b.y, 0.0, 1.0);
+    let p = in.world_position.xyz;
+    let uv = p.xz / sol.a.x;
+    // (taille moyenne d'un point : entre flou et scintillement)
+    let lod = max(0.0, 0.5 * log2(max(length(dpdx(uv)) * length(dpdy(uv)), 1e-12)) + log2(f32(textureDimensions(sol_tex).x)));
+
+    var s: array<vec4<f32>, 4>;
+    var k = vec4(0.0);
+    for (var i = 0; i < 4; i++) {
+        if (w[i] > EPS) {
+            s[i] = textureSampleLevel(sol_tex, sol_samp, uv, i, lod);
+            k[i] = w[i] + 0.4 * s[i].b * w[i] * (1.0 - w[i]) * 4.0;
+        }
+    }
+    let top = max(max(k.x, k.y), max(k.z, k.w));
+    k = max(k - vec4(top - 0.35), vec4(0.0));
+    k /= max(k.x + k.y + k.z + k.w, 0.001);
+    let m = s[0] * k.x + s[1] * k.y + s[2] * k.z + s[3] * k.w;
+    let macro_l = textureSampleLevel(sol_tex, sol_samp, uv * 0.137 + 0.31, 1, max(lod - 2.87, 0.0)).a;
+    let contrast = sol.a.z;
+    var tint = (1.0 + (m.a * 2.0 - 1.0) * contrast) * (1.0 + (macro_l - 0.5) * 0.35 * min(contrast, 1.0));
+    let wet_soil = clamp((k.z * (0.55 + 0.6 * usure) + k.y * usure * 0.25) * sol.a.w, 0.0, 1.0);
+    var flaque = 0.0;
+    if (wet_soil > 0.01) {
+        let large = textureSampleLevel(sol_tex, sol_samp, uv * 0.21 + 0.57, 2, max(lod - 2.25, 0.0)).b;
+        flaque = wet_soil * smoothstep(0.53, 0.37, m.b * 0.45 + large * 0.55 - usure * 0.10);
+    }
+    tint *= mix(1.0, 0.42, max(wet_soil * 0.6, flaque));
+    let n_t = (m.rg * 2.0 - 1.0) * sol.a.y * (1.0 - flaque * 0.92);
+    let base_n = normalize(in.world_normal);
+    let n = normalize(base_n + vec3(n_t.x, 0.0, n_t.y) / sqrt(max(1.0 - dot(n_t, n_t), 0.15)));
+#ifdef VERTEX_COLORS
+    let color = in.color.rgb * max(tint, 0.03);
+#else
+    let color = vec3(max(tint, 0.03));
+#endif
+
+    let view_z = dot(vec4(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), in.world_position);
+    // soleil
+    var light = vec3(0.0);
+    for (var i = 0u; i < lights.n_directional_lights; i++) {
+        var shadow = 1.0;
+        if ((lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
+            shadow = fetch_directional_shadow(i, in.world_position, base_n, view_z);
+        }
+        light += lights.directional_lights[i].color.rgb * max(dot(n, lights.directional_lights[i].direction_to_light), 0.0) * shadow;
+    }
+    // phares, station, explosions
+    let cluster = fragment_cluster_index(in.position.xy, view_z, false);
+    let counts = unpack_offset_and_counts(cluster);
+    for (var i = counts.x; i < counts.x + counts.y + counts.z; i++) {
+        let id = get_clusterable_object_id(i);
+        let to_light = clusterable_objects.data[id].position_radius.xyz - p;
+        let d2 = dot(to_light, to_light);
+        let l = to_light * inverseSqrt(max(d2, 0.0001));
+        var a = getDistanceAttenuation(d2, clusterable_objects.data[id].color_inverse_square_range.w) * max(dot(n, l), 0.0);
+        if (i >= counts.x + counts.y) {
+            let c = clusterable_objects.data[id].light_custom_data;
+            var dir = vec3(c.x, sqrt(max(0.0, 1.0 - c.x * c.x - c.y * c.y)), c.y);
+            if ((clusterable_objects.data[id].flags & POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE) != 0u) { dir.y = -dir.y; }
+            let cone = saturate(dot(-dir, l) * c.z + c.w);
+            a *= cone * cone;
+        }
+        light += clusterable_objects.data[id].color_inverse_square_range.rgb * a;
+    }
+    let occlusion = mix(1.0, 0.35 + 0.65 * smoothstep(0.0, 0.55, m.b), min(sol.a.y, 1.0) * (1.0 - flaque));
+    let v = normalize(view.world_position.xyz - p);
+    let ambient = ambient_light(in.world_position, n, v, max(dot(n, v), 0.0001), color, vec3(0.0), 1.0, vec3(occlusion));
+    return vec4((color * light / 3.14159265 + ambient) * view.exposure, 1.0);
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    if (sol.b.x > 1.5) {
+        var quick = pbr_input_new();
+        quick.material.flags = material.flags;
+        quick.world_position = in.world_position;
+        quick.frag_coord = in.position;
+        var o: FragmentOutput;
+        o.color = main_pass_post_lighting_processing(quick, simple(in));
+        return o;
+    }
     var pbr = pbr_input_from_standard_material(in, is_front);
 
     var w = vec4(in.uv.x, in.uv.y, in.uv_b.x, 0.0);

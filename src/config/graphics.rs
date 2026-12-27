@@ -119,7 +119,8 @@ impl Quality {
 
 impl Default for Graphics {
     fn default() -> Self {
-        Quality::Moyenne.preset()
+        // (un téléphone est bien moins puissant qu'un PC)
+        if cfg!(target_os = "android") { Quality::Basse } else { Quality::Moyenne }.preset()
     }
 }
 

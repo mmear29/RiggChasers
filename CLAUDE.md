@@ -41,6 +41,7 @@ cargo check                        # vérifier que ça compile (viser zéro aver
 cargo run                          # jouer
 cargo run --release                # version rapide
 python outils/exporter.py          # build Windows à donner : export/RingRacers
+python outils/exporter_android.py  # app Android : export/RingRacers.apk (voir « Android »)
 cargo check --features banc        # à vérifier aussi : le banc utilise le code du jeu
 ```
 
@@ -96,6 +97,7 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 - `BANC_RESEAU=hote` et `BANC_RESEAU=joueur` : deux jeux sur ce PC, partie en réseau complète (`BANC_MODE`, `BANC_PNJ`, `BANC_CIRCUIT` : identifiant), sur un port à part (34354) pour ne jamais rejoindre une vraie partie de l'auteur ; `outils/compare_reseau.py` compare ce qu'ils ont vu. Mettre les fenêtres côte à côte (`BANC_POSITION="x,y"`, `BANC_LARGEUR`, `BANC_HAUTEUR`) et `WGPU_BACKEND=dx12` : écran éteint, une fenêtre cachée tombe à 1 image/s et fausse la mesure
 - `BANC_EDITEUR=1` : ouvre l'éditeur (avec `SIM_CIRCUIT`) ; `BANC_CLICS="4:1080,13 5:1135,99"` : clics de souris (instant, place dans la fenêtre) dans les écrans faits avec egui, et glissés (`6:500,300>700,350`, `!2` à la fin : lâché 2 s après) ; écrit `ECRAN` et le nombre de PNJ
 - `BANC_MANETTE=1` : lit la manette PlayStation branchée écrit ce que le jeu en reçoit, et la fait vibrer deux fois (à 4 s et 6 s)
+- `BANC_TEMPS=1` : temps de chaque étape d'une image (ligne `TEMPS`, en ms, toutes les 5 s) ; à regarder d'abord quand le jeu rame. `BANC_ESSAIS="s,tout,ciel,lumieres,sol,objets,vide"` : images/s sans chaque partie de l'image. Sur le téléphone : `python outils/exporter_android.py banc` fait une app à part (« RR Banc »), lancée par `adb shell "am start -n fr.ringracers.banc/fr.ringracers.MainActivity --es env 'BANC_FENETRE=1;BANC_TEMPS=1'"`, résultats dans `adb logcat`
 - Mesurer les images/s avec `--release`, sinon elles sont sous-estimées.
 
 ## À savoir avant de modifier
@@ -124,6 +126,7 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 - **Mémoire vidéo** (`fx/mesh_memory.rs`) : Bevy 0.15 ne libère pas l'ancienne place d'un maillage modifié (sol, bosses, volutes) ; on le fait à sa place. À revoir au changement de version de Bevy.
 - **Bords de piste** (`world/border.rs`) : muret continu, 8 morceaux par brique, qui suit le relief ; ses fondations descendent toujours plus bas que le plus profond cratère (`wall_depth`). L'herbe (`grass_mesh`) est découpée sous le milieu du muret : il n'y en a pas sous la piste. Les collisions des murs sont calculées à part (`wall_contact`).
 - **Sol** : la matière est dans `world/surface.rs` et `assets/shaders/sol.wgsl`. Tout maillage du sol doit fournir UV_0 (asphalte, terre) et UV_1 (boue, usure).
+- **Ornières** (`world/terrain.rs`) : `Terrain::dirty` marque les colonnes à recalculer (un bit par colonne), et `refresh_chunk_mesh` ne refait que celles-là ; un test vérifie que le maillage est le même qu'en refaisant tout. Une nouvelle donnée de sommet s'écrit dans `fill_column`.
 - **Ciels** : un ciel est un PNG de 6 faces empilées, 1280 × 7680. La lumière associée est dans `world/sky.rs`.
 - **Objet fumée** (`fx/smoke_field.rs` : calcul ; `fx/smoke_render.rs` et `assets/shaders/fumigene.wgsl` : affichage ; réglages `FUMI_...`) : vraie fumée en voxels, 60 pas par seconde. Seuls les paquets de 8 x 8 x 8 cases enfumés existent. Une case trop pleine déborde ; `home` est la forme que le nuage retrouve après un trou. Rien en réseau sauf `STATE_SMOKE_FLAG`. Un nuage épais (`veil`) s'efface devant sa voiture, une fumée légère s'éclaircit. Dessinée en une passe après les objets transparents : un effet transparent placé DEVANT le nuage est donc caché par lui. Pas de fumée dans le reflet de la vitrine. Les PNJ ne visent pas à travers (`Perception::hidden`).
 - **Pinceau de piste** (`editor/strokes.rs`, `world/paint.rs`) : un `TrackBrush` est un rond, un trait (`to`, `radius_to`) ou un cercle (`ring`) ; `zone` donne la couleur, `tint` ne change qu'elle. L'aimant (`find_snap`) prolonge un trait : même direction (arc), même largeur, puis passage en douceur. `smooth` : coins rentrants arrondis (`round_corners`, `paint_round`) ; absent des anciens circuits, qui ne changent pas. La zone et le sol d'un point se demandent à `zone_xy` et `soil_mix_xy` (ou `zone_at_point`, `soil_mix_at`), jamais à `zone_kind(u)` seul.
@@ -161,6 +164,7 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 - **Événement essence** (`truck/pump.rs`, réglages `PUMP_...`) : l'hôte choisit l'arrêt et le côté (`choose_stop`), envoyés dans `TAG_NEWS` ; tout le reste s'en déduit. La borne est un obstacle `passing`, remis à chaque image en fin de liste ; les PNJ l'évitent comme une mine.
 - **Klaxon du camion** : volume et bruits d'événement dans « Événements du camion » ; les cheminées crachent selon le volume du fichier son lui-même (`horn_smokes`, `TruckEvent::horn`).
 - **Images générées** : `outils/ciels.c` (jour, couchant, nuit), `outils/ciels3d.c` (apocalypse, volcan, alien) et `outils/sols.c` dessinent les ciels et les textures du sol. `outils/voxlord_to_car.py` convertit une voiture voxel (GLB + JSON) pour le jeu.
+- **Android** (`android/`, `config/mobile.rs`, `player/touch.rs`) : le même code que sur PC, compilé en bibliothèque par un projet à part (`android/Cargo.toml` pointe sur `src/main.rs`) ; une dépendance ajoutée au jeu s'ajoute aussi là. Outils dans `D:/AndroidOutils` (SDK, NDK, Gradle ; `ANDROID_OUTILS` pour changer). Voitures, modes, circuits et configs (ceux connus de git) voyagent dans `contenu.json` et sont recopiés sur le téléphone au premier lancement ; le reste est lu par Bevy dans l'app. Écran compté comme 720 points de haut (`fit_screen`), qualité basse par défaut. Les boutons tactiles se présentent comme une manette ; essai sur PC : `BANC_TACTILE=1` (`BANC_CLICS` : des doigts), fenêtre 1600 × 720. Bevy ne lit pas les vraies manettes sur Android. Pour la vitesse : image de 720 points de haut agrandie par le téléphone (`HAUTEUR`, `MainActivity.java`, qui remet aussi les doigts à l'échelle), et trois réglages différents sur Android seulement : `SOIL_LIGHT` (sol simplifié : fonction `simple` de `sol.wgsl`, à garder ressemblante à `fragment`), `TERRAIN_PER_FRAME`, `FUMI_CELL_MIN`. Aucun ne touche à la conduite.
 - **Plein écran** : par défaut, sans bordure (`Graphics::fullscreen`, page Graphismes) ; le banc reste en fenêtre.
 - **Menus** : ils doivent tenir en 1280 × 720 ; la page Graphismes est presque pleine.
 
@@ -170,6 +174,7 @@ En PowerShell, elles restent actives jusqu'à la fermeture du terminal : `Remove
 - Manettes PlayStation lues directement : Bluetooth et PS4 non essayés en vrai (vibrations comprises).
 - Multijoueur local : essayé par l'auteur avec deux vraies manettes ; à 3 et 4, seulement avec de fausses. Allure des voitures en réseau : non essayée entre deux PC.
 - Non testés : phares des autres joueurs en réseau, bouton « Phares » à la manette.
+- Android : première version, à essayer sur le téléphone de l'auteur (Redmi Note 10S) ; ni clavier à l'écran (pseudo, chat, adresse), ni manette.
 - Jeu en ligne : essayé entre deux jeux du même PC, pas encore entre deux maisons ni par Tailscale.
 - Foot, chariot, Maître du camion, patate et baril se jouent en équipes. En ligne, 2 PNJ au plus (`MAX_NET_BOTS`). Au chariot, une partie entre PNJ est lente : ils ratent souvent la montée.
 - Le camion n'évite ni une station sur la piste d'origine, ni un tremplin mal placé, ni une partie de piste effacée : déplacer son trajet dans l'éditeur.

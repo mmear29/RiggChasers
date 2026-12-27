@@ -70,7 +70,7 @@ pub(crate) fn reset_world_on_new_match(
     let t = &mut ground.terrain;
     t.heights.clone_from(&t.original);
     t.wear.iter_mut().for_each(|w| *w = 0.0);
-    t.dirty.iter_mut().for_each(|d| *d = true);
+    t.dirty.iter_mut().for_each(|d| *d = u64::MAX);
 
     // le camion repart de sa place de départ
     for (mut tf, mut truck, mut spin) in &mut trucks {

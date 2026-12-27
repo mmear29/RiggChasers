@@ -1,0 +1,44 @@
+// La petite app qui lance le jeu. Tout est préparé par outils/exporter_android.py :
+// le jeu compilé (jniLibs) et ses fichiers (contenu).
+plugins {
+    id "com.android.application" version "8.11.1"
+}
+
+def prepared = file(findProperty("prepare") ?: "../build/prepare")
+
+android {
+    namespace "fr.ringracers"
+    compileSdk 35
+    buildToolsVersion "35.0.0"
+    defaultConfig {
+        // (« banc » : version de mesure, installée à côté du jeu)
+        applicationId project.hasProperty("banc") ? "fr.ringracers.banc" : "fr.ringracers"
+        manifestPlaceholders = [nom: project.hasProperty("banc") ? "RR Banc" : "Ring Racers"]
+        minSdk 28
+        targetSdk 35
+        versionCode((findProperty("numero") ?: "1") as int)
+        versionName "0.1.0"
+        ndk { abiFilters "arm64-v8a" }
+    }
+    sourceSets {
+        main {
+            jniLibs.srcDirs = [new File(prepared, "jniLibs")]
+            assets.srcDirs = [new File(prepared, "assets")]
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    // (déjà compressés)
+    androidResources { noCompress += ["png", "ogg", "glb"] }
+}
+
+dependencies {
+    // (évite deux versions de la bibliothèque Kotlin)
+    implementation platform("org.jetbrains.kotlin:kotlin-bom:1.8.22")
+    // version demandée par android-activity 0.6.1 (la bibliothèque de Bevy)
+    implementation "androidx.games:games-activity:4.4.0"
+    implementation "androidx.appcompat:appcompat:1.7.0"
+    implementation "androidx.core:core:1.13.1"
+}

@@ -631,6 +631,9 @@ crate::knobs! {
     FUMI_CELL: KF = KF::new(0.4), [0.25, 1.5], Live,
         "Taille des cases",
         "Côté (m) des cases de calcul (0,5). Plus petit : plus fin, mais beaucoup plus lourd. Changer ce réglage efface la fumée en cours.";
+    FUMI_CELL_MIN: KF = KF::new(if cfg!(target_os = "android") { 0.8 } else { 0.2 }), [0.2, 1.5], Live,
+        "Taille mini des cases (téléphone)",
+        "La fumée n'est jamais calculée plus finement que ça, quelle que soit la config. 0,8 sur un téléphone : presque le même nuage, bien moins de calcul.";
 
     [Gameplay, "Objet : bouclier"]
     SHIELD_DURATION: KF = KF::new(4.8), [0.5, 30.0], Live,
@@ -1180,6 +1183,9 @@ crate::knobs! {
     RUT_WEAR: KF = KF::new(8.0), [0.0, 40.0], Live,
         "Salissure du sol",
         "Vitesse à laquelle le sol prend la couleur de la boue sous les roues.";
+    TERRAIN_PER_FRAME: KU = KU::new(if cfg!(target_os = "android") { 1 } else { 0 }), [0.0, 20.0], Live,
+        "Ornières : morceaux de sol par image",
+        "Nombre de morceaux de sol redessinés au plus à chaque image, les plus proches d'abord. 0 : tous, 12 fois par seconde. 1 sur un téléphone : les ornières lointaines apparaissent un peu plus tard. La conduite n'en dépend pas.";
     SLAM_MARK_SPEED: KF = KF::new(6.0), [0.0, 40.0], Live,
         "Marque d'une retombée violente",
         "Au-delà de cette vitesse de choc (m/s), une voiture qui retombe creuse le sol.";
@@ -1877,6 +1883,9 @@ crate::knobs! {
     SOIL_REFLECT: KF = KF::new(0.0), [0.0, 3.0], Live,
         "Reflet du ciel",
         "Force du reflet du ciel sur la boue mouillée.";
+    SOIL_LIGHT: KB = KB::new(cfg!(target_os = "android")), [0.0, 1.0], Live,
+        "Sol simplifié (téléphone)",
+        "Même dessin et mêmes lumières, mais sans reflets brillants ni parallax : bien plus rapide à dessiner. Coché d'office sur un téléphone.";
     SOIL_POM_DEPTH: KF = KF::new(1.6), [0.0, 5.0], Live,
         "Parallax : profondeur",
         "Profondeur apparente du relief quand l'option « Parallax du sol » est cochée dans Paramètres > Graphismes.";
@@ -2249,6 +2258,17 @@ crate::knobs! {
     SHOCKWAVE_OPACITY: KF = KF::new(1.0), [0.05, 1.0], Live,
         "Onde de choc : opacité",
         "Opacité de la fumée au début (elle s'efface jusqu'à disparaître).";
+
+    [Graphics, "Commandes tactiles (téléphone)"]
+    TOUCH_SIZE: KF = KF::new(1.0), [0.6, 1.5], Live,
+        "Taille des boutons",
+        "Taille et écart des boutons ronds affichés sur un téléphone. Sans effet sur PC.";
+    TOUCH_OPACITY: KF = KF::new(0.45), [0.05, 1.0], Live,
+        "Opacité des boutons",
+        "0,05 : à peine visibles ; 1 : pleins. Sans effet sur PC.";
+    TOUCH_FPS: KB = KB::new(true), [0.0, 1.0], Live,
+        "Afficher les images par seconde",
+        "Petit compteur sous le bouton de pause, pour mesurer la fluidité sur un téléphone. Sans effet sur PC.";
 
     [Graphics, "Multijoueur local (écran partagé)"]
     LOCAL_HUD_SCALE: KF = KF::new(1.35), [0.6, 2.0], Live,

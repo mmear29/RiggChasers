@@ -12,6 +12,7 @@ mod local;
 mod photo;
 mod reseau;
 mod simulation;
+mod telephone;
 
 use crate::ai::{Bot, MatchSetup};
 use crate::*;
@@ -74,6 +75,16 @@ fn windowed() {
     .add_systems(Startup, simulation::sim_circuit)
     .add_systems(Update, bench)
     .add_systems(PostUpdate, (fixed_camera, attached_camera).chain().before(bevy::transform::TransformSystem::TransformPropagate).before(crate::world::station_lights::update_mirror));
+    #[cfg(target_os = "android")]
+    app.add_plugins((crate::config::mobile::MobilePlugin, crate::player::touch::TouchPlugin));
+    // BANC_TEMPS=1 : temps de chaque étape d'une image
+    if env_or("BANC_TEMPS", 0u8) == 1 {
+        telephone::plug_times(&mut app);
+    }
+    // BANC_ESSAIS="6,tout,ciel,..." : ce qui coûte cher à dessiner
+    if std::env::var("BANC_ESSAIS").is_ok() {
+        app.add_systems(PostUpdate, telephone::trials.before(bevy::render::view::VisibilitySystems::VisibilityPropagate));
+    }
     sound(&mut app);
     photo::plug(&mut app);
     // BANC_RESEAU=hote ou joueur : partie en réseau entre deux jeux de ce PC
@@ -90,6 +101,10 @@ fn windowed() {
     // BANC_MANETTE=1 : manette PlayStation lue directement, et ce qu'elle envoie
     if env_or("BANC_MANETTE", 0u8) == 1 || env_or("BANC_JOUEUR", 0u8) == 1 {
         app.add_plugins(crate::config::playstation::PlayStationPlugin).add_systems(Update, show_pad);
+    }
+    // BANC_TACTILE=1 : commandes tactiles du téléphone (BANC_CLICS : des doigts)
+    if env_or("BANC_TACTILE", 0u8) == 1 {
+        app.add_plugins(crate::player::touch::TouchPlugin);
     }
     // BANC_BOOSTER=1 : passe sur le premier booster du circuit
     if env_or("BANC_BOOSTER", 0u8) == 1 {
@@ -381,6 +396,7 @@ fn clicks(
     bots: Query<(), With<crate::ai::Bot>>,
     mut moves: EventWriter<CursorMoved>,
     mut buttons: EventWriter<bevy::input::mouse::MouseButtonInput>,
+    mut fingers: EventWriter<bevy::input::touch::TouchInput>,
     // (clics faits, étape du clic en cours, dernière ligne écrite)
     mut local: Local<(usize, u8, String)>,
 ) {
@@ -406,6 +422,21 @@ fn clicks(
     let last = if to.is_some() { 2 + PULL } else { 2 };
     // (« !2 » à la fin d'un glissé : le bouton n'est lâché que 2 s après)
     if local.1 == last && real.elapsed_secs() < at + hold {
+        return;
+    }
+    if env_or("BANC_TACTILE", 0u8) == 1 {
+        use bevy::input::touch::{TouchInput, TouchPhase};
+        let phase = match local.1 {
+            0 => TouchPhase::Started,
+            n if n == last => TouchPhase::Ended,
+            _ => TouchPhase::Moved,
+        };
+        let position = position.lerp(to.unwrap_or(position), (local.1 as f32 / PULL as f32).min(1.0));
+        fingers.send(TouchInput { phase, position, window, force: None, id: local.0 as u64 });
+        local.1 += 1;
+        if local.1 > last {
+            (local.0, local.1) = (local.0 + 1, 0);
+        }
         return;
     }
     match local.1 {
