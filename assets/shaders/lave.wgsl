@@ -9,6 +9,8 @@
     mesh_view_bindings::globals,
 }
 
+#import ring_racers::halo::shine
+
 // vitesse du lac, vitesse des rivières, éclat, part de croûte
 @group(2) @binding(0) var<uniform> lava: vec4<f32>;
 
@@ -54,5 +56,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     c = mix(c, vec3(1.0, 0.150, 0.008), smoothstep(0.34, 0.58, k));
     c = mix(c, vec3(1.0, 0.420, 0.040), smoothstep(0.56, 0.78, k));
     c = mix(c, vec3(1.0, 0.800, 0.280), smoothstep(0.78, 1.0, k));
-    return vec4(c * lava.z, 1.0);
+    return vec4(shine(c * lava.z), 1.0);
 }

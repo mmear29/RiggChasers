@@ -362,7 +362,7 @@ pub(crate) fn update_volute_material(
         }
         sheets = done;
     }
-    // (l'image finale n'est pas en HDR : le plein jour vaut ici environ 1)
+    // (couleurs telles qu'à l'écran, même en HDR : le plein jour vaut environ 1)
     let color = |c: Color, k: f32| {
         let c = c.to_linear();
         Vec4::new(c.red * k, c.green * k, c.blue * k, 0.0)

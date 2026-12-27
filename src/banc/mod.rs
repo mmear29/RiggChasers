@@ -212,6 +212,8 @@ fn bench(
         g.parallax = env_or("BANC_PARALLAX", g.parallax as u8) == 1;
         // BANC_LISSAGE=0 ou 1 : anticrénelage
         g.antialiasing = env_or("BANC_LISSAGE", g.antialiasing as u8) == 1;
+        // BANC_HALO=0 ou 1 : image HDR et halo lumineux
+        g.halo = env_or("BANC_HALO", g.halo as u8) == 1;
         // BANC_DECOR=0 : sans le décor 3D autour du circuit
         g.scenery = env_or("BANC_DECOR", g.scenery as u8) == 1;
         // BANC_FUMEES : volumes, images ou boules

@@ -8,6 +8,7 @@
 // Au passage d'une voiture, le halo grandit à sa hauteur : son éclat (0 à 1)
 // est donné en 32 points le long de la plaque.
 
+#import ring_racers::halo::shine
 #import bevy_pbr::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
@@ -61,7 +62,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let c = select(pad.arrow.rgb, pad.edge.rgb, kind == 2);
             let p = pow(1.0 - f, 2.5);
             let glow = clamp(c * (0.10 + 2.6 * p) * pad.edge.w, vec3(0.0), vec3(1.0));
-            out.color = vec4(max(out.color.rgb * (1.0 - p), glow), out.color.a);
+            out.color = vec4(max(out.color.rgb * (1.0 - p), shine(glow)), out.color.a);
         }
     }
     return out;

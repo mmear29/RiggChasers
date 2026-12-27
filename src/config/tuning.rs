@@ -1770,6 +1770,26 @@ crate::knobs! {
         "Guerre : zone rouge",
         "Couleur de la terre rougie de la zone rouge.";
 
+    [Graphics, "Halo lumineux"]
+    HALO_STRENGTH: KF = KF::new(0.2), [0.0, 1.0], Live,
+        "Force du halo",
+        "Avec l'option graphique « Halo lumineux » : lumière qui déborde autour des phares, feux, laves, néons et boosters. 0 : aucun halo.";
+    HALO_SPREAD: KF = KF::new(0.5), [0.0, 1.0], Live,
+        "Étendue du halo",
+        "Petit : la lumière reste tout près de sa source. Grand : elle s'étale en large voile autour.";
+    HALO_SOURCE: KF = KF::new(2.0), [0.0, 8.0], Live,
+        "Éclat de ce qui brille",
+        "De combien les feux, laves, néons et phares dépassent le blanc de l'écran : plus c'est haut, plus leur halo est fort. Leur couleur ne change pas.";
+    HALO_THRESHOLD: KF = KF::new(3.0), [0.5, 20.0], Live,
+        "Seuil des objets éclairés",
+        "Lumière à partir de laquelle un objet ordinaire (carrosserie au soleil, reflet, verre de phare) commence à faire un halo. Trop bas : tout devient brumeux.";
+    HALO_DECOR: KF = KF::new(0.9), [0.0, 1.25], Live,
+        "Halo des enseignes et fenêtres",
+        "Éclat des néons, fenêtres et lampes du décor 3D. 0,25 ou moins : aucun halo.";
+    HALO_WHITE: KF = KF::new(0.0), [0.0, 1.0], Live,
+        "Cœur blanc",
+        "Le milieu des lumières les plus fortes tire vers le blanc. 0 : il garde sa couleur.";
+
     [Graphics, "Ombres et distances d'affichage"]
     SHADOW_CASCADES: KU = KU::new(2), [1.0, 4.0], Live,
         "Ombres allégées : couches",

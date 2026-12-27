@@ -3,6 +3,7 @@
 // carte skies/volcan_lave.png (outils/ciels3d.c, « volcan lave ») dit où est
 // la lave : rouge = matière, vert = hauteur, bleu = lueur autour.
 
+#import ring_racers::halo::shine
 #import bevy_pbr::{
     forward_io::{Vertex, VertexOutput},
     mesh_view_bindings::{globals, view},
@@ -100,5 +101,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // le lac, au loin
         heat = 0.35 + 0.65 * noise(vec2(side * 0.10 + t * 0.4, t * 0.25));
     }
-    return vec4((paint(heat) * lava.params.y + add * 0.35) * lava.params.w, 1.0);
+    return vec4(shine((paint(heat) * lava.params.y + add * 0.35) * lava.params.w), 1.0);
 }

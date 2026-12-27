@@ -3,6 +3,7 @@
 // Sommet : uv = (tirage 0..1, sorte : 1 lettre, 2 chiffre, 3 à 6 halo jaune,
 // vert, néon, vitrine, 7 et 8 lumière au sol) ; uv_b = distance à la source (0 dessus, 1 au bout).
 
+#import ring_racers::halo::shine
 #import bevy_pbr::{
     forward_io::{VertexOutput, FragmentOutput},
     mesh_view_bindings::globals,
@@ -35,9 +36,9 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     if (kind == 1) {
         let b = bulb(in.uv.x);
         let c = glow.sign.rgb * (1.0 - 0.45 * glow.twinkle.y + 0.45 * b.x) * glow.sign.w;
-        out.color = vec4(mix(c, vec3(1.0, 0.95, 0.7), clamp(b.y * 0.8, 0.0, 1.0)), 1.0);
+        out.color = vec4(shine(mix(c, vec3(1.0, 0.95, 0.7), clamp(b.y * 0.8, 0.0, 1.0))), 1.0);
     } else if (kind == 2) {
-        out.color = vec4(mix(glow.green.rgb, vec3(1.0), 0.25), 1.0);
+        out.color = vec4(shine(mix(glow.green.rgb, vec3(1.0), 0.25)), 1.0);
     } else {
         // (lumière ajoutée à l'image, telle quelle)
         let k = pow(clamp(1.0 - length(in.uv_b), 0.0, 1.0), 2.0) * glow.twinkle.z;

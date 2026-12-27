@@ -70,6 +70,8 @@ pub(crate) enum MenuAction {
     ToggleShell,
     ToggleViewDistance,
     ToggleParallax,
+    /// Image HDR et halo lumineux (fx/halo.rs)
+    ToggleHalo,
     CycleSmoke,
     ToggleGpuMeshes,
     ToggleAntialiasing,
@@ -211,7 +213,11 @@ pub(crate) fn rebuild_screen_ui(
                         });
                         menu_column(row, f, "Décor", |c| {
                             menu_button(c, f, &format!("Fumées : {}", g.smoke.label()), MenuAction::CycleSmoke);
-                            menu_note(c, f, if touch_on() { "Images : belles ; boules : minimum" } else { "Volumes : belles ; images : légères ; boules : minimum" });
+                            // (sur PC, la page est déjà pleine en 1280 x 720)
+                            if touch_on() {
+                                menu_note(c, f, "Images : belles ; boules : minimum");
+                            }
+                            menu_button(c, f, &format!("{}  Halo lumineux", mark(g.halo)), MenuAction::ToggleHalo);
                             menu_button(c, f, &format!("{}  Décor 3D", mark(g.scenery)), MenuAction::ToggleScenery);
                             menu_button(c, f, &format!("{}  Arbres simplifiés", mark(g.simple_trees)), MenuAction::ToggleSimpleTrees);
                             menu_button(c, f, &format!("{}  Affichage limité", mark(g.view_distance)), MenuAction::ToggleViewDistance);
@@ -497,6 +503,7 @@ pub(crate) fn menu_actions(
                         | MenuAction::ToggleFullscreen
                         | MenuAction::ToggleViewDistance
                         | MenuAction::ToggleParallax
+                        | MenuAction::ToggleHalo
                         | MenuAction::ToggleGpuMeshes
                         | MenuAction::ToggleAntialiasing
                         | MenuAction::ToggleMinimap
@@ -598,6 +605,7 @@ pub(crate) fn menu_actions(
                 MenuAction::ToggleViewDistance => graphics.view_distance = !graphics.view_distance,
                 MenuAction::CycleSmoke => graphics.smoke = graphics.smoke.next(),
                 MenuAction::ToggleParallax => graphics.parallax = !graphics.parallax,
+                MenuAction::ToggleHalo => graphics.halo = !graphics.halo,
                 MenuAction::ToggleGpuMeshes => graphics.gpu_only_meshes = !graphics.gpu_only_meshes,
                 MenuAction::ToggleAntialiasing => graphics.antialiasing = !graphics.antialiasing,
                 MenuAction::Solo => {

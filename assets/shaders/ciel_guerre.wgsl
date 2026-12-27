@@ -4,6 +4,7 @@
 // La carte skies/apocalypse_feux.png (outils/ciels3d.c, « apo feux ») donne :
 // rouge = distance (cases ; 255 : le ciel), vert = fenêtre en feu, bleu = lueur.
 
+#import ring_racers::halo::shine
 #import bevy_pbr::{
     forward_io::{Vertex, VertexOutput},
     mesh_view_bindings::{globals, view},
@@ -105,7 +106,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let id = floor(vec2(round * 150.0, slope * 110.0));
         let lick = noise(vec2(id.x * 1.7 + t * 2.6, id.y * 2.3 - t * 3.8));
         let on = 0.30 + 0.80 * lick;
-        out = over(out, flame(on * (0.55 + 0.5 * map.g)) * war.params.y, clamp(0.35 + lick, 0.0, 0.95) * min(war.params.y, 1.0));
+        out = over(out, shine(flame(on * (0.55 + 0.5 * map.g)) * war.params.y), clamp(0.35 + lick, 0.0, 0.95) * min(war.params.y, 1.0));
     }
 
     // ── l'explosion géante, derrière la ville ──
@@ -192,7 +193,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let n1 = noise(vec2(p.x * 0.42 + seed, p.y * 0.26 - t * 2.4)) * 0.6 + noise(vec2(p.x * 0.95 - seed, p.y * 0.55 - t * 4.2)) * 0.4;
             let heat = 1.0 - abs(u) * (0.95 + 0.9 * v) - v * 0.95 + (n1 - 0.5) * (0.9 + 0.8 * v);
             if (heat > 0.13) {
-                out = over(out, flame(heat) * war.params.y, clamp(0.55 + heat * 2.0, 0.0, 1.0) * min(war.params.y, 1.0));
+                out = over(out, shine(flame(heat) * war.params.y), clamp(0.55 + heat * 2.0, 0.0, 1.0) * min(war.params.y, 1.0));
             }
         }
     }

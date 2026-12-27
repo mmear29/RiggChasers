@@ -648,7 +648,7 @@ pub(crate) fn update_scenery(
         SceneryMats {
             inside: materials.add(StandardMaterial { perceptual_roughness: 0.9, reflectance: 0.15, ..default() }),
             lit: materials.add(StandardMaterial { perceptual_roughness: 0.9, reflectance: 0.15, cull_mode: None, ..default() }),
-            bright: materials.add(flat(AlphaMode::Opaque)),
+            bright: materials.add(crate::fx::halo::luminous(flat(AlphaMode::Opaque))),
             glow: materials.add(flat(AlphaMode::Add)),
         }
     });

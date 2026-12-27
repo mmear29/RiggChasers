@@ -162,6 +162,10 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
                 // braises : la fumée encore brûlante rougeoie
                 let glow = clamp((look.a - 0.35 + 0.25 * (r - 0.5)) * 1.6, 0.0, 1.0);
                 lit = mix(lit, pow(clamp(vec3<f32>(glow * 2.4, glow * 1.5 - 0.15, glow * 1.6 - 0.9), vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2)), min(glow * 1.5, 1.0));
+#ifdef HALO
+                // (assez chaude pour éclairer autour d'elle : voir halo.wgsl)
+                lit *= 1.0 + view.color_grading.post_saturation * smoothstep(0.55, 0.9, glow);
+#endif
                 color += lit * k * seen;
                 seen *= 1.0 - k;
             }

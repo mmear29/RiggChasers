@@ -6,6 +6,7 @@ pub(crate) mod effects;
 pub(crate) mod skids;
 pub(crate) mod mud;
 pub(crate) mod shield;
+pub(crate) mod halo;
 pub(crate) mod smoke;
 pub(crate) mod smoke_field;
 #[allow(dead_code)] // (code produit par les dérivations de Bevy)
@@ -20,6 +21,7 @@ pub(crate) struct FxPlugin;
 impl Plugin for FxPlugin {
     fn build(&self, app: &mut App) {
         volutes::setup_shader(app);
+        halo::setup_shaders(app);
         app.add_plugins(MaterialPlugin::<volutes::VoluteMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() })
             .init_resource::<smoke_field::SmokeField>()
             .add_plugins((smoke_render::SmokeRenderPlugin, mesh_memory::MeshMemoryPlugin))
@@ -33,7 +35,7 @@ impl Plugin for FxPlugin {
                     .before(smoke_field::update_smoke_field)
                     .run_if(world_running),
             )
-            .add_systems(Update, smoke::animate_balls)
+            .add_systems(Update, (smoke::animate_balls, halo::apply_halo))
             .add_systems(Update, smoke_field::update_smoke_field.after(GameSet::ItemVisuals).before(GameSet::Terrain).run_if(world_running))
             .add_systems(Startup, (setup_mud, setup_shield_assets, volutes::setup_volutes))
             // (après la caméra : les volutes sont triées de la plus loin à la plus proche)

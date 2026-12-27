@@ -6,6 +6,7 @@
 // couleur = (sorte, tirage, largeur en m, hauteur en m).
 // Sortes : 0 feu, 1 fumée, 2 drapeau (il ne se tourne pas).
 
+#import ring_racers::halo::shine
 #import bevy_pbr::{
     forward_io::{Vertex, VertexOutput},
     mesh_functions,
@@ -124,7 +125,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         var c = mix(vec3(0.62, 0.035, 0.004), vec3(1.0, 0.20, 0.010), smoothstep(0.12, 0.35, k));
         c = mix(c, vec3(1.0, 0.52, 0.055), smoothstep(0.32, 0.58, k));
         c = mix(c, vec3(1.0, 0.88, 0.42), smoothstep(0.55, 0.85, k));
-        return vec4(c * war.params.z, clamp(0.55 + heat * 2.0, 0.0, 1.0));
+        return vec4(shine(c * war.params.z), clamp(0.55 + heat * 2.0, 0.0, 1.0));
     }
     // colonne de fumée : bourgeons qui montent et s'écartent
     let px = size.y / 70.0;

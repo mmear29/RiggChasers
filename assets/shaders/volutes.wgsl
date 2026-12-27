@@ -5,6 +5,7 @@
 // reçue d'en haut, B = chaleur, A = opacité. Une couche par effet :
 // 0 à 3 explosions, 4 bouffée, 5 à 7 flammes d'échappement (en boucle).
 
+#import ring_racers::halo::shine
 #import bevy_pbr::mesh_view_bindings::view
 
 struct VoluteParams {
@@ -211,7 +212,7 @@ fn fragment(in: Inter) -> @location(0) vec4<f32> {
             let base = select(0.80, 0.66, layer == PUFF + 1);
             fire = mix(fire, vec3(0.16, 0.42, 1.0) * (0.35 + 0.65 * g), smoothstep(base, 0.93, uv.y) * 0.8);
         }
-        col = max(col * (1.0 - g), fire * mix(bevel, 1.0, 0.5));
+        col = max(col * (1.0 - g), shine(fire) * mix(bevel, 1.0, 0.5));
         alpha = max(alpha, min(alpha * (1.0 + g), 1.0));
     }
     return vec4(col, alpha);

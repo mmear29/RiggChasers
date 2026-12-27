@@ -13,6 +13,7 @@
 //! - G : relief du sol en parallax (world/surface.rs)
 //! - H : fumées en volumes, en images ou en boules (fx/smoke.rs)
 //! - I : décor 3D autour du circuit (world/scenery)
+//! - L : image HDR et halo lumineux (fx/halo.rs)
 //! - K : téléphone debout, couleur de la console (ui/touch_hud.rs)
 //! - F : qualité (Basse / Moyenne / Haute) qui règle tout d'un coup, et
 //!   anticrénelage
@@ -52,6 +53,8 @@ pub(crate) struct Graphics {
     pub(crate) smoke: SmokeSystem,
     /// I : décor 3D autour du circuit (ville, volcan, lune, grenier, colisée, lagon)
     pub(crate) scenery: bool,
+    /// L : ce qui brille déborde de lumière (fx/halo.rs)
+    pub(crate) halo: bool,
     /// K : téléphone debout, console grise (sinon à la couleur de la voiture)
     pub(crate) grey_shell: bool,
     /// Version des réglages d'office (voir `load`) ; 0 : fichier plus ancien
@@ -59,8 +62,8 @@ pub(crate) struct Graphics {
     version: u8,
 }
 
-/// 1 : décor 3D aussi en qualité basse sur téléphone
-const VERSION: u8 = 1;
+/// 1 : décor 3D aussi en qualité basse sur téléphone ; 2 : halo lumineux
+const VERSION: u8 = 2;
 
 /// Niveaux de qualité : chacun règle toutes les options
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -96,6 +99,7 @@ impl Quality {
                 smoke: SmokeSystem::Images,
                 // (un téléphone l'affiche à une trentaine d'images par seconde)
                 scenery: cfg!(target_os = "android"),
+                halo: false,
                 grey_shell: false,
                 version: VERSION,
             },
@@ -111,6 +115,7 @@ impl Quality {
                 parallax: false,
                 smoke: if cfg!(target_os = "android") { SmokeSystem::Images } else { SmokeSystem::Volumes },
                 scenery: true,
+                halo: !cfg!(target_os = "android"),
                 grey_shell: false,
                 version: VERSION,
             },
@@ -126,6 +131,7 @@ impl Quality {
                 parallax: true,
                 smoke: if cfg!(target_os = "android") { SmokeSystem::Images } else { SmokeSystem::Volumes },
                 scenery: true,
+                halo: !cfg!(target_os = "android"),
                 grey_shell: false,
                 version: VERSION,
             },
@@ -190,9 +196,12 @@ impl Graphics {
         if !g.smoke.fits() {
             g.smoke = SmokeSystem::Images;
         }
-        // (téléphone : le décor était coupé d'office, on le rallume une fois)
         if g.version < VERSION {
-            g.scenery |= cfg!(target_os = "android");
+            // (téléphone : le décor était coupé d'office, on le rallume une fois)
+            g.scenery |= g.version < 1 && cfg!(target_os = "android");
+            // le halo n'existait pas : éteint pour qui avait choisi la qualité basse
+            g.halo = false;
+            g.halo = g.quality() != Some(Quality::Basse) && !cfg!(target_os = "android");
             g.version = VERSION;
         }
         g

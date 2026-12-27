@@ -316,7 +316,7 @@ impl SpecializedRenderPipeline for SmokeGpu {
             multisample: MultisampleState { count: samples, ..default() },
             fragment: Some(FragmentState {
                 shader: self.shader.clone(),
-                shader_defs: if samples > 1 { vec!["MULTISAMPLED".into()] } else { vec![] },
+                shader_defs: [(samples > 1, "MULTISAMPLED"), (format == ViewTarget::TEXTURE_FORMAT_HDR, "HALO")].into_iter().filter(|d| d.0).map(|d| d.1.into()).collect(),
                 entry_point: "fragment".into(),
                 targets: vec![Some(ColorTargetState { format, blend: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: ColorWrites::ALL })],
             }),
