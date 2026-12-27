@@ -38,7 +38,6 @@ fn heat_at(u: f32) -> f32 {
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
-    var pbr = pbr_input_from_standard_material(in, is_front);
     // 0 au moment où la vague arrive, puis monte jusqu'à 1
     let f = fract(globals.time * pad.arrow.w - in.uv.x);
     let kind = i32(round(in.uv.y));
@@ -54,6 +53,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // (lumière ajoutée à l'image, telle quelle)
         out.color = vec4(pad.halo.rgb * a, 0.0);
     } else {
+        // (seulement ici : le halo n'a pas besoin de l'éclairage)
+        let pbr = pbr_input_from_standard_material(in, is_front);
         out.color = main_pass_post_lighting_processing(pbr, apply_pbr_lighting(pbr));
         if (kind > 0) {
             // après la correction des couleurs de l'image, qui la délaverait

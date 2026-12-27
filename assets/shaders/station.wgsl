@@ -1,7 +1,7 @@
 // Station essence : lettres jaunes qui scintillent, chiffres verts, halos.
 //
 // Sommet : uv = (tirage 0..1, sorte : 1 lettre, 2 chiffre, 3 à 6 halo jaune,
-// vert, néon, vitrine) ; uv_b = distance à la source (0 dessus, 1 au bout).
+// vert, néon, vitrine, 7 et 8 lumière au sol) ; uv_b = distance à la source (0 dessus, 1 au bout).
 
 #import bevy_pbr::{
     forward_io::{VertexOutput, FragmentOutput},
@@ -51,6 +51,11 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
             c = glow.neon.rgb * 0.35;
         } else if (kind == 6) {
             c = glow.window.rgb * 0.30;
+        } else if (kind == 7) {
+            // tache de lumière au sol (qualité basse)
+            c = glow.neon.rgb * 0.22;
+        } else if (kind == 8) {
+            c = glow.window.rgb * 0.20;
         }
         out.color = vec4(c * k, 0.0);
     }

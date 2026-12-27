@@ -10,6 +10,12 @@ use std::sync::Arc;
 /// OFL, à côté des fichiers)
 const TITLE_FONT: &str = "hud_titre";
 const TEXT_FONT: &str = "hud_texte";
+/// Celle des menus
+const MENU_FONT: &str = "menus";
+
+pub(crate) fn menu_font() -> FontFamily {
+    FontFamily::Name(MENU_FONT.into())
+}
 
 /// Contour bleu marine de tout ce qui est écrit
 pub(crate) const NAVY: Color32 = Color32::from_rgb(0x14, 0x26, 0x4A);
@@ -27,6 +33,7 @@ pub(crate) fn hud_fonts_ready(ctx: &egui::Context) -> bool {
     for (name, bytes) in [
         (TITLE_FONT, include_bytes!("../../assets/fonts/SairaStencilOne-Regular.ttf").as_slice()),
         (TEXT_FONT, include_bytes!("../../assets/fonts/SairaCondensed-SemiBold.ttf").as_slice()),
+        (MENU_FONT, include_bytes!("../../assets/fonts/DejaVuSans-Bold.ttf").as_slice()),
     ] {
         defs.font_data.insert(name.into(), Arc::new(egui::FontData::from_static(bytes)));
         // (signes absents de la police, comme ∞ : ceux d'egui)
@@ -58,10 +65,12 @@ pub(crate) struct Ink {
     /// Épaisseur du contour
     pub(crate) edge: f32,
     pub(crate) spacing: f32,
+    /// Couleur du contour
+    pub(crate) rim: Color32,
 }
 
 pub(crate) fn ink(size: f32, color: Color32) -> Ink {
-    Ink { size, color, align: 0.0, edge: 2.0, spacing: 0.0 }
+    Ink { size, color, align: 0.0, edge: 2.0, spacing: 0.0, rim: NAVY }
 }
 
 impl Ink {
@@ -77,7 +86,7 @@ impl Ink {
 }
 
 pub(crate) struct Pen {
-    painter: egui::Painter,
+    pub(crate) painter: egui::Painter,
     screen: egui::Rect,
     /// Points d'écran par point de maquette
     pub(crate) s: f32,
@@ -104,6 +113,18 @@ impl Pen {
         pen.s = (pen.screen.width() / 1920.0).min(pen.screen.height() / 1080.0) * zoom;
         pen.origin = pen.screen.min;
         pen
+    }
+
+    /// Crayon de la maquette tactile : son coin haut gauche, et sa taille
+    pub(crate) fn canvas(ctx: &egui::Context, origin: Vec2, s: f32) -> Self {
+        Pen { origin: Pos2::new(origin.x, origin.y), s, ..Pen::new(ctx) }
+    }
+
+    /// Le même crayon, qui dessine une partie de la maquette 1920 x 1080 dans
+    /// celle-ci : son point `from` arrive ici en `to`, agrandi `k` fois
+    pub(crate) fn lens(&self, from: (f32, f32), to: (f32, f32), k: f32) -> Self {
+        let s = self.s * k;
+        Pen { painter: self.painter.clone(), screen: self.screen, s, origin: self.p(to.0, to.1) - V2::new(from.0, from.1) * s, fade: 1.0 }
     }
 
     /// S'accroche à un coin ou un bord : 0 à gauche (en haut), 0,5 au
@@ -221,6 +242,31 @@ impl Pen {
         self.painter.layout_job(egui::text::LayoutJob::single_section(text.to_string(), format))
     }
 
+    /// Texte penché, sans contour, centré en (x, y)
+    pub(crate) fn tilted(&self, x: f32, y: f32, text: &str, ink: Ink, angle: f32) {
+        let galley = self.layout(text, ink, TITLE_FONT, false);
+        let turn = egui::emath::Rot2::from_angle(angle);
+        let at = self.p(x, y) - turn * (galley.size() * 0.5);
+        let color = self.c(ink.color);
+        self.painter.add(epaint::TextShape::new(at, galley, color).with_override_text_color(color).with_angle(angle));
+    }
+
+    /// Rectangle en dégradé de haut en bas : (hauteur de 0 à 1, couleur)
+    pub(crate) fn shade(&self, (x, y, w, h): (f32, f32, f32, f32), steps: &[(f32, Color32)]) {
+        let mut mesh = epaint::Mesh::default();
+        for (i, (t, color)) in steps.iter().enumerate() {
+            for side in [x, x + w] {
+                mesh.colored_vertex(self.p(side, y + h * t), self.c(*color));
+            }
+            if i > 0 {
+                let n = i as u32 * 2;
+                mesh.add_triangle(n - 2, n - 1, n);
+                mesh.add_triangle(n - 1, n, n + 1);
+            }
+        }
+        self.painter.add(mesh);
+    }
+
     /// Largeur d'un texte, en points de maquette
     pub(crate) fn width(&self, text: &str, ink: Ink) -> f32 {
         self.layout(text, ink, TITLE_FONT, true).size().x / self.s
@@ -251,7 +297,7 @@ impl Pen {
             let e = (ink.edge * self.s).max(1.0);
             write(V2::new(0.0, e * 1.9), self.c(Color32::from_black_alpha(110)));
             for k in 0..8 {
-                write(V2::angled(k as f32 * TAU / 8.0) * e, self.c(NAVY));
+                write(V2::angled(k as f32 * TAU / 8.0) * e, self.c(ink.rim));
             }
         }
         write(V2::ZERO, self.c(ink.color));

@@ -54,7 +54,9 @@ pub(crate) fn track_my_laps(mut net: ResMut<Net>, local: Query<&RaceProgress, Wi
     }
 }
 
-pub(crate) fn net_send(time: Res<Time>, mut net: ResMut<Net>) {
+/// (vraie heure : pendant le chargement, jeu en pause, les autres voitures
+/// doivent déjà arriver)
+pub(crate) fn net_send(time: Res<Time<Real>>, mut net: ResMut<Net>) {
     let net = &mut *net;
     if !net.enabled {
         return;

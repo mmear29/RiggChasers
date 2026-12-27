@@ -27,7 +27,7 @@ use std::sync::Arc;
 pub(crate) const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// À augmenter à chaque changement des messages réseau ou des règles de jeu
 /// partagées : deux versions différentes ne jouent pas ensemble.
-pub(crate) const NET_PROTOCOL: u32 = 21;
+pub(crate) const NET_PROTOCOL: u32 = 22;
 /// Joueurs au plus dans une partie (hôte compris)
 pub(crate) const MAX_PLAYERS: usize = 8;
 /// PNJ au plus dans une partie en réseau (pour l'instant)
@@ -46,6 +46,9 @@ const JOIN_TIMEOUT: Duration = Duration::from_secs(6);
 // (longs : un PC lent peut rester muet plusieurs secondes en chargeant le circuit)
 const HOST_TIMEOUT: Duration = Duration::from_secs(15);
 const PEER_TIMEOUT: Duration = Duration::from_secs(15);
+/// Départ commun : un joueur qui n'est même pas entré dans la partie après ce
+/// délai n'est plus attendu
+const ENTER_TIMEOUT: Duration = Duration::from_secs(15);
 /// Fichier où l'on retient la dernière adresse rejointe
 const NET_FILE: &str = saves!("reseau.json");
 
@@ -65,6 +68,9 @@ pub(crate) struct LobbyPlayer {
     pub(crate) ready: bool,
     /// Il a bien reçu le contenu de l'hôte
     pub(crate) content: bool,
+    /// On l'attend encore : il charge la partie (écran de chargement)
+    #[serde(default)]
+    pub(crate) loading: bool,
 }
 
 /// État du salon, envoyé par l'hôte
@@ -89,6 +95,9 @@ pub(crate) struct LobbyInfo {
     pub(crate) playing: bool,
     /// Numéro de la partie (augmente à chaque lancement)
     pub(crate) epoch: u32,
+    /// Tous les joueurs ont fini de charger cette partie : elle commence
+    #[serde(default)]
+    pub(crate) go: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -112,6 +121,9 @@ struct MeUpdate {
     /// Partie jouée (numéro de lancement), avec nos vies et nos tours
     #[serde(default)]
     epoch: Option<u32>,
+    /// Dernière partie que nous avons fini de charger
+    #[serde(default)]
+    loaded: Option<u32>,
     #[serde(default)]
     lives: u8,
     #[serde(default)]
@@ -167,6 +179,9 @@ struct ClientInfo {
     ready: bool,
     content: bool,
     epoch: Option<u32>,
+    loaded: Option<u32>,
+    /// Il était prêt au départ : la partie l'attend
+    racing: bool,
     lives: u8,
     hp: u8,
     laps: u32,
@@ -210,6 +225,9 @@ pub(crate) struct Lobby {
     /// dernière partie lancée
     pub(crate) skip_epoch: Option<u32>,
     pub(crate) started_epoch: Option<u32>,
+    /// Dernière partie chargée ici, et (hôte) heure du départ
+    loaded: Option<u32>,
+    launched: Option<Instant>,
     timer: f32,
     last_heard: Option<Instant>,
     join_started: Option<Instant>,
@@ -231,7 +249,40 @@ impl Lobby {
         }
     }
 
-    /// Joueur : tout le contenu de l'hôte est arrivé et appliqué
+    /// Notre partie est chargée : on le dit tout de suite aux autres
+    pub(crate) fn set_loaded(&mut self) {
+        if self.loaded != self.started_epoch {
+            self.loaded = self.started_epoch;
+            self.timer = f32::INFINITY;
+        }
+    }
+
+    pub(crate) fn is_loaded(&self) -> bool {
+        self.loaded == self.started_epoch
+    }
+
+    /// Tous les joueurs ont fini de charger : la partie peut commencer
+    pub(crate) fn everyone_loaded(&self) -> bool {
+        self.started_epoch.is_some() && self.info.go == self.started_epoch
+    }
+
+    /// Hôte : ce joueur nous fait-il encore attendre ?
+    fn waits_for(&self, c: &ClientInfo) -> bool {
+        let epoch = Some(self.info.epoch);
+        let absent = c.epoch != epoch && self.launched.is_none_or(|t| t.elapsed() > ENTER_TIMEOUT);
+        self.info.playing && self.info.go != epoch && c.racing && c.loaded != epoch && !absent
+    }
+
+    /// Hôte : donne le départ dès que tout le monde a chargé
+    fn give_start(&mut self) {
+        let epoch = Some(self.info.epoch);
+        if self.info.playing && self.info.go != epoch && self.loaded == epoch && !self.clients.values().any(|c| self.waits_for(c)) {
+            self.info.go = epoch;
+            self.timer = f32::INFINITY;
+            info!("Tous les joueurs ont chargé la partie n°{} : départ", self.info.epoch);
+        }
+    }
+
     /// Hôte : ce que les joueurs de la partie en cours ont signalé depuis la
     /// dernière fois (vies, tours, nouvelles morts)
     pub(crate) fn take_reports(&mut self) -> Vec<ClientReport> {
@@ -356,6 +407,10 @@ pub(crate) fn host_set_content(lobby: &mut Lobby, circuit: &str, mode: &str) {
 pub(crate) fn host_start(lobby: &mut Lobby) {
     lobby.info.playing = true;
     lobby.info.epoch = lobby.info.epoch.wrapping_add(1);
+    lobby.launched = Some(Instant::now());
+    for c in lobby.clients.values_mut() {
+        c.racing = c.ready && c.content;
+    }
 }
 
 /// L'hôte ramène tout le monde au salon
@@ -446,7 +501,7 @@ pub(crate) fn handle_lobby_packet(net: &mut Net, lobby: &mut Lobby, (chat, board
             lobby.notice(&pseudo, true);
             lobby.clients.insert(
                 from,
-                ClientInfo { index, pseudo, car: String::new(), look: default(), team: 0, ready: false, content: false, epoch: None, lives: 0, hp: 0, laps: 0, last_death: 0, new_deaths: Vec::new(), last_say: 0 },
+                ClientInfo { index, pseudo, car: String::new(), look: default(), team: 0, ready: false, content: false, epoch: None, loaded: None, racing: false, lives: 0, hp: 0, laps: 0, last_death: 0, new_deaths: Vec::new(), last_say: 0 },
             );
             net.peers.insert(from, Peer { index, last_seen: Instant::now() });
             net.send(&[TAG_JOIN_OK, index], from);
@@ -462,6 +517,7 @@ pub(crate) fn handle_lobby_packet(net: &mut Net, lobby: &mut Lobby, (chat, board
                 c.content = me.content;
                 c.ready = me.ready && me.content;
                 c.epoch = me.epoch;
+                c.loaded = me.loaded;
                 c.lives = me.lives;
                 c.laps = me.laps;
                 c.hp = me.hp;
@@ -581,7 +637,8 @@ pub(crate) fn handle_lobby_packet(net: &mut Net, lobby: &mut Lobby, (chat, board
 /// Envois réguliers du salon, et délais
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lobby_tick(
-    time: Res<Time>,
+    // (vraie heure : pendant le chargement, le jeu est en pause)
+    time: Res<Time<Real>>,
     mut net: ResMut<Net>,
     mut lobby: ResMut<Lobby>,
     identity: Res<PlayerIdentity>,
@@ -602,6 +659,9 @@ pub(crate) fn lobby_tick(
     for n in std::mem::take(&mut lobby.notices) {
         chat.system(&n);
     }
+    if lobby.role == LobbyRole::Host {
+        lobby.give_start();
+    }
     lobby.timer += time.delta_secs();
     if lobby.timer < 1.0 / LOBBY_HZ {
         return;
@@ -621,11 +681,11 @@ pub(crate) fn lobby_tick(
                     lobby.notice(&c.pseudo, false);
                 }
             }
-            let mut players = vec![LobbyPlayer { index: 0, pseudo: identity.pseudo.clone(), car: lobby.my_car.clone(), look: lobby.my_look.pack(), team: lobby.my_team, ready: true, content: true }];
+            let mut players = vec![LobbyPlayer { index: 0, pseudo: identity.pseudo.clone(), car: lobby.my_car.clone(), look: lobby.my_look.pack(), team: lobby.my_team, ready: true, content: true, loading: lobby.info.playing && lobby.loaded != Some(lobby.info.epoch) }];
             let mut others: Vec<LobbyPlayer> = lobby
                 .clients
                 .values()
-                .map(|c| LobbyPlayer { index: c.index, pseudo: c.pseudo.clone(), car: c.car.clone(), look: c.look, team: c.team, ready: c.ready, content: c.content })
+                .map(|c| LobbyPlayer { index: c.index, pseudo: c.pseudo.clone(), car: c.car.clone(), look: c.look, team: c.team, ready: c.ready, content: c.content, loading: lobby.waits_for(c) })
                 .collect();
             others.sort_by_key(|p| p.index);
             players.extend(others);
@@ -678,6 +738,7 @@ pub(crate) fn lobby_tick(
                 ready: lobby.my_ready,
                 content,
                 epoch: lobby.started_epoch,
+                loaded: lobby.loaded,
                 lives,
                 hp,
                 laps,

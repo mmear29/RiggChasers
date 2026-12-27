@@ -8,11 +8,18 @@ pub(crate) fn keyboard_controls(
     screen: Res<State<AppState>>,
     mut q: Query<(&Seat, &mut VehicleControls)>,
     chat: Res<Chat>,
+    mut touch: ResMut<crate::player::touch::TouchState>,
+    loading: Res<crate::ui::loading::Loading>,
 ) {
+    // (figé jusqu'à « GO !! » : un objet touché trop tôt ne part pas ensuite)
+    if loading.on() {
+        touch.select = None;
+        touch.use_item = false;
+    }
     for (seat, mut c) in &mut q {
         // Dans un menu (paramètres ouverts en pleine partie), ou en train
-        // d'écrire dans le chat, on lâche tout
-        if *screen.get() != AppState::Playing || chat.typing {
+        // d'écrire dans le chat, ou avant le départ, on lâche tout
+        if *screen.get() != AppState::Playing || chat.typing || loading.on() {
             *c = VehicleControls::default();
             continue;
         }
@@ -28,5 +35,13 @@ pub(crate) fn keyboard_controls(
             select: None,
             detach: actions.just(Action::Detach),
         };
+        // (roue des objets de l'écran tactile ; le fléau touché de nouveau :
+        // on lâche la boule)
+        if let Some(kind) = touch.select.take() {
+            c.select = Some(kind);
+            c.use_item |= touch.use_item;
+            c.detach |= touch.use_item && kind == ItemKind::Flail;
+            touch.use_item = false;
+        }
     }
 }

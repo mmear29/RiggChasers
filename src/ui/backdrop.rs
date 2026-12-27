@@ -97,7 +97,8 @@ pub(crate) fn scene_presence(
         // menus sur la photo : voile plus léger que sur la partie en pause
         for mut bg in &mut menus {
             if bg.0.alpha() > 0.0 {
-                bg.0.set_alpha(0.45);
+                // (téléphone debout : l'image est très agrandie, il faut mieux lire)
+                bg.0.set_alpha(if touch_portrait() { 0.68 } else { 0.55 });
             }
         }
         // interface de partie masquée (on garde sa visibilité pour la rendre)

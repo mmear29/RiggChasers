@@ -27,10 +27,11 @@ pub(crate) mod war_sky;
 pub(crate) mod war_flak;
 
 use crate::*;
-use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use kit::*;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -59,6 +60,32 @@ pub(crate) fn theme() -> Theme {
         7 => Theme::War,
         _ => Theme::None,
     }
+}
+
+/// Décors moins coûteux : toujours sur téléphone (même avec la config d'un
+/// hôte sur PC), ou avec le réglage
+pub(crate) fn light_scenery() -> bool {
+    cfg!(target_os = "android") || LIGHT_SCENERY.get()
+}
+
+/// Images demandées par les décors : l'écran de chargement les attend
+static IMAGES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+/// Charge une image pour un décor. Tout décor passe par ici (un test le
+/// vérifie) : l'écran de chargement attend alors l'image sans rien ajouter.
+pub(crate) fn load_image(server: &AssetServer, file: &'static str, settings: impl Fn(&mut ImageLoaderSettings) + Send + Sync + 'static) -> Handle<Image> {
+    if let Ok(mut list) = IMAGES.lock() {
+        if !list.contains(&file) {
+            list.push(file);
+        }
+    }
+    server.load_with_settings(file, settings)
+}
+
+/// Une image de décor est encore en train d'arriver
+pub(crate) fn images_arriving(server: &AssetServer) -> bool {
+    let list = IMAGES.lock().map(|l| l.clone()).unwrap_or_default();
+    list.iter().flat_map(|f| server.get_path_ids(*f)).any(|id| matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Loading)))
 }
 
 pub(crate) fn refresh_theme() -> Theme {
@@ -305,6 +332,9 @@ fn on_loop(lo: Vec2, hi: Vec2, s: f32) -> (Vec2, Vec2) {
 #[derive(Clone)]
 pub(crate) struct SceneryMats {
     pub(crate) lit: Handle<StandardMaterial>,
+    /// Comme `lit`, mais invisible par l'arrière : un toit ou un mur que la
+    /// caméra traverse en descendant du ciel, au départ
+    pub(crate) inside: Handle<StandardMaterial>,
     pub(crate) bright: Handle<StandardMaterial>,
     pub(crate) glow: Handle<StandardMaterial>,
 }
@@ -616,6 +646,7 @@ pub(crate) fn update_scenery(
     let mats = mats.get_or_insert_with(|| {
         let flat = |alpha_mode| StandardMaterial { unlit: true, cull_mode: None, alpha_mode, ..default() };
         SceneryMats {
+            inside: materials.add(StandardMaterial { perceptual_roughness: 0.9, reflectance: 0.15, ..default() }),
             lit: materials.add(StandardMaterial { perceptual_roughness: 0.9, reflectance: 0.15, cull_mode: None, ..default() }),
             bright: materials.add(flat(AlphaMode::Opaque)),
             glow: materials.add(flat(AlphaMode::Add)),
@@ -656,6 +687,21 @@ impl Plugin for SceneryPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Une image chargée autrement que par `load_image` arriverait après la
+    /// fin de l'écran de chargement (les sons, eux, peuvent arriver après)
+    #[test]
+    fn les_images_des_decors_sont_attendues() {
+        for file in std::fs::read_dir("src/world/scenery").unwrap() {
+            let path = file.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                let direct = line.contains("server.load_with_settings(") && !line.trim_start().starts_with("server.load_with_settings(file, settings)");
+                let image = line.contains("server.load(") && [".png\"", ".jpg\"", ".ktx2\""].iter().any(|e| line.contains(e));
+                assert!(!(direct || image) || line.contains("line.contains"), "{}:{} : passer par load_image", path.display(), n + 1);
+            }
+        }
+    }
 
     #[test]
     fn le_tour_du_boulevard_est_continu() {

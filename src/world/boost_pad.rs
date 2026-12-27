@@ -232,6 +232,10 @@ pub(crate) struct BoostPadHalo {
     pad: BoostPadData,
     pub(crate) heat: [f32; HEAT],
     pub(crate) last: Vec<(Entity, f32)>,
+    /// Le voile au repos, et celui qui a la place de grandir : presque
+    /// toujours vide, il ne sert qu'au passage d'une voiture
+    rest: Handle<Mesh>,
+    grown: Handle<Mesh>,
 }
 
 /// Le halo grandit à hauteur des voitures qui prennent le booster dans le bon
@@ -241,7 +245,7 @@ pub(crate) fn flare_boost_pads(
     time: Res<Time>,
     ground: Res<Ground>,
     cars: Query<(Entity, &Transform, Option<&ActiveEffects>, Option<&CarStatus>), Or<(With<DrivenCar>, With<RemoteCar>)>>,
-    mut halos: Query<(&mut BoostPadHalo, &MeshMaterial3d<BoostPadMaterial>)>,
+    mut halos: Query<(&mut BoostPadHalo, &MeshMaterial3d<BoostPadMaterial>, &mut Mesh3d)>,
     mut materials: ResMut<Assets<BoostPadMaterial>>,
 ) {
     if halos.is_empty() {
@@ -255,7 +259,7 @@ pub(crate) fn flare_boost_pads(
         .filter_map(|(e, tf, ..)| Some((e, tf, boost_pad_at(&ground, tf.translation)?)))
         .collect();
     let (reach, decay) = (BOOST_PAD_FLARE_WIDTH.get(), (-dt / BOOST_PAD_FLARE_FADE.get()).exp());
-    for (mut halo, material) in &mut halos {
+    for (mut halo, material, mut mesh) in &mut halos {
         let mut heat = halo.heat.map(|h| if h * decay > 0.004 { h * decay } else { 0.0 });
         let half = halo.pad.size().0 * 0.5;
         let mut now = Vec::new();
@@ -280,6 +284,10 @@ pub(crate) fn flare_boost_pads(
         halo.last = now;
         if heat != halo.heat {
             halo.heat = heat;
+            let wanted = if heat.iter().any(|h| *h > 0.0) { &halo.grown } else { &halo.rest };
+            if mesh.0 != *wanted {
+                mesh.0 = wanted.clone();
+            }
             if let Some(m) = materials.get_mut(&material.0) {
                 m.extension.params.heat = std::array::from_fn(|i| Vec4::from_slice(&heat[i * 4..]));
             }
@@ -411,8 +419,8 @@ impl PadMesh {
 }
 
 /// La plaque et son halo, collés au sol `height` (positions relatives au
-/// centre de la plaque, hauteurs absolues)
-fn pad_meshes(b: &BoostPadData, height: &dyn Fn(Vec2) -> f32) -> (Mesh, Mesh) {
+/// centre de la plaque, hauteurs absolues) ; halo au repos, puis agrandi
+fn pad_meshes(b: &BoostPadData, height: &dyn Fn(Vec2) -> f32) -> (Mesh, [Mesh; 2]) {
     let (l, w) = b.size();
     let pat = Pattern::new(l, w);
     let (ni, nj) = (pat.ni, pat.nj);
@@ -436,6 +444,31 @@ fn pad_meshes(b: &BoostPadData, height: &dyn Fn(Vec2) -> f32) -> (Mesh, Mesh) {
     let (fwd, right) = (Vec3::new(f.x, 0.0, f.y), Vec3::new(r.x, 0.0, r.y));
     const GAP: f32 = 0.05; // joint entre deux cases (en cases)
     let mut plate = PadMesh::default();
+    // le fond, qu'on ne voit que dans les joints : un seul carreau pour
+    // `BLOCK` x `BLOCK` cases là où le sol est plat
+    const BLOCK: i32 = 5;
+    for bj in (0..nj).step_by(BLOCK as usize) {
+        for bi in (0..ni).step_by(BLOCK as usize) {
+            let (ei, ej) = ((bi + BLOCK).min(ni), (bj + BLOCK).min(nj));
+            let (a, b, c, d) = (h(bi, bj), h(ei, bj), h(bi, ej), h(ei, ej));
+            let flat = (bj..=ej).all(|j| {
+                (bi..=ei).all(|i| {
+                    let (s, t) = ((i - bi) as f32 / (ei - bi) as f32, (j - bj) as f32 / (ej - bj) as f32);
+                    (h(i, j) - ((a * (1.0 - s) + b * s) * (1.0 - t) + (c * (1.0 - s) + d * s) * t)).abs() < 0.004
+                })
+            }) && (bj..ej).all(|j| (bi..ei).all(|i| !cut(i, j)));
+            let step = if flat { BLOCK } else { 1 };
+            for j in (bj..ej).step_by(step as usize) {
+                for i in (bi..ei).step_by(step as usize) {
+                    if !flat && cut(i, j) {
+                        continue;
+                    }
+                    let (x0, y0, x1, y1) = (i as f32, j as f32, (i + step).min(ei) as f32, (j + step).min(ej) as f32);
+                    plate.quad([at(x0, y0, LAYERS[0]), at(x1, y0, LAYERS[0]), at(x1, y1, LAYERS[0]), at(x0, y1, LAYERS[0])], Vec3::Y, Vec3::splat(0.003), [0.0, 0.0], [0.0; 4]);
+                }
+            }
+        }
+    }
     for j in 0..nj {
         for i in 0..ni {
             if cut(i, j) {
@@ -446,7 +479,6 @@ fn pad_meshes(b: &BoostPadData, height: &dyn Fn(Vec2) -> f32) -> (Mesh, Mesh) {
             let floor = ring(0.0, LAYERS[0]);
             let n = (floor[1] - floor[3]).cross(floor[2] - floor[0]).normalize_or(Vec3::Y);
             let n = if n.y < 0.0 { -n } else { n };
-            plate.quad(floor, n, Vec3::splat(0.003), [0.0, 0.0], [0.0; 4]);
             let cell = pat.cell(i, j);
             let shade = 0.78 + 0.42 * dice(i, j, 1);
             let (c, uv) = match cell {
@@ -477,26 +509,29 @@ fn pad_meshes(b: &BoostPadData, height: &dyn Fn(Vec2) -> f32) -> (Mesh, Mesh) {
     // halo : un voile de lumière de chaque côté, qui suit la vague et
     // s'estompe vers le haut et aux deux bouts (dans booster.wgsl). Il a la
     // place de grandir au passage d'une voiture
-    let mut halo = PadMesh::default();
-    let tall = BOOST_PAD_HALO_HEIGHT.get() * BOOST_PAD_FLARE_SIZE.get();
-    for (x, out, i) in [(0.15, -right, 0), (ni as f32 - 0.15, right, ni - 1)] {
-        for j in 0..nj {
-            if cut(i, j) {
-                continue;
-            }
-            let (a, e) = (at(x, j as f32, LAYERS[3]), at(x, j as f32 + 1.0, LAYERS[3]));
-            let lean = Vec3::Y * tall + out * tall * 0.15;
-            // (la phase varie sans à-coup : les 4 coins ont la leur)
-            let phase = |j: i32| ((j - pat.first + pat.arm) as f32 - 2.0) / STEP as f32 / WAVE;
-            let first = halo.uv.len();
-            halo.quad([a, e, e + lean, a + lean], out, Vec3::ONE, [0.0, 3.0], [0.0, 0.0, tall, tall]);
-            for (k, jj) in [j, j + 1, j + 1, j].into_iter().enumerate() {
-                halo.uv[first + k][0] = phase(jj);
-                halo.uv1[first + k][1] = jj as f32 * cl - l * 0.5;
+    let halo = |tall: f32| {
+        let mut halo = PadMesh::default();
+        for (x, out, i) in [(0.15, -right, 0), (ni as f32 - 0.15, right, ni - 1)] {
+            for j in 0..nj {
+                if cut(i, j) {
+                    continue;
+                }
+                let (a, e) = (at(x, j as f32, LAYERS[3]), at(x, j as f32 + 1.0, LAYERS[3]));
+                let lean = Vec3::Y * tall + out * tall * 0.15;
+                // (la phase varie sans à-coup : les 4 coins ont la leur)
+                let phase = |j: i32| ((j - pat.first + pat.arm) as f32 - 2.0) / STEP as f32 / WAVE;
+                let first = halo.uv.len();
+                halo.quad([a, e, e + lean, a + lean], out, Vec3::ONE, [0.0, 3.0], [0.0, 0.0, tall, tall]);
+                for (k, jj) in [j, j + 1, j + 1, j].into_iter().enumerate() {
+                    halo.uv[first + k][0] = phase(jj);
+                    halo.uv1[first + k][1] = jj as f32 * cl - l * 0.5;
+                }
             }
         }
-    }
-    (plate.build(), halo.build())
+        halo.build()
+    };
+    let tall = BOOST_PAD_HALO_HEIGHT.get();
+    (plate.build(), [halo(tall), halo(tall * BOOST_PAD_FLARE_SIZE.get().max(1.0))])
 }
 
 /// Un booster dans la scène
@@ -524,6 +559,7 @@ pub(crate) fn spawn_boost_pads(commands: &mut Commands, ground: &Ground, meshes:
     };
     for b in &lay.data.boosters {
         let (m, h) = pad_meshes(b, &height);
+        let [rest, grown] = h.map(|h| meshes.add(g.static_mesh(h)));
         // (chaque halo a sa matière : il s'éclaire à sa façon)
         let mut extension = extension.clone();
         let f = &mut extension.params.flare;
@@ -532,9 +568,9 @@ pub(crate) fn spawn_boost_pads(commands: &mut Commands, ground: &Ground, meshes:
             base: StandardMaterial { alpha_mode: AlphaMode::Add, unlit: true, cull_mode: None, double_sided: true, ..default() },
             extension,
         });
-        for (mesh, mat, is_halo) in [(m, &plate, false), (h, &halo, true)] {
+        for (mesh, mat, is_halo) in [(meshes.add(g.static_mesh(m)), &plate, false), (rest.clone(), &halo, true)] {
             let mut part = commands.spawn((
-                Mesh3d(meshes.add(g.static_mesh(mesh))),
+                Mesh3d(mesh),
                 MeshMaterial3d(mat.clone()),
                 Transform::from_xyz(b.x, 0.0, b.z),
                 NotShadowCaster,
@@ -542,7 +578,7 @@ pub(crate) fn spawn_boost_pads(commands: &mut Commands, ground: &Ground, meshes:
                 CircuitEntity,
             ));
             if is_halo {
-                part.insert(BoostPadHalo { pad: b.clone(), heat: [0.0; HEAT], last: Vec::new() });
+                part.insert(BoostPadHalo { pad: b.clone(), heat: [0.0; HEAT], last: Vec::new(), rest: rest.clone(), grown: grown.clone() });
             }
         }
     }

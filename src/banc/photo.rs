@@ -25,7 +25,7 @@ struct Photo(Option<(Texture, TextureFormat, UVec2, String)>);
 pub(super) fn plug(app: &mut App) {
     let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
     render.init_resource::<Photo>();
-    render.add_systems(Render, swap_window.in_set(RenderSet::ManageViews).after(prepare_windows).before(prepare_view_attachments));
+    render.add_systems(Render, swap_window.in_set(RenderSet::ManageViews).after(prepare_windows).before(prepare_view_attachments).before(crate::config::last_pass::draw_aside));
     render.add_systems(Render, save_photo.in_set(RenderSet::Cleanup));
 }
 

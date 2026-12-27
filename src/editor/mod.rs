@@ -30,8 +30,7 @@ impl Plugin for EditorPlugin {
             .add_systems(Update, editor_ui.run_if(in_state(AppState::Editor)))
             .add_systems(OnEnter(AppState::CarSelect), refresh_circuit_list)
             .add_systems(OnEnter(AppState::LocalLobby), refresh_circuit_list)
-            .add_systems(OnEnter(AppState::ModeSelect), refresh_circuit_list)
-            .add_systems(Update, circuit_picker_ui.run_if(in_state(AppState::CarSelect)));
+            .add_systems(OnEnter(AppState::ModeSelect), refresh_circuit_list);
     }
 }
 
@@ -48,8 +47,6 @@ pub(crate) struct SelectedCircuit {
     pub(crate) list: Vec<(String, String)>,
     /// Mode choisi pour la partie
     pub(crate) mode: String,
-    /// Pseudo en cours de saisie
-    pub(crate) pseudo: String,
 }
 
 impl Default for SelectedCircuit {
@@ -58,7 +55,6 @@ impl Default for SelectedCircuit {
             id: BASE_CIRCUIT_ID.into(),
             list: vec![(BASE_CIRCUIT_ID.into(), "Circuit de base".into())],
             mode: DEFAULT_MODE_ID.into(),
-            pseudo: String::new(),
         }
     }
 }
@@ -800,10 +796,9 @@ fn editor_ui(
     }
 }
 
-fn refresh_circuit_list(mut sel: ResMut<SelectedCircuit>, active: Res<ActiveCircuit>, mode: Res<ActiveModeId>, profile: Res<PlayerIdentity>) {
+fn refresh_circuit_list(mut sel: ResMut<SelectedCircuit>, active: Res<ActiveCircuit>, mode: Res<ActiveModeId>) {
     sel.list = list_circuits();
     sel.mode = mode.id.clone();
-    sel.pseudo = profile.pseudo.clone();
     // le circuit sur lequel on vient de jouer reste choisi
     if sel.list.iter().any(|(id, _)| *id == active.id) {
         sel.id = active.id.clone();
@@ -811,58 +806,4 @@ fn refresh_circuit_list(mut sel: ResMut<SelectedCircuit>, active: Res<ActiveCirc
     if !sel.list.iter().any(|(id, _)| *id == sel.id) {
         sel.id = BASE_CIRCUIT_ID.into();
     }
-}
-
-/// Listes déroulantes du circuit et du mode, et pseudo, en haut de l'écran
-/// de choix de la voiture
-fn circuit_picker_ui(mut contexts: EguiContexts, mut sel: ResMut<SelectedCircuit>, mut profile: ResMut<PlayerIdentity>) {
-    let Some(ctx) = contexts.try_ctx_mut() else { return };
-    let sel = &mut *sel;
-    egui::Area::new(egui::Id::new("circuit_picker"))
-        .anchor(egui::Align2::CENTER_TOP, [0.0, 34.0])
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Circuit :").size(18.0).strong());
-                    let current = sel.list.iter().find(|(id, _)| *id == sel.id).map_or("?".to_string(), |(_, n)| n.clone());
-                    egui::ComboBox::from_id_salt("circuit_combo")
-                        .width(220.0)
-                        .selected_text(egui::RichText::new(current).size(18.0))
-                        .show_ui(ui, |ui| {
-                            for (id, name) in &sel.list {
-                                ui.selectable_value(&mut sel.id, id.clone(), name);
-                            }
-                        });
-                    ui.add_space(12.0);
-                    ui.label(egui::RichText::new("Mode :").size(18.0).strong());
-                    let all = modes();
-                    let current = all.iter().find(|m| m.id == sel.mode).map_or("?".to_string(), |m| m.name.clone());
-                    egui::ComboBox::from_id_salt("mode_combo")
-                        .width(170.0)
-                        .selected_text(egui::RichText::new(current).size(18.0))
-                        .show_ui(ui, |ui| {
-                            for m in all.iter() {
-                                ui.selectable_value(&mut sel.mode, m.id.clone(), &m.name).on_hover_text(&m.description);
-                            }
-                        });
-                    crate::ui::overlay::match_options_ui(ui, &sel.mode);
-                });
-                if let Some(m) = mode_to_play(&sel.mode) {
-                    ui.label(egui::RichText::new(format!("{} — {}", m.description, m.summary())).size(14.0));
-                }
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Pseudo :").size(16.0).strong());
-                    let r = ui.add(egui::TextEdit::singleline(&mut sel.pseudo).desired_width(180.0).char_limit(20));
-                    if r.lost_focus() {
-                        let p = clean_pseudo(&sel.pseudo);
-                        sel.pseudo = p.clone();
-                        if p != profile.pseudo {
-                            profile.pseudo = p;
-                            profile.save();
-                        }
-                    }
-                });
-            });
-        });
 }

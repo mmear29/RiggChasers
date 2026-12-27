@@ -48,6 +48,13 @@ pub(crate) struct GroundSurface {
     source: Option<Handle<Image>>,
 }
 
+impl GroundSurface {
+    /// La texture est arrivée (ou n'arrivera pas)
+    pub(crate) fn loaded(&self) -> bool {
+        self.source.is_none()
+    }
+}
+
 fn sampler() -> ImageSampler {
     ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,

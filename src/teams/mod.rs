@@ -228,7 +228,7 @@ pub(crate) fn run_team_game(
     mut chat: ResMut<Chat>,
     driven: Query<DrivenRow>,
     remote: Query<(&Transform, &RemoteMotion, &CarStatus, &RemoteCar)>,
-    (truck, event): (Query<&Truck>, Res<TruckEvent>),
+    (truck, event, loading): (Query<&Truck>, Res<TruckEvent>, Res<crate::ui::loading::Loading>),
 ) {
     let net = &mut *net;
     let game = &mut *game;
@@ -266,7 +266,9 @@ pub(crate) fn run_team_game(
         game.assign(&[], &bots);
     }
     let dt = time.delta_secs().min(0.05);
-    if dt <= 0.0 {
+    // (pas d'arbitre avant « GO !! » : des voitures reviennent encore sur la
+    // grille, et une manche se jouerait sans elles)
+    if dt <= 0.0 || loading.on() {
         return;
     }
     game.age += dt;

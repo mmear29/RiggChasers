@@ -122,7 +122,7 @@ impl Scoreboard {
 
     /// Nom court d'une voiture
     pub(crate) fn name(&self, slot: u8) -> String {
-        self.rows.get(&slot).map_or_else(|| format!("Voiture {}", slot + 1), |r| r.name.strip_prefix("Bot ").unwrap_or(&r.name).to_string())
+        self.rows.get(&slot).map_or_else(|| format!("Voiture {}", slot as u32 + 1), |r| r.name.strip_prefix("Bot ").unwrap_or(&r.name).to_string())
     }
 
     /// Nom d'un camp : une équipe, ou une voiture

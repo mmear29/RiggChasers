@@ -13,6 +13,7 @@
 //! - G : relief du sol en parallax (world/surface.rs)
 //! - H : fumées en volumes, en images ou en boules (fx/smoke.rs)
 //! - I : décor 3D autour du circuit (world/scenery)
+//! - K : téléphone debout, couleur de la console (ui/touch_hud.rs)
 //! - F : qualité (Basse / Moyenne / Haute) qui règle tout d'un coup, et
 //!   anticrénelage
 
@@ -51,7 +52,15 @@ pub(crate) struct Graphics {
     pub(crate) smoke: SmokeSystem,
     /// I : décor 3D autour du circuit (ville, volcan, lune, grenier, colisée, lagon)
     pub(crate) scenery: bool,
+    /// K : téléphone debout, console grise (sinon à la couleur de la voiture)
+    pub(crate) grey_shell: bool,
+    /// Version des réglages d'office (voir `load`) ; 0 : fichier plus ancien
+    #[serde(default)]
+    version: u8,
 }
+
+/// 1 : décor 3D aussi en qualité basse sur téléphone
+const VERSION: u8 = 1;
 
 /// Niveaux de qualité : chacun règle toutes les options
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -85,7 +94,10 @@ impl Quality {
                 antialiasing: false,
                 parallax: false,
                 smoke: SmokeSystem::Images,
-                scenery: false,
+                // (un téléphone l'affiche à une trentaine d'images par seconde)
+                scenery: cfg!(target_os = "android"),
+                grey_shell: false,
+                version: VERSION,
             },
             Quality::Moyenne => Graphics {
                 fullscreen: true,
@@ -97,8 +109,10 @@ impl Quality {
                 gpu_only_meshes: true,
                 antialiasing: true,
                 parallax: false,
-                smoke: SmokeSystem::Volumes,
+                smoke: if cfg!(target_os = "android") { SmokeSystem::Images } else { SmokeSystem::Volumes },
                 scenery: true,
+                grey_shell: false,
+                version: VERSION,
             },
             Quality::Haute => Graphics {
                 fullscreen: true,
@@ -110,8 +124,10 @@ impl Quality {
                 gpu_only_meshes: true,
                 antialiasing: true,
                 parallax: true,
-                smoke: SmokeSystem::Volumes,
+                smoke: if cfg!(target_os = "android") { SmokeSystem::Images } else { SmokeSystem::Volumes },
                 scenery: true,
+                grey_shell: false,
+                version: VERSION,
             },
         }
     }
@@ -129,9 +145,23 @@ impl Graphics {
     pub(crate) fn quality(&self) -> Option<Quality> {
         Quality::ALL.into_iter().find(|q| {
             let p = q.preset();
-            // (plein écran et synchro ne font pas partie du niveau de qualité)
-            Graphics { fullscreen: self.fullscreen, vsync: self.vsync, ..p } == *self
+            // (plein écran, synchro et console ne font pas partie du niveau de qualité)
+            self.keep(p) == *self
         })
+    }
+
+    /// Ces options, avec le plein écran, la synchro et la console choisis
+    fn keep(&self, p: Graphics) -> Graphics {
+        Graphics { fullscreen: self.fullscreen, vsync: self.vsync, grey_shell: self.grey_shell, version: self.version, ..p }
+    }
+
+    /// Qualité basse : ni reflet de la vitrine, ni faisceaux des autres
+    /// voitures. Un téléphone y reste, même si une option a été changée.
+    pub(crate) fn low(&self) -> bool {
+        match self.quality() {
+            Some(q) => q == Quality::Basse,
+            None => cfg!(target_os = "android"),
+        }
     }
 
     /// Niveau suivant (en gardant le plein écran et la synchro choisis)
@@ -141,7 +171,7 @@ impl Graphics {
             Some(Quality::Moyenne) => Quality::Haute,
             Some(Quality::Haute) | None => Quality::Basse,
         };
-        *self = Graphics { fullscreen: self.fullscreen, vsync: self.vsync, ..next.preset() };
+        *self = self.keep(next.preset());
     }
 
     /// Plein écran sans bordure, sur l'écran où est la fenêtre : on passe à
@@ -156,7 +186,16 @@ impl Graphics {
     }
 
     pub(crate) fn load() -> Self {
-        std::fs::read_to_string(GRAPHICS_FILE).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        let mut g: Graphics = std::fs::read_to_string(GRAPHICS_FILE).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        if !g.smoke.fits() {
+            g.smoke = SmokeSystem::Images;
+        }
+        // (téléphone : le décor était coupé d'office, on le rallume une fois)
+        if g.version < VERSION {
+            g.scenery |= cfg!(target_os = "android");
+            g.version = VERSION;
+        }
+        g
     }
 
     pub(crate) fn save(&self) {
@@ -310,17 +349,19 @@ pub(crate) fn apply_lighting(
     let sky_def = sky_light();
     // (grenier : le jour entre surtout par ses fenêtres, posées avec le décor)
     let indoors = graphics.scenery && sky_def.is_some_and(|s| s.id == "grenier");
-    let (sun_part, ambient_part) = if indoors { (ATTIC_SUN.get(), ATTIC_AMBIENT.get()) } else { (1.0, 1.0) };
+    let soft = indoors && crate::world::scenery::light_scenery();
+    let (sun_part, ambient_part) = if soft { (ATTIC_LIGHT_SUN.get(), ATTIC_LIGHT_AMBIENT.get()) } else if indoors { (ATTIC_SUN.get(), ATTIC_AMBIENT.get()) } else { (1.0, 1.0) };
     let tint = |c: Color, t: Option<[f32; 3]>| {
         let (c, t) = (c.to_srgba(), t.unwrap_or([1.0; 3]));
         Color::srgb(c.red * t[0], c.green * t[1], c.blue * t[2])
     };
     for (mut light, mut tf) in &mut sun {
         light.illuminance = SUN_ILLUMINANCE.get() * sky_def.map_or(1.0, |s| s.sun) * sun_part;
-        light.color = tint(SUN_COLOR.col(), sky_def.map(|s| s.sun_color));
+        light.color = tint(SUN_COLOR.col(), sky_def.map(|s| if soft { [1.0, 0.90, 0.74] } else { s.sun_color }));
         *tf = sun_transform();
     }
-    ambient.color = tint(AMBIENT_COLOR.col(), sky_def.map(|s| s.ambient_color));
+    // (allégé : l'ambiance remplace aussi le jour des fenêtres, presque blanc)
+    ambient.color = tint(AMBIENT_COLOR.col(), sky_def.map(|s| if soft { [1.0, 0.93, 0.86] } else { s.ambient_color }));
     ambient.brightness = AMBIENT_BRIGHTNESS.get() * sky_def.map_or(1.0, |s| s.ambient) * ambient_part;
     sky.0 = SKY_COLOR.col();
 }

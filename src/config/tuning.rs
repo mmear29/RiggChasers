@@ -915,6 +915,23 @@ crate::knobs! {
         "PNJ : envie de faire une passe",
         "Chance, à chaque image, qu'un PNJ bien placé fasse une passe à un équipier.";
 
+    [Gameplay, "Départ de la partie"]
+    START_HOLD: KF = KF::new(3.0), [0.0, 10.0], Live,
+        "Descente de la caméra au départ (s)",
+        "Avant chaque manche, la caméra descend du ciel, d'où l'on voit tout le circuit, jusque derrière la voiture. Tout reste figé pendant ce temps ; ensuite commence le compte à rebours. 0 : pas de descente.";
+    START_SKY: KF = KF::new(1.12), [0.3, 3.0], Live,
+        "Hauteur de la vue du ciel",
+        "1 : le circuit tient juste dans l'image. Plus grand : la caméra part de plus haut.";
+    START_COUNT: KU = KU::new(3), [0.0, 10.0], Live,
+        "Compte à rebours (s)",
+        "Secondes comptées en grand à l'écran avant « GO !! ». Tout reste figé jusqu'au départ. 0 : pas de compte à rebours.";
+    START_GO: KF = KF::new(0.8), [0.0, 3.0], Live,
+        "Durée de « GO !! » (s)",
+        "Temps d'affichage de « GO !! » au départ. On peut déjà rouler. 0 : pas affiché.";
+    START_SIZE: KF = KF::new(1.0), [0.3, 2.0], Live,
+        "Taille du compte à rebours",
+        "Taille des chiffres et de « GO !! ».";
+
     [Gameplay, "Parties en manches"]
     ROUND_PAUSE: KF = KF::new(5.0), [0.5, 20.0], Live,
         "Pause entre deux manches (s)",
@@ -1424,7 +1441,7 @@ crate::knobs! {
     STATION_MIRROR_FAR: KF = KF::new(150.0), [10.0, 1000.0], Live,
         "Reflet : profondeur",
         "Distance (m) jusqu'où le reflet montre le décor. Plus petit : plus rapide.";
-    STATION_MIRROR_HZ: KF = KF::new(60.0), [5.0, 240.0], Live,
+    STATION_MIRROR_HZ: KF = KF::new(30.0), [5.0, 240.0], Live,
         "Reflet : images par seconde",
         "Nombre maximum de reflets dessinés par seconde. Plus petit : plus rapide, mais saccadé.";
     STATION_MIRROR_PIXELS: KF = KF::new(384.0), [64.0, 1024.0], Live,
@@ -1467,6 +1484,9 @@ crate::knobs! {
     SCENERY_LIGHT: KF = KF::new(1.0), [0.0, 5.0], Next,
         "Force des lampes du décor",
         "Multiplie toutes les vraies lumières des décors (lampadaires, lave, balises, ampoules) qui éclairent la piste.";
+    LIGHT_SCENERY: KB = KB::new(false), [0.0, 1.0], Next,
+        "Décors allégés",
+        "Grenier et champ de bataille moins coûteux à dessiner : pas de projecteurs au grenier, immeubles lointains simplifiés et moins de fumées à la guerre. Toujours actif sur téléphone. Change au prochain lancement de partie.";
     CITY_LAMPS: KU = KU::new(26), [0.0, 80.0], Next,
         "Ville : lampadaires de la piste",
         "Nombre de lampadaires au bord de la piste. Ils l'éclairent vraiment : plus il y en a, plus c'est coûteux.";
@@ -1557,6 +1577,12 @@ crate::knobs! {
     ATTIC_AMBIENT: KF = KF::new(0.55), [0.0, 2.0], Live,
         "Grenier : lumière ambiante",
         "Part de la lumière ambiante gardée dans le grenier : plus bas, les coins sont plus sombres. Sans effet si le décor 3D est coupé.";
+    ATTIC_LIGHT_SUN: KF = KF::new(0.75), [0.0, 3.0], Live,
+        "Grenier allégé : soleil direct",
+        "Remplace « Grenier : soleil direct » quand les décors sont allégés (téléphone) : il n'y a plus de projecteurs aux fenêtres.";
+    ATTIC_LIGHT_AMBIENT: KF = KF::new(1.6), [0.0, 5.0], Live,
+        "Grenier allégé : lumière ambiante",
+        "Remplace « Grenier : lumière ambiante » quand les décors sont allégés (téléphone).";
     ATTIC_DUST: KU = KU::new(160), [0.0, 1000.0], Next,
         "Grenier : poussière",
         "Nombre de grains de poussière qui flottent dans la lumière.";
@@ -2260,15 +2286,27 @@ crate::knobs! {
         "Opacité de la fumée au début (elle s'efface jusqu'à disparaître).";
 
     [Graphics, "Commandes tactiles (téléphone)"]
-    TOUCH_SIZE: KF = KF::new(1.0), [0.6, 1.5], Live,
-        "Taille des boutons",
-        "Taille et écart des boutons ronds affichés sur un téléphone. Sans effet sur PC.";
-    TOUCH_OPACITY: KF = KF::new(0.45), [0.05, 1.0], Live,
-        "Opacité des boutons",
-        "0,05 : à peine visibles ; 1 : pleins. Sans effet sur PC.";
+    TOUCH_SIZE: KF = KF::new(1.0), [0.7, 1.15], Live,
+        "Taille des commandes, téléphone couché",
+        "Joystick, gaz, dérapage et frein : ils grandissent depuis leur coin de l'écran. Sans effet téléphone debout, ni sur PC.";
+    TOUCH_OPACITY: KF = KF::new(0.6), [0.05, 1.0], Live,
+        "Opacité des commandes, téléphone couché",
+        "0,05 : à peine visibles ; 1 : pleines. Téléphone debout, la console est toujours pleine. Sans effet sur PC.";
     TOUCH_FPS: KB = KB::new(true), [0.0, 1.0], Live,
         "Afficher les images par seconde",
-        "Petit compteur sous le bouton de pause, pour mesurer la fluidité sur un téléphone. Sans effet sur PC.";
+        "Petit compteur violet en haut de l'image, pour mesurer la fluidité sur un téléphone. Sans effet sur PC.";
+    TOUCH_CAM_HEIGHT: KF = KF::new(5.0), [0.0, 20.0], Live,
+        "Hauteur de la caméra, téléphone couché",
+        "Remplace « Hauteur de la caméra » (m) sur un téléphone tenu couché : un peu plus haute, la piste reste visible entre les pouces.";
+    TOUCH_CAM_BACK: KF = KF::new(9.2), [2.0, 40.0], Live,
+        "Recul de la caméra, téléphone couché",
+        "Remplace « Recul de la caméra » (m) sur un téléphone tenu couché : plus près, car l'écran est petit.";
+    TOUCH_CAM_LOOK: KF = KF::new(1.6), [0.0, 5.0], Live,
+        "Point visé, téléphone couché",
+        "Remplace « Point visé » (m) sur un téléphone tenu couché. Plus haut : la voiture descend dans l'image et on voit plus loin.";
+    TOUCH_CAM_FOV: KF = KF::new(62.0), [20.0, 110.0], Live,
+        "Champ de vision, téléphone couché",
+        "Remplace « Champ de vision » (degrés) sur un téléphone tenu couché.";
 
     [Graphics, "Multijoueur local (écran partagé)"]
     LOCAL_HUD_SCALE: KF = KF::new(1.35), [0.6, 2.0], Live,

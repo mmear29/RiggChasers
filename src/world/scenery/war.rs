@@ -82,16 +82,21 @@ pub(crate) fn update_war_material(mut mats: ResMut<Assets<WarMaterial>>, mut las
 /// La brume de poussière dorée, qui donne sa profondeur à l'image
 pub(crate) fn war_haze(
     mut commands: Commands,
-    cams: Query<(Entity, Has<DistanceFog>), (With<Camera3d>, Without<booth::ThumbCamera>)>,
+    cams: Query<(Entity, Has<DistanceFog>, &GlobalTransform), (With<Camera3d>, Without<booth::ThumbCamera>)>,
+    loading: Res<crate::ui::loading::Loading>,
     (screen, ret, blast): (Res<State<AppState>>, Res<SettingsReturn>, Res<war_sky::SkyBlast>),
-    (mut seen, mut last): (Local<u64>, Local<f32>),
+    (mut seen, mut last, mut high): (Local<u64>, Local<f32>, Local<bool>),
 ) {
     let wanted = theme() == Theme::War && WAR_HAZE.get() > 0.0 && in_match(screen.get(), &ret);
     // (l'explosion géante illumine toute la poussière)
     let flash = blast.flash() * 0.55;
     let fresh = std::mem::replace(&mut *seen, knobs_generation()) != knobs_generation() || (std::mem::replace(&mut *last, flash) - flash).abs() > 0.0005;
     let color = WAR_HAZE_COLOR.col().mix(&Color::srgb(1.0, 0.72, 0.40), flash);
-    for (e, has) in &cams {
+    // (départ : vue du ciel, la brume s'écarte pour montrer le circuit)
+    let descent = loading.descent().is_some();
+    let fresh = fresh || descent || std::mem::replace(&mut *high, descent) != descent;
+    for (e, has, tf) in &cams {
+        let reach = if descent { WAR_HAZE.get().max(tf.translation().y * 8.0) } else { WAR_HAZE.get() };
         if !wanted {
             if has {
                 commands.entity(e).remove::<DistanceFog>();
@@ -102,7 +107,7 @@ pub(crate) fn war_haze(
                 directional_light_color: Color::srgba(1.0, 0.72, 0.38, 0.30),
                 directional_light_exponent: 9.0,
                 // (la même courbe que dans guerre.wgsl)
-                falloff: FogFalloff::ExponentialSquared { density: 1.732 / WAR_HAZE.get() },
+                falloff: FogFalloff::ExponentialSquared { density: 1.732 / reach },
             });
         }
     }
@@ -155,13 +160,22 @@ impl Fires {
         let e = (Mesh3d(mesh), MeshMaterial3d(self.mat.clone()), tf, bevy::pbr::NotShadowCaster, bevy::pbr::NotShadowReceiver, bevy::render::view::NoFrustumCulling);
         w.commands.spawn((e, SceneryEntity, CircuitEntity)).id()
     }
+    /// Un feu ou une fumée fixe : pas dessiné hors de la vue (le shader le
+    /// tourne et le vent le couche, d'où une boîte large)
+    fn put_sheet(&mut self, w: &mut Maker, kind: f32, seed: f32, at: Vec3, wide: f32, high: f32) {
+        let e = self.put(w, sheet(kind, seed, wide, high), at);
+        let lean = if kind > 0.5 { 0.55 } else { 0.10 } * high * WAR_WIND.get().max(1.0);
+        let half = Vec3::new(wide * 0.5 + lean, high * 0.5, wide * 0.5 + lean);
+        let aabb = bevy::render::primitives::Aabb { center: (Vec3::Y * high * 0.5).into(), half_extents: half.into() };
+        w.commands.entity(e).remove::<bevy::render::view::NoFrustumCulling>().insert(aabb);
+    }
     fn fire(&mut self, w: &mut Maker, at: Vec3, wide: f32, high: f32) {
         let seed = (at.x * 0.137 + at.z * 0.311).fract().abs();
-        self.put(w, sheet(0.0, seed, wide, high), at);
+        self.put_sheet(w, 0.0, seed, at, wide, high);
     }
     fn smoke(&mut self, w: &mut Maker, at: Vec3, wide: f32, high: f32) {
         let seed = (at.x * 0.093 + at.z * 0.271).fract().abs();
-        self.put(w, sheet(1.0, seed, wide, high), at);
+        self.put_sheet(w, 1.0, seed, at, wide, high);
     }
 }
 
@@ -240,7 +254,9 @@ pub(super) fn spots(lay: &TrackLayout, count: usize, r: f32, (near, far): (f32, 
 // ───────────────────────────── La ville détruite ─────────────────────────────
 
 /// Immeuble éventré : poteaux, planchers et pans de façade par travées de 3 m
-fn ruin(kit: &mut Kit, s: Spot, (nx, nz): (i32, i32), floors: i32, seed: i32) {
+/// `simple` : au loin sur téléphone, façades sans épaisseur et planchers d'un
+/// seul tenant (dix fois moins de faces, même silhouette)
+fn ruin(kit: &mut Kit, s: Spot, (nx, nz): (i32, i32), floors: i32, seed: i32, simple: bool) {
     const BAY: f32 = 3.0;
     const UP: f32 = 3.1;
     let (hx, hz) = (nx as f32 * BAY * 0.5, nz as f32 * BAY * 0.5);
@@ -261,6 +277,13 @@ fn ruin(kit: &mut Kit, s: Spot, (nx, nz): (i32, i32), floors: i32, seed: i32) {
             let (x, z) = (-hx + i as f32 * BAY, -hz + j as f32 * BAY);
             let h = top(x + BAY * 0.5, z + BAY * 0.5);
             for k in 1..=h {
+                if simple {
+                    // (une seule face : on ne voit pas l'épaisseur)
+                    let q = [(x, z), (x + BAY, z), (x + BAY, z + BAY), (x, z + BAY)].map(|(a, b)| s.p(a, k as f32 * UP, b));
+                    let c = (shade(k, i * 9 + j) * 0.72).extend(1.0);
+                    kit.at(s.at).face(q, Vec3::Y, [c; 4], [[0.0; 2]; 4]);
+                    continue;
+                }
                 kit.cube(s, [x, k as f32 * UP - 0.28, z], [x + BAY, k as f32 * UP, z + BAY], shade(k, i * 9 + j) * 0.72);
             }
             // le dernier étage : ferrailles tordues et gravats
@@ -291,6 +314,20 @@ fn ruin(kit: &mut Kit, s: Spot, (nx, nz): (i32, i32), floors: i32, seed: i32) {
             for k in 0..h {
                 let y = k as f32 * UP;
                 let c = shade(k, i + side * 11);
+                if simple {
+                    let out = t.rot * Vec3::Z * if side % 2 == 0 { -1.0 } else { 1.0 };
+                    let shape = kit.at(s.at);
+                    let mut pane = |lo: [f32; 2], hi: [f32; 2], c: Vec3| {
+                        let q = [(lo[0], lo[1]), (hi[0], lo[1]), (hi[0], hi[1]), (lo[0], hi[1])].map(|(a, b)| t.p(a, b, 0.0));
+                        shape.face(q, out, [c.extend(1.0); 4], [[0.0; 2]; 4]);
+                    };
+                    pane([-1.62, y], [-1.26, y + UP], c * 0.92);
+                    if dice(k * 5 + side, i, seed + 11) <= 0.84 {
+                        pane([-1.26, y], [1.38, y + 0.95], c);
+                        pane([-1.26, y + 2.35], [1.38, y + UP], if dice(k, i + side, seed + 13) > 0.72 { SOOT * 1.3 } else { c });
+                    }
+                    continue;
+                }
                 kit.cube(t, [-1.62, y, -0.17], [-1.26, y + UP - 0.02, 0.17], c * 0.92);
                 // (un pan de mur sur six a disparu)
                 if dice(k * 5 + side, i, seed + 11) > 0.84 {
@@ -955,6 +992,7 @@ pub(crate) fn spawn(w: &mut Maker, fires: Handle<WarMaterial>, materials: &mut A
     let posts = war_flak::places(&lay, WAR_FLAK_GUNS.get(), &mut taken);
     war_flak::spawn(w, &mut kit, &posts, asset_server);
     let sun = sun_transform().translation.xz().normalize_or(Vec2::X);
+    let light = light_scenery();
     for (k, p) in spots(&lay, 12, 8.5, (3.0, 17.0), 340, &mut taken).into_iter().enumerate() {
         let k = k as i32;
         // (soleil rasant : aucun immeuble ne met la piste à l'ombre)
@@ -962,7 +1000,7 @@ pub(crate) fn spawn(w: &mut Maker, fires: Handle<WarMaterial>, materials: &mut A
             continue;
         }
         let n = (2 + (dice(k, 1, 341) * 2.0) as i32, 2 + (dice(k, 2, 341) * 2.0) as i32);
-        ruin(&mut kit, place(p, dice(k, 3, 341) * TAU), n, 1 + (dice(k, 4, 341) * 1.7) as i32, k * 7 + 1);
+        ruin(&mut kit, place(p, dice(k, 3, 341) * TAU), n, 1 + (dice(k, 4, 341) * 1.7) as i32, k * 7 + 1, false);
     }
     for (k, p) in spots(&lay, 54, 12.5, (CITY, 185.0), 342, &mut taken).into_iter().enumerate() {
         let k = k as i32;
@@ -973,13 +1011,15 @@ pub(crate) fn spawn(w: &mut Maker, fires: Handle<WarMaterial>, materials: &mut A
         let sun3 = sun_transform().translation.normalize_or(Vec3::Y);
         let long = tall * 3.1 * sun3.xz().length() / sun3.y.max(0.05);
         let shades = (0..=(long / 4.0) as i32).any(|n| from_track(&lay, p - sun * 4.0 * n as f32) < 8.0);
-        ruin(if shades { &mut towers } else { &mut kit }, place(p, quarter), n, tall as i32, k * 5 + 2);
+        ruin(if shades { &mut towers } else { &mut kit }, place(p, quarter), n, tall as i32, k * 5 + 2, light);
         // un immeuble sur trois brûle
         if k % 3 == 0 {
             let to = (center - p).normalize_or(Vec2::X);
             let at = Vec3::new(p.x + to.x * 7.5, 1.0 + 3.1 * (k % 2) as f32, p.y + to.y * 7.5);
             fires.fire(w, at, 6.0 + 4.0 * dice(k, 7, 343), 8.0 + 5.0 * dice(k, 8, 343));
-            fires.smoke(w, Vec3::new(p.x, 5.0, p.y), 26.0, 58.0 + 30.0 * dice(k, 9, 343));
+            if !light || k % 2 == 0 {
+                fires.smoke(w, Vec3::new(p.x, 5.0, p.y), 26.0, 58.0 + 30.0 * dice(k, 9, 343));
+            }
             kit.aura(at + Vec3::Y * 4.0, 15.0, FLAME, 0.20);
         }
     }
@@ -1084,7 +1124,7 @@ pub(crate) fn spawn(w: &mut Maker, fires: Handle<WarMaterial>, materials: &mut A
     // lumière tremblante des feux sur la piste
     let near = std::mem::take(&mut fires.near);
     for (k, at) in near.into_iter().enumerate() {
-        if k < WAR_LIGHTS.get() {
+        if k < WAR_LIGHTS.get().min(if light { 2 } else { usize::MAX }) {
             let light = PointLight { color: Color::linear_rgb(1.0, 0.36, 0.08), intensity: 0.0, range: 26.0, radius: 0.5, shadows_enabled: false, ..default() };
             w.commands.spawn((light, Transform::from_translation(at + Vec3::Y), Flicker { power: 6.0e5, seed: dice(k as i32, 1, 356) }, SceneryEntity, CircuitEntity));
         }
@@ -1099,7 +1139,7 @@ pub(crate) fn spawn(w: &mut Maker, fires: Handle<WarMaterial>, materials: &mut A
     };
     let ash = [bit(Vec3::new(1.0, 0.36, 0.05), w), bit(Vec3::splat(0.05), w), bit(Vec3::new(1.0, 0.60, 0.14), w)];
     let (lo, hi) = lay.bounds;
-    for k in 0..WAR_ASH.get() as i32 {
+    for k in 0..WAR_ASH.get() as i32 / if light { 3 } else { 1 } {
         let p = lo - 15.0 + (hi - lo + 30.0) * Vec2::new(dice(k, 1, 357), dice(k, 2, 357));
         let mover = Mover::Mote { from: Vec3::new(p.x, 0.0, p.y), rise: 9.0 + 9.0 * dice(k, 3, 357), sway: 4.0, speed: 0.04 + 0.06 * dice(k, 4, 357), seed: dice(k, 5, 357), size: 0.05 + 0.08 * dice(k, 6, 357) };
         w.part(&ash[k as usize % 3], &mats.bright, Transform::from_scale(Vec3::ZERO), Some(mover));

@@ -97,8 +97,8 @@ pub(crate) struct AiPlugin;
 impl Plugin for AiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MatchSetup>()
-            .add_systems(Update, manage_bots.before(GameSet::Input))
-            .add_systems(Update, bot_think.in_set(GameSet::Input).after(keyboard_controls));
+            .add_systems(Update, manage_bots.before(GameSet::Input).run_if(crate::ui::loading::not_held))
+            .add_systems(Update, bot_think.in_set(GameSet::Input).after(keyboard_controls).run_if(crate::ui::loading::started));
     }
 }
 

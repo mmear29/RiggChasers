@@ -255,7 +255,7 @@ fn room(w: &mut Maker, kit: &mut Kit, lo: Vec2, hi: Vec2) -> Walls {
     }
     let mesh = w.meshes.add(m.mesh());
     let mats = w.mats.clone();
-    w.part(&mesh, &mats.lit, Transform::default(), None);
+    w.part(&mesh, &mats.inside, Transform::default(), None);
 
     // ── les ouvertures : elles seules éclairent la pièce ──
     let warm = Vec3::new(1.0, 0.84, 0.58);
@@ -407,7 +407,11 @@ fn daylight(w: &mut Maker, kit: &mut Kit, (c, x, y, n): (Vec3, Vec3, Vec3, Vec3)
         shadows_enabled: false,
         ..default()
     };
-    w.commands.spawn((light, Transform::from_translation(from).looking_at(target, Vec3::Y), SceneryEntity, CircuitEntity));
+    // (quatre lumières qui portent partout : la moitié du temps d'une image sur
+    // téléphone. Allégé, le soleil et l'ambiance les remplacent)
+    if !light_scenery() {
+        w.commands.spawn((light, Transform::from_translation(from).looking_at(target, Vec3::Y), SceneryEntity, CircuitEntity));
+    }
     // (à plat devant la vitre : le mur ou le toit ne le coupe pas)
     kit.glow.halo(c + n * 2.5, x * half.x * 2.1, y * half.y * 2.1, color, 0.14 * force.min(1.5));
     let down = target - c;
@@ -547,7 +551,7 @@ pub(crate) fn spawn(w: &mut Maker) {
     let mut m = Shape::default();
     m.cube(Vec3::splat(-0.5), Vec3::splat(0.5), Vec3::new(0.75, 0.62, 0.40));
     let speck = w.meshes.add(m.mesh());
-    for k in 0..ATTIC_DUST.get() as i32 {
+    for k in 0..ATTIC_DUST.get() as i32 / if light_scenery() { 3 } else { 1 } {
         let p = lo - 10.0 + (hi - lo + 20.0) * Vec2::new(dice(k, 1, 48), dice(k, 2, 48));
         let from = Vec3::new(p.x, 1.0 + 9.0 * dice(k, 3, 48), p.y);
         let mover = Mover::Mote { from, rise: 5.0, sway: 3.0, speed: 0.02 + 0.03 * dice(k, 4, 48), seed: dice(k, 5, 48), size: 0.05 + 0.05 * dice(k, 6, 48) };

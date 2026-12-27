@@ -115,7 +115,7 @@ pub(crate) fn update_car_lights(
         let front = own.front.or(file(def.front_color)).unwrap_or(HEADLIGHT_COLOR.col());
         let rear = own.rear.or(file(def.rear_color)).unwrap_or(TAILLIGHT_COLOR.col());
         // qualité basse : seuls les phares du joueur éclairent vraiment
-        let beams = local || graphics.quality() != Some(Quality::Basse);
+        let beams = local || !graphics.low();
         let l = (lights.on(), front, rear, beams);
         looks.insert(car, l);
         Some(l)

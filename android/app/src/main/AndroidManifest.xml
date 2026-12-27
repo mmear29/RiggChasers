@@ -15,7 +15,7 @@
             android:name="fr.ringracers.MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:screenOrientation="sensorLandscape"
+            android:screenOrientation="sensor"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|layoutDirection|locale|fontScale">
             <meta-data android:name="android.app.lib_name" android:value="ring_racers" />
             <intent-filter>

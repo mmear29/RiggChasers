@@ -16,7 +16,7 @@ mod telephone;
 
 use crate::ai::{Bot, MatchSetup};
 use crate::*;
-use simulation::env_or;
+pub(crate) use simulation::env_or;
 
 /// Dossier des captures
 const SHOTS_DIR: &str = "target/banc/captures";
@@ -76,7 +76,8 @@ fn windowed() {
     .add_systems(Update, bench)
     .add_systems(PostUpdate, (fixed_camera, attached_camera).chain().before(bevy::transform::TransformSystem::TransformPropagate).before(crate::world::station_lights::update_mirror));
     #[cfg(target_os = "android")]
-    app.add_plugins((crate::config::mobile::MobilePlugin, crate::player::touch::TouchPlugin));
+    // (les commandes tactiles viennent déjà avec PlayerPlugin)
+    app.add_plugins(crate::config::mobile::MobilePlugin);
     // BANC_TEMPS=1 : temps de chaque étape d'une image
     if env_or("BANC_TEMPS", 0u8) == 1 {
         telephone::plug_times(&mut app);
@@ -87,6 +88,15 @@ fn windowed() {
     }
     sound(&mut app);
     photo::plug(&mut app);
+    // BANC_UN_PASSAGE=1 : l'image arrive finie à l'écran, comme sur le téléphone
+    #[cfg(not(target_os = "android"))]
+    if env_or("BANC_UN_PASSAGE", 0u8) == 1 {
+        crate::config::last_pass::plug(&mut app);
+    }
+    // BANC_ECRAN=modes : ouvre cet écran au lieu de lancer une partie
+    if std::env::var("BANC_ECRAN").is_ok() && std::env::var("BANC_GARAGE").is_err() {
+        app.add_systems(Update, open_screen);
+    }
     // BANC_RESEAU=hote ou joueur : partie en réseau entre deux jeux de ce PC
     if std::env::var("BANC_RESEAU").is_ok() {
         app.add_systems(Update, reseau::network_match);
@@ -102,9 +112,9 @@ fn windowed() {
     if env_or("BANC_MANETTE", 0u8) == 1 || env_or("BANC_JOUEUR", 0u8) == 1 {
         app.add_plugins(crate::config::playstation::PlayStationPlugin).add_systems(Update, show_pad);
     }
-    // BANC_TACTILE=1 : commandes tactiles du téléphone (BANC_CLICS : des doigts)
-    if env_or("BANC_TACTILE", 0u8) == 1 {
-        app.add_plugins(crate::player::touch::TouchPlugin);
+    // BANC_TOURNE=s : toutes les s secondes, la fenêtre passe de couchée à debout (ou l'inverse), comme un téléphone
+    if std::env::var("BANC_TOURNE").is_ok() {
+        app.add_systems(Update, turn_window);
     }
     // BANC_BOOSTER=1 : passe sur le premier booster du circuit
     if env_or("BANC_BOOSTER", 0u8) == 1 {
@@ -192,6 +202,8 @@ fn bench(
         let mut g = quality.preset();
         g.vsync = false;
         g.parallax = env_or("BANC_PARALLAX", g.parallax as u8) == 1;
+        // BANC_LISSAGE=0 ou 1 : anticrénelage
+        g.antialiasing = env_or("BANC_LISSAGE", g.antialiasing as u8) == 1;
         // BANC_DECOR=0 : sans le décor 3D autour du circuit
         g.scenery = env_or("BANC_DECOR", g.scenery as u8) == 1;
         // BANC_FUMEES : volumes, images ou boules
@@ -211,7 +223,7 @@ fn bench(
             editor.load("", data);
         }
     }
-    if *frame == 5 && ["BANC_EDITEUR", "BANC_GARAGE", "BANC_LOCAL", "BANC_RESEAU"].iter().all(|v| std::env::var(v).is_err()) {
+    if *frame == 5 && ["BANC_EDITEUR", "BANC_GARAGE", "BANC_LOCAL", "BANC_RESEAU", "BANC_ECRAN"].iter().all(|v| std::env::var(v).is_err()) {
         let model = env_or("BANC_VOITURE", 1u8).min(car_count().saturating_sub(1));
         choice.0 = Some(model);
         net.enabled = false;
@@ -322,6 +334,60 @@ fn garage_screen(
     next.set(if env_or("BANC_ECRAN", String::new()) == "voitures" { AppState::CarSelect } else { AppState::Garage });
 }
 
+/// BANC_ECRAN=menu, modes, voitures, garage, classement, rejoindre, salon, fin,
+/// editeur, ou un onglet des paramètres (general, graphismes, audio, controles,
+/// manette, test) ; puis, après « + », une page de choix : « voitures+Mode »
+fn open_screen(
+    mut frame: Local<u32>,
+    mut next: ResMut<NextState<AppState>>,
+    (mut tab, mut pads): (ResMut<SettingsTab>, ResMut<ControlsTab>),
+    mut picker: ResMut<crate::ui::picker::Picker>,
+    (mut net, mut lobby, sel, me): (ResMut<Net>, ResMut<Lobby>, Res<crate::editor::SelectedCircuit>, Res<PlayerIdentity>),
+) {
+    use crate::ui::picker::{open, Pick};
+    *frame += 1;
+    let name = env_or("BANC_ECRAN", String::new());
+    let (screen, page) = name.split_once('+').unwrap_or((&name, ""));
+    if *frame == 40 {
+        let all = [Pick::Circuit, Pick::Mode, Pick::Rounds, Pick::Bots, Pick::Config, Pick::Car, Pick::Team, Pick::Name];
+        if let Some(p) = all.into_iter().find(|p| format!("{p:?}") == page) {
+            open(&mut picker, p, &me);
+        }
+    }
+    // (d'abord le choix du mode : il prépare la liste des circuits)
+    if *frame == 5 {
+        next.set(AppState::ModeSelect);
+    }
+    if *frame != 12 {
+        return;
+    }
+    pads.0 = screen == "manette";
+    *tab = match screen {
+        "graphismes" => SettingsTab::Graphics,
+        "audio" => SettingsTab::Audio,
+        "controles" | "manette" => SettingsTab::Controls,
+        "test" => SettingsTab::Test,
+        _ => SettingsTab::General,
+    };
+    next.set(match screen {
+        "menu" => AppState::MainMenu,
+        "modes" => return,
+        "voitures" => AppState::CarSelect,
+        "garage" => AppState::Garage,
+        "classement" => AppState::Leaderboard,
+        "rejoindre" => AppState::Join,
+        "editeur" => AppState::EditorMenu,
+        "fin" => AppState::GameOver,
+        "salon" => {
+            if let Err(e) = host_create(&mut net, &mut lobby, &sel.id, &sel.mode) {
+                println!("salon : {e}");
+            }
+            AppState::Lobby
+        }
+        _ => AppState::Settings,
+    });
+}
+
 /// BANC_CAMERA="x,y,z,x,y,z" : caméra fixe (position, puis point visé)
 fn fixed_camera(mut cameras: Query<&mut Transform, (With<Camera3d>, With<PlayerView>)>) {
     let Ok(s) = std::env::var("BANC_CAMERA") else { return };
@@ -381,6 +447,18 @@ fn jump_shots(time: Res<Time>, trucks: Query<&Truck>, mut state: Local<Option<(f
         let file = format!("{SHOTS_DIR}/{}_saut{n}.png", env_or("BANC_NOM", "capture".to_string()));
         photo::take(file);
         *n += 1;
+    }
+}
+
+fn turn_window(real: Res<Time<Real>>, windows: Query<Entity, With<bevy::window::PrimaryWindow>>, winit: NonSend<bevy::winit::WinitWindows>, mut turns: Local<u32>) {
+    if real.elapsed_secs() > env_or("BANC_TOURNE", 5.0) * (*turns + 1) as f32 {
+        *turns += 1;
+        // (la vraie fenêtre, pas celle de Bevy : il l'apprend ensuite, comme sur un téléphone)
+        for w in windows.iter().filter_map(|e| winit.get_window(e)) {
+            let mut size = w.inner_size();
+            std::mem::swap(&mut size.width, &mut size.height);
+            let _ = w.request_inner_size(size);
+        }
     }
 }
 

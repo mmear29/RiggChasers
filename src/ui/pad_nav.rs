@@ -38,7 +38,8 @@ pub(crate) fn pad_menu_navigation(
             }
         }
     }
-    if controls.device != InputDevice::Gamepad || !menu_screen(*screen.get()) || rebinding.busy() {
+    // (téléphone : on touche les boutons, pas de cadre à promener)
+    if touch_on() || controls.device != InputDevice::Gamepad || !menu_screen(*screen.get()) || rebinding.busy() {
         return;
     }
     let list: Vec<(Entity, Vec2)> = buttons
@@ -106,7 +107,7 @@ pub(crate) fn pad_focus_highlight(
     mut last: Local<Option<Entity>>,
     mut buttons: Query<(&Interaction, &mut BackgroundColor, &mut BorderColor), With<Button>>,
 ) {
-    let now = if controls.device == InputDevice::Gamepad { focus.entity } else { None };
+    let now = if controls.device == InputDevice::Gamepad && !touch_on() { focus.entity } else { None };
     if *last != now {
         if let Some(old) = *last {
             if let Ok((i, mut bg, mut border)) = buttons.get_mut(old) {

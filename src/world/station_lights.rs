@@ -277,6 +277,24 @@ fn glow_meshes(model: &Mesh) -> (Mesh, Mesh) {
     (lit.mesh(), halo.mesh())
 }
 
+/// Taches de lumière au sol, sous les tubes et devant la vitrine : en qualité
+/// basse, elles remplacent les lampes, que chaque point du sol autour de la
+/// station devait calculer (20 ms par image sur un téléphone)
+fn pool_mesh() -> Mesh {
+    let mut q = Quads::default();
+    let edge = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
+    for (x, z) in NEONS {
+        q.quad(Vec3::new(x, 0.23, z), Vec3::Z * 2.6, Vec3::X * 3.4, [0.5, 7.0], edge);
+    }
+    let gx = (GLASS_X.0 + GLASS_X.1) * 0.5;
+    q.quad(Vec3::new(gx, 0.235, GLASS_Z + 1.9), Vec3::Z * 1.9, Vec3::X * 3.0, [0.5, 8.0], edge);
+    q.mesh()
+}
+
+/// Les taches de lumière d'une station (qualité basse)
+#[derive(Component)]
+pub(crate) struct StationPools;
+
 /// Centre des tubes du plafond : un au-dessus de chaque place
 const NEONS: [(f32, f32); 4] = [(-3.5, 2.25), (3.5, 2.25), (-3.5, -2.25), (3.5, -2.25)];
 
@@ -334,7 +352,7 @@ pub(crate) fn light_stations(
     let Some(mut images) = images else { return };
     let model = model.get_or_insert_with(|| asset_server.load(GltfAssetLabel::Primitive { mesh: 0, primitive: 0 }.from_asset(STATION_MODEL)));
     let Some((lit, halo)) = meshes.get(&*model).map(glow_meshes) else { return };
-    let (lit, halo, glass) = (meshes.add(lit), meshes.add(halo), meshes.add(glass_mesh()));
+    let (lit, halo, glass, pools) = (meshes.add(lit), meshes.add(halo), meshes.add(glass_mesh()), meshes.add(pool_mesh()));
     let extension = GlowExt { params: glow_params() };
     let flat = |alpha_mode| StandardMaterial { unlit: true, alpha_mode, ..default() };
     let lit_mat = glows.add(GlowMaterial { base: flat(AlphaMode::Opaque), extension: extension.clone() });
@@ -346,6 +364,7 @@ pub(crate) fn light_stations(
         commands.entity(station).insert(StationLit).with_children(|p| {
             p.spawn((Mesh3d(lit.clone()), MeshMaterial3d(lit_mat.clone()), NotShadowCaster));
             p.spawn((Mesh3d(halo.clone()), MeshMaterial3d(halo_mat.clone()), NotShadowCaster, NotShadowReceiver));
+            p.spawn((Mesh3d(pools.clone()), MeshMaterial3d(halo_mat.clone()), NotShadowCaster, NotShadowReceiver, Visibility::Hidden, StationPools));
             p.spawn((Mesh3d(glass.clone()), MeshMaterial3d(glass_mat), NotShadowCaster, RenderLayers::layer(GLASS_LAYER), StationGlass));
             let point = |kind, x, y, z, range| {
                 (PointLight { intensity: 0.0, range, radius: 0.1, shadows_enabled: false, ..default() }, Transform::from_xyz(x, y, z), StationLamp(kind))
@@ -381,7 +400,8 @@ pub(crate) fn update_station_lamps(
     time: Res<Time<Real>>,
     graphics: Res<Graphics>,
     cam: Query<&GlobalTransform, (With<Camera3d>, With<PlayerView>, Without<MirrorCamera>)>,
-    mut lamps: Query<(&StationLamp, &GlobalTransform, &mut Visibility, Option<&mut PointLight>, Option<&mut SpotLight>)>,
+    mut lamps: Query<(&StationLamp, &GlobalTransform, &mut Visibility, Option<&mut PointLight>, Option<&mut SpotLight>), Without<StationPools>>,
+    mut pools: Query<&mut Visibility, With<StationPools>>,
     (mut glows, mut last): (ResMut<Assets<GlowMaterial>>, Local<Option<GlowParams>>),
 ) {
     let params = glow_params();
@@ -391,7 +411,10 @@ pub(crate) fn update_station_lamps(
         }
     }
     let eyes: Vec<Vec3> = cam.iter().map(|t| t.translation()).collect();
-    let low = graphics.quality() == Some(Quality::Basse);
+    let low = graphics.low();
+    for mut v in &mut pools {
+        v.set_if_neq(if low { Visibility::Inherited } else { Visibility::Hidden });
+    }
     let t = time.elapsed_secs() * STATION_TWINKLE_SPEED.get();
     for (lamp, at, mut vis, point, spot) in &mut lamps {
         let pos = at.translation();
@@ -407,8 +430,8 @@ pub(crate) fn update_station_lamps(
             LampKind::Neon => (STATION_NEON_POWER.get(), STATION_NEON_COLOR.col()),
             LampKind::Window => (STATION_WINDOW_POWER.get(), STATION_WINDOW_COLOR.col()),
         };
-        // qualité basse : seulement les néons et la vitrine
-        let on = power > 0.0 && eyes.iter().any(|e| pos.distance(*e) < STATION_LIGHT_DISTANCE.get()) && (!low || matches!(lamp.0, LampKind::Neon | LampKind::Window));
+        // (qualité basse : aucune, voir `pool_mesh`)
+        let on = power > 0.0 && !low && eyes.iter().any(|e| pos.distance(*e) < STATION_LIGHT_DISTANCE.get());
         vis.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
         // (réglage en millions de lumens, comme les phares)
         if let Some(mut l) = point {
@@ -486,7 +509,7 @@ pub(crate) fn update_mirror(
         commands.spawn((Camera3d::default(), Camera { is_active: false, order: -1, ..default() }, RenderLayers::layer(0), MirrorCamera));
         return;
     };
-    let wanted = main.iter().any(|m| m.1.is_active) && STATION_MIRROR.get() > 0.0 && graphics.quality() != Some(Quality::Basse);
+    let wanted = main.iter().any(|m| m.1.is_active) && STATION_MIRROR.get() > 0.0 && !graphics.low();
     let best = glasses
         .iter()
         .filter(|(.., seen)| wanted && seen.get())

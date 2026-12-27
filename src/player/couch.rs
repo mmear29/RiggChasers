@@ -264,7 +264,15 @@ pub(crate) fn manage_views(
     let on = in_match(screen.get(), &ret) || *screen.get() == AppState::LocalLobby;
     let views = if on { play.views() } else { 1 };
     let size = window.get_single().map_or(UVec2::ZERO, |w| w.physical_size());
+    // (téléphone debout : l'image du jeu est dans l'écran de la console)
+    let factor = window.get_single().map_or(1.0, |w| w.scale_factor());
+    let console = touch_portrait() && *screen.get() == AppState::Playing && !play.on() && size.min_element() >= 16;
     let place = |n: usize| {
+        if console {
+            let r = TouchLayout::new(size.as_vec2() / factor).picture();
+            let (a, b) = ((r.min * factor).round().as_uvec2(), (r.max * factor).round().as_uvec2());
+            return Some(Viewport { physical_position: a, physical_size: b.min(size) - a, depth: 0.0..1.0 });
+        }
         if views == 1 || size.min_element() < 16 {
             return None;
         }
@@ -294,7 +302,9 @@ pub(crate) fn manage_views(
         }
     }
     for (n, _) in there.iter().enumerate().filter(|(n, t)| *n < views && *n > 0 && !**t) {
-        commands.spawn((Camera3d::default(), Camera { order: n as isize, viewport: place(n), ..default() }, PlayerView(n as u8), from));
+        // (seule la première caméra efface l'image : sans anticrénelage, une
+        // autre effacerait aussi la part des joueurs d'avant)
+        commands.spawn((Camera3d::default(), Camera { order: n as isize, viewport: place(n), clear_color: ClearColorConfig::None, ..default() }, PlayerView(n as u8), from));
     }
 }
 

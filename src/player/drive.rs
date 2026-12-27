@@ -183,7 +183,7 @@ fn drive_one(
         inv.flail = 0;
         inv.selected = ItemKind::Booster;
         *effects = ActiveEffects::default();
-        race.zone = Zone::Pickup;
+        race.zone = zone_at_point(Vec2::new(pos.x, pos.z));
         trail.timer = 0.0;
         *health = Health::default();
         *lives = Lives::default();

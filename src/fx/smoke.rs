@@ -36,8 +36,13 @@ impl SmokeSystem {
         match self {
             SmokeSystem::Volumes => SmokeSystem::Images,
             SmokeSystem::Images => SmokeSystem::Boules,
+            SmokeSystem::Boules if cfg!(target_os = "android") => SmokeSystem::Images,
             SmokeSystem::Boules => SmokeSystem::Volumes,
         }
+    }
+    /// Pas de volumes sur un téléphone : 12 images/s au lieu de 55 (mesuré)
+    pub(crate) fn fits(self) -> bool {
+        self != SmokeSystem::Volumes || !cfg!(target_os = "android")
     }
 }
 

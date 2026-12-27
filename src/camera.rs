@@ -20,10 +20,16 @@ pub(crate) struct CameraOrbit {
 #[derive(Resource, Default)]
 pub(crate) struct CameraOrbits([CameraOrbit; MAX_SEATS]);
 
+/// Hauteur et recul de la caméra (téléphone couché : les siens, pour que les
+/// pouces et les boutons ne cachent pas l'action)
+fn seat_back() -> (f32, f32) {
+    if touch_landscape() { (TOUCH_CAM_HEIGHT.get(), TOUCH_CAM_BACK.get()) } else { (CAM_HEIGHT.get(), CAM_BACK.get()) }
+}
+
 impl CameraOrbit {
     /// Hauteur de vue (rad au-dessus de l'horizon) et distance à la voiture
     fn view(&self) -> (f32, f32) {
-        let (h, b) = (CAM_HEIGHT.get(), CAM_BACK.get());
+        let (h, b) = seat_back();
         ((h.atan2(b) + self.pitch).clamp(-0.15, 1.45), (h * h + b * b).sqrt().max(0.5))
     }
 }
@@ -37,7 +43,9 @@ pub(crate) fn camera_orbit_input(
     mut motion: EventReader<MouseMotion>,
     mut orbits: ResMut<CameraOrbits>,
     mut window: Query<&mut Window, With<PrimaryWindow>>,
+    mut touch: ResMut<TouchState>,
 ) {
+    let finger = std::mem::take(&mut touch.orbit);
     let delta: Vec2 = motion.read().map(|m| m.delta).sum();
     let playing = *screen.get() == AppState::Playing;
     // le joueur à la souris (seul, ou parmi les joueurs locaux)
@@ -57,7 +65,7 @@ pub(crate) fn camera_orbit_input(
     if !playing {
         return;
     }
-    let base = CAM_HEIGHT.get().atan2(CAM_BACK.get());
+    let base = seat_back().0.atan2(seat_back().1);
     for (n, orbit) in orbits.0.iter_mut().enumerate().take(play.seats.len().max(1)) {
         let actions = play.actions(&usual, n as u8);
         if actions.just(Action::CameraReset) {
@@ -70,11 +78,37 @@ pub(crate) fn camera_orbit_input(
             orbit.yaw -= actions.camera.x * k;
             orbit.pitch = (base + orbit.pitch - actions.camera.y * k * 0.6).clamp(-0.15, 1.45) - base;
         }
-        if dragging && mouse_seat == Some(n) {
+        let delta = if n == 0 && finger != Vec2::ZERO { finger } else { delta };
+        if (dragging && mouse_seat == Some(n)) || (n == 0 && finger != Vec2::ZERO) {
             orbit.yaw -= delta.x * CAMERA_ORBIT_SENSITIVITY.get();
             orbit.pitch = (base + orbit.pitch + delta.y * CAMERA_ORBIT_SENSITIVITY.get()).clamp(-0.15, 1.45) - base;
         }
     }
+}
+
+/// Départ : la caméra descend du ciel (`t` = 0, tout le circuit vu d'en haut)
+/// jusqu'à sa place `end` (`t` = 1), d'où elle regarde le point `seen`
+fn from_the_sky(t: f32, end: Transform, seen: Vec3, (lo, hi): (Vec2, Vec2), fov: f32, aspect: f32) -> Transform {
+    // départ et arrivée en douceur (vitesse et accélération nulles aux bouts)
+    let s = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    // à la verticale, le haut de l'image dans le sens de la voiture : la
+    // caméra n'a plus qu'à se redresser, sans tourner
+    let (yaw, _, _) = end.rotation.to_euler(EulerRot::YXZ);
+    let above = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-FRAC_PI_2);
+    // assez haut pour que tout le circuit tienne dans l'image
+    let half = (hi - lo) * 0.5;
+    let (sin, cos) = (yaw.sin().abs(), yaw.cos().abs());
+    let (wide, high) = (half.x * cos + half.y * sin, half.x * sin + half.y * cos);
+    let near = end.translation.distance(seen).max(0.5);
+    let far = ((wide / aspect).max(high) / (fov * 0.5).tan() * START_SKY.get()).max(near);
+    // la distance baisse d'une même part à chaque instant (vitesse régulière à
+    // l'œil), et le point visé glisse d'autant du circuit vers la voiture
+    let distance = far * (near / far).powf(s);
+    let left = (distance - near) / (far - near).max(0.001);
+    let middle = (lo + hi) * 0.5;
+    let aim = seen.lerp(Vec3::new(middle.x, seen.y, middle.y), left);
+    let rotation = above.slerp(end.rotation, s);
+    Transform { translation: aim + rotation * Vec3::Z * distance, rotation, scale: end.scale }
 }
 
 pub(crate) fn camera_follow(
@@ -83,9 +117,11 @@ pub(crate) fn camera_follow(
     ground: Res<Ground>,
     cars: Query<&Transform, (Or<(With<DrivenCar>, With<RemoteCar>)>, Without<Camera3d>)>,
     truck: Query<&Transform, (With<Truck>, Without<Camera3d>)>,
-    mut cams: Query<(&PlayerView, &mut Transform), With<Camera3d>>,
+    mut cams: Query<(&PlayerView, &mut Transform, &Camera, &Projection), With<Camera3d>>,
+    loading: Res<crate::ui::loading::Loading>,
 ) {
-    for (view, mut cam) in &mut cams {
+    let descent = loading.descent();
+    for (view, mut cam, lens, projection) in &mut cams {
         let n = view.0 as usize % MAX_SEATS;
         let (target, offset, look, aside) = match views.0[n] {
             Watch::Nothing => continue,
@@ -97,7 +133,7 @@ pub(crate) fn camera_follow(
                 let yaw = if f.x.abs() + f.z.abs() > 0.05 { (-f.x).atan2(-f.z) } else { 0.0 };
                 let (pitch, distance) = orbits.0[n].view();
                 let (sp, cp) = pitch.sin_cos();
-                (car.translation, Quat::from_rotation_y(yaw + orbits.0[n].yaw) * Vec3::new(0.0, sp, cp) * distance, CAM_LOOK_HEIGHT.get(), 0.0)
+                (car.translation, Quat::from_rotation_y(yaw + orbits.0[n].yaw) * Vec3::new(0.0, sp, cp) * distance, if touch_landscape() { TOUCH_CAM_LOOK.get() } else { CAM_LOOK_HEIGHT.get() }, 0.0)
             }
             // le camion : on tourne lentement autour
             Watch::Truck => {
@@ -124,11 +160,17 @@ pub(crate) fn camera_follow(
         // jamais sous le sol
         let floor = ground_height_at(&ground, eye.x, eye.z) + CAM_FLOOR.get();
         eye.y = eye.y.max(floor);
-        let k = 1.0 - (-CAM_FOLLOW.get() * time.delta_secs()).exp();
+        // (avant le départ, elle est tout de suite à sa place)
+        let k = if descent.is_some() { 1.0 } else { 1.0 - (-CAM_FOLLOW.get() * time.delta_secs()).exp() };
         cam.translation = cam.translation.lerp(eye, k);
         // (le camion se range à gauche de l'image : la carte est à droite)
         let side = (target - cam.translation).cross(Vec3::Y).normalize_or_zero() * aside;
-        cam.look_at(target + Vec3::Y * look + side, Vec3::Y);
+        let seen = target + Vec3::Y * look + side;
+        cam.look_at(seen, Vec3::Y);
+        if let (Some(t), Projection::Perspective(p)) = (descent.filter(|t| *t < 1.0), projection) {
+            let aspect = lens.logical_viewport_size().map_or(1.0, |s| s.x / s.y.max(1.0));
+            *cam = from_the_sky(t, *cam, seen, lay.bounds, p.fov, aspect);
+        }
     }
 }
 
@@ -188,7 +230,8 @@ pub(crate) fn boost_fx(
             // sinon tout paraît petit et étiré sur les bords)
             let wide = cam.logical_viewport_size().map_or(1.0, |s| s.x / s.y.max(1.0));
             let limit = 2.0 * ((LOCAL_FOV_MAX.get().to_radians() * 0.5).tan() / wide).atan();
-            let target = CAM_FOV.get().to_radians().min(limit) + extra;
+            let fov = if touch_landscape() { TOUCH_CAM_FOV.get() } else { CAM_FOV.get() };
+            let target = fov.to_radians().min(limit) + extra;
             let k = 1.0 - (-CAM_FOV_SMOOTH.get() * real.delta_secs()).exp();
             p.fov += (target - p.fov) * k;
         }
@@ -241,5 +284,35 @@ impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CameraOrbits>()
             .add_systems(Update, (camera_orbit_input, camera_follow, boost_fx).chain().in_set(GameSet::Camera));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Du ciel, tout le circuit est dans l'image ; à la fin, la caméra est
+    /// exactement à sa place, et le chemin ne fait aucun saut
+    #[test]
+    fn la_descente_va_du_ciel_a_la_voiture() {
+        let bounds = (Vec2::new(-90.0, -40.0), Vec2::new(120.0, 70.0));
+        let seen = Vec3::new(100.0, 1.5, 20.0);
+        let end = Transform::from_xyz(105.0, 5.0, 28.0).looking_at(seen, Vec3::Y);
+        for (fov, aspect) in [(0.9_f32, 16.0 / 9.0), (0.9, 1.0), (0.6, 3.5)] {
+            let at = |t: f32| from_the_sky(t, end, seen, bounds, fov, aspect);
+            for corner in [Vec2::new(-90.0, -40.0), Vec2::new(120.0, -40.0), Vec2::new(-90.0, 70.0), Vec2::new(120.0, 70.0)] {
+                let p = at(0.0).compute_matrix().inverse().transform_point3(Vec3::new(corner.x, 0.0, corner.y));
+                let half = (fov * 0.5).tan();
+                assert!(p.z < 0.0 && p.y.abs() <= -p.z * half && p.x.abs() <= -p.z * half * aspect);
+            }
+            assert!(at(1.0).translation.distance(end.translation) < 0.01 && at(1.0).rotation.angle_between(end.rotation) < 0.01);
+            let top = at(0.0).translation.y;
+            let mut last = at(0.0);
+            for k in 1..=180 {
+                let now = at(k as f32 / 180.0);
+                assert!(now.translation.distance(last.translation) < top * 0.05 && now.translation.y > 0.5);
+                last = now;
+            }
+        }
     }
 }

@@ -92,7 +92,7 @@ pub(crate) struct SkyLavaCube;
 /// servir ; None tant qu'elle charge
 pub(super) fn sky_chart(asset_server: &AssetServer, images: &mut Assets<Image>, chart: &mut Option<Handle<Image>>, file: &'static str) -> Option<Handle<Image>> {
     let handle = chart.get_or_insert_with(|| {
-        asset_server.load_with_settings(file, |s: &mut bevy::image::ImageLoaderSettings| {
+        load_image(asset_server, file, |s| {
             s.is_srgb = false;
             s.sampler = ImageSampler::nearest();
         })

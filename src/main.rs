@@ -108,6 +108,7 @@ pub(crate) use player::input::*;
 pub(crate) use player::inventory::*;
 pub(crate) use player::local::*;
 pub(crate) use player::race::*;
+pub(crate) use player::touch::*;
 pub(crate) use vehicle::visuals::*;
 pub(crate) use vehicle::controls::*;
 pub(crate) use vehicle::damage::*;
@@ -235,6 +236,6 @@ fn run_game() {
         // éditeur de circuit (interface egui) et objets .obj importés
         .add_plugins((bevy_egui::EguiPlugin, bevy_obj::ObjPlugin, editor::EditorPlugin));
     #[cfg(target_os = "android")]
-    app.add_plugins((config::mobile::MobilePlugin, player::touch::TouchPlugin));
+    app.add_plugins(config::mobile::MobilePlugin);
     app.run();
 }

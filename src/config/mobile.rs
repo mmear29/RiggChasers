@@ -1,18 +1,16 @@
-//! Le jeu sur un téléphone Android : fichiers, taille d'image, son en veille.
+//! Le jeu sur un téléphone Android : fichiers, son en veille
+//! (commandes et taille d'image : player/touch.rs).
 //! Rien ici ne change le jeu lui-même. L'app est dans `android/`, elle lance
 //! le même code que sur PC (`outils/exporter_android.py`).
 
 use crate::*;
-use bevy::window::{AppLifecycle, PrimaryWindow};
+use bevy::window::AppLifecycle;
 use std::path::Path;
 
 /// Les petits fichiers du jeu (voitures, modes, circuits, configs), en un seul
 /// morceau écrit par `outils/exporter_android.py` : chemin -> texte, ou rien
 /// pour un modèle ou une image (Bevy les lit directement dans l'app)
 const BUNDLE: &std::ffi::CStr = c"contenu.json";
-
-/// Hauteur de l'écran pour les menus et le HUD : ils tiennent en 1280 x 720
-const VIEW_HEIGHT: f32 = 720.0;
 
 /// Prépare le dossier du jeu sur le téléphone, avant tout le reste. Une app
 /// Android n'a pas de vrai dossier `assets/` : on y recopie les fichiers que
@@ -60,18 +58,8 @@ pub(crate) struct MobilePlugin;
 
 impl Plugin for MobilePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(First, fit_screen).add_systems(Update, sleep_sounds);
-    }
-}
-
-/// L'écran d'un téléphone a beaucoup de points, très petits : on compte comme
-/// s'il en avait 720 en hauteur, pour que textes et boutons aient la bonne taille
-fn fit_screen(mut windows: Query<&mut Window, With<PrimaryWindow>>) {
-    for mut w in &mut windows {
-        let scale = w.resolution.physical_height() as f32 / VIEW_HEIGHT;
-        if scale > 0.1 && w.resolution.scale_factor_override() != Some(scale) {
-            w.resolution.set_scale_factor_override(Some(scale));
-        }
+        app.add_systems(Update, sleep_sounds);
+        super::last_pass::plug(app);
     }
 }
 

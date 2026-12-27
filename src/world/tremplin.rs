@@ -333,6 +333,18 @@ struct VoxelMesh {
 
 impl VoxelMesh {
     fn add(&mut self, cells: &Cells, o: Vec3, x: Vec3, y: Vec3, z: Vec3) {
+        // le dessous, dans l'ombre : un seul carreau, de la couleur moyenne, pour
+        // `BLOCK` x `BLOCK` cases
+        const BLOCK: i32 = 4;
+        let block = |i: i32, j: i32, k: i32| (i.div_euclid(BLOCK) * BLOCK, j, k.div_euclid(BLOCK) * BLOCK);
+        let mut below: HashMap<(i32, i32, i32), (i32, Rgb)> = HashMap::new();
+        if y.y > 0.0 {
+            for (&(i, j, k), c) in cells.iter().filter(|(c, _)| !cells.contains_key(&(c.0, c.1 - 1, c.2))) {
+                let b = below.entry(block(i, j, k)).or_insert((0, Vec3::ZERO));
+                *b = (b.0 + 1, b.1 + *c);
+            }
+            below.retain(|_, b| b.0 == BLOCK * BLOCK);
+        }
         // (ordre fixe : le même modèle à chaque construction)
         let mut keys: Vec<_> = cells.keys().copied().collect();
         keys.sort_unstable();
@@ -347,7 +359,12 @@ impl VoxelMesh {
                     if cells.contains_key(&(n[0], n[1], n[2])) {
                         continue;
                     }
-                    let (e, f, g) = (axes[a], axes[(a + 1) % 3], axes[(a + 2) % 3]);
+                    let grouped = (a == 1 && !up).then(|| below.get(&block(i, j, k))).flatten();
+                    if grouped.is_some() && block(i, j, k) != (i, j, k) {
+                        continue;
+                    }
+                    let (c, wide) = grouped.map_or((c, 1.0), |b| (b.1 / b.0 as f32, BLOCK as f32));
+                    let (e, f, g) = (axes[a], axes[(a + 1) % 3] * wide, axes[(a + 2) % 3] * wide);
                     let start = if up { corner + e } else { corner };
                     let normal = if up { e } else { -e }.normalize();
                     let quad = if up { [start, start + f, start + f + g, start + g] } else { [start, start + g, start + g + f, start + f] };

@@ -4,8 +4,11 @@
 //! marche aussi sur PC.
 //!
 //! Cas : tout (rien de retiré), ciel, lumieres, sol, objets (tout sauf le
-//! sol), vide (aucun modèle).
+//! sol), vide (aucun modèle), station (toute), modele (son modèle seul), halos,
+//! boosters, tremplins, decor ; lampes (celles de la station, retirées pour de bon : à
+//! mettre en dernier ; direct : sans l'image à part de `last_pass.rs`).
 
+use crate::world::station_lights::{GlowMaterial, StationLamp};
 use crate::world::surface::GroundMaterial;
 use crate::*;
 use bevy::core_pipeline::Skybox;
@@ -32,6 +35,8 @@ pub(super) fn trials(
     meshes: Query<(Entity, Has<MeshMaterial3d<GroundMaterial>>), With<Mesh3d>>,
     mut visible: Query<&mut Visibility>,
     unculled: Query<(), With<NoFrustumCulling>>,
+    (stations, lamps, glows): (Query<Entity, With<StationEntity>>, Query<Entity, With<StationLamp>>, Query<Entity, With<MeshMaterial3d<GlowMaterial>>>),
+    (pads, jumps, scenery, parents): (Query<Entity, With<BoostPadEntity>>, Query<Entity, With<TremplinEntity>>, Query<Entity, With<crate::world::scenery::SceneryEntity>>, Query<&Parent>),
 ) {
     if *screen.get() != AppState::Playing {
         return;
@@ -66,6 +71,7 @@ pub(super) fn trials(
     if now > t.since + warm {
         t.frames += 1;
     }
+    crate::config::last_pass::DIRECT.store(*case == "direct", std::sync::atomic::Ordering::Relaxed);
     let targets: Vec<Entity> = match *case {
         "ciel" => {
             for e in &skies {
@@ -76,6 +82,18 @@ pub(super) fn trials(
         "lumieres" => lights.iter().collect(),
         "sol" => ground.iter().collect(),
         "objets" => meshes.iter().filter(|m| !m.1).map(|m| m.0).collect(),
+        "decor" => scenery.iter().collect(),
+        "station" => stations.iter().collect(),
+        "boosters" => pads.iter().collect(),
+        "tremplins" => jumps.iter().collect(),
+        "halos" => glows.iter().collect(),
+        "modele" => meshes.iter().map(|m| m.0).filter(|e| !glows.contains(*e) && parents.iter_ancestors(*e).any(|p| stations.contains(p))).collect(),
+        "lampes" => {
+            for e in &lamps {
+                commands.entity(e).despawn_recursive();
+            }
+            vec![]
+        }
         "vide" => meshes.iter().map(|m| m.0).collect(),
         _ => vec![],
     };

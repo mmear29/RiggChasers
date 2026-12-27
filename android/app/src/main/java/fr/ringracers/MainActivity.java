@@ -1,8 +1,12 @@
 package fr.ringracers;
 
+import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.graphics.Matrix;
 import android.graphics.Point;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.view.MotionEvent;
@@ -14,8 +18,9 @@ import com.google.androidgamesdk.GameActivity;
 
 /** Ouvre le jeu (bibliothèque Rust « ring_racers ») en plein écran. */
 public class MainActivity extends GameActivity {
-    /** Hauteur de l'image calculée : l'écran l'agrandit (gros gain de fluidité). */
+    /** Petit côté de l'image calculée : l'écran l'agrandit (gros gain de fluidité). */
     private static final int HAUTEUR = 720;
+    private int hauteur = HAUTEUR;
     /** Points de l'image par point de l'écran. */
     private float echelle = 1f;
 
@@ -28,11 +33,11 @@ public class MainActivity extends GameActivity {
     protected void onCreate(Bundle state) {
         // version de mesure : options données par le PC (--es env "NOM=valeur;NOM=valeur")
         String env = getPackageName().endsWith(".banc") ? getIntent().getStringExtra("env") : null;
-        int hauteur = HAUTEUR;
         for (String part : env == null ? new String[0] : env.split(";")) {
             String[] kv = part.split("=", 2);
             if (kv.length < 2) continue;
             if (kv[0].equals("HAUTEUR")) hauteur = Integer.parseInt(kv[1]);
+            if (kv[0].equals("TOURNE")) tourne(Integer.parseInt(kv[1]), true);
             try {
                 Os.setenv(kv[0], kv[1], true);
             } catch (ErrnoException e) {
@@ -40,16 +45,36 @@ public class MainActivity extends GameActivity {
             }
         }
         super.onCreate(state);
+        cadre(getResources().getConfiguration());
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        fullscreen();
+    }
+
+    /** Taille de l'image, téléphone couché ou debout. */
+    private void cadre(Configuration config) {
         Point ecran = new Point();
         getWindowManager().getDefaultDisplay().getRealSize(ecran);
         int petit = Math.min(ecran.x, ecran.y);
         int grand = Math.max(ecran.x, ecran.y);
-        if (hauteur > 0 && hauteur < petit) {
-            echelle = hauteur / (float) petit;
-            mSurfaceView.getHolder().setFixedSize(Math.round(grand * echelle), hauteur);
-        }
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (hauteur <= 0 || hauteur >= petit) return;
+        echelle = hauteur / (float) petit;
+        int large = Math.round(grand * echelle);
+        boolean debout = config.orientation == Configuration.ORIENTATION_PORTRAIT;
+        mSurfaceView.getHolder().setFixedSize(debout ? hauteur : large, debout ? large : hauteur);
+    }
+
+    /** Le téléphone vient d'être tourné : la partie continue dans l'autre sens. */
+    @Override
+    public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        cadre(config);
         fullscreen();
+    }
+
+    /** Version de mesure : tourne l'écran toute seule, toutes les « secondes ». */
+    private void tourne(int secondes, boolean debout) {
+        setRequestedOrientation(debout ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        new Handler(Looper.getMainLooper()).postDelayed(() -> tourne(secondes, !debout), secondes * 1000L);
     }
 
     /** Les doigts sont donnés en points de l'écran : on les remet à l'échelle de l'image. */

@@ -1,17 +1,23 @@
 //! Interface : menus et HUD.
 
 pub(crate) mod widgets;
+pub(crate) mod scroll;
+pub(crate) mod picker;
+pub(crate) mod big;
 pub(crate) mod menus;
 pub(crate) mod car_select;
 pub(crate) mod hud;
 pub(crate) mod garage;
 pub(crate) mod couch;
 pub(crate) mod backdrop;
+pub(crate) mod loading;
 pub(crate) mod lobby;
 pub(crate) mod overlay;
 pub(crate) mod pen;
 pub(crate) mod race_hud;
 pub(crate) mod team_hud;
+pub(crate) mod touch_hud;
+pub(crate) mod touch_keys;
 pub(crate) mod debug_menu;
 pub(crate) mod pad_nav;
 
@@ -24,8 +30,12 @@ impl Plugin for UiPlugin {
         app.init_resource::<Settings>()
             .insert_resource(Graphics::load())
             .init_resource::<menus::SettingsTab>()
-            .init_resource::<menus::ConfigMenu>()
-            .init_resource::<menus::NpcMenu>()
+            // pages qui défilent, et pages de choix (circuit, mode, pseudo...)
+            .init_resource::<scroll::ScrollMemory>()
+            .add_systems(PreUpdate, (scroll::forget_scroll, scroll::scroll_menus).chain().after(bevy::ui::UiSystem::Focus).before(pad_nav::pad_menu_navigation))
+            .init_resource::<picker::Picker>()
+            .add_systems(Update, picker::pick_actions.after(menu_actions).before(rebuild_screen_ui).after(escape_menu))
+            .add_systems(Update, picker::name_ui.after(rebuild_screen_ui).run_if(resource_exists::<bevy_egui::EguiUserTextures>))
             .init_resource::<menus::ControlsTab>()
             // menus à la manette (après la souris : un appui de manette vaut un clic)
             .init_resource::<pad_nav::PadFocus>()
@@ -36,13 +46,31 @@ impl Plugin for UiPlugin {
             .add_systems(Update, lobby::join_ui.run_if(in_state(AppState::Join)))
             .add_systems(Update, lobby::lobby_ui.run_if(in_state(AppState::Lobby)))
             .add_systems(Update, race_hud::race_hud.after(GameSet::Hud).run_if(resource_exists::<bevy_egui::EguiUserTextures>))
+            // écran de chargement (absent des simulations sans fenêtre)
+            .init_resource::<loading::Loading>()
+            .add_systems(PreUpdate, loading::hold_start.run_if(resource_exists::<bevy_egui::EguiUserTextures>))
+            .add_systems(
+                Update,
+                (loading::watch_loading, loading::draw_loading).chain().after(race_hud::race_hud).run_if(resource_exists::<bevy_egui::EguiUserTextures>).run_if(resource_exists::<booth::Preparing>),
+            )
+            // téléphone : images par seconde et clavier
+            .init_resource::<touch_keys::TouchKeyboard>()
+            .add_systems(
+                Update,
+                (touch_hud::draw_fps.after(race_hud::race_hud), touch_keys::draw_keys.after(race_hud::race_hud).after(lobby::lobby_ui).after(lobby::join_ui))
+                    .run_if(touch_on)
+                    .run_if(resource_exists::<bevy_egui::EguiUserTextures>),
+            )
+            .add_systems(PreUpdate, touch_keys::type_keys.after(bevy_egui::EguiPreUpdateSet::ProcessInput).before(bevy_egui::EguiPreUpdateSet::BeginPass).run_if(touch_on))
             // Garage : personnaliser ses voitures
             .init_resource::<garage::GarageEdit>()
-            .add_systems(OnEnter(AppState::Garage), garage::open_garage)
+            .add_systems(OnEnter(AppState::Garage), (garage::open_garage, loading::open_garage_loading))
+            .init_resource::<loading::GarageLoading>()
+            .add_systems(Update, loading::garage_loading.after(garage::garage_ui).run_if(resource_exists::<bevy_egui::EguiUserTextures>).run_if(resource_exists::<booth::Preparing>))
             .add_systems(OnExit(AppState::Garage), garage::close_garage)
             .add_systems(
                 Update,
-                (garage::garage_actions, garage::garage_turn, garage::garage_ui.after(rebuild_screen_ui)).chain().before(booth::update_booths).run_if(in_state(AppState::Garage)),
+                (garage::garage_actions.run_if(loading::garage_ready), garage::garage_turn, garage::garage_ui.after(rebuild_screen_ui)).chain().before(booth::update_booths).run_if(in_state(AppState::Garage)),
             )
             // Multijoueur local : le salon
             .add_systems(OnEnter(AppState::LocalLobby), couch::open_couch_lobby)

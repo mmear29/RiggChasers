@@ -108,10 +108,17 @@ pub(crate) fn update_booths(
                 continue;
             }
             let (s, c) = view.pitch.clamp(0.03, 1.2).sin_cos();
+            let fov: f32 = if touch_portrait() { 1.35 } else { 0.8 };
             let look_at = at + Vec3::Y * 0.95;
             *tf = Transform::from_translation(look_at + Vec3::new(0.0, s, c) * view.distance).looking_at(look_at, Vec3::Y);
             if let Projection::Perspective(p) = proj.as_mut() {
-                p.fov = 0.8;
+                // (téléphone debout : plus de champ, pour voir toute la voiture)
+                p.fov = fov;
+            }
+            if touch_portrait() {
+                // (décaler la caméra la mettrait sous le sol : elle vise plus bas)
+                tf.rotate_local_x(-(2.0 * view.lift * (fov * 0.5).tan()).atan());
+                continue;
             }
             let shift = view.lift * view.distance * 0.8;
             let up = tf.up();
@@ -282,6 +289,12 @@ pub(crate) struct Thumbs {
 #[derive(Resource, Clone, Default)]
 pub(crate) struct Preparing(Arc<AtomicUsize>);
 
+impl Preparing {
+    pub(crate) fn count(&self) -> usize {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 /// Branche ce compteur sur le rendu (absent des simulations sans fenêtre)
 pub(crate) fn watch_pipelines(app: &mut App) {
     let count = Preparing::default();
@@ -294,6 +307,11 @@ pub(crate) fn watch_pipelines(app: &mut App) {
 }
 
 impl Thumbs {
+    /// Photos qui restent à prendre
+    pub(crate) fn waiting(&self) -> usize {
+        self.queue.len() + self.job.is_some() as usize
+    }
+
     /// La photo de cette voiture (vide un instant : elle se remplit seule)
     pub(crate) fn get(&mut self, images: &mut Assets<Image>, model: u8, look: CarLook) -> Handle<Image> {
         if let Some(h) = self.images.get(&(model, look)) {
@@ -323,14 +341,14 @@ pub(crate) fn take_thumbs(
     models: Res<CarModels>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    (mut cam, time, preparing): (Query<&mut Camera, With<ThumbCamera>>, Res<Time<Real>>, Res<Preparing>),
+    (mut cam, time, preparing): (Query<(&mut Camera, &mut Projection), With<ThumbCamera>>, Res<Time<Real>>, Res<Preparing>),
 ) {
     // (autre liste de voitures : les numéros ne veulent plus dire la même chose)
     if version.is_changed() && !version.is_added() {
         thumbs.images.clear();
         thumbs.queue.clear();
     }
-    let Ok(mut cam) = cam.get_single_mut() else {
+    let Ok((mut cam, mut lens)) = cam.get_single_mut() else {
         let eye = Vec3::new(3.4, 2.5, -4.9);
         commands.spawn((
             Camera3d::default(),
@@ -356,6 +374,8 @@ pub(crate) fn take_thumbs(
         if *age == 3 && !match_on {
             cam.target = RenderTarget::Image(image.clone());
             cam.is_active = true;
+            // (Bevy garderait la forme de la fenêtre : photo écrasée)
+            lens.set_changed();
         } else if *age > 10 && *since > if first { 1.5 } else { 0.25 } && (calm || *since > if first { 20.0 } else { 4.0 }) || match_on {
             cam.is_active = false;
             commands.entity(*car).despawn_recursive();
