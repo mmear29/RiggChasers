@@ -31,4 +31,6 @@ pub(crate) enum AppState {
     Garage,
     /// Multijoueur local : nombre de joueurs, manettes, voitures, réglages
     LocalLobby,
+    /// Ébauche : rouler sur une sphère (src/sphere)
+    Sphere,
 }

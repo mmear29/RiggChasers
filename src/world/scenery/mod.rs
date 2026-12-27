@@ -419,7 +419,7 @@ pub(crate) const LAVA_FLOOR: f32 = -5.0;
 
 /// Texture du sol autour de la piste, dessinée ici : planches, poussière de
 /// lune ou roche, en gros pixels. Renvoie l'image et la taille d'un carreau (m).
-fn ground_texture(theme: Theme) -> (Image, f32) {
+pub(crate) fn ground_texture(theme: Theme) -> (Image, f32) {
     const N: u32 = 256;
     let tile = match theme {
         Theme::Attic => 48.0,

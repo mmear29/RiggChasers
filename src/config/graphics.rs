@@ -327,7 +327,7 @@ pub(crate) fn apply_lighting(
     (screen, ret): (Res<State<AppState>>, Res<SettingsReturn>),
 ) {
     // hors partie : la lumière du studio (Garage, vignettes), toujours la même
-    let studio = !in_match(screen.get(), &ret);
+    let studio = !in_match(screen.get(), &ret) && *screen.get() != AppState::Sphere;
     // (le ciel change aussi avec le circuit)
     let generation = (knobs_generation(), sky_light().map(|s| s.id), studio, graphics.scenery);
     let new_sun = sun.iter_mut().any(|(l, _)| l.is_added());

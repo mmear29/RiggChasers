@@ -31,10 +31,10 @@ impl Plugin for FxPlugin {
                     .after(GameSet::Physics)
                     .after(GameSet::Truck)
                     .before(smoke_field::update_smoke_field)
-                    .run_if(match_running),
+                    .run_if(world_running),
             )
             .add_systems(Update, smoke::animate_balls)
-            .add_systems(Update, smoke_field::update_smoke_field.after(GameSet::ItemVisuals).before(GameSet::Terrain).run_if(match_running))
+            .add_systems(Update, smoke_field::update_smoke_field.after(GameSet::ItemVisuals).before(GameSet::Terrain).run_if(world_running))
             .add_systems(Startup, (setup_mud, setup_shield_assets, volutes::setup_volutes))
             // (après la caméra : les volutes sont triées de la plus loin à la plus proche)
             .add_systems(Update, (volutes::fade_boom_glow, volutes::update_volute_material, volutes::update_volutes.after(GameSet::Camera)))

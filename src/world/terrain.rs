@@ -234,6 +234,10 @@ impl Terrain {
     /// juste autour (0 = pas de bourrelet).
     pub(crate) fn dig(&mut self, x: f32, z: f32, radius: f32, depth: f32, max_depth: f32, wear: f32, rim: f32) {
         let lay = self.layout.clone();
+        // (ébauche de sphère : sol dur partout, pas encore d'ornières)
+        if lay.open {
+            return;
+        }
         let (a, r) = lay.uv(Vec2::new(x, z));
         if r < lay.inner_r() - radius || r > lay.outer_r() + radius {
             return;

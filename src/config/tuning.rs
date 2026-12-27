@@ -2406,6 +2406,26 @@ crate::knobs! {
     ROCKET_SMOKE_LIFE: KF = KF::new(0.9), [0.05, 10.0], Live,
         "Fumée du propulseur : durée",
         "Durée de vie (s) d'une bouffée.";
+
+    [Gameplay, "Sphère (ébauche)"]
+    SPHERE_RADIUS: KF = KF::new(250.0), [100.0, 2000.0], Live,
+        "Rayon de la sphère",
+        "Rayon (m) de la planète (250 : 500 m de diamètre). Plus grand : l'horizon s'éloigne et le tour est plus long. La conduite ne change pas.";
+    SPHERE_ZONE_RADIUS: KF = KF::new(200.0), [20.0, 500.0], Live,
+        "Taille des zones des pôles",
+        "Distance (m, au sol) du pôle au bord de la zone verte (nord) ou rouge (sud).";
+    SPHERE_ROAD_WIDTH: KF = KF::new(50.0), [6.0, 80.0], Live,
+        "Largeur des routes",
+        "Largeur (m) de la route rouge et de la route verte. Elles comptent comme zone rouge et zone verte.";
+    SPHERE_SKY_FOLLOWS: KB = KB::new(false), [0.0, 1.0], Live,
+        "Ciel qui suit la voiture",
+        "Non : le soleil et la Terre restent à leur place, il fait donc jour d'un côté de la planète et nuit de l'autre. Oui : ils tournent avec la voiture, même lumière partout.";
+    SPHERE_GREEN: KC = KC::color(0.20, 0.56, 0.26), [0.0, 1.0], Live,
+        "Couleur verte",
+        "Couleur de la zone du pôle nord et de la route verte.";
+    SPHERE_RED: KC = KC::color(0.62, 0.17, 0.13), [0.0, 1.0], Live,
+        "Couleur rouge",
+        "Couleur de la zone du pôle sud et de la route rouge.";
 }
 
 // Valeurs fixes montrées dans le menu de debug (grisées, avec la raison)

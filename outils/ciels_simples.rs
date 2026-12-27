@@ -3,7 +3,7 @@
 // l'azimut 0, tout en gros pixels.
 //
 //   rustc --edition 2021 -O outils/ciels_simples.rs -o ciels_simples.exe
-//   ./ciels_simples.exe lune cube 1280 sortie.png
+//   ./ciels_simples.exe lune cube 1280 sortie.png     (lune_espace : sans le sol)
 //   ./ciels_simples.exe lune vue 560 210 azimut hauteur champ sortie.png
 //
 // Les PNG écrits ne sont pas compressés : les passer dans
@@ -65,7 +65,11 @@ fn grains(d: V, g: f32, dens: f32, salt: i32, size: f32) -> Option<f32> {
     ((x - i - 0.2 - 0.6 * r(20)).abs() < size && (y - j - 0.2 - 0.6 * r(40)).abs() < size).then(|| r(60))
 }
 
-fn lune(d: V) -> V {
+fn lune(d: V) -> V { ciel_lune(d, true) }
+/// Le même ciel vu de l'espace, sans montagnes ni sol : des étoiles tout autour (circuit en sphère)
+fn lune_espace(d: V) -> V { ciel_lune(d, false) }
+
+fn ciel_lune(d: V, sol: bool) -> V {
     let sun = dirp(0.0, 27.0);
     let mut c = mix(rgb(0x05060d), rgb(0x0a0d1c), ss(0.5, 0.0, d[1]));
     // voie lactée
@@ -103,6 +107,7 @@ fn lune(d: V) -> V {
             }
         }
     }
+    if !sol { return c; }
     // montagnes à l'horizon, en marches
     let (az, el) = azel(d);
     for (k, (tall, wide, tone)) in [(7.5, 11.0, 0x4d4f5a), (4.6, 7.0, 0x6f717d)].into_iter().enumerate() {
@@ -331,7 +336,7 @@ fn png(path: &str, w: usize, h: usize, px: &[u8]) {
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let shade: fn(V) -> V = match a[1].as_str() { "lune" => lune, "colisee" => colisee, "lagon" => lagon, _ => grenier };
+    let shade: fn(V) -> V = match a[1].as_str() { "lune" => lune, "lune_espace" => lune_espace, "colisee" => colisee, "lagon" => lagon, _ => grenier };
     let cube = a[2] == "cube";
     let w: usize = a[3].parse().unwrap();
     let h = if cube { w * 6 } else { a[4].parse().unwrap() };

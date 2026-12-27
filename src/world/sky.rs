@@ -76,6 +76,21 @@ pub(crate) fn sky_light() -> Option<&'static SkyDef> {
     current_sky().filter(|_| SKY_MATCH_LIGHT.get())
 }
 
+/// Les 6 faces empilées d'une image de ciel deviennent un cube (une seule
+/// fois) ; vrai quand il est prêt à être affiché
+pub(crate) fn sky_cube(images: &mut Assets<Image>, handle: &Handle<Image>) -> bool {
+    let Some(img) = images.get(handle) else { return false };
+    if img.texture_descriptor.array_layer_count() != 1 {
+        return true;
+    }
+    if let Some(img) = images.get_mut(handle).filter(|i| i.height() == i.width() * 6) {
+        img.reinterpret_stacked_2d_as_array(6);
+        img.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
+    }
+    // (la carte graphique reçoit le cube avant qu'on l'affiche)
+    false
+}
+
 /// Met le ciel choisi derrière la scène. Un seul est gardé en mémoire ; tant
 /// qu'il charge, on voit la couleur unie.
 pub(crate) fn apply_sky(
@@ -101,16 +116,7 @@ pub(crate) fn apply_sky(
         *shown = Some((sky.file, asset_server.load(sky.file)));
     }
     let Some((_, handle)) = shown.as_ref() else { return };
-    let Some(img) = images.get(handle) else { return };
-    // les 6 faces empilées deviennent un cube (une seule fois)
-    if img.texture_descriptor.array_layer_count() == 1 {
-        let Some(img) = images.get_mut(handle) else { return };
-        if img.height() != img.width() * 6 {
-            return;
-        }
-        img.reinterpret_stacked_2d_as_array(6);
-        img.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
-        // (la carte graphique reçoit le cube avant qu'on l'affiche)
+    if !sky_cube(&mut images, handle) {
         return;
     }
     let brightness = SKY_BRIGHTNESS.get() * 1000.0;

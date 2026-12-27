@@ -12,6 +12,7 @@ mod local;
 mod photo;
 mod reseau;
 mod simulation;
+mod sphere;
 mod telephone;
 
 use crate::ai::{Bot, MatchSetup};
@@ -27,6 +28,8 @@ pub(crate) fn run() {
     select_config(&env_or("BANC_CONFIG", String::new()));
     if env_or("BANC_FENETRE", 0u8) == 1 {
         windowed();
+    } else if env_or("SIM_SCENARIO", String::new()) == "sphere" {
+        sphere::simulate();
     } else {
         simulation::run();
     }
@@ -100,6 +103,7 @@ fn windowed() {
     // BANC_ECRAN=modes : ouvre cet écran au lieu de lancer une partie
     if std::env::var("BANC_ECRAN").is_ok() && std::env::var("BANC_GARAGE").is_err() {
         app.add_systems(Update, open_screen);
+        sphere::plug(&mut app);
     }
     // BANC_RESEAU=hote ou joueur : partie en réseau entre deux jeux de ce PC
     if std::env::var("BANC_RESEAU").is_ok() {
@@ -378,6 +382,7 @@ fn open_screen(
         "modes" => return,
         "voitures" => AppState::CarSelect,
         "garage" => AppState::Garage,
+        "sphere" => AppState::Sphere,
         "classement" => AppState::Leaderboard,
         "rejoindre" => AppState::Join,
         "editeur" => AppState::EditorMenu,

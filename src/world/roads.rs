@@ -971,6 +971,9 @@ impl TrackLayout {
 
     /// Trajet du camion en `u` (0 à TAU sur SON tour) : comme `frame`
     pub(crate) fn truck_frame(&self, u: f32) -> (Vec2, Vec2, Vec2, f32) {
+        if self.open {
+            return crate::sphere::frame().truck_frame(u);
+        }
         match &self.truck_path {
             Some(c) => c.frame(u * self.truck_r),
             None => self.frame(u),
@@ -979,6 +982,9 @@ impl TrackLayout {
 
     /// Place d'un point sur le tour du camion, et écart (m) à son trajet
     pub(crate) fn truck_uv(&self, p: Vec2) -> (f32, f32) {
+        if self.open {
+            return crate::sphere::frame().truck_uv(p);
+        }
         match &self.truck_path {
             Some(c) => {
                 let (s, off) = c.uv(p);

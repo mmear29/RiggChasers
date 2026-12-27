@@ -200,6 +200,12 @@ pub(crate) fn update_pump(
         *moving = false;
         return;
     };
+    // (sphère : le repère à plat suit la voiture, la borne garde sa place)
+    if let (true, Some((stop, side))) = (layout().open, ev.pump) {
+        let (p, yaw) = pump_spot(stop, side);
+        pump.at = Vec3::new(p.x, pump.at.y, p.y);
+        tf.rotation = Quat::from_rotation_y(yaw + if side > 0.0 { PI } else { 0.0 });
+    }
     let out = ev.pump_out();
     tf.translation = pump.at - Vec3::Y * ((1.0 - out) * PUMP_TOP);
     let moves = out < 0.999;

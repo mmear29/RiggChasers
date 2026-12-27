@@ -839,6 +839,9 @@ pub(crate) struct TrackLayout {
     /// son tour (comme `mid_r` pour la piste)
     pub(crate) truck_path: Option<Arc<RoadLine>>,
     pub(crate) truck_r: f32,
+    /// Ébauche de sphère (`src/sphere`) : un sol plat sans fin ni mur ; zones et
+    /// trajet du camion s'y demandent à la planète
+    pub(crate) open: bool,
 }
 
 impl TrackLayout {
@@ -908,6 +911,7 @@ impl TrackLayout {
             roads: OnceLock::new(),
             truck_path: None,
             truck_r: mid_r,
+            open: false,
         };
         layout.circle = layout.detect_circle();
         layout.build_grid();
@@ -1410,6 +1414,9 @@ impl TrackLayout {
     /// proche dans la piste, et la normale du mur touché (vers l'extérieur
     /// de la piste)
     pub(crate) fn wall_clamp(&self, p: Vec2, m: f32) -> Option<(Vec2, Vec2)> {
+        if self.open {
+            return None;
+        }
         // retouché au pinceau : le bord vient de la grille de peinture
         if let Some(mask) = self.mask.as_ref().filter(|k| k.touched(p)) {
             let sd = mask.sd(p);

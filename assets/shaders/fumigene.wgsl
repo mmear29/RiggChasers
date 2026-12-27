@@ -12,6 +12,7 @@ struct Params {
     more: vec4<f32>,     // irrégularité des bords, opacité des fumées légères devant sa voiture
     lo: vec4<f32>,       // w : distance dégagée devant la caméra
     hi: vec4<f32>,       // w : relief des blocs
+    bend: vec4<f32>,     // sphère : la voiture (x, z), courbure du sol (0 : plat)
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -99,7 +100,6 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let cell = p.sun_dir.w;
     let block = cell / max(p.ambient.w, 1.0);
     let brick_size = cell * 8.0;
-    let ahead = step(vec3<f32>(0.0), ray);
     let clear = p.lo.w;
     var color = vec3<f32>(0.0);
     var seen = 1.0; // ce qui passe encore à travers
@@ -107,13 +107,18 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     t += 1e-3;
 
     for (var i = 0; i < 260 && t < end && seen > 0.02; i++) {
-        let pos = eye + ray * t;
+        // (sphère : la fumée est rangée à plat, le rayon s'y courbe donc)
+        let along = eye + ray * t;
+        let aside = along.xz - p.bend.xy;
+        let pos = along + vec3(0.0, dot(aside, aside) * 0.5 * p.bend.z, 0.0);
+        let slant = vec3(ray.x, ray.y + dot(aside, ray.xz) * p.bend.z, ray.z);
+        let way = select(slant, vec3<f32>(1e-5), abs(slant) < vec3<f32>(1e-5));
         let brick = floor(pos / brick_size);
         let slot = slot_of(vec3<i32>(brick));
         // rien ici : on saute tout le paquet
         let size = select(select(block, brick_size, slot < 0), brick_size * 4.0, slot < -1);
         let id = floor(pos / size);
-        let away = ((id + ahead) * size - eye) * inv;
+        let away = t + ((id + step(vec3<f32>(0.0), way)) * size - pos) / way;
         let next = min(away.x, min(away.y, away.z));
         if slot >= 0 {
             let v = vec3<i32>(id);
@@ -147,7 +152,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
                 let sunny = exp(-shade * 0.75) * (0.45 + 0.55 * max(dot(normal, s), 0.0));
                 let sky = (0.72 + 0.28 * normal.y) * (1.0 - 0.35 * above);
                 // arêtes un peu plus sombres : on lit les blocs
-                let on = fract((eye + ray * t) / block + normal * 0.5);
+                let on = fract(pos / block + normal * 0.5);
                 let edge = min(on, 1.0 - on) + abs(normal);
                 let rim = smoothstep(0.0, 0.10, min(edge.x, min(edge.y, edge.z)));
                 let ink = 1.0 - p.hi.w * (1.0 - rim) * smoothstep(40.0, 12.0, t);
@@ -161,7 +166,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
                 seen *= 1.0 - k;
             }
         }
-        normal = -sign(ray) * vec3<f32>(away == vec3<f32>(next));
+        normal = -sign(way) * vec3<f32>(away == vec3<f32>(next));
         t = max(next, t) + 1e-3;
     }
     if seen > 0.999 {

@@ -19,7 +19,7 @@ pub(crate) fn keyboard_controls(
     for (seat, mut c) in &mut q {
         // Dans un menu (paramètres ouverts en pleine partie), ou en train
         // d'écrire dans le chat, ou avant le départ, on lâche tout
-        if *screen.get() != AppState::Playing || chat.typing || loading.on() {
+        if !matches!(screen.get(), AppState::Playing | AppState::Sphere) || chat.typing || loading.on() {
             *c = VehicleControls::default();
             continue;
         }

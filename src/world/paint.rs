@@ -615,6 +615,9 @@ impl TrackLayout {
     /// Distance signée (m) au bord de la piste en `p` (négative sur la piste),
     /// pinceau compris
     pub(crate) fn edge_distance(&self, p: Vec2) -> f32 {
+        if self.open {
+            return -100.0;
+        }
         if let Some(m) = self.mask.as_ref().filter(|m| m.touched(p)) {
             return m.sd(p);
         }
@@ -630,12 +633,18 @@ impl TrackLayout {
     /// Zone de jeu en `p` (`u` : sa place le long de la piste), couleurs
     /// peintes comprises ; la piste ajoutée sans couleur est neutre
     pub(crate) fn zone_xy(&self, p: Vec2, u: f32) -> Zone {
+        if self.open {
+            return crate::sphere::frame().place(p).zone().zone();
+        }
         self.mask.as_ref().and_then(|m| m.zone(p)).unwrap_or_else(|| self.zone_kind(u))
     }
 
     /// Part de chaque sol (herbe, asphalte, boue) en `p`, couleurs peintes
     /// comprises ; asphalte sur la piste ajoutée sans couleur
     pub(crate) fn soil_mix_xy(&self, p: Vec2, u: f32, r: f32) -> [f32; 3] {
+        if self.open {
+            return crate::sphere::frame().place(p).soil();
+        }
         let Some(mask) = &self.mask else { return self.soil_mix(u, r) };
         match mask.soils(p) {
             Some(s) => {

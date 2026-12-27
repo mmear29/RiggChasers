@@ -20,6 +20,16 @@ pub(crate) struct CameraOrbit {
 #[derive(Resource, Default)]
 pub(crate) struct CameraOrbits([CameraOrbit; MAX_SEATS]);
 
+impl CameraOrbits {
+    /// Place de la caméra par rapport à une voiture de cap `yaw`, dans le
+    /// repère où elle est à plat (vue du joueur `n`)
+    pub(crate) fn offset(&self, n: usize, yaw: f32) -> Vec3 {
+        let (pitch, distance) = self.0[n].view();
+        let (sp, cp) = pitch.sin_cos();
+        Quat::from_rotation_y(yaw + self.0[n].yaw) * Vec3::new(0.0, sp, cp) * distance
+    }
+}
+
 /// Hauteur et recul de la caméra (téléphone couché : les siens, pour que les
 /// pouces et les boutons ne cachent pas l'action)
 fn seat_back() -> (f32, f32) {
@@ -47,7 +57,7 @@ pub(crate) fn camera_orbit_input(
 ) {
     let finger = std::mem::take(&mut touch.orbit);
     let delta: Vec2 = motion.read().map(|m| m.delta).sum();
-    let playing = *screen.get() == AppState::Playing;
+    let playing = matches!(screen.get(), AppState::Playing | AppState::Sphere);
     // le joueur à la souris (seul, ou parmi les joueurs locaux)
     let mouse_seat = if play.on() {
         play.seats.iter().position(|s| s.device == Some(LocalDevice::Keyboard))
@@ -131,9 +141,7 @@ pub(crate) fn camera_follow(
                 // roulis) : elle reste droite même quand la voiture fait des tonneaux.
                 let f = car.rotation * Vec3::NEG_Z;
                 let yaw = if f.x.abs() + f.z.abs() > 0.05 { (-f.x).atan2(-f.z) } else { 0.0 };
-                let (pitch, distance) = orbits.0[n].view();
-                let (sp, cp) = pitch.sin_cos();
-                (car.translation, Quat::from_rotation_y(yaw + orbits.0[n].yaw) * Vec3::new(0.0, sp, cp) * distance, if touch_landscape() { TOUCH_CAM_LOOK.get() } else { CAM_LOOK_HEIGHT.get() }, 0.0)
+                (car.translation, orbits.offset(n, yaw), if touch_landscape() { TOUCH_CAM_LOOK.get() } else { CAM_LOOK_HEIGHT.get() }, 0.0)
             }
             // le camion : on tourne lentement autour
             Watch::Truck => {

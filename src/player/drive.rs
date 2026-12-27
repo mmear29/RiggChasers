@@ -67,7 +67,7 @@ pub(crate) fn drive(
     // Rien ne bouge en dehors d'une partie (menus, écran de fin) ; avec les
     // paramètres ouverts en pleine partie, les voitures continuent (en
     // multijoueur) ou tout est en pause (en solo : le temps ne s'écoule plus)
-    if *screen.get() != AppState::Playing && !settings_return.in_game(&screen) {
+    if !matches!(screen.get(), AppState::Playing | AppState::Sphere) && !settings_return.in_game(&screen) {
         return;
     }
     let dt = time.delta_secs().min(0.05);
@@ -218,11 +218,16 @@ fn drive_one(
         if health.dead_wait >= RESPAWN_DELAY.get() || controls.action {
             // Réapparition au milieu de la ligne d'arrivée, dans le sens de la
             // course, sauf si le camion y passe : alors juste derrière lui
-            let a = safe_respawn_angle(ground, layout().start_u);
-            let p = track_point(a, mid_r());
+            // (sphère : au pôle nord, au début de la route rouge)
+            let (p, yaw) = if layout().open {
+                crate::sphere::frame().respawn(ground)
+            } else {
+                let a = safe_respawn_angle(ground, layout().start_u);
+                (track_point(a, mid_r()), track_yaw(a))
+            };
             let (x, z) = (p.x, p.y);
             let h = ground_height_at(ground, x, z);
-            place_car(tf, body, trail, race, Vec3::new(x, h, z), track_yaw(a));
+            place_car(tf, body, trail, race, Vec3::new(x, h, z), yaw);
             race.progress = 0.0; // le tour en cours repart de la ligne
             *effects = ActiveEffects::default();
             health.hp = MAX_HP.get();
@@ -239,11 +244,16 @@ fn drive_one(
     // piste (ou, si le camion est à cet endroit, une dizaine de mètres
     // derrière lui) ──
     if body.flipped && controls.action {
-        let a = truck_free_angle(ground, track_angle(Vec2::new(tf.translation.x, tf.translation.z)));
-        let p = track_point(a, mid_r());
+        // (sphère : sur place)
+        let (p, yaw) = if layout().open {
+            crate::sphere::frame().upright(ground, tf.translation.xz(), body.yaw)
+        } else {
+            let a = truck_free_angle(ground, track_angle(Vec2::new(tf.translation.x, tf.translation.z)));
+            (track_point(a, mid_r()), track_yaw(a))
+        };
         let (x, z) = (p.x, p.y);
         let h = ground_height_at(ground, x, z);
-        place_car(tf, body, trail, race, Vec3::new(x, h + 0.3, z), track_yaw(a));
+        place_car(tf, body, trail, race, Vec3::new(x, h + 0.3, z), yaw);
         health.immune = health.immune.max(FLIP_IMMUNITY.get());
         car_status.0 = health.status();
         publish_state(net, is_local, index, make_state(tf, car_status.0, model, lights), race.laps);

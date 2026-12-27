@@ -9,7 +9,8 @@ pub(crate) fn env_or<T: std::str::FromStr>(k: &str, d: T) -> T {
     std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
 }
 
-pub(super) fn run() {
+/// Le jeu complet, sans fenêtre, à 60 pas par seconde de jeu
+pub(super) fn headless() -> App {
     let mut app = App::new();
     app.add_plugins(
             DefaultPlugins
@@ -23,8 +24,13 @@ pub(super) fn run() {
         )
         .add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(Duration::ZERO))
         .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(1.0 / 60.0)))
-        .add_plugins(GamePlugin)
-        .add_systems(Update, sim_truck_specials.after(GameSet::Physics))
+        .add_plugins(GamePlugin);
+    app
+}
+
+pub(super) fn run() {
+    let mut app = headless();
+    app.add_systems(Update, sim_truck_specials.after(GameSet::Physics))
         .add_systems(Update, (sim_control, sim_impacts, sim_trace, sim_trace2, sim_mask, sim_flap, sim_dump, sim_rfx, sim_state, sim_debris_truck, sim_bounds, sim_reverse, sim_voxrule, sim_truckev, sim_ram, sim_station, sim_tremplin, sim_truck_jump, sim_paint, sim_booster).after(GameSet::Physics))
         .add_systems(Update, smoke_script.after(GameSet::NetReceive).before(GameSet::Items))
         .add_systems(Update, sim_reset.after(GameSet::Hud))

@@ -42,6 +42,8 @@ struct SmokeParams {
     /// Boîte qui contient toute la fumée ; w : distance dégagée / relief
     lo: Vec4,
     hi: Vec4,
+    /// Sphère : la voiture (x, z), courbure du sol (1 / m ; 0 : plat)
+    bend: Vec4,
 }
 
 #[derive(Resource, Clone, Default, ExtractResource)]
@@ -126,9 +128,12 @@ fn prepare_frame(
     // (hors de toutes les vues, avec une bonne marge : pas la peine de l'envoyer)
     let half = IVec3::new(31, TABLE.y as i32 / 2 - 1, 31);
     let eyes: Vec<(Vec3, Vec3, IVec3)> = cams.iter().map(|(_, t)| (t.translation, t.forward().as_vec3(), (t.translation / side).floor().as_ivec3())).collect();
+    // (sur la sphère, tout est un peu plus bas à mesure qu'on s'éloigne)
+    let curve = crate::sphere::curve();
+    let sink = |p: Vec3| p - Vec3::Y * crate::sphere::drop_at(p.xz());
     let in_view = |k: IVec3| {
         eyes.iter().any(|(eye, ahead, center)| {
-            let v = (k.as_vec3() + 0.5) * side - eye;
+            let v = sink((k.as_vec3() + 0.5) * side) - eye;
             let d = v.dot(*ahead);
             (k - center).abs().cmple(half).all() && d > -2.0 * side && (v - ahead * d).length() < d.max(0.0) * 1.9 + 2.5 * side
         })
@@ -174,6 +179,12 @@ fn prepare_frame(
         hi: (hi.as_vec3() * side).extend(FUMI_BEVEL.get()),
         ..default()
     };
+    if let Some((at, radius)) = curve {
+        p.bend = Vec4::new(at.x, at.y, 1.0 / radius, 0.0);
+        // (la boîte descend aussi bas que la fumée la plus lointaine)
+        let far = [(p.lo.x, p.lo.z), (p.lo.x, p.hi.z), (p.hi.x, p.lo.z), (p.hi.x, p.hi.z)];
+        p.lo.y -= far.map(|(x, z)| crate::sphere::drop_at(Vec2::new(x, z))).into_iter().fold(0.0, f32::max);
+    }
     if let Ok((light, tf)) = suns.get_single() {
         p.sun_dir = tf.back().extend(0.0);
         p.sun = color(light.color, light.illuminance / 12000.0, 0.0);

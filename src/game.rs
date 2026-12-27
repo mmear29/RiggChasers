@@ -72,7 +72,7 @@ impl Plugin for GamePlugin {
                     GameSet::Terrain,
                     GameSet::Hud,
                 )
-                    .run_if(match_running),
+                    .run_if(world_running),
             )
             .add_plugins((
                 EventsPlugin,
@@ -89,6 +89,7 @@ impl Plugin for GamePlugin {
                 crate::audio::SoundPlugin,
                 crate::ai::AiPlugin,
                 crate::teams::TeamPlugin,
+                crate::sphere::SpherePlugin,
             ))
             .add_plugins(crate::content::ContentPlugin)
             .add_plugins(crate::social::SocialPlugin)

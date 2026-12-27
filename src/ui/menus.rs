@@ -48,6 +48,8 @@ pub(crate) enum MenuAction {
     OpenEditorMenu,
     /// Menu de l'éditeur -> éditeur de circuit
     OpenCircuitEditor,
+    /// Menu de l'éditeur -> ébauche du circuit en sphère
+    OpenSphere,
     /// Paramètres : onglets
     TabGeneral,
     TabGraphics,
@@ -361,11 +363,16 @@ pub(crate) fn rebuild_screen_ui(
                 menu_title(p, f, "Éditeur", 48.0);
                 menu_button(p, f, "Circuit", MenuAction::OpenCircuitEditor);
                 menu_note(p, f, "Formes, zones, bosses, décor... enregistrés dans assets/circuits");
+                // (se conduit au clavier ou à la manette : pas sur téléphone)
+                if !touch_on() {
+                    menu_button(p, f, "Sphère (ébauche)", MenuAction::OpenSphere);
+                    menu_note(p, f, "Rouler sur une petite planète : avec le camion et ses événements, sans PNJ ni objets");
+                }
                 menu_button(p, f, "Retour", MenuAction::BackToMain);
             });
         }
         // (écrans faits ailleurs)
-        AppState::Playing | AppState::Editor | AppState::Join | AppState::Lobby | AppState::Garage | AppState::LocalLobby => {}
+        AppState::Playing | AppState::Editor | AppState::Join | AppState::Lobby | AppState::Garage | AppState::LocalLobby | AppState::Sphere => {}
     }
 }
 
@@ -506,6 +513,7 @@ pub(crate) fn menu_actions(
                 MenuAction::OpenGarage => next_screen.set(AppState::Garage),
                 MenuAction::OpenEditorMenu => next_screen.set(AppState::EditorMenu),
                 MenuAction::OpenCircuitEditor => next_screen.set(AppState::Editor),
+                MenuAction::OpenSphere => next_screen.set(AppState::Sphere),
                 MenuAction::OpenLeaderboard => next_screen.set(AppState::Leaderboard),
                 MenuAction::OpenSettings => {
                     settings_return.0 = AppState::MainMenu;
@@ -691,7 +699,7 @@ pub(crate) fn escape_menu(
     // paramètres ; en train d'écrire dans le chat, Échap annule le message ;
     // pendant une réassignation, Échap l'annule.
     let pressed = keys.just_pressed(KeyCode::Escape) || actions.pad_menu || (actions.pad_back && *screen.get() == AppState::Settings);
-    if !pressed || picker.open.is_some() || loading.on() || chat.typing || rebinding.busy() || matches!(*screen.get(), AppState::Editor | AppState::Join | AppState::Lobby | AppState::LocalLobby | AppState::Garage) {
+    if !pressed || picker.open.is_some() || loading.on() || chat.typing || rebinding.busy() || matches!(*screen.get(), AppState::Editor | AppState::Join | AppState::Lobby | AppState::LocalLobby | AppState::Garage | AppState::Sphere) {
         return;
     }
     if *screen.get() == AppState::Settings {

@@ -163,6 +163,16 @@ pub(crate) struct TowCrate {
     rope_prev: Vec<Vec3>,
 }
 
+impl TowCrate {
+    /// Sphère : le repère à plat a bougé, le câble avec lui
+    pub(crate) fn carry(&mut self, at: impl Fn(Vec3) -> Vec3) {
+        for p in self.rope.iter_mut().chain(&mut self.rope_prev) {
+            *p = at(*p);
+        }
+        self.last_groove = None;
+    }
+}
+
 /// Le câble (deux morceaux, il pend un peu quand il n'est pas tendu)
 #[derive(Component)]
 pub(crate) struct TowCable(usize);
@@ -218,7 +228,8 @@ pub(crate) fn run_truck_events(
     }
     let dt = time.delta_secs();
     // (en réseau, la partie continue pendant qu'on est dans les paramètres)
-    if *screen.get() == AppState::GameOver || !in_match(screen.get(), &ret) || dt <= 0.0 {
+    let on = in_match(screen.get(), &ret) || *screen.get() == AppState::Sphere;
+    if *screen.get() == AppState::GameOver || !on || dt <= 0.0 {
         return;
     }
     // chez un joueur en réseau, c'est l'hôte qui décide de tout
@@ -250,7 +261,7 @@ pub(crate) fn run_truck_events(
             // du clavier quand l'option « Événements camion rapides » est cochée
             // (sauf si le profil du joueur s'en sert pour changer de voiture).
             // Ils ne marchent que si aucun événement n'est en cours (on est dans `None`).
-            let top_row = settings.fast_truck_events && !local_profile.get_single().is_ok_and(|p| p.powers().car_swap);
+            let top_row = settings.fast_truck_events && !layout().open && !local_profile.get_single().is_ok_and(|p| p.powers().car_swap);
             let pressed = |(pad, top): &(KeyCode, KeyCode)| testing() && (keys.just_pressed(*pad) || (top_row && keys.just_pressed(*top)));
             const KEYS: [(KeyCode, KeyCode); 6] = [
                 (KeyCode::Numpad1, KeyCode::Digit1),

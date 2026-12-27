@@ -47,6 +47,9 @@ mod editor;
 mod content;
 mod social;
 mod teams;
+/// Ébauche du circuit en forme de sphère, à part du reste du jeu
+#[allow(dead_code)] // (code produit par les dérivations de Bevy)
+mod sphere;
 /// Banc d'essai (`cargo run --features banc`), absent du jeu normal
 #[cfg(feature = "banc")]
 mod banc;

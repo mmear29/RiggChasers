@@ -70,6 +70,9 @@ pub(crate) fn truck_pose_on(lay: &TrackLayout, u: f32) -> (Vec2, f32, Vec2, Vec2
 pub(crate) fn truck_motion(u: f32, speed: f32) -> (Vec2, f32) {
     let dt = 0.05;
     let (a1, y1, _, _) = truck_pose(u);
+    if layout().open {
+        return crate::sphere::frame().truck_motion(a1, speed);
+    }
     let (a2, y2, _, _) = truck_pose(u + speed * dt / layout().truck_r);
     ((a2 - a1) / dt, -wrap_pi_f(y2 - y1) / dt)
 }
@@ -169,19 +172,6 @@ pub(crate) fn build_truck_obstacle(angle: f32, base_y: f32, slope: f32, ramp_ang
 /// Le camion porte-voitures bleu modélisé en voxels dans Blender : la caisse
 /// (plateau + cabine), une roue réutilisée 6 fois et une planche réutilisée 2 fois.
 pub(crate) fn spawn_truck(commands: &mut Commands, asset_server: &AssetServer, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
-    let body_scene: Handle<Scene> = asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/camion_caisse.glb"));
-    let wheel_scene: Handle<Scene> = asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/camion_roue.glb"));
-    let ramp_scene: Handle<Scene> = asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/camion_rampe.glb"));
-    // Grosses roues, placées à l'extérieur de la caisse pour rester visibles.
-    let wheel_r = TRUCK_WHEEL_R.get();
-    let wheel_x = TRUCK_HALF_WIDTH + 0.17;
-    // L'avant du camion (direction de marche) correspond aux z locaux
-    // négatifs : u croissant <=> z = -u (cohérent avec le "forward" utilisé
-    // partout ailleurs dans ce fichier pour une entité tournée de `yaw`).
-    let cab_z = -(TRUCK_RAMP_LEN + TRUCK_BED_LEN + TRUCK_CAB_LEN / 2.0);
-    // Les roues avant (cabine) braquent selon la courbure de la piste (voir
-    // `update_truck_wheels`)
-    let truck_steer = 0.0;
     let start_u = layout().truck_u;
     let (anchor, yaw, _, _) = truck_pose(start_u);
     let start_pos = Vec3::new(anchor.x, layout().truck_height(start_u), anchor.y);
@@ -203,33 +193,51 @@ pub(crate) fn spawn_truck(commands: &mut Commands, asset_server: &AssetServer, m
                 plough: None,
             },
         ))
-        .with_children(|p| {
-            // La caisse : plateau et cabine (origine du modèle = bout arrière, au sol)
-            p.spawn((SceneRoot(body_scene), Transform::default()));
-            super::stacks::spawn_stacks(p, meshes, materials);
+        .with_children(|p| truck_model(p, asset_server, meshes, materials));
+}
 
-            // Les deux rampes articulées (planches), une par côté
-            for (index, side) in [-1.0_f32, 1.0].into_iter().enumerate() {
-                p.spawn((
-                    SceneRoot(ramp_scene.clone()),
-                    ramp_transform(side, RAMP_REST_ANGLE.get()),
-                    TruckRamp { index, side, angle: RAMP_REST_ANGLE.get(), ang_vel: 0.0, sparks: -1.0 },
-                ));
-            }
+/// Le modèle du camion (caisse, cheminées, planches, roues), enfant de son
+/// entité : origine au bout arrière, au sol, l'avant vers -Z
+pub(crate) fn truck_model(p: &mut ChildBuilder, asset_server: &AssetServer, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) {
+    let body_scene: Handle<Scene> = asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/camion_caisse.glb"));
+    let wheel_scene: Handle<Scene> = asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/camion_roue.glb"));
+    let ramp_scene: Handle<Scene> = asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/camion_rampe.glb"));
+    // Grosses roues, placées à l'extérieur de la caisse pour rester visibles.
+    let wheel_r = TRUCK_WHEEL_R.get();
+    let wheel_x = TRUCK_HALF_WIDTH + 0.17;
+    // L'avant du camion (direction de marche) correspond aux z locaux
+    // négatifs : u croissant <=> z = -u (cohérent avec le "forward" utilisé
+    // partout ailleurs dans ce fichier pour une entité tournée de `yaw`).
+    let cab_z = -(TRUCK_RAMP_LEN + TRUCK_BED_LEN + TRUCK_CAB_LEN / 2.0);
+    // Les roues avant (cabine) braquent selon la courbure de la piste (voir
+    // `update_truck_wheels`)
+    let truck_steer = 0.0;
 
-            // 4 roues sous le plateau (deux essieux) et 2 sous la cabine
-            let bed_axles = [-(TRUCK_RAMP_LEN + TRUCK_BED_LEN * 0.2), -(TRUCK_RAMP_LEN + TRUCK_BED_LEN * 0.8)];
-            for (dz, steer) in [(bed_axles[0], 0.0), (bed_axles[1], 0.0), (cab_z, truck_steer)] {
-                for sx in [-1.0_f32, 1.0] {
-                    p.spawn((
-                        SceneRoot(wheel_scene.clone()),
-                        Transform::from_xyz(sx * wheel_x, wheel_r, dz),
-                        TruckWheel { local_xz: Vec2::new(sx * wheel_x, dz), offset: 0.0, vel: 0.0, steers: dz == cab_z },
-                        WheelRot { fixed_steer: steer, ..WheelRot::new(Quat::IDENTITY, false, wheel_r) },
-                    ));
-                }
-            }
-        });
+    // La caisse : plateau et cabine (origine du modèle = bout arrière, au sol)
+    p.spawn((SceneRoot(body_scene), Transform::default()));
+    super::stacks::spawn_stacks(p, meshes, materials);
+
+    // Les deux rampes articulées (planches), une par côté
+    for (index, side) in [-1.0_f32, 1.0].into_iter().enumerate() {
+        p.spawn((
+            SceneRoot(ramp_scene.clone()),
+            ramp_transform(side, RAMP_REST_ANGLE.get()),
+            TruckRamp { index, side, angle: RAMP_REST_ANGLE.get(), ang_vel: 0.0, sparks: -1.0 },
+        ));
+    }
+
+    // 4 roues sous le plateau (deux essieux) et 2 sous la cabine
+    let bed_axles = [-(TRUCK_RAMP_LEN + TRUCK_BED_LEN * 0.2), -(TRUCK_RAMP_LEN + TRUCK_BED_LEN * 0.8)];
+    for (dz, steer) in [(bed_axles[0], 0.0), (bed_axles[1], 0.0), (cab_z, truck_steer)] {
+        for sx in [-1.0_f32, 1.0] {
+            p.spawn((
+                SceneRoot(wheel_scene.clone()),
+                Transform::from_xyz(sx * wheel_x, wheel_r, dz),
+                TruckWheel { local_xz: Vec2::new(sx * wheel_x, dz), offset: 0.0, vel: 0.0, steers: dz == cab_z },
+                WheelRot { fixed_steer: steer, ..WheelRot::new(Quat::IDENTITY, false, wheel_r) },
+            ));
+        }
+    }
 }
 
 /// Suspension indépendante des roues du camion, même principe que pour la

@@ -547,6 +547,9 @@ pub(crate) fn step_vehicle(
                     let (hit, slide) = cb.resolve(p, n, depth, *ovel, 0.5, false);
                     hits.note(ImpactKind::Car, hit, p, n, slide, our_fwd);
                 }
+                if lay.open {
+                    continue; // (sphère : pas de murs)
+                }
                 // Murs de bordure : aucun coin ne passe au-delà
                 let mine = Obb::from_local(*cb.com, rot, c - com_local, half);
                 if lay.mask.is_some() {

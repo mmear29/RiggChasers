@@ -327,7 +327,7 @@ impl Plugin for CouchPlugin {
             .init_resource::<Views>()
             .add_systems(PreUpdate, read_seats.after(read_actions).after(track_gamepads))
             .add_systems(Update, manage_views.before(GameSet::Camera).after(crate::ai::manage_bots))
-            .add_systems(Update, (hide_eliminated, pick_views).chain().after(GameSet::VehicleVisuals).before(GameSet::Camera).run_if(match_running));
+            .add_systems(Update, (hide_eliminated, pick_views).chain().after(GameSet::VehicleVisuals).before(GameSet::Camera).run_if(world_running));
     }
 }
 

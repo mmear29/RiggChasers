@@ -263,7 +263,7 @@ fn fill(mut mesh: Mesh, list: &[&Volute]) -> Mesh {
         // (une flamme tourne en boucle, 60 images par seconde)
         let image = if jet { v.age * 60.0 % 64.0 } else { k.powf(1.0 / PACE) * FRAMES };
         for c in [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]] {
-            pos.push(v.pos.to_array());
+            pos.push((v.pos - Vec3::Y * crate::sphere::drop_at(v.pos.xz())).to_array());
             corner.push(c);
             frame.push([image, v.sheet.layer()]);
             shape.push([if v.flip { -size } else { size }, v.turn, cells, if jet { ECHAP_FLAME_WIDTH.get() } else { v.fire_only as u8 as f32 }]);

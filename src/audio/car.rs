@@ -161,7 +161,7 @@ pub(crate) fn car_audio(
     sinks: Query<&AudioSink>,
 ) {
     let dt = time.delta_secs().min(0.05);
-    let playing = *screen.get() == AppState::Playing;
+    let playing = matches!(screen.get(), AppState::Playing | AppState::Sphere);
     for (mut voice, mut snd, health, spin, tf, driven, status) in &mut cars {
         // (les autres voitures : moins fort avec la distance)
         let sfx = settings.sfx_gain() * listener.gain_at(tf.translation);
