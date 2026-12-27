@@ -4,7 +4,8 @@
 //! le même code que sur PC (`outils/exporter_android.py`).
 
 use crate::*;
-use bevy::window::AppLifecycle;
+use bevy::audio::{AddAudioSource, Decodable, Source};
+use std::sync::{Condvar, Mutex};
 use std::path::Path;
 
 /// Les petits fichiers du jeu (voitures, modes, circuits, configs), en un seul
@@ -58,25 +59,68 @@ pub(crate) struct MobilePlugin;
 
 impl Plugin for MobilePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, sleep_sounds);
+        app.add_audio_source::<Gate>().add_systems(Startup, add_gate);
         super::last_pass::plug(app);
         super::small_3d::plug(app);
     }
 }
 
-/// App en arrière-plan : le son se tait, et reprend au retour
-fn sleep_sounds(mut events: EventReader<AppLifecycle>, sinks: Query<&AudioSink>, spatial: Query<&SpatialAudioSink>) {
-    for ev in events.read() {
-        match ev {
-            AppLifecycle::WillSuspend | AppLifecycle::Suspended => {
-                sinks.iter().for_each(|s| s.pause());
-                spatial.iter().for_each(|s| s.pause());
-            }
-            AppLifecycle::WillResume | AppLifecycle::Running => {
-                sinks.iter().for_each(|s| s.play());
-                spatial.iter().for_each(|s| s.play());
-            }
-            AppLifecycle::Idle => {}
+/// L'app est en arrière-plan : le son dort. Et de quoi le réveiller.
+static ASLEEP: Mutex<bool> = Mutex::new(false);
+static WAKE: Condvar = Condvar::new();
+
+/// Un son muet, joué sans arrêt avec les autres, qui fait attendre tout le
+/// mélangeur quand l'app est cachée. Sans lui, le jeu fabriquait du silence en
+/// permanence : 30 % d'un cœur, et la puce audio du téléphone jamais au repos.
+/// (Bevy garde la sortie du son pour lui : impossible de l'arrêter autrement.)
+#[derive(Asset, TypePath, Clone)]
+struct Gate;
+
+impl Iterator for Gate {
+    type Item = f32;
+    fn next(&mut self) -> Option<f32> {
+        if let Ok(asleep) = ASLEEP.lock() {
+            drop(WAKE.wait_while(asleep, |asleep| *asleep));
         }
+        Some(0.0)
     }
+}
+
+impl Source for Gate {
+    fn current_frame_len(&self) -> Option<usize> {
+        None
+    }
+    fn channels(&self) -> u16 {
+        1
+    }
+    fn sample_rate(&self) -> u32 {
+        44100
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        None
+    }
+}
+
+impl Decodable for Gate {
+    type DecoderItem = f32;
+    type Decoder = Gate;
+    fn decoder(&self) -> Gate {
+        Gate
+    }
+}
+
+fn add_gate(mut commands: Commands, mut gates: ResMut<Assets<Gate>>) {
+    commands.spawn((AudioPlayer(gates.add(Gate)), PlaybackSettings::ONCE));
+}
+
+/// Appelée par Android (`MainActivity.java`) dès que l'app est cachée ou
+/// revient : tout le son s'arrête, puis reprend où il en était. (Les signaux de
+/// Bevy ne suffisent pas : rien n'arrive si le jeu est lancé écran éteint.)
+#[no_mangle]
+extern "C" fn Java_fr_ringracers_MainActivity_sommeil(_env: *mut std::ffi::c_void, _class: *mut std::ffi::c_void, asleep: u8) {
+    if let Ok(mut now) = ASLEEP.lock() {
+        *now = asleep != 0;
+    }
+    WAKE.notify_all();
+    info!("Son {}", if asleep != 0 { "endormi" } else { "réveillé" });
 }

@@ -50,6 +50,21 @@ public class MainActivity extends GameActivity {
         fullscreen();
     }
 
+    /** Dit au jeu si l'app est cachée : le son s'arrête, sinon il use la batterie (mobile.rs). */
+    private static native void sommeil(boolean cachee);
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        sommeil(false);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        sommeil(true);
+    }
+
     /** Taille de l'image, téléphone couché ou debout. */
     private void cadre(Configuration config) {
         Point ecran = new Point();
