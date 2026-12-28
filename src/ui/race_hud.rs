@@ -140,7 +140,10 @@ impl MiniGeom {
         let size = (max - min).max(Vec2::splat(1.0));
         let start = (layout.point(layout.start_u, layout.inner_r()), layout.point(layout.start_u, layout.outer_r()));
         let mut geom = MiniGeom { layout, loop_line, runs, start, middle: (min + max) * 0.5, scale: MAP_SIZE / size.x.max(size.y), picture: None };
-        if geom.layout.mask.is_some() {
+        if geom.layout.open {
+            (geom.middle, geom.scale) = (Vec2::ZERO, MAP_SIZE / (TAU * geom.layout.mid_r));
+            geom.picture = Some(ctx.load_texture("mini_carte", geom.paint_planet(), egui::TextureOptions::LINEAR));
+        } else if geom.layout.mask.is_some() {
             geom.picture = Some(ctx.load_texture("mini_carte", geom.paint_picture(), egui::TextureOptions::LINEAR));
         }
         geom
@@ -170,7 +173,50 @@ impl MiniGeom {
         image
     }
 
+    /// Carte de la planète entière, vue de côté puis dépliée : le pôle nord en
+    /// haut de la boucle, le sud en bas, la route rouge à droite et la verte à
+    /// gauche. Le milieu et le bord sont les deux endroits les plus loin des
+    /// routes ; les distances depuis le milieu sont les vraies.
+    fn paint_planet(&self) -> egui::ColorImage {
+        let side = MAP_SIZE + 2.0 * PICTURE_MARGIN;
+        let px = side / PICTURE_PX as f32;
+        let radius = self.layout.mid_r;
+        let half_road = self.layout.half_w.max(3.5 / self.scale);
+        let mut image = egui::ColorImage::new([PICTURE_PX; 2], Color32::TRANSPARENT);
+        let place = |at: Vec2| {
+            let (a, rho) = (at.x.atan2(-at.y), at.length() / self.scale / radius);
+            let (up, out) = (rho.sin(), -rho.cos());
+            crate::sphere::place_at(Vec3::new(a.sin() * up, a.cos() * up, out), radius, SPHERE_ZONE_RADIUS.get(), half_road)
+        };
+        for j in 0..PICTURE_PX {
+            for i in 0..PICTURE_PX {
+                let at = Vec2::new(i as f32 + 0.5, j as f32 + 0.5) * px - Vec2::splat(side * 0.5);
+                let cover = |edge: f32| ((edge - at.length()) / px + 0.5).clamp(0.0, 1.0);
+                let (white, inside) = (cover(MAP_SIZE * 0.5 + 3.5), cover(MAP_SIZE * 0.5));
+                if white <= 0.0 {
+                    continue;
+                }
+                // (bords adoucis : quatre points par pixel)
+                let mut c = Vec3::ZERO;
+                for k in [Vec2::new(-0.25, -0.25), Vec2::new(0.25, -0.25), Vec2::new(-0.25, 0.25), Vec2::new(0.25, 0.25)] {
+                    let p = place(at + k * px);
+                    let color = if p == crate::sphere::Place::Dust { Color32::from_rgb(0x4A, 0x55, 0x70) } else { zone_look(p.zone().zone()).1 };
+                    c += Vec3::new(color.r() as f32, color.g() as f32, color.b() as f32) * 0.25;
+                }
+                let c = Vec3::splat(255.0).lerp(c, inside);
+                image.pixels[j * PICTURE_PX + i] = Color32::from_rgba_unmultiplied(c.x as u8, c.y as u8, c.z as u8, (white * 255.0) as u8);
+            }
+        }
+        image
+    }
+
     fn to_map(&self, p: Vec2) -> (f32, f32) {
+        let p = if self.layout.open {
+            let (u, r) = self.layout.uv(p);
+            Vec2::new(u.sin(), -u.cos()) * (r - self.layout.mid_r + self.layout.mid_r * FRAC_PI_2)
+        } else {
+            p
+        };
         let q = (p - self.middle) * self.scale + MAP_CENTER;
         (q.x, q.y)
     }
@@ -187,6 +233,8 @@ fn zone_look(z: Zone) -> (&'static str, Color32, Color32) {
 
 /// Un point du monde est-il à l'écran (dans le champ de la caméra) ?
 fn on_screen(cam: &Camera, cam_tf: &GlobalTransform, p: Vec3) -> bool {
+    // (derrière l'horizon de la planète : non)
+    let Some(p) = crate::sphere::display::sight(cam_tf.translation(), p) else { return false };
     if (p - cam_tf.translation()).dot(*cam_tf.forward()) <= 0.0 {
         return false;
     }

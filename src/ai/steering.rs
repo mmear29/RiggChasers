@@ -80,6 +80,9 @@ pub(crate) fn speed_control(current: f32, target: f32, deadband: f32) -> (bool, 
 pub(crate) fn ray_to_wall(from: Vec2, dir: Vec2) -> f32 {
     // on avance le long du rayon jusqu'à sortir de la piste
     let lay = layout();
+    if lay.open {
+        return f32::MAX;
+    }
     let (lo, hi) = (lay.inner_r() + 0.2, lay.outer_r() - 0.2);
     // (piste retouchée au pinceau : le bord vient de la grille de peinture)
     let outside = |p: Vec2| {

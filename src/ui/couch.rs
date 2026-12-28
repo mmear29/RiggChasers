@@ -198,8 +198,10 @@ pub(crate) fn couch_lobby(
             // (chacun peut choisir ; sans effet dans un mode sans équipes)
             3 => seat.team = 3 - seat.team.clamp(1, 2),
             4 => {
-                let at = sel.list.iter().position(|(id, _)| *id == sel.id).unwrap_or(0);
-                if let Some((id, _)) = sel.list.get(cycle(at, step, sel.list.len())).cloned() {
+                // (la planète roule sous une seule voiture : pas à plusieurs sur un écran)
+                let list: Vec<_> = sel.list.iter().filter(|c| c.0 != PLANET_CIRCUIT_ID).collect();
+                let at = list.iter().position(|(id, _)| *id == sel.id).unwrap_or(0);
+                if let Some((id, _)) = list.get(cycle(at, step, list.len())).cloned().cloned() {
                     sel.id = id;
                 }
             }
@@ -270,7 +272,7 @@ pub(crate) fn couch_lobby(
                     2 => (seat.look.hat as usize).checked_sub(1).and_then(|h| HATS.get(h)).unwrap_or(&"aucun").to_string(),
                     3 if !chosen.as_ref().is_some_and(|m| m.rules.teams()) => "chacun pour soi".into(),
                     3 => team_wish_name(seat.team).to_string(),
-                    4 => sel.list.iter().find(|(id, _)| *id == sel.id).map_or("?".into(), |(_, n)| n.clone()),
+                    4 => sel.list.iter().find(|(id, _)| *id == couch_circuit(&sel.id)).map_or("?".into(), |(_, n)| n.clone()),
                     5 => chosen.as_ref().map_or("?".into(), |m| if m.rules.by_team { format!("{} (équipes)", m.name) } else { m.name.clone() }),
                     6 => rounds_label(chosen.as_ref().map_or(1, |m| m.rules.rounds)),
                     7 if !setup.npc => "aucun".into(),
@@ -312,9 +314,15 @@ pub(crate) fn couch_lobby(
     }
 }
 
+/// Le circuit choisi, sauf la planète, qui ne se joue pas en écran scindé
+fn couch_circuit(id: &str) -> &str {
+    if id == PLANET_CIRCUIT_ID { BASE_CIRCUIT_ID } else { id }
+}
+
 fn start_couch_match(setup: &mut MatchSetup, sel: &crate::editor::SelectedCircuit, circuit: &mut ActiveCircuit, mode: &mut ActiveModeId) {
-    match load_circuit(&sel.id) {
-        Ok(data) => circuit.set(&sel.id, data),
+    let id = couch_circuit(&sel.id);
+    match load_circuit(id) {
+        Ok(data) => circuit.set(id, data),
         Err(e) => warn!("Circuit {} : {e} (on garde le circuit actuel)", sel.id),
     }
     // (le mode avant que les vies soient distribuées)

@@ -394,7 +394,8 @@ fn open_screen(
         "modes" => return,
         "voitures" => AppState::CarSelect,
         "garage" => AppState::Garage,
-        "sphere" => AppState::Sphere,
+        // (l'essai du menu Éditeur : voir `sphere::plug`)
+        "sphere" => return,
         "classement" => AppState::Leaderboard,
         "rejoindre" => AppState::Join,
         "editeur" => AppState::EditorMenu,

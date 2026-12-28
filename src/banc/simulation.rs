@@ -1055,7 +1055,9 @@ pub(super) fn sim_circuit(mut active: ResMut<ActiveCircuit>, mut mode: ResMut<Ac
         println!("EXPORT CONTENU {dir}");
     }
     let Ok(c) = std::env::var("SIM_CIRCUIT") else { return };
-    let mut data = if c.ends_with(".json") {
+    let mut data = if c == PLANET_CIRCUIT_ID {
+        CircuitData::planet()
+    } else if c.ends_with(".json") {
         CircuitData::from_json(&std::fs::read_to_string(&c).expect("fichier")).expect("circuit")
     } else {
         let p = ShapePreset::ALL.into_iter().find(|p| p.id() == c).expect("forme inconnue");

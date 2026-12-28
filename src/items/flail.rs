@@ -73,6 +73,21 @@ pub(crate) struct Flail {
     links: Vec<Entity>,
 }
 
+impl Flail {
+    #[cfg(feature = "banc")]
+    pub(crate) fn place(&self) -> Vec3 {
+        self.pos
+    }
+    /// Planète : reportée dans un autre repère (`to` rend un point et la
+    /// rotation à cet endroit)
+    pub(crate) fn carry(&mut self, to: impl Fn(Vec3) -> (Vec3, f32)) {
+        let (p, yaw) = to(self.pos);
+        let q = Quat::from_rotation_y(yaw);
+        (self.pos, self.vel, self.rot) = (p, q * self.vel, (q * self.rot).normalize());
+        self.groove = self.groove.map(|g| to(Vec3::new(g.x, 0.0, g.y)).0.xz());
+    }
+}
+
 #[derive(Resource, Default)]
 pub(crate) struct Flails {
     pub(crate) list: Vec<Flail>,
@@ -339,115 +354,153 @@ pub(crate) fn run_flails(
 
     let Flails { list, hits, .. } = flails;
     for f in list.iter_mut() {
-        let owner = hooks.get(&f.owner);
-        if dt > 0.0 {
-            f.age += dt;
-            f.cooldown.values_mut().for_each(|v| *v -= dt);
-            if !f.towed {
-                f.free += dt;
-            }
-            if !f.mine {
-                f.silent += dt;
-                if f.silent > LOST && f.fade.is_none() {
-                    f.fade = Some(0.0);
+        // Planète, loin de la voiture suivie : la boule, sa voiture et celles
+        // qu'elle peut toucher se calculent vues d'elle (elle ne bouge pas)
+        let view = crate::sphere::around_far(f.pos.xz());
+        let near = |p: Vec3| p.xz().distance(f.pos.xz()) < 25.0;
+        let mut there: Vec<Entity> = Vec::new();
+        let mut drawn = hooks.get(&f.owner).copied();
+        if !view.same() {
+            for (e, mut tf, mut body, ..) in &mut cars {
+                if near(tf.translation) {
+                    let (p, yaw) = view.turn(tf.translation.xz());
+                    crate::sphere::carry_car(&mut tf, &mut body, p, yaw);
+                    there.push(e);
                 }
             }
-            let was = f.vel;
-            roll(f, &ground, owner.filter(|_| f.towed).map(|(tf, m)| hook(tf, *m)), r, dt);
-            // elle retombe lourdement
-            if f.on_ground && was.y < -2.5 {
-                let g = FLAIL_VOLUME.get() * settings.sfx_gain() * listener.gain_at(f.pos);
-                play_at(&mut commands, &art.thud, (-was.y * 0.12).min(1.0) * g, 0.9 + rand01(&mut seed) * 0.2);
-            }
-            let slow = f.vel.length() < FLAIL_STOP_SPEED.get();
-            f.still = if !f.towed && slow { f.still + dt } else { 0.0 };
-            if f.mine && f.fade.is_none() && (f.still > 0.35 || f.free > 20.0) {
-                f.fade = Some(0.0);
-                sparks(&mut commands, &fx, &mut seed, f.pos, 26, 0.9);
-            }
-            if let Some(t) = f.fade.as_mut() {
-                *t += dt;
-            }
-            // un sillon dans la terre
-            let here = f.pos.xz();
-            let moved = f.groove.map_or(f32::MAX, |g| g.distance(here));
-            if moved > 0.3 {
-                f.groove = Some(here);
-                if f.on_ground && moved < 3.0 && FLAIL_GROOVE.get() > 0.0 && f.pos.y - r < ground.terrain.height(here.x, here.y) + 0.1 {
-                    ground.terrain.dig(here.x, here.y, r * 0.9, moved * FLAIL_GROOVE.get(), 0.12, moved * 0.8, 0.01);
-                }
+            if let Some((tf, _)) = &mut drawn {
+                let (p, yaw) = view.turn(tf.translation.xz());
+                (tf.translation.x, tf.translation.z) = (p.x, p.y);
+                tf.rotation = Quat::from_rotation_y(yaw) * tf.rotation;
             }
         }
+        let owner = drawn.as_ref();
+        view.over(ground.bypass_change_detection(), |ground| {
+            if dt > 0.0 {
+                f.age += dt;
+                f.cooldown.values_mut().for_each(|v| *v -= dt);
+                if !f.towed {
+                    f.free += dt;
+                }
+                if !f.mine {
+                    f.silent += dt;
+                    if f.silent > LOST && f.fade.is_none() {
+                        f.fade = Some(0.0);
+                    }
+                }
+                let was = f.vel;
+                roll(f, ground, owner.filter(|_| f.towed).map(|(tf, m)| hook(tf, *m)), r, dt);
+                // elle retombe lourdement
+                if f.on_ground && was.y < -2.5 {
+                    let g = FLAIL_VOLUME.get() * settings.sfx_gain() * listener.gain_at(f.pos);
+                    play_at(&mut commands, &art.thud, (-was.y * 0.12).min(1.0) * g, 0.9 + rand01(&mut seed) * 0.2);
+                }
+                let slow = f.vel.length() < FLAIL_STOP_SPEED.get();
+                f.still = if !f.towed && slow { f.still + dt } else { 0.0 };
+                if f.mine && f.fade.is_none() && (f.still > 0.35 || f.free > 20.0) {
+                    f.fade = Some(0.0);
+                    sparks(&mut commands, &fx, &mut seed, f.pos, 26, 0.9);
+                }
+                if let Some(t) = f.fade.as_mut() {
+                    *t += dt;
+                }
+                // un sillon dans la terre
+                let here = f.pos.xz();
+                let moved = f.groove.map_or(f32::MAX, |g| g.distance(here));
+                if moved > 0.3 {
+                    f.groove = Some(here);
+                    if f.on_ground && moved < 3.0 && FLAIL_GROOVE.get() > 0.0 && f.pos.y - r < ground.terrain.height(here.x, here.y) + 0.1 {
+                        ground.terrain.dig(here.x, here.y, r * 0.9, moved * FLAIL_GROOVE.get(), 0.12, moved * 0.8, 0.01);
+                    }
+                }
+            }
 
-        // ── Les chocs ──
-        if f.fade.is_none() {
-            if let Some((tf, model)) = owner {
-                // (contre sa propre voiture : elle glisse le long, sans lui faire de mal)
-                if let Some((n, depth)) = crate_contact(tf, &car_dims(*model), f.pos, r) {
+            // ── Les chocs ──
+            if f.fade.is_none() {
+                if let Some((tf, model)) = owner {
+                    // (contre sa propre voiture : elle glisse le long, sans lui faire de mal)
+                    if let Some((n, depth)) = crate_contact(tf, &car_dims(*model), f.pos, r) {
+                        f.pos += n * depth;
+                    }
+                }
+                for (e, mut ctf, mut body, model, mut health, mut lives, mut effects, mut snd, car) in &mut cars {
+                    if car.slot == f.owner || car.out || car.placed_as.is_none() {
+                        continue;
+                    }
+                    let Some((n, depth)) = crate_contact(&ctf, &car_dims(model.0), f.pos, r) else { continue };
+                    // la plus lourde des deux recule le moins
+                    let mass = FLAIL_MASS.get().max(0.01);
+                    let share = 1.0 / (1.0 + mass);
+                    f.pos += n * depth * share;
+                    ctf.translation -= n * depth * (1.0 - share);
+                    let rel = (f.vel - body.vel).dot(n);
+                    if rel >= 0.0 {
+                        continue;
+                    }
+                    let j = -1.3 * rel / (1.0 / mass + 1.0);
+                    f.vel += n * (j / mass);
+                    body.vel -= n * j;
+                    let cd = f.cooldown.entry(e).or_insert(0.0);
+                    if -rel < FLAIL_HIT_SPEED.get() || *cd > 0.0 {
+                        continue;
+                    }
+                    *cd = FLAIL_COOLDOWN.get();
+                    *hits += 1;
+                    let at = f.pos - n * r;
+                    let g = FLAIL_VOLUME.get() * settings.sfx_gain() * listener.gain_at(at);
+                    play_at(&mut commands, &art.hit, (0.55 - 0.03 * rel).min(1.0) * g, 0.92 + rand01(&mut seed) * 0.16);
+                    sparks(&mut commands, &fx, &mut seed, at, FLAIL_SPARKS.get() as u32, (0.8 - rel * 0.05).min(2.2));
+                    impacts.send(VehicleImpact { entity: e, position: at, normal: -n, speed: -rel, kind: ImpactKind::Truck });
+                    if health.can_take_damage() {
+                        snd.impact = snd.impact.max(BIG_IMPACT_SPEED.get());
+                        health.hit_by(f.owner);
+                        // (balle et baril sautent du sac)
+                        if active.carrier() == Some(car.slot) {
+                            request_item_use(net, 5, ctf.translation.xz(), Vec2::ZERO, 0, car.slot);
+                        }
+                        if health.damage(FLAIL_DAMAGE.get()) {
+                            knock_out(&mut lives, &mut effects);
+                        }
+                    }
+                }
+                // (celles des autres joueurs poussent la boule ; leur PC compte les dégâts)
+                for (tf, motion, car) in remotes.iter().filter(|c| c.2.index != f.owner) {
+                    let mut tf = *tf;
+                    let mut vel = Vec3::new(motion.vel.x, 0.0, motion.vel.y);
+                    let yaw = view.see_all(&mut tf.translation, &mut vel);
+                    tf.rotation = Quat::from_rotation_y(yaw) * tf.rotation;
+                    let Some((n, depth)) = crate_contact(&tf, &car_dims(car.model), f.pos, r) else { continue };
                     f.pos += n * depth;
-                }
-            }
-            for (e, mut ctf, mut body, model, mut health, mut lives, mut effects, mut snd, car) in &mut cars {
-                if car.slot == f.owner || car.out || car.placed_as.is_none() {
-                    continue;
-                }
-                let Some((n, depth)) = crate_contact(&ctf, &car_dims(model.0), f.pos, r) else { continue };
-                // la plus lourde des deux recule le moins
-                let mass = FLAIL_MASS.get().max(0.01);
-                let share = 1.0 / (1.0 + mass);
-                f.pos += n * depth * share;
-                ctf.translation -= n * depth * (1.0 - share);
-                let rel = (f.vel - body.vel).dot(n);
-                if rel >= 0.0 {
-                    continue;
-                }
-                let j = -1.3 * rel / (1.0 / mass + 1.0);
-                f.vel += n * (j / mass);
-                body.vel -= n * j;
-                let cd = f.cooldown.entry(e).or_insert(0.0);
-                if -rel < FLAIL_HIT_SPEED.get() || *cd > 0.0 {
-                    continue;
-                }
-                *cd = FLAIL_COOLDOWN.get();
-                *hits += 1;
-                let at = f.pos - n * r;
-                let g = FLAIL_VOLUME.get() * settings.sfx_gain() * listener.gain_at(at);
-                play_at(&mut commands, &art.hit, (0.55 - 0.03 * rel).min(1.0) * g, 0.92 + rand01(&mut seed) * 0.16);
-                sparks(&mut commands, &fx, &mut seed, at, FLAIL_SPARKS.get() as u32, (0.8 - rel * 0.05).min(2.2));
-                impacts.send(VehicleImpact { entity: e, position: at, normal: -n, speed: -rel, kind: ImpactKind::Truck });
-                if health.can_take_damage() {
-                    snd.impact = snd.impact.max(BIG_IMPACT_SPEED.get());
-                    health.hit_by(f.owner);
-                    // (balle et baril sautent du sac)
-                    if active.carrier() == Some(car.slot) {
-                        request_item_use(net, 5, ctf.translation.xz(), Vec2::ZERO, 0, car.slot);
-                    }
-                    if health.damage(FLAIL_DAMAGE.get()) {
-                        knock_out(&mut lives, &mut effects);
-                    }
-                }
-            }
-            // (celles des autres joueurs poussent la boule ; leur PC compte les dégâts)
-            for (tf, motion, car) in remotes.iter().filter(|c| c.2.index != f.owner) {
-                let Some((n, depth)) = crate_contact(tf, &car_dims(car.model), f.pos, r) else { continue };
-                f.pos += n * depth;
-                let rel = (f.vel - Vec3::new(motion.vel.x, 0.0, motion.vel.y)).dot(n);
-                if rel < 0.0 {
-                    f.vel -= n * rel * 1.3;
-                    if -rel > FLAIL_HIT_SPEED.get() {
-                        let at = f.pos - n * r;
-                        let cd = f.cooldown.entry(Entity::from_raw(car.index as u32)).or_insert(0.0);
-                        if *cd <= 0.0 {
-                            *cd = FLAIL_COOLDOWN.get();
-                            let g = FLAIL_VOLUME.get() * settings.sfx_gain() * listener.gain_at(at);
-                            play_at(&mut commands, &art.hit, (0.55 - 0.03 * rel).min(1.0) * g, 1.0);
-                            sparks(&mut commands, &fx, &mut seed, at, FLAIL_SPARKS.get() as u32, 1.0);
+                    let rel = (f.vel - vel).dot(n);
+                    if rel < 0.0 {
+                        f.vel -= n * rel * 1.3;
+                        if -rel > FLAIL_HIT_SPEED.get() {
+                            let at = f.pos - n * r;
+                            let cd = f.cooldown.entry(Entity::from_raw(car.index as u32)).or_insert(0.0);
+                            if *cd <= 0.0 {
+                                *cd = FLAIL_COOLDOWN.get();
+                                let g = FLAIL_VOLUME.get() * settings.sfx_gain() * listener.gain_at(at);
+                                play_at(&mut commands, &art.hit, (0.55 - 0.03 * rel).min(1.0) * g, 1.0);
+                                sparks(&mut commands, &fx, &mut seed, at, FLAIL_SPARKS.get() as u32, 1.0);
+                            }
                         }
                     }
                 }
             }
+        });
+        for e in there {
+            if let Ok((_, mut tf, mut body, ..)) = cars.get_mut(e) {
+                let (p, yaw) = view.back(tf.translation.xz());
+                crate::sphere::carry_car(&mut tf, &mut body, p, yaw);
+            }
         }
-        draw(f, owner, &ground, r, &mut things);
+        if !view.same() {
+            f.carry(|p| {
+                let (q, yaw) = view.back(p.xz());
+                (Vec3::new(q.x, p.y, q.y), yaw)
+            });
+        }
+        draw(f, hooks.get(&f.owner), &ground, r, &mut things);
         for (parent, mut voice) in &mut voices {
             if parent.get() == f.ball {
                 let rolling = if f.on_ground && f.fade.is_none() { (f.vel.length() / 22.0).min(1.0) } else { 0.0 };
@@ -468,7 +521,8 @@ pub(crate) fn run_flails(
         let host = matches!(net.role, Role::Host);
         let mut msg = vec![TAG_FLAIL];
         for f in list.iter().filter(|f| (f.mine || host) && f.fade.is_none()) {
-            write_flail(&(f.owner, f.id, f.towed, f.pos, f.vel), &mut msg);
+            let (pos, vel) = crate::sphere::wired(crate::sphere::to_wire, f.pos, f.vel);
+            write_flail(&(f.owner, f.id, f.towed, pos, vel), &mut msg);
         }
         if msg.len() > 1 {
             match net.role {

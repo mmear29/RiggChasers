@@ -142,7 +142,7 @@ pub(crate) struct Needs<'w, 's> {
     surface: Res<'w, GroundSurface>,
     preparing: Res<'w, Preparing>,
     spawner: Res<'w, SceneSpawner>,
-    chunks: Query<'w, 's, (), With<TerrainChunk>>,
+    chunks: Query<'w, 's, (), Or<(With<TerrainChunk>, With<crate::sphere::ground::SphereGround>)>>,
     cars: Query<'w, 's, (&'static DrivenCar, Has<LocalCar>, Has<Seat>)>,
     play: Res<'w, LocalPlay>,
     views: Query<'w, 's, Has<Skybox>, With<PlayerView>>,

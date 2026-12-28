@@ -55,6 +55,10 @@ pub(crate) fn truck_pose(u: f32) -> (Vec2, f32, Vec2, Vec2) {
 /// Pareil, sur un tracé donné (éditeur)
 pub(crate) fn truck_pose_on(lay: &TrackLayout, u: f32) -> (Vec2, f32, Vec2, Vec2) {
     let rear_u = TRUCK_RAMP_LEN + TRUCK_BED_LEN * 0.5;
+    if lay.open {
+        let (anchor, yaw, p_rear) = crate::sphere::frame().truck_pose(u, rear_u);
+        return (anchor, yaw, Vec2::new(-yaw.sin(), -yaw.cos()), p_rear);
+    }
     let cab_u = TRUCK_RAMP_LEN + TRUCK_BED_LEN + TRUCK_CAB_LEN / 2.0;
     let (p_rear, along, _, _) = lay.truck_frame(u);
     let p_cab = lay.truck_frame(u + (cab_u - rear_u) / lay.truck_r).0;
@@ -397,10 +401,12 @@ pub(crate) fn update_truck(
             TRUCK_RAMP_LEN + TRUCK_BED_LEN * 0.8,
             TRUCK_RAMP_LEN + TRUCK_BED_LEN + TRUCK_CAB_LEN / 2.0,
         ];
+        let seen = crate::sphere::around(probe.anchor);
+        let oil: Vec<Vec2> = net.oil.iter().map(|o| seen.see(o.pos)).collect();
         let on_oil = wheels_u.iter().any(|&u| {
             [-1.0_f32, 1.0].iter().any(|&side| {
                 let p = probe.anchor + probe.forward() * u + probe.right() * (side * TRUCK_HALF_WIDTH);
-                net.oil.iter().any(|o| o.pos.distance(p) < OIL_RADIUS.get())
+                oil.iter().any(|o| o.distance(p) < OIL_RADIUS.get())
             })
         });
         if on_oil {

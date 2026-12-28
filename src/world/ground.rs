@@ -92,7 +92,16 @@ impl Obstacle {
     }
     /// Convertit une position monde (x, z) en coordonnées locales (u, v) de l'obstacle.
     pub(crate) fn local(&self, x: f32, z: f32) -> (f32, f32) {
-        let d = Vec2::new(x, z) - self.anchor;
+        // (planète, loin de la voiture suivie : vu de ce point ; bien plus loin
+        // que le camion n'est long, inutile)
+        let p = Vec2::new(x, z);
+        if crate::sphere::on() && self.anchor.distance_squared(p) < 80.0 * 80.0 {
+            let (anchor, yaw) = crate::sphere::around_far(p).turn(self.anchor);
+            let (s, c) = (self.yaw + yaw).sin_cos();
+            let d = p - anchor;
+            return (d.dot(Vec2::new(-s, -c)), d.dot(Vec2::new(c, -s)));
+        }
+        let d = p - self.anchor;
         (d.dot(self.forward()), d.dot(self.right()))
     }
     /// Le point (x, z) est-il sous l'emprise de l'obstacle, vu de dessus ?

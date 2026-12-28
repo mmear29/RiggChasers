@@ -3,14 +3,13 @@
 //! direction de chaque point (`assets/shaders/sphere.wgsl`). Agrandi à la taille
 //! voulue par son `Transform` : le rayon se règle en direct.
 
-use super::SphereEntity;
 use crate::world::scenery::ground_texture;
 use crate::*;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::render::render_resource::{AsBindGroup, ShaderRef, ShaderType};
 
 /// Cases par côté de chaque face du cube, et par morceau de maillage
-const CELLS: usize = 128;
+pub(super) const CELLS: usize = 128;
 const CHUNK: usize = 32;
 
 #[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
@@ -24,6 +23,9 @@ pub(crate) struct SphereParams {
     green: Vec4,
     red: Vec4,
     line: Vec4,
+    /// Terre labourée, au nord et au sud
+    plowed: Vec4,
+    plowed_wet: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
@@ -38,6 +40,9 @@ pub(crate) struct SphereExt {
     dust: Handle<Image>,
     #[uniform(104)]
     params: SphereParams,
+    /// Les tuiles creusées (voir `ruts.rs`) : le sol lisse s'y efface
+    #[texture(105)]
+    pub(super) mask: Handle<Image>,
 }
 
 impl MaterialExtension for SphereExt {
@@ -50,7 +55,7 @@ pub(crate) type SphereMaterial = ExtendedMaterial<StandardMaterial, SphereExt>;
 
 /// Le sol entier (son `Transform` donne le rayon)
 #[derive(Component)]
-pub(crate) struct SphereGround(Handle<SphereMaterial>);
+pub(crate) struct SphereGround(pub(super) Handle<SphereMaterial>);
 
 fn params(dust: f32) -> SphereParams {
     let color = |k: &crate::config::knobs::KC| {
@@ -64,6 +69,8 @@ fn params(dust: f32) -> SphereParams {
         green: color(&SPHERE_GREEN),
         red: color(&SPHERE_RED),
         line: color(&GROUND_ROAD_LINE),
+        plowed: color(&GROUND_PLOWED),
+        plowed_wet: color(&GROUND_PLOWED_WET),
     }
 }
 
@@ -89,28 +96,34 @@ fn patch([n, a, b]: [Vec3; 3], from: (usize, usize)) -> Mesh {
         .with_inserted_indices(Indices::U32(index))
 }
 
-fn faces() -> impl Iterator<Item = [Vec3; 3]> {
-    [Vec3::X, Vec3::Y, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Y, Vec3::NEG_Z].into_iter().map(|n| {
+/// Les six faces du cube : dehors, puis leurs deux côtés (même règle dans
+/// `sphere.wgsl`)
+pub(super) fn faces() -> [[Vec3; 3]; 6] {
+    [Vec3::X, Vec3::Y, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Y, Vec3::NEG_Z].map(|n| {
         let a = Vec3::new(n.y, n.z, n.x);
         [n, a, n.cross(a)]
     })
 }
 
-fn scale() -> Vec3 {
-    // Les facettes passent un peu sous la vraie sphère (de 2 cm au plus pour
-    // 500 m) : on les remonte de la moitié
+/// Les facettes passent un peu sous la vraie sphère (de 2 cm au plus pour
+/// 500 m) : on les remonte de la moitié
+pub(super) fn lift() -> f32 {
     let cell = FRAC_PI_2 / CELLS as f32;
-    Vec3::splat(SPHERE_RADIUS.get() * (1.0 + cell * cell / 8.0))
+    1.0 + cell * cell / 8.0
 }
 
-pub(super) fn spawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<SphereMaterial>, images: &mut Assets<Image>, g: &Graphics) {
+fn scale() -> Vec3 {
+    Vec3::splat(SPHERE_RADIUS.get() * lift())
+}
+
+pub(crate) fn spawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<SphereMaterial>, images: &mut Assets<Image>, g: &Graphics) {
     let (dust, tile) = ground_texture(crate::world::scenery::Theme::Moon);
     let neutral = images.add(crate::world::surface::layered(1, 4, &[128, 128, 128, 128].repeat(4)));
     let material = materials.add(ExtendedMaterial {
         base: StandardMaterial { perceptual_roughness: 0.95, reflectance: 0.1, ..default() },
-        extension: SphereExt { detail: neutral, dust: images.add(dust), params: params(tile) },
+        extension: SphereExt { detail: neutral, dust: images.add(dust), params: params(tile), mask: images.add(super::ruts::mask()) },
     });
-    commands.spawn((Transform::from_scale(scale()), Visibility::default(), SphereGround(material.clone()), SphereEntity)).with_children(|p| {
+    commands.spawn((Transform::from_scale(scale()), Visibility::default(), SphereGround(material.clone()), CircuitEntity)).with_children(|p| {
         for face in faces() {
             for k in 0..(CELLS / CHUNK) * (CELLS / CHUNK) {
                 let from = (k % (CELLS / CHUNK) * CHUNK, k / (CELLS / CHUNK) * CHUNK);

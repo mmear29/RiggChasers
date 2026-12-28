@@ -57,7 +57,7 @@ pub(crate) fn camera_orbit_input(
 ) {
     let finger = std::mem::take(&mut touch.orbit);
     let delta: Vec2 = motion.read().map(|m| m.delta).sum();
-    let playing = matches!(screen.get(), AppState::Playing | AppState::Sphere);
+    let playing = *screen.get() == AppState::Playing;
     // le joueur à la souris (seul, ou parmi les joueurs locaux)
     let mouse_seat = if play.on() {
         play.seats.iter().position(|s| s.device == Some(LocalDevice::Keyboard))
@@ -177,7 +177,9 @@ pub(crate) fn camera_follow(
         cam.look_at(seen, Vec3::Y);
         if let (Some(t), Projection::Perspective(p)) = (descent.filter(|t| *t < 1.0), projection) {
             let aspect = lens.logical_viewport_size().map_or(1.0, |s| s.x / s.y.max(1.0));
-            *cam = from_the_sky(t, *cam, seen, lay.bounds, p.fov, aspect);
+            // (planète : elle tient tout entière dans l'image)
+            let bounds = if lay.open { (target.xz() - lay.mid_r, target.xz() + lay.mid_r) } else { lay.bounds };
+            *cam = from_the_sky(t, *cam, seen, bounds, p.fov, aspect);
         }
     }
 }

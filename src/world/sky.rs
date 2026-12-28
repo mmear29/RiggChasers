@@ -49,6 +49,10 @@ pub(crate) const SKIES: [SkyDef; 10] = [
     SkyDef { id: "lagon", label: "Lagon paradisiaque", file: "skies/lagon.png", elevation: Some(50.0), sun: 1.1, sun_color: [1.0, 0.96, 0.86], ambient: 1.3, ambient_color: [0.88, 0.98, 1.0], horizon: [0.62, 0.86, 0.93], lights: false, grade: Grade { low: [0.92, 1.03, 1.08], high: [1.03, 1.01, 0.97], contrast: 0.18, vivid: 0.14 }, preview: "skies/apercu_lagon.png", about: "Banc de sable au milieu d'une eau turquoise : cocotiers, îles, bungalows, dauphins et musique de voyage" },
 ];
 
+/// Le ciel de la planète : celui de la lune sans son sol peint, car on voit
+/// sous l'horizon (dessiné par `outils/ciels_simples.rs`, « lune_espace »)
+const PLANET_SKY: SkyDef = SkyDef { file: "skies/lune_espace.png", ..SKIES[6] };
+
 /// `sky` d'un circuit : pas de panorama, la couleur unie
 pub(crate) const SKY_PLAIN: &str = "uni";
 /// Réglage `SKY_CHOICE` : 0 = couleur unie, 1.. = un de ces ciels, imposé
@@ -57,6 +61,9 @@ pub(crate) const SKY_FROM_CIRCUIT: usize = SKIES.len() + 1;
 
 /// Le ciel d'un circuit (None : couleur unie)
 pub(crate) fn circuit_sky(data: &CircuitData) -> Option<&'static SkyDef> {
+    if data.planet {
+        return Some(&PLANET_SKY);
+    }
     match data.sky.as_deref() {
         Some(SKY_PLAIN) => None,
         // (nom inconnu : circuit fait avec une version plus récente)
@@ -123,7 +130,7 @@ pub(crate) fn apply_sky(
         return;
     }
     let brightness = SKY_BRIGHTNESS.get() * 1000.0;
-    let rotation = Quat::from_rotation_y(SUN_AZIMUTH.get().to_radians());
+    let rotation = crate::sphere::sky_turn() * Quat::from_rotation_y(SUN_AZIMUTH.get().to_radians());
     for (e, current) in &cams {
         if current.is_none_or(|s| s.image != *handle || s.brightness != brightness || s.rotation != rotation) {
             commands.entity(e).insert(Skybox { image: handle.clone(), brightness, rotation });

@@ -21,6 +21,14 @@ pub(crate) struct RocketVisual {
     pub(crate) smoke_left: f32,
 }
 
+impl RocketVisual {
+    /// Planète : ses places gardées, reportées dans un autre repère
+    pub(crate) fn carry(&mut self, to: impl Fn(Vec3) -> Vec3) {
+        self.last = to(self.last);
+        self.last_nozzle = self.last_nozzle.map(to);
+    }
+}
+
 /// La flamme d'une roquette : elle vacille
 #[derive(Component)]
 pub(crate) struct RocketFlame;

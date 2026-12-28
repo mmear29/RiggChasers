@@ -22,6 +22,9 @@ struct SphereParams {
     green: vec4<f32>,
     red: vec4<f32>,
     paint: vec4<f32>,
+    // terre labourée, au nord et au sud
+    plowed: vec4<f32>,
+    plowed_wet: vec4<f32>,
 };
 
 @group(2) @binding(100) var sol_tex: texture_2d_array<f32>;
@@ -29,6 +32,35 @@ struct SphereParams {
 @group(2) @binding(102) var dust_tex: texture_2d<f32>;
 @group(2) @binding(103) var dust_samp: sampler;
 @group(2) @binding(104) var<uniform> s: SphereParams;
+@group(2) @binding(105) var dug_tex: texture_2d<f32>;
+
+// Le sol lisse est-il remplacé là par une tuile creusée ? Mêmes faces et même
+// découpage que `locate` (src/sphere/ruts.rs). (Un rien plus petit que la
+// tuile : pas de jour entre les deux.)
+fn dug(d: vec3<f32>) -> bool {
+    let m = abs(d);
+    // (pas de `n[axis] = ...` : DirectX 12 le refuse)
+    var face = 2;
+    var n = vec3(0.0, 0.0, 1.0);
+    if (m.x >= m.y && m.x >= m.z) {
+        face = 0;
+        n = vec3(1.0, 0.0, 0.0);
+    } else if (m.y >= m.z) {
+        face = 1;
+        n = vec3(0.0, 1.0, 0.0);
+    }
+    if (dot(d, n) < 0.0) {
+        face += 3;
+        n = -n;
+    }
+    let a = n.yzx;
+    let b = cross(n, a);
+    let side = f32(textureDimensions(dug_tex).x);
+    let t = clamp((atan(vec2(dot(d, a), dot(d, b)) / dot(d, n)) / 0.78539816 * 0.5 + 0.5) * side, vec2(0.0), vec2(side - 0.001));
+    let k = vec2<i32>(t);
+    let edge = min(fract(t), 1.0 - fract(t));
+    return textureLoad(dug_tex, vec2(k.x, k.y + face * i32(side)), 0).r > 0.5 && min(edge.x, edge.y) > 0.004;
+}
 
 // 1 à l'intérieur (d < 0), 0 dehors, bord net mais sans escalier
 fn inside(d: f32, soft: f32) -> f32 {
@@ -51,6 +83,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let p = transpose(turn) * (in.world_position.xyz - planet[3].xyz);
     let d = normalize(p);
     let radius = s.size.x;
+    var wear = 0.0;
+#ifdef VERTEX_UVS_A
+    wear = clamp(in.uv.x, 0.0, 1.0);
+#endif
 
     // place sur la sphère, en mètres au sol
     let flat_d = length(d.xz);
@@ -86,6 +122,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var soil = mix(tint_road * 0.8, tint_zone, step(0.5, zone));
     soil *= max(1.0 + (m.a * 2.0 - 1.0) * s.look.y, 0.05) * mix(1.0, large, 0.3);
 
+    // labouré : la terre à nu
+    let bare = select(s.plowed_wet.rgb, s.plowed.rgb, d.y > 0.0) * max(1.0 + (m.a * 2.0 - 1.0) * s.look.y, 0.05);
+    soil = mix(soil, bare, min(wear * 0.85, 0.85));
+
     // lignes : deux continues, des tirets au milieu, et un cercle au bord des zones
     let half_line = s.lines.x * 0.5;
     let sides = inside(abs(abs(off) - (s.size.z - s.lines.y)) - half_line, px);
@@ -94,7 +134,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let ring = inside(abs(pole - s.size.y) - half_line * 1.5, px);
     // (plus fines qu'un point de l'écran, elles pâlissent)
     let thin = clamp(s.lines.x / px, 0.0, 1.0);
-    let painted = max(max(sides, middle) * road, ring) * thin;
+    let painted = max(max(sides, middle) * road, ring) * thin * (1.0 - wear);
     color = mix(color, soil, on);
     color = mix(color, s.paint.rgb, painted * 0.9);
 
@@ -106,6 +146,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     bump -= d * dot(bump, d);
     pbr.N = normalize(pbr.world_normal + turn * bump);
 
+#ifndef VERTEX_UVS_A
+    if (dug(d)) { discard; }
+#endif
     pbr.material.base_color = vec4(max(color, vec3(0.01)), 1.0);
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr);

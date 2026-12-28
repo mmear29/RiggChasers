@@ -88,9 +88,13 @@ pub(crate) fn spawn_item(net: &mut Net, subtype: u8, pos: Vec2, dir: Vec2, style
 /// roquette) : envoyée à l'hôte si on est client, ou traitée directement si
 /// on est l'hôte soi-même.
 pub(crate) fn request_item_use(net: &mut Net, subtype: u8, pos: Vec2, dir: Vec2, style: u8, owner: u8) {
+    // (planète : la voiture a pu être calculée dans son propre repère)
+    let (settled, yaw) = crate::sphere::settle(pos);
+    let (pos, dir) = (settled, crate::sphere::turned(dir, yaw));
     match net.role {
         Role::Host => spawn_item(net, subtype, pos, dir, style, owner),
         Role::Client(server) => {
+            let (pos, dir) = crate::sphere::to_wire_dir(pos, dir);
             let mut msg = vec![TAG_USE_ITEM, subtype];
             msg.extend_from_slice(&pos.x.to_le_bytes());
             msg.extend_from_slice(&pos.y.to_le_bytes());
@@ -113,8 +117,9 @@ pub(crate) fn host_explode(net: &mut Net, pos: Vec2, owner: u8) {
 pub(crate) fn host_boom(net: &mut Net, boom: Boom) {
     net.booms.push(boom);
     let mut msg = vec![TAG_BOOM];
-    msg.extend_from_slice(&boom.pos.x.to_le_bytes());
-    msg.extend_from_slice(&boom.pos.y.to_le_bytes());
+    let pos = crate::sphere::to_wire(boom.pos).0;
+    msg.extend_from_slice(&pos.x.to_le_bytes());
+    msg.extend_from_slice(&pos.y.to_le_bytes());
     msg.push(boom.owner);
     // (mine : 1 puis la voiture qui l'a déclenchée)
     match boom.mine {
@@ -143,7 +148,8 @@ pub(crate) fn host_simulate_items(
     }
     let dt = time.delta_secs().min(0.05);
     for r in net.rockets.iter_mut() {
-        r.pos += r.dir * ROCKET_SPEED.get() * dt;
+        let yaw = crate::sphere::walk(&mut r.pos, r.dir * ROCKET_SPEED.get() * dt);
+        r.dir = crate::sphere::turned(r.dir, yaw);
     }
     // Voitures pouvant être touchées : celles simulées ici (le joueur, les
     // PNJ) + celles des clients
@@ -154,7 +160,7 @@ pub(crate) fn host_simulate_items(
         .collect();
     for (s, _) in net.remote.values() {
         if status_base(s[7]) != STATUS_IMMUNE {
-            cars.push(Vec2::new(s[0], s[2]));
+            cars.push(state_place(s).translation.xz());
         }
     }
     let now = Instant::now();
@@ -162,7 +168,7 @@ pub(crate) fn host_simulate_items(
     let lay = layout();
     net.rockets.retain(|r| {
         let hit_wall = lay.wall_clamp(r.pos, 0.2).is_some();
-        let hit_car = cars.iter().any(|c| c.distance(r.pos) < ROCKET_RADIUS.get());
+        let hit_car = cars.iter().any(|c| crate::sphere::gap(r.pos, *c) < ROCKET_RADIUS.get());
         // (camion : toute son emprise ; décor fixe comme la station : ses
         // blocs à hauteur de roquette)
         let hit_truck = ground.obstacles.iter().any(|o| {
@@ -274,6 +280,8 @@ pub(crate) fn apply_booms(
         }
         for (entity, tf, car, mut body, mut health, mut lives, mut effects) in &mut q {
             let me = Vec2::new(tf.translation.x, tf.translation.z);
+            // (planète : l'explosion, vue de la voiture)
+            let from = crate::sphere::around_far(me).see(b);
             // roquette : dégâts du mode dans le souffle ; mine : grosse perte
             // pour celle qui l'a déclenchée, moindre pour celles autour
             let (radius, damage) = match boom.mine {
@@ -281,7 +289,7 @@ pub(crate) fn apply_booms(
                 Some(v) if v == car.slot => (f32::INFINITY, MINE_TRIGGER_DAMAGE.get()),
                 Some(_) => (MINE_BLAST_RADIUS.get(), MINE_BLAST_DAMAGE.get()),
             };
-            if me.distance(b) < radius && health.can_take_damage() {
+            if me.distance(from) < radius && health.can_take_damage() {
                 health.hit_by(owner);
                 if health.damage(damage) {
                     knock_out(&mut lives, &mut effects);
@@ -291,7 +299,7 @@ pub(crate) fn apply_booms(
                 effects.stun = Some(Timer::from_seconds(STUN_DURATION.get(), TimerMode::Once));
                 // Le souffle soulève la voiture et la fait basculer : de quoi
                 // partir en tonneau si l'explosion est sur le côté
-                let away = (me - b).normalize_or_zero();
+                let away = (me - from).normalize_or_zero();
                 body.vel = body.vel * 0.3 + Vec3::new(away.x * 6.0, 10.0, away.y * 6.0) * power;
                 body.ang_vel += Vec3::new(away.y, 0.0, -away.x) * 4.0 * power;
                 // Touchée de plein fouet : son sac de voxels éclate et se
@@ -353,14 +361,15 @@ pub(crate) fn detect_mine_triggers(
             if hits.iter().any(|(id, _)| *id == m.id) || asked.iter().any(|(id, _)| *id == m.id) {
                 continue;
             }
-            if tf.translation.xz().distance(m.pos) > 4.0 {
+            let at = crate::sphere::around_far(tf.translation.xz()).see(m.pos);
+            if tf.translation.xz().distance(at) > 4.0 {
                 continue;
             }
             let ground_y = ground.fixed_height(m.pos.x, m.pos.y);
             let on_button = dims.wheels.iter().any(|&(wx, wz)| {
                 // bas de la roue (le repère de la voiture est au ras du sol)
                 let p = tf.transform_point(Vec3::new(wx, 0.0, wz));
-                p.xz().distance(m.pos) < reach && p.y - ground_y < 0.35
+                p.xz().distance(at) < reach && p.y - ground_y < 0.35
             });
             if on_button {
                 hits.push((m.id, car.slot));

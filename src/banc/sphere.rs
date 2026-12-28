@@ -108,33 +108,37 @@ fn volumes(mut t: Local<f32>, time: Res<Time<Real>>, sinks: Query<&AudioSink>, g
 }
 
 pub(super) fn plug(app: &mut App) {
-    app.add_systems(Update, volumes.after(GameSet::Hud).run_if(resource_exists::<SphereRun>));
+    if env_or("BANC_ECRAN", String::new()) == "sphere" {
+        app.add_systems(Update, open);
+    }
+    app.add_systems(Update, volumes.after(GameSet::Hud).run_if(on_planet));
     app.add_systems(Update, way_out.before(controls));
-    app.add_systems(Update, script.in_set(GameSet::Input).after(controls).run_if(in_state(AppState::Sphere)).run_if(resource_exists::<SphereRun>));
+    app.add_systems(Update, script.in_set(GameSet::Input).after(controls).run_if(on_planet));
 }
 
 pub(super) fn simulate() {
     let mut app = super::simulation::headless();
-    let on = resource_exists::<SphereRun>;
+    let on = on_planet;
     let what: String = env_or("SIM_SPHERE", "route".into());
     app.add_systems(Update, open);
     match what.as_str() {
         "evenements" => app.add_systems(Update, events.in_set(GameSet::Input).after(controls).run_if(on)),
+        "objets" => app.add_systems(Update, items.in_set(GameSet::Input).after(controls).run_if(on)),
         "degats" => app.add_systems(Update, damage.in_set(GameSet::Input).after(controls).run_if(on)),
         _ => app
             .insert_resource(Trial { step: if what == "camion" { 3 } else { 0 }, ..default() })
-            .add_systems(Update, steps.in_set(GameSet::Input).after(controls).run_if(on.clone()))
+            .add_systems(Update, steps.in_set(GameSet::Input).after(controls).run_if(on))
             .add_systems(Update, watch.after(GameSet::Hud).run_if(on)),
     };
     super::sound(&mut app);
     app.run();
 }
 
-fn open(mut frame: Local<u32>, mut next: ResMut<NextState<AppState>>) {
+fn open(mut frame: Local<u32>, mut trial: EventWriter<TryPlanet>) {
     *frame += 1;
     super::forced_knobs();
-    if *frame == 5 {
-        next.set(AppState::Sphere);
+    if *frame == 15 {
+        trial.send(TryPlanet { bots: env_or("BANC_PNJ", 0) });
     }
 }
 
@@ -533,38 +537,133 @@ fn damage(
     }
 }
 
-/// BANC_SPHERE_SORTIE=s : Échap après s secondes sur la sphère, puis une course
+/// SIM_SPHERE=objets (avec BANC_PNJ=1) : nous au pôle nord, un PNJ immobile de
+/// l'autre côté de la planète ; roquettes, mine et fléau y marchent-ils comme ici ?
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn items(
+    mut n: Local<u32>,
+    (mut fired, mut from, mut longest): (Local<Option<u32>>, Local<Vec2>, Local<[f32; 2]>),
+    ground: Res<Ground>,
+    (mut net, mut settings, mut event): (ResMut<Net>, ResMut<Settings>, ResMut<TruckEvent>),
+    flails: Res<crate::items::flail::Flails>,
+    mut bot: Query<(&mut Transform, &mut VehicleBody, &mut SkidTrail, &mut Health, &mut ActiveEffects, &DrivenCar, &CarModel), Without<LocalCar>>,
+    mut exit: EventWriter<AppExit>,
+) {
+    let Ok((mut tf, mut body, mut trail, mut health, mut effects, car, model)) = bot.get_single_mut() else { return };
+    if car.placed_as.is_none() {
+        return;
+    }
+    settings.freeze_npcs = true;
+    event.next_in = 100.0;
+    *n += 1;
+    let f = frame();
+    let place = 2 + (*n / 720) as usize;
+    let k = *n % 720;
+    if place > 4 {
+        exit.send(AppExit::Success);
+        return;
+    }
+    let me = tf.translation.xz();
+    let far = f.distance(f.at, me);
+    // un tir de 40 m, en travers et en long
+    let side = if k < 200 { Vec2::X } else { Vec2::Y };
+    let shot = |net: &mut Net, target: Vec2| {
+        let view = around(target);
+        let (at, yaw) = view.back(target + side * 40.0);
+        spawn_item(net, 2, at, turned(-side, yaw), 0, 0);
+    };
+    if k == 0 {
+        go_to(place, &ground, &mut tf, &mut body, &mut trail);
+    }
+    if k == 30 || k == 200 {
+        (health.hp, health.immune) = (100, 0.0);
+        body.vel = Vec3::ZERO;
+        shot(&mut net, me);
+        (*fired, *from) = (Some(*n), me);
+    }
+    if let (Some(at), Some(b)) = (*fired, net.rockets.is_empty().then_some(())) {
+        if *n > at + 1 {
+            let () = b;
+            println!("SPHERE roquette à {far:.0} m de nous : touche en {:.2} s (40 m à {:.0} m/s), {} PV", (*n - at) as f32 / 60.0, ROCKET_SPEED.get(), health.hp);
+            *fired = None;
+        }
+    }
+    if k == 340 {
+        go_to(place, &ground, &mut tf, &mut body, &mut trail);
+        (health.hp, health.immune) = (100, 0.0);
+    }
+    if k == 360 {
+        let (x, z) = car_dims(model.0).wheels[0];
+        let p = around(me).back(tf.transform_point(Vec3::new(x, 0.0, z)).xz()).0;
+        spawn_item(&mut net, 3, p, Vec2::ZERO, 0, 0);
+    }
+    if k == 380 {
+        println!("SPHERE mine sous une roue, à {far:.0} m : {} mine(s) restante(s), {} PV", net.mines.len(), health.hp);
+    }
+    if k == 500 {
+        go_to(place, &ground, &mut tf, &mut body, &mut trail);
+        (health.hp, health.immune) = (100, 0.0);
+        effects.stun = None;
+        effects.flail = crate::items::flail::Tow::Launch;
+        *longest = [0.0; 2];
+    }
+    if k > 500 && k < 700 {
+        // (il tire la boule à 15 m/s)
+        let ahead = body.forward() * 15.0;
+        (body.vel.x, body.vel.z) = (ahead.x, ahead.z);
+        if let Some(p) = flails.list.first().map(|b| b.place()) {
+            *longest = [longest[0].max(gap(me, p.xz())), longest[1].max(p.y)];
+        }
+    }
+    if k == 700 {
+        println!("SPHERE fléau à {far:.0} m : {} boule(s), chaîne de {:.1} m, au plus loin à {:.1} m, à {:.1} m de haut, {} PV", flails.list.len(), FLAIL_CHAIN.get(), longest[0], longest[1], health.hp);
+        // une roquette dans le camion, où qu'il soit
+        if let Some(o) = ground.obstacles.first() {
+            let v = around(o.anchor);
+            let o = v.obstacle(o);
+            let side = o.right();
+            let (at, yaw) = v.back(o.anchor + side * 30.0 + o.forward() * 8.0);
+            spawn_item(&mut net, 2, at, turned(-side, yaw), 0, 0);
+            *fired = None;
+        }
+    }
+    if k == 29 && place > 2 {
+        println!("SPHERE roquette dans le camion : {} encore en vol", net.rockets.len());
+        net.rockets.clear();
+    }
+}
+
+/// BANC_SPHERE_SORTIE=s : retour au menu après s secondes sur la sphère, puis une course
 /// avec 2 PNJ six secondes plus tard ; écrit si tout est rendu comme avant
 #[allow(clippy::too_many_arguments)]
 fn way_out(
     mut t: Local<f32>,
     time: Res<Time<Real>>,
     screen: Res<State<AppState>>,
-    (run, ours): (Option<Res<SphereRun>>, Query<(), With<SphereEntity>>),
+    ours: Query<(), With<crate::sphere::ground::SphereGround>>,
     (skids, things): (Query<(), With<SkidMark>>, Query<(), With<TruckEventThing>>),
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut setup: ResMut<MatchSetup>,
+    (mut setup, mut active): (ResMut<MatchSetup>, ResMut<ActiveCircuit>),
     mut next: ResMut<NextState<AppState>>,
     me: Query<&Transform, With<LocalCar>>,
     truck: Query<&Transform, (With<Truck>, Without<LocalCar>)>,
 ) {
     let Some(out) = std::env::var("BANC_SPHERE_SORTIE").ok().and_then(|s| s.parse::<f32>().ok()) else { return };
-    if *t == 0.0 && *screen.get() != AppState::Sphere {
+    if *t == 0.0 && !on() {
         return;
     }
     let before = *t;
     *t += time.delta_secs().clamp(1e-4, 0.05);
     let passes = |at: f32| before < at && *t >= at;
     if passes(out) {
-        keys.press(KeyCode::Escape);
-    }
-    if passes(out + 0.5) {
-        keys.release(KeyCode::Escape);
+        set_testing(false);
+        setup.end_match();
+        next.set(AppState::EditorMenu);
     }
     if passes(out + 5.0) {
-        println!("SORTIE écran {:?}, circuit « {} », essai {}, restes {} (traces {}, événement {}), sphère {}", screen.get(), layout().data.name, testing(), ours.iter().count(), skids.iter().count(), things.iter().count(), run.is_some());
+        println!("SORTIE écran {:?}, circuit « {} », essai {}, restes {} (traces {}, événement {}), sphère {}", screen.get(), layout().data.name, testing(), ours.iter().count(), skids.iter().count(), things.iter().count(), on());
         println!("SORTIE mode {}, événements {}, vies {}", active_mode().id, active_mode().rules.truck_events, active_mode().rules.lives);
         (setup.npc, setup.bots) = (true, 2);
+        active.set(BASE_CIRCUIT_ID, CircuitData::base());
         setup.start_match();
         next.set(AppState::Playing);
     }

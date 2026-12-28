@@ -53,7 +53,7 @@ pub(crate) fn drive(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
     skid: Res<SkidAssets>,
-    ground: Res<Ground>,
+    mut ground: ResMut<Ground>,
     choice: Res<CarChoice>,
     screen: Res<State<AppState>>,
     mut out_of_lives: EventWriter<OutOfLives>,
@@ -67,7 +67,7 @@ pub(crate) fn drive(
     // Rien ne bouge en dehors d'une partie (menus, écran de fin) ; avec les
     // paramètres ouverts en pleine partie, les voitures continuent (en
     // multijoueur) ou tout est en pause (en solo : le temps ne s'écoule plus)
-    if !matches!(screen.get(), AppState::Playing | AppState::Sphere) && !settings_return.in_game(&screen) {
+    if *screen.get() != AppState::Playing && !settings_return.in_game(&screen) {
         return;
     }
     let dt = time.delta_secs().min(0.05);
@@ -113,14 +113,55 @@ pub(crate) fn drive(
         if c.car.out {
             continue;
         }
-        let others: Vec<OtherCar> = all.iter().filter(|(e, _)| *e != Some(c.entity)).map(|(_, o)| *o).collect();
+        let mut others: Vec<OtherCar> = all.iter().filter(|(e, _)| *e != Some(c.entity)).map(|(_, o)| *o).collect();
         // Option de test « figer les PNJ » : les voitures des PNJ restent sur place
         let frozen = c.local.is_none() && settings.freeze_npcs && testing();
-        drive_one(&mut c, dt, &mut net, &mut materials, &mut commands, &skid, &ground, &others, &mut out_of_lives, &mut impact_events, &mut scrape_events, &mut heal_slot, frozen, &mut rams);
+        // Planète : chaque voiture roule dans un repère centré sur elle, où tout
+        // est exact (celui du jeu l'est pour la voiture suivie)
+        let view = crate::sphere::around(c.tf.translation.xz());
+        if view.same() {
+            drive_one(&mut c, dt, &mut net, &mut materials, &mut commands, &skid, &ground, &others, &mut out_of_lives, &mut impact_events, &mut scrape_events, &mut heal_slot, frozen, &mut rams);
+            continue;
+        }
+        for o in &mut others {
+            let (p, yaw) = view.turn(o.pos.xz());
+            o.pos = Vec3::new(p.x, o.pos.y, p.y);
+            o.rot = Quat::from_rotation_y(yaw) * o.rot;
+            o.vel = crate::sphere::turned(o.vel, yaw);
+        }
+        let ground = ground.bypass_change_detection();
+        view.over(ground, |ground| drive_one(&mut c, dt, &mut net, &mut materials, &mut commands, &skid, ground, &others, &mut out_of_lives, &mut impact_events, &mut scrape_events, &mut heal_slot, frozen, &mut rams));
+        let (p, yaw) = view.back(c.tf.translation.xz());
+        crate::sphere::carry_car(&mut c.tf, &mut c.body, p, yaw);
+        if let Some(prev) = &mut c.trail.prev {
+            *prev = prev.map(|p| {
+                let q = view.back(p.xz()).0;
+                Vec3::new(q.x, p.y, q.y)
+            });
+        }
     }
     // (chocs au boost visant une voiture qui n'existe plus : oubliés)
     rams.retain(|r| q.get(r.victim).is_ok());
     rams.truncate(16);
+}
+
+/// Événements d'une voiture, reportés dans le repère du jeu (voir `drive`)
+struct Settled<'a, 'w, E: Event>(&'a mut EventWriter<'w, E>);
+
+impl Settled<'_, '_, VehicleImpact> {
+    fn send(&mut self, mut e: VehicleImpact) {
+        (e.position, e.normal) = crate::sphere::settled_dir(e.position, e.normal);
+        self.0.send(e);
+    }
+}
+
+impl Settled<'_, '_, VehicleScrape> {
+    fn send(&mut self, mut e: VehicleScrape) {
+        let at = e.position;
+        (e.position, e.dir) = crate::sphere::settled_dir(at, e.dir);
+        e.normal = crate::sphere::settled_dir(at, e.normal).1;
+        self.0.send(e);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -134,12 +175,19 @@ fn drive_one(
     ground: &Ground,
     others: &[OtherCar],
     out_of_lives: &mut EventWriter<OutOfLives>,
-    impact_events: &mut EventWriter<VehicleImpact>,
-    scrape_events: &mut EventWriter<VehicleScrape>,
+    impacts: &mut EventWriter<VehicleImpact>,
+    scrapes: &mut EventWriter<VehicleScrape>,
     heal_slot: &mut HealSlot,
     frozen: bool,
     rams: &mut Vec<Ram>,
 ) {
+    // (planète : ce qui sort de ce calcul est reporté dans le repère du jeu)
+    let mut impact_events = Settled(impacts);
+    let mut scrape_events = Settled(scrapes);
+    let shock = |commands: &mut Commands, pos: Vec3, axis: Vec3| {
+        let (pos, axis) = crate::sphere::settled_dir(pos, axis);
+        commands.spawn(ShockwaveRequest { pos, axis });
+    };
     let entity = c.entity;
     let is_local = c.local.is_some();
     let model = c.model.0;
@@ -367,7 +415,7 @@ fn drive_one(
     // ── Effet "flaque d'huile" : on glisse et on ralentit tant qu'on est
     // dedans, et encore un moment après (comme le camion) : l'arrière chasse
     // de gauche à droite, les roues arrière patinent et fument ──
-    let in_oil = net.oil.iter().any(|o| o.pos.distance(pos2) < OIL_RADIUS.get());
+    let in_oil = net.oil.iter().any(|o| crate::sphere::seen(o.pos).distance(pos2) < OIL_RADIUS.get());
     if in_oil {
         effects.oil_time = OIL_EFFECT_TIME.get();
     }
@@ -617,7 +665,7 @@ fn drive_one(
             effects.ram_cooldown = BOOST_RAM_COOLDOWN.get();
             snd.impact = snd.impact.max(BIG_IMPACT_SPEED.get());
             impact_events.send(VehicleImpact { entity, position: hit.point, normal: hit.normal, speed: BIG_IMPACT_SPEED.get() * 2.0, kind: ImpactKind::Car });
-            commands.spawn(ShockwaveRequest { pos: hit.point, axis: Vec3::new(to_other.x, 0.0, to_other.y) });
+            shock(commands, hit.point, Vec3::new(to_other.x, 0.0, to_other.y));
             if let Some(victim) = other.entity {
                 rams.push(Ram { victim, push: Vec2::ZERO, franc: true, by: index, what: RamKind::Clash });
             }
@@ -631,13 +679,13 @@ fn drive_one(
             let push = if other.vel.length() > 1.0 { other.vel.normalize() } else { other_fwd };
             launch(tf, body, health, lives, effects, push, other_aim >= BOOST_RAM_FRANC_AIM.get(), other.key);
             struck = true;
-            commands.spawn(ShockwaveRequest { pos: hit.point, axis: Vec3::new(to_other.x, 0.0, to_other.y) });
+            shock(commands, hit.point, Vec3::new(to_other.x, 0.0, to_other.y));
             snd.impact = snd.impact.max(BIG_IMPACT_SPEED.get());
             impact_events.send(VehicleImpact { entity, position: hit.point, normal: hit.normal, speed: BIG_IMPACT_SPEED.get() * 2.0, kind: ImpactKind::Car });
             rammed = true;
         } else if boosting && my_aim > 0.3 && (!other.boosting || my_aim >= other_aim) {
             // c'est nous qui fonçons : 5 PV seulement
-            commands.spawn(ShockwaveRequest { pos: hit.point, axis: Vec3::new(to_other.x, 0.0, to_other.y) });
+            shock(commands, hit.point, Vec3::new(to_other.x, 0.0, to_other.y));
             if health.damage(BOOST_RAM_SELF_DAMAGE.get()) {
                 knock_out(lives, effects);
             }

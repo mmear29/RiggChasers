@@ -35,9 +35,9 @@ pub(crate) fn match_running(screen: Res<State<AppState>>, ret: Res<SettingsRetur
     in_match(screen.get(), &ret)
 }
 
-/// Condition de système : le jeu tourne (partie, ou ébauche de sphère)
+/// Condition de système : le jeu tourne
 pub(crate) fn world_running(screen: Res<State<AppState>>, ret: Res<SettingsReturn>) -> bool {
-    in_match(screen.get(), &ret) || *screen.get() == AppState::Sphere
+    in_match(screen.get(), &ret)
 }
 
 pub(crate) fn setup_backdrop(mut commands: Commands, asset_server: Res<AssetServer>) {
@@ -95,8 +95,8 @@ pub(crate) fn scene_presence(
     lobby: Res<Lobby>,
 ) {
     let on = in_match(screen.get(), &ret);
-    // (Garage, ébauche de sphère : la 3D aussi, mais sans l'interface de partie)
-    let studio = in_studio(screen.get()) || *screen.get() == AppState::Sphere;
+    // (Garage : la 3D aussi, mais sans l'interface de partie)
+    let studio = in_studio(screen.get());
     let online = lobby.active();
     if !on {
         // menus sur la photo : voile plus léger que sur la partie en pause

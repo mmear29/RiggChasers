@@ -24,6 +24,8 @@ pub(crate) struct Terrain {
     /// Écart de chaque point au trajet du camion, pour son chemin de terre.
     /// Vide s'il suit la ligne centrale.
     trail: Vec<f32>,
+    /// Planète : ses ornières, à la place de la grille
+    pub(crate) ruts: crate::sphere::ruts::Ruts,
 }
 
 /// Points de la grille qui appartiennent à leur partie de piste (voir
@@ -88,6 +90,7 @@ impl Terrain {
             wear: vec![0.0; heights.len()],
             dirty: vec![0; na / TERRAIN_CHUNK],
             heights,
+            ruts: default(),
         }
     }
 
@@ -115,6 +118,9 @@ impl Terrain {
 
     /// Usure du sol (0..1) au point de la grille le plus proche de (x, z)
     pub(crate) fn wear_at(&self, x: f32, z: f32) -> f32 {
+        if self.layout.open {
+            return self.ruts.wear(Vec2::new(x, z));
+        }
         let (fa, fr) = self.grid_pos(x, z);
         let ia = (fa.round() as usize) % self.na;
         self.wear[self.idx(ia, fr.round() as usize)]
@@ -123,6 +129,9 @@ impl Terrain {
     /// Hauteur du sol en (x, z), interpolée entre les 4 points voisins.
     /// Hors de la piste, on prolonge la valeur du bord.
     pub(crate) fn height(&self, x: f32, z: f32) -> f32 {
+        if self.layout.open {
+            return self.ruts.height(Vec2::new(x, z));
+        }
         // piste ajoutée au pinceau, hors du ruban : sol fixe (bosses et creux
         // compris), qui rejoint en douceur le bord du ruban
         if let Some(mask) = &self.layout.mask {
@@ -234,8 +243,8 @@ impl Terrain {
     /// juste autour (0 = pas de bourrelet).
     pub(crate) fn dig(&mut self, x: f32, z: f32, radius: f32, depth: f32, max_depth: f32, wear: f32, rim: f32) {
         let lay = self.layout.clone();
-        // (ébauche de sphère : sol dur partout, pas encore d'ornières)
         if lay.open {
+            self.ruts.dig(Vec2::new(x, z), radius, depth, max_depth, wear, rim);
             return;
         }
         let (a, r) = lay.uv(Vec2::new(x, z));

@@ -383,13 +383,13 @@ pub(crate) fn rebuild_screen_ui(
                 // (se conduit au clavier ou à la manette : pas sur téléphone)
                 if !touch_on() {
                     menu_button(p, f, "Sphère (ébauche)", MenuAction::OpenSphere);
-                    menu_note(p, f, "Rouler sur une petite planète : avec le camion et ses événements, sans PNJ ni objets");
+                    menu_note(p, f, "Essai sur une petite planète, avec 3 PNJ. Touches 1 à 5 : aller aux pôles, sur les routes, au camion");
                 }
                 menu_button(p, f, "Retour", MenuAction::BackToMain);
             });
         }
         // (écrans faits ailleurs)
-        AppState::Playing | AppState::Editor | AppState::Join | AppState::Lobby | AppState::Garage | AppState::LocalLobby | AppState::Sphere => {}
+        AppState::Playing | AppState::Editor | AppState::Join | AppState::Lobby | AppState::Garage | AppState::LocalLobby => {}
     }
 }
 
@@ -480,7 +480,7 @@ pub(crate) fn menu_actions(
     mut editor_test: ResMut<crate::editor::EditorTest>,
     (mut graphics, mut tab, mut lobby, sel): (ResMut<Graphics>, ResMut<SettingsTab>, ResMut<Lobby>, Res<crate::editor::SelectedCircuit>),
     (mut controls, mut rebinding, mut controls_tab, real): (ResMut<Controls>, ResMut<Rebinding>, ResMut<ControlsTab>, Res<Time<Real>>),
-    mut play: ResMut<LocalPlay>,
+    (mut play, mut try_planet, active): (ResMut<LocalPlay>, EventWriter<crate::sphere::TryPlanet>, Res<ActiveCircuit>),
 ) {
     for (interaction, action, mut bg, mut border) in &mut buttons {
         match *interaction {
@@ -535,7 +535,9 @@ pub(crate) fn menu_actions(
                 MenuAction::OpenGarage => next_screen.set(AppState::Garage),
                 MenuAction::OpenEditorMenu => next_screen.set(AppState::EditorMenu),
                 MenuAction::OpenCircuitEditor => next_screen.set(AppState::Editor),
-                MenuAction::OpenSphere => next_screen.set(AppState::Sphere),
+                MenuAction::OpenSphere => {
+                    try_planet.send(crate::sphere::TryPlanet { bots: 3 });
+                }
                 MenuAction::OpenLeaderboard => next_screen.set(AppState::Leaderboard),
                 MenuAction::OpenSettings => {
                     settings_return.0 = AppState::MainMenu;
@@ -692,7 +694,7 @@ pub(crate) fn menu_actions(
                         editor_test.0 = false;
                         (setup.npc, setup.bots) = editor_test.1;
                         set_testing(false);
-                        next_screen.set(AppState::Editor);
+                        next_screen.set(if active.data.planet { AppState::EditorMenu } else { AppState::Editor });
                     } else {
                         next_screen.set(AppState::MainMenu);
                     }
@@ -732,7 +734,7 @@ pub(crate) fn escape_menu(
     // paramètres ; en train d'écrire dans le chat, Échap annule le message ;
     // pendant une réassignation, Échap l'annule.
     let pressed = keys.just_pressed(KeyCode::Escape) || actions.pad_menu || (actions.pad_back && *screen.get() == AppState::Settings);
-    if !pressed || picker.open.is_some() || loading.on() || chat.typing || rebinding.busy() || matches!(*screen.get(), AppState::Editor | AppState::Join | AppState::Lobby | AppState::LocalLobby | AppState::Garage | AppState::Sphere) {
+    if !pressed || picker.open.is_some() || loading.on() || chat.typing || rebinding.busy() || matches!(*screen.get(), AppState::Editor | AppState::Join | AppState::Lobby | AppState::LocalLobby | AppState::Garage) {
         return;
     }
     if *screen.get() == AppState::Settings {

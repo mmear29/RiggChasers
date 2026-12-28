@@ -16,7 +16,7 @@ const DISC: f32 = 1.05;
 fn touching(a: &Player, b: &Player) -> bool {
     let reach = DISC * 2.0 + POTATO_REACH.get();
     let discs = |c: &Player| [-1.1, 0.0, 1.1].map(|k| c.pos.xz() + c.fwd * k);
-    (a.pos.y - b.pos.y).abs() < 1.8 && discs(a).iter().any(|p| discs(b).iter().any(|q| p.distance(*q) < reach))
+    (a.pos.y - b.pos.y).abs() < 1.8 && discs(a).iter().any(|p| discs(b).iter().any(|q| crate::sphere::gap(*p, *q) < reach))
 }
 
 /// Un pas de jeu ; rend celui sur qui elle vient d'exploser

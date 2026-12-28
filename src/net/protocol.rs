@@ -187,7 +187,10 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
         (host, TAG_FLAIL) => {
             let from = net.peers.get(&from).map(|p| p.index);
             let me = net.my_index;
-            let news = crate::items::flail::read_flails(body);
+            let mut news = crate::items::flail::read_flails(body);
+            for n in &mut news {
+                (n.3, n.4) = crate::sphere::wired(crate::sphere::from_wire, n.3, n.4);
+            }
             net.flails.extend(news.into_iter().filter(|n| if host { Some(n.0) == from } else { Some(n.0) != me }));
         }
         // ── Hôte : un joueur utilise un objet (huile ou roquette) ──
@@ -195,7 +198,7 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
             let subtype = body[0];
             let f = |i: usize| f32::from_le_bytes(body[i..i + 4].try_into().unwrap());
             let pos = Vec2::new(f(1), f(5));
-            let dir = Vec2::new(f(9), f(13));
+            let (pos, dir) = crate::sphere::from_wire_dir(pos, Vec2::new(f(9), f(13)));
             let style = body.get(17).copied().unwrap_or(0);
             // (le tireur : le joueur qui a envoyé la demande)
             let owner = net.peers.get(&from).map_or(KILLER_NONE, |p| p.index);
@@ -220,7 +223,7 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
             let f = |i: usize| f32::from_le_bytes(body[i..i + 4].try_into().unwrap());
             let owner = body.get(8).copied().unwrap_or(KILLER_NONE);
             let mine = (body.get(9) == Some(&1)).then(|| body.get(10).copied().unwrap_or(KILLER_NONE));
-            net.booms.push(Boom { pos: Vec2::new(f(0), f(4)), owner, mine });
+            net.booms.push(Boom { pos: crate::sphere::from_wire(Vec2::new(f(0), f(4))).0, owner, mine });
         }
         // ── Client : liste à jour des flaques d'huile et des roquettes ──
         (false, TAG_ITEMS) => {
@@ -235,7 +238,7 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
                     break;
                 }
                 let id = u32::from_le_bytes(body[i..i + 4].try_into().unwrap());
-                let pos = Vec2::new(f(body, i + 4), f(body, i + 8));
+                let pos = crate::sphere::from_wire(Vec2::new(f(body, i + 4), f(body, i + 8))).0;
                 oil.push(OilSlick { id, pos, spawned: Instant::now(), life: OIL_LIFETIME.get() });
                 i += 12;
             }
@@ -250,7 +253,7 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
                 }
                 let id = u32::from_le_bytes(body[i..i + 4].try_into().unwrap());
                 let pos = Vec2::new(f(body, i + 4), f(body, i + 8));
-                let dir = Vec2::new(f(body, i + 12), f(body, i + 16));
+                let (pos, dir) = crate::sphere::from_wire_dir(pos, Vec2::new(f(body, i + 12), f(body, i + 16)));
                 let style = body[i + 20];
                 rockets.push(RocketObj { id, pos, dir, spawned: Instant::now(), style, owner: KILLER_NONE });
                 i += 21;
@@ -266,7 +269,7 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
                     break;
                 }
                 let id = u32::from_le_bytes(body[i..i + 4].try_into().unwrap());
-                let pos = Vec2::new(f(body, i + 4), f(body, i + 8));
+                let pos = crate::sphere::from_wire(Vec2::new(f(body, i + 4), f(body, i + 8))).0;
                 mines.push(MineObj { id, pos, owner: body[i + 12] });
                 i += 13;
             }
@@ -285,11 +288,19 @@ pub(crate) fn make_state(tf: &Transform, status: f32, model: u8, lights: bool) -
 /// le savoir : un choc au boost projette la voiture percutée). Codé dans la
 /// valeur du modèle, avec les autres options (`STATE_..._FLAG`, un bit chacune).
 pub(crate) fn make_state_boost(tf: &Transform, status: f32, model: u8, lights: bool, boosting: bool) -> CarState {
+    // (planète : dans le repère commun à tous)
+    let tf = crate::sphere::wired_place(crate::sphere::to_wire, tf);
     let p = tf.translation;
     let q = tf.rotation;
     let m = model as f32 + if boosting { STATE_BOOST_FLAG } else { 0.0 } + if lights { STATE_LIGHTS_FLAG } else { 0.0 };
     // (le 10e nombre, les tours bouclés, est ajouté à l'envoi : `net_send`)
     [p.x, p.y, p.z, q.x, q.y, q.z, q.w, status, m, 0.0]
+}
+
+/// Place d'une voiture d'après son état réseau
+pub(crate) fn state_place(s: &CarState) -> Transform {
+    let tf = Transform::from_xyz(s[0], s[1], s[2]).with_rotation(Quat::from_xyzw(s[3], s[4], s[5], s[6]).normalize());
+    crate::sphere::wired_place(crate::sphere::from_wire, &tf)
 }
 
 fn state_flag(s: &CarState, flag: f32) -> bool {

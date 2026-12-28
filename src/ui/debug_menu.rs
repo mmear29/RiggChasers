@@ -76,7 +76,7 @@ impl DebugMenu {
 
 /// Le menu est permis : essai de circuit en cours, ou ébauche de sphère
 fn allowed(screen: &State<AppState>, test: &crate::editor::EditorTest) -> bool {
-    test.0 && *screen.get() == AppState::Playing || *screen.get() == AppState::Sphere
+    test.0 && *screen.get() == AppState::Playing
 }
 
 /// F1 ouvre / ferme le menu

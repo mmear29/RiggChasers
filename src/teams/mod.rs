@@ -223,7 +223,7 @@ pub(crate) fn run_team_game(
     time: Res<Time>,
     (setup, lobby, play, board, active): (Res<MatchSetup>, Res<Lobby>, Res<LocalPlay>, Res<Scoreboard>, Res<ActiveCircuit>),
     mut net: ResMut<Net>,
-    ground: Res<Ground>,
+    mut ground: ResMut<Ground>,
     mut game: ResMut<TeamGame>,
     mut chat: ResMut<Chat>,
     driven: Query<DrivenRow>,
@@ -281,6 +281,9 @@ pub(crate) fn run_team_game(
     // ── Les voitures ──
     let view = ground.obstacles.first().map(crate::ai::perception::TruckView::from_obstacle);
     let on_bed = |pos: Vec3| {
+        // (planète : le camion vu de cette voiture)
+        let from = crate::sphere::around_far(pos.xz());
+        let view = if from.same() { view } else { ground.obstacles.first().map(|o| crate::ai::perception::TruckView::from_obstacle(&from.obstacle(o))) };
         crate::ai::perception::truck_contact(view.as_ref(), &ground, pos).0 && view.is_some_and(|t| t.local(pos.xz()).0 > TRUCK_RAMP_LEN - 0.3)
     };
     let stations = usable_stations(&active.data.stations);
@@ -338,7 +341,7 @@ pub(crate) fn run_team_game(
     let fill = if stations.is_empty() { event.reward() } else { 1.0 };
     match rules.win {
         WinRule::Goals => {
-            if let Some(team) = ball::play(game, &cars, &throws, &knocks, &net.booms, &ground, &mut chat, dt, 1.0).and_then(|slot| game.team(slot)) {
+            if let Some(team) = ball::play_there(game, &cars, &throws, &knocks, &net.booms, ground.bypass_change_detection(), &mut chat, dt, 1.0).and_then(|slot| game.team(slot)) {
                 // (récompenses doublées : un but en vaut deux)
                 game.goals[team as usize] += event.reward().round().max(1.0) as u32;
                 chat.system(&format!("But pour l'équipe {} ! Bleue {} - {} Rouge", TEAM_NAMES[team as usize], game.goals[0], game.goals[1]));
@@ -375,7 +378,7 @@ pub(crate) fn run_team_game(
             won = game.survivor(&cars);
         }
         WinRule::Barrel => {
-            if let Some(slot) = ball::play(game, &cars, &throws, &knocks, &net.booms, &ground, &mut chat, dt, fill) {
+            if let Some(slot) = ball::play_there(game, &cars, &throws, &knocks, &net.booms, ground.bypass_change_detection(), &mut chat, dt, fill) {
                 game.gauge.insert(slot, 1.0);
                 chat.system(&format!("{} a fait le plein !", board.name(slot)));
             }

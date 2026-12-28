@@ -121,11 +121,44 @@ pub(crate) struct Perception {
 }
 
 impl Perception {
+    /// Le même monde, vu d'un PNJ (planète : dans un repère centré sur lui).
+    /// `truck` : le camion, vu de là
+    pub(crate) fn seen_from(&self, view: &crate::sphere::View, truck: Option<TruckView>) -> Perception {
+        let see = |v: &[Vec2]| v.iter().map(|p| view.see(*p)).collect();
+        Perception {
+            cars: self
+                .cars
+                .iter()
+                .map(|c| {
+                    let (pos2, vel2) = view.see_dir(c.pos2, c.vel2);
+                    CarView { pos2, vel2, fwd: view.see_dir(c.pos2, c.fwd).1, ..*c }
+                })
+                .collect(),
+            truck,
+            rockets: self
+                .rockets
+                .iter()
+                .map(|(id, p, d)| {
+                    let (p, d) = view.see_dir(*p, *d);
+                    (*id, p, d)
+                })
+                .collect(),
+            oil: see(&self.oil),
+            mines: see(&self.mines),
+            win: self.win,
+            bays: self.bays.iter().map(|(p, d)| view.see_dir(*p, *d)).collect(),
+            ball: self.ball.map(|p| view.see(p)),
+            smoke: self.smoke.clone(),
+        }
+    }
+
     /// Trop de fumée entre ces deux points pour se voir ?
     pub(crate) fn hidden(&self, a: Vec2, b: Vec2) -> bool {
         if self.smoke.is_empty() {
             return false;
         }
+        // (planète : les cases de fumée sont dans le repère du jeu)
+        let (a, b) = (crate::sphere::settle(a).0, crate::sphere::settle(b).0);
         let n = (a.distance(b) * 2.0).ceil().max(1.0) as i32;
         let thick = (0..=n).filter(|k| self.smoke.contains(&a.lerp(b, *k as f32 / n as f32).floor().as_ivec2())).count();
         thick >= 3 // 1,5 m de fumée

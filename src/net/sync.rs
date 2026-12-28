@@ -94,23 +94,26 @@ pub(crate) fn net_send(time: Res<Time<Real>>, mut net: ResMut<Net>) {
             items_msg.push(net.oil.len().min(255) as u8);
             for o in net.oil.iter().take(255) {
                 items_msg.extend_from_slice(&o.id.to_le_bytes());
-                items_msg.extend_from_slice(&o.pos.x.to_le_bytes());
-                items_msg.extend_from_slice(&o.pos.y.to_le_bytes());
+                let pos = crate::sphere::to_wire(o.pos).0;
+                items_msg.extend_from_slice(&pos.x.to_le_bytes());
+                items_msg.extend_from_slice(&pos.y.to_le_bytes());
             }
             items_msg.push(net.rockets.len().min(255) as u8);
             for r in net.rockets.iter().take(255) {
                 items_msg.extend_from_slice(&r.id.to_le_bytes());
-                items_msg.extend_from_slice(&r.pos.x.to_le_bytes());
-                items_msg.extend_from_slice(&r.pos.y.to_le_bytes());
-                items_msg.extend_from_slice(&r.dir.x.to_le_bytes());
-                items_msg.extend_from_slice(&r.dir.y.to_le_bytes());
+                let (pos, dir) = crate::sphere::to_wire_dir(r.pos, r.dir);
+                items_msg.extend_from_slice(&pos.x.to_le_bytes());
+                items_msg.extend_from_slice(&pos.y.to_le_bytes());
+                items_msg.extend_from_slice(&dir.x.to_le_bytes());
+                items_msg.extend_from_slice(&dir.y.to_le_bytes());
                 items_msg.push(r.style);
             }
             items_msg.push(net.mines.len().min(255) as u8);
             for m in net.mines.iter().take(255) {
                 items_msg.extend_from_slice(&m.id.to_le_bytes());
-                items_msg.extend_from_slice(&m.pos.x.to_le_bytes());
-                items_msg.extend_from_slice(&m.pos.y.to_le_bytes());
+                let pos = crate::sphere::to_wire(m.pos).0;
+                items_msg.extend_from_slice(&pos.x.to_le_bytes());
+                items_msg.extend_from_slice(&pos.y.to_le_bytes());
                 items_msg.push(m.owner);
             }
 
@@ -174,7 +177,8 @@ pub(crate) fn sync_remote_cars(
                 }
                 present.insert(car.index);
                 // Position et rotation complètes (sauts, tonneaux...) transmises par le réseau
-                let target = Vec3::new(s[0], s[1], s[2]);
+                let there = state_place(s);
+                let target = there.translation;
                 let before = tf.translation;
                 tf.translation = tf.translation.lerp(target, smooth);
                 let v = Vec2::new(tf.translation.x - before.x, tf.translation.z - before.z) / dt;
@@ -187,8 +191,7 @@ pub(crate) fn sync_remote_cars(
                 let (_, ground_vel, _) = ground_support_at(&ground, tf.translation.x, tf.translation.z);
                 spin_speed.0 = (motion.vel - ground_vel).dot(fwd);
                 status.0 = status_base(s[7]);
-                let q = Quat::from_xyzw(s[3], s[4], s[5], s[6]).normalize();
-                tf.rotation = tf.rotation.slerp(q, smooth);
+                tf.rotation = tf.rotation.slerp(there.rotation, smooth);
 
                 // Braquage estimé à partir de la vitesse de rotation du cap
                 // (cap affiché, déjà lissé : évite les à-coups des paquets réseau).
@@ -211,8 +214,7 @@ pub(crate) fn sync_remote_cars(
         if present.contains(&index) || gone(index, s) {
             continue;
         }
-        let transform = Transform::from_xyz(s[0], s[1], s[2])
-            .with_rotation(Quat::from_xyzw(s[3], s[4], s[5], s[6]).normalize());
+        let transform = state_place(s);
         let (model, _) = model_and_boost(s);
         let look = lobby.info.players.iter().find(|p| p.index == index).map_or(CarLook::default(), |p| CarLook::unpack(p.look));
         let (entity, _) = spawn_car(

@@ -52,6 +52,7 @@ pub(crate) fn apply_circuit(
     asset_server: Res<AssetServer>,
     (screen, ret, graphics, surface): (Res<State<AppState>>, Res<SettingsReturn>, Res<Graphics>, Res<GroundSurface>),
     mut pad_materials: ResMut<Assets<BoostPadMaterial>>,
+    (mut planets, mut images): (ResMut<Assets<crate::sphere::ground::SphereMaterial>>, ResMut<Assets<Image>>),
 ) {
     // Le monde n'existe que pendant une partie : construit au lancement
     // (partie, essai depuis l'éditeur), retiré en revenant aux menus
@@ -61,6 +62,7 @@ pub(crate) fn apply_circuit(
             for e in &old {
                 commands.entity(e).despawn_recursive();
             }
+            crate::sphere::set_frame(None);
             info!("Circuit retiré (retour aux menus)");
         }
         return;
@@ -69,6 +71,8 @@ pub(crate) fn apply_circuit(
         return;
     }
     *applied = active.version;
+    // (planète : le repère du jeu est posé au pôle nord)
+    crate::sphere::set_frame(active.data.planet.then(|| crate::sphere::start_frame(SPHERE_RADIUS.get())));
     let lay = Arc::new(TrackLayout::build(&active.data));
     set_layout(lay.clone());
     // (le décor donne la couleur du sol)
@@ -87,6 +91,11 @@ pub(crate) fn apply_circuit(
     ground.obstacles.truncate(1);
     ground.obstacles.extend(all_station_obstacles(&lay));
     ground.obstacles.extend(all_tremplin_obstacles(&lay));
+    if lay.open {
+        ground.terrain.ruts.clear();
+        crate::sphere::ground::spawn(&mut commands, &mut meshes, &mut planets, &mut images, &graphics);
+        return;
+    }
     spawn_circuit_world(&mut commands, &ground.terrain, &mut meshes, &mut materials, &asset_server, &graphics, &surface.material);
     // Boosters (collés au sol : après tout ce sur quoi on roule)
     spawn_boost_pads(&mut commands, &ground, &mut meshes, &mut pad_materials, &graphics);

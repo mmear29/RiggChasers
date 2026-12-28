@@ -239,6 +239,9 @@ pub(crate) fn bot_think(
     }
     // ── La photo du monde ──
     let truck = ground.obstacles.first().map(TruckView::from_obstacle);
+    // (planète : chaque voiture se compare au camion vu de chez elle)
+    let truck_from = |view: &crate::sphere::View| if view.same() { truck } else { ground.obstacles.first().map(|o| TruckView::from_obstacle(&view.obstacle(o))) };
+    let on_board = |p: Vec3| truck_contact(truck_from(&crate::sphere::around(p.xz())).as_ref(), &ground, p);
     let win = active_mode().rules.win;
     let ball = (matches!(win, WinRule::Goals | WinRule::Barrel) && game.ball.phase == crate::teams::ball::BallPhase::Free).then(|| game.ball.pos.xz());
     let mut world = Perception { truck, win: Some(win), ball, ..default() };
@@ -246,7 +249,7 @@ pub(crate) fn bot_think(
         if driven.out || driven.placed_as.is_none() {
             continue;
         }
-        let (on_truck, on_bed) = truck_contact(truck.as_ref(), &ground, tf.translation);
+        let (on_truck, on_bed) = on_board(tf.translation);
         world.cars.push(CarView {
             entity,
             team: game.team(driven.slot),
@@ -265,7 +268,7 @@ pub(crate) fn bot_think(
         });
     }
     for (entity, tf, motion, status, car) in &remote {
-        let (on_truck, on_bed) = truck_contact(truck.as_ref(), &ground, tf.translation);
+        let (on_truck, on_bed) = on_board(tf.translation);
         let fwd = (tf.rotation * Vec3::NEG_Z).xz().normalize_or_zero();
         world.cars.push(CarView {
             entity,
@@ -304,7 +307,7 @@ pub(crate) fn bot_think(
             *controls = VehicleControls { handbrake: true, ..default() };
             continue;
         }
-        let Some(me_view) = world.car(entity).copied() else {
+        let Some(mut me_view) = world.car(entity).copied() else {
             *controls = VehicleControls::default();
             continue;
         };
@@ -314,6 +317,16 @@ pub(crate) fn bot_think(
             .filter(|(_, lv)| lv.owner == entity && lv.pickable_in <= 0.3)
             .map(|(t, _)| t.translation.xz())
             .collect();
+        let view = crate::sphere::around(me_view.pos2);
+        let (seen, my_loose) = if view.same() {
+            (None, my_loose)
+        } else {
+            (Some(world.seen_from(&view, truck_from(&view))), my_loose.iter().map(|p| view.see(*p)).collect())
+        };
+        let world = seen.as_ref().unwrap_or(&world);
+        if let Some(c) = world.car(entity) {
+            me_view = *c;
+        }
         let carried = trailing.iter().filter(|lv| lv.owner == entity).count();
         let me = SelfView {
             car: &me_view,
@@ -333,6 +346,8 @@ pub(crate) fn bot_think(
         if fresh != bot.profile {
             bot.profile = fresh;
         }
-        *controls = bot.brain.update(&bot.profile, &me, &world, dt);
+        bot.brain.carry(|p| view.see(p));
+        *controls = view.within(|| bot.brain.update(&bot.profile, &me, world, dt));
+        bot.brain.carry(|p| view.back(p).0);
     }
 }

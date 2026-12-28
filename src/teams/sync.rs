@@ -71,8 +71,9 @@ fn pack_game(g: &TeamGame) -> Vec<f32> {
         b.timer,
         b.holder as f32,
     ];
-    n.extend(b.pos.to_array());
-    n.extend(b.vel.to_array());
+    let (pos, vel) = crate::sphere::wired(crate::sphere::to_wire, b.pos, b.vel);
+    n.extend(pos.to_array());
+    n.extend(vel.to_array());
     // les manches
     let q = &g.series;
     n.extend([q.round as f32, q.pause, q.champion.map_or(-1.0, |c| c as f32)]);
@@ -102,7 +103,8 @@ fn unpack_game(n: &[f32], g: &mut TeamGame) {
         2 => BallPhase::Carried,
         _ => BallPhase::Waiting,
     };
-    g.ball = Ball { phase, timer: n[8], holder: n[9] as u8, pos: Vec3::from_slice(&n[10..13]), vel: Vec3::from_slice(&n[13..16]), lock: g.ball.lock };
+    let (pos, vel) = crate::sphere::wired(crate::sphere::from_wire, Vec3::from_slice(&n[10..13]), Vec3::from_slice(&n[13..16]));
+    g.ball = Ball { phase, timer: n[8], holder: n[9] as u8, pos, vel, lock: g.ball.lock };
     (g.series.round, g.series.pause, g.series.champion) = (n[16] as u8, n[17], slot(n[18]));
     let mut at = 19;
     let mut list = || {

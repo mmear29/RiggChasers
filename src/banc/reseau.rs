@@ -21,7 +21,8 @@ pub(super) fn network_match(
     (mut net, mut lobby): (ResMut<Net>, ResMut<Lobby>),
     (game, ev, flails): (Res<TeamGame>, Res<TruckEvent>, Res<crate::items::flail::Flails>),
     mut news: Local<String>,
-    (trucks, remotes): (Query<(&Truck, &Transform)>, Query<(), With<RemoteCar>>),
+    (trucks, remotes): (Query<(&Truck, &Transform)>, Query<(&Transform, &RemoteCar)>),
+    mine: Query<(&Transform, &DrivenCar)>,
 ) {
     *frame += 1;
     let host = env_or("BANC_RESEAU", String::new()) == "hote";
@@ -64,10 +65,18 @@ pub(super) fn network_match(
     }
     *last = now;
     let Ok((truck, tf)) = trucks.get_single() else { return };
-    let (p, b) = (tf.translation, game.ball.pos);
+    // (planète : dans le repère commun aux deux jeux)
+    let common = |p: Vec3| crate::sphere::to_wire(p.xz()).0;
+    let (p, b) = (common(tf.translation), common(game.ball.pos));
     println!(
         "POINT {now:.3} {:.3} {:.3} {:.2} {:.2} {:.2} {} {} {} {:.3} {:.3} {} {} {}",
-        p.x, p.z, truck.speed, b.x, b.z, game.ball.phase as u8, game.goals[0], game.goals[1], game.laps[0], game.laps[1],
+        p.x, p.y, truck.speed, b.x, b.y, game.ball.phase as u8, game.goals[0], game.goals[1], game.laps[0], game.laps[1],
         game.carrier().map_or(-1, |c| c as i32), ev.count, remotes.iter().count()
     );
+    // chaque voiture, à nous (1) ou vue par le réseau (0)
+    let cars = mine.iter().map(|(tf, c)| (tf, c.slot, 1)).chain(remotes.iter().map(|(tf, c)| (tf, c.index, 0)));
+    for (tf, slot, ours) in cars {
+        let (p, y) = (common(tf.translation), crate::sphere::wired_place(crate::sphere::to_wire, tf).rotation.to_euler(EulerRot::YXZ).0);
+        println!("VOITURE {now:.3} {slot} {ours} {:.3} {:.3} {:.3} {y:.3}", p.x, tf.translation.y, p.y);
+    }
 }

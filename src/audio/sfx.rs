@@ -103,7 +103,7 @@ pub(crate) fn item_audio(
     ),
 ) {
     let sfx = settings.sfx_gain();
-    let playing = matches!(screen.get(), AppState::Playing | AppState::Sphere);
+    let playing = *screen.get() == AppState::Playing;
     for (e, tf) in &new_rockets {
         let g = sfx * listener.gain_at(tf.translation);
         play_at(&mut commands, &sounds.rocket_launch, 0.9 * g, 1.0);
@@ -190,7 +190,7 @@ pub(crate) fn truck_audio(
         voice.ramps = Some(looped(&sounds.ramps));
     }
     let dt = time.delta_secs().min(0.05);
-    let playing = matches!(screen.get(), AppState::Playing | AppState::Sphere);
+    let playing = *screen.get() == AppState::Playing;
     let g = if playing { settings.sfx_gain() * listener.gain_at(tf.translation) } else { 0.0 };
     let ratio = (truck.speed / TRUCK_SPEED.get()).clamp(0.0, 1.6);
     // rampes : seulement quand leur bout traîne par terre

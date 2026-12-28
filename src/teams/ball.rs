@@ -73,6 +73,37 @@ pub(crate) fn hold() -> f32 {
     if barrel() { BARREL_FILL_TIME.get() } else { BALL_SCORE_TIME.get() }
 }
 
+/// Un pas de jeu, vu de la balle (planète : elle peut être loin de la voiture
+/// suivie, voir `sphere::View`)
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn play_there(game: &mut TeamGame, cars: &[Player], throws: &[Throw], knocks: &[u8], booms: &[Boom], ground: &mut Ground, chat: &mut Chat, dt: f32, fill: f32) -> Option<u8> {
+    let view = crate::sphere::around_far(game.ball.pos.xz());
+    if view.same() {
+        return play(game, cars, throws, knocks, booms, ground, chat, dt, fill);
+    }
+    let cars: Vec<Player> = cars
+        .iter()
+        .map(|c| {
+            let mut c = *c;
+            c.fwd = view.see_dir(c.pos.xz(), c.fwd).1;
+            view.see_all(&mut c.pos, &mut c.vel);
+            c
+        })
+        .collect();
+    let throws: Vec<Throw> = throws
+        .iter()
+        .map(|(n, p, push)| {
+            let (p, push) = view.see_dir(*p, *push);
+            (*n, p, push)
+        })
+        .collect();
+    let booms: Vec<Boom> = booms.iter().map(|b| Boom { pos: view.see(b.pos), ..*b }).collect();
+    let won = view.over(ground, |ground| play(game, &cars, &throws, knocks, &booms, ground, chat, dt, fill));
+    let ball = &mut game.ball;
+    view.back_all(&mut ball.pos, &mut ball.vel);
+    won
+}
+
 /// Un pas de jeu (`fill` : vitesse du plein) ; rend la voiture qui vient de marquer (ou de faire le plein)
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn play(game: &mut TeamGame, cars: &[Player], throws: &[Throw], knocks: &[u8], booms: &[Boom], ground: &Ground, chat: &mut Chat, dt: f32, fill: f32) -> Option<u8> {

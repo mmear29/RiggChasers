@@ -25,6 +25,8 @@ pub(crate) const CIRCUITS_DIR: &str = "assets/circuits";
 pub(crate) const PROPS_DIR: &str = "assets/props";
 /// Nom réservé du circuit de base (non modifiable, non supprimable)
 pub(crate) const BASE_CIRCUIT_ID: &str = "base";
+/// La planète (`src/sphere`) : elle aussi vient du code, sans fichier
+pub(crate) const PLANET_CIRCUIT_ID: &str = "planete";
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub(crate) struct CircuitData {
@@ -75,6 +77,9 @@ pub(crate) struct CircuitData {
     /// grand jour
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) sky: Option<String>,
+    /// Circuit en forme de planète (`src/sphere`) : le reste ne compte pas
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) planet: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -274,7 +279,15 @@ impl CircuitData {
             tremplins: Vec::new(),
             boosters: Vec::new(),
             sky: None,
+            planet: false,
         }
+    }
+
+    /// La planète : sa taille et ses zones sont des réglages (« Sphère »)
+    pub(crate) fn planet() -> Self {
+        let mut c = Self::from_preset(ShapePreset::Ring, 1.0, 1.0);
+        (c.name, c.planet, c.sky) = ("Planète (ébauche)".into(), true, Some("lune".into()));
+        c
     }
 
     /// Le fichier JSON : lisible (une ligne par point), valeurs arrondies au cm
@@ -409,7 +422,7 @@ pub(crate) fn circuit_file_id(name: &str) -> String {
         s = s.replace("__", "_");
     }
     let s = s.trim_matches('_').to_string();
-    if s.is_empty() || s == BASE_CIRCUIT_ID {
+    if s.is_empty() || s == BASE_CIRCUIT_ID || s == PLANET_CIRCUIT_ID {
         "circuit".into()
     } else {
         s
@@ -419,7 +432,7 @@ pub(crate) fn circuit_file_id(name: &str) -> String {
 /// Liste des circuits disponibles : (identifiant, nom affiché). Le circuit de
 /// base vient toujours en premier.
 pub(crate) fn list_circuits() -> Vec<(String, String)> {
-    let mut out = vec![(BASE_CIRCUIT_ID.to_string(), "Circuit de base".to_string())];
+    let mut out = vec![(BASE_CIRCUIT_ID.to_string(), "Circuit de base".to_string()), (PLANET_CIRCUIT_ID.to_string(), CircuitData::planet().name)];
     let mut found = Vec::new();
     if let Ok(dir) = std::fs::read_dir(CIRCUITS_DIR) {
         for entry in dir.flatten() {
@@ -445,6 +458,9 @@ pub(crate) fn load_circuit(id: &str) -> Result<CircuitData, String> {
     if id == BASE_CIRCUIT_ID {
         return Ok(CircuitData::base());
     }
+    if id == PLANET_CIRCUIT_ID {
+        return Ok(CircuitData::planet());
+    }
     let path = format!("{CIRCUITS_DIR}/{id}.json");
     let text = std::fs::read_to_string(&path).map_err(|e| format!("impossible de lire {path} : {e}"))?;
     CircuitData::from_json(&text)
@@ -452,7 +468,7 @@ pub(crate) fn load_circuit(id: &str) -> Result<CircuitData, String> {
 
 /// Enregistre un circuit (jamais par-dessus le circuit de base) ; renvoie son identifiant
 pub(crate) fn save_circuit(id: &str, data: &CircuitData) -> Result<String, String> {
-    let id = if id == BASE_CIRCUIT_ID || id.is_empty() { circuit_file_id(&data.name) } else { id.to_string() };
+    let id = if id == BASE_CIRCUIT_ID || id == PLANET_CIRCUIT_ID || id.is_empty() { circuit_file_id(&data.name) } else { id.to_string() };
     std::fs::create_dir_all(CIRCUITS_DIR).map_err(|e| format!("impossible de créer {CIRCUITS_DIR} : {e}"))?;
     let path = format!("{CIRCUITS_DIR}/{id}.json");
     std::fs::write(&path, data.to_json()).map_err(|e| format!("impossible d'écrire {path} : {e}"))?;
@@ -460,8 +476,8 @@ pub(crate) fn save_circuit(id: &str, data: &CircuitData) -> Result<String, Strin
 }
 
 pub(crate) fn delete_circuit(id: &str) -> Result<(), String> {
-    if id == BASE_CIRCUIT_ID {
-        return Err("le circuit de base ne peut pas être supprimé".into());
+    if id == BASE_CIRCUIT_ID || id == PLANET_CIRCUIT_ID {
+        return Err("ce circuit ne peut pas être supprimé".into());
     }
     let path = format!("{CIRCUITS_DIR}/{id}.json");
     std::fs::remove_file(&path).map_err(|e| format!("impossible de supprimer {path} : {e}"))
@@ -839,8 +855,8 @@ pub(crate) struct TrackLayout {
     /// son tour (comme `mid_r` pour la piste)
     pub(crate) truck_path: Option<Arc<RoadLine>>,
     pub(crate) truck_r: f32,
-    /// Ébauche de sphère (`src/sphere`) : un sol plat sans fin ni mur ; zones et
-    /// trajet du camion s'y demandent à la planète
+    /// Planète (`src/sphere`) : un sol plat sans fin ni mur ; route, zones et
+    /// trajet du camion s'y demandent à `sphere::frame()`
     pub(crate) open: bool,
 }
 
@@ -918,7 +934,28 @@ impl TrackLayout {
         layout.mask = PaintMask::build(&layout, &data.paint).map(Arc::new);
         layout.extend_bounds();
         layout.refresh_truck_path();
+        if data.planet {
+            layout.wrap_planet();
+        }
         layout
+    }
+
+    /// La planète : la route est le grand cercle que suit le camion, du pôle
+    /// nord (u = 0) au pôle sud par la route rouge, retour par la verte. Hors
+    /// de la route, on roule aussi.
+    fn wrap_planet(&mut self) {
+        let radius = SPHERE_RADIUS.get();
+        let zone = (SPHERE_ZONE_RADIUS.get() / radius).clamp(0.0, FRAC_PI_2);
+        (self.open, self.mid_r, self.truck_r, self.length) = (true, radius, radius, TAU * radius);
+        self.half_w = SPHERE_ROAD_WIDTH.get() * 0.5;
+        (self.start_u, self.truck_u) = (0.0, crate::sphere::TRUCK_START / radius);
+        // (chaque route compte comme le pôle de sa couleur)
+        self.zones = vec![
+            ZoneSpan { kind: ZoneKind::Use, soil: Soil::Mud, start: zone, len: PI },
+            ZoneSpan { kind: ZoneKind::Pickup, soil: Soil::Grass, start: PI + zone, len: PI },
+        ];
+        self.bumps.clear();
+        (self.na, self.nr, self.chunks) = (TERRAIN_CHUNK, 2, 1);
     }
 
     /// La ligne centrale est-elle un cercle (à 1 cm près) ?
@@ -1064,6 +1101,10 @@ impl TrackLayout {
 
     /// Coordonnées de piste (u, r) d'un point du monde (x, z)
     pub(crate) fn uv(&self, p: Vec2) -> (f32, f32) {
+        if self.open {
+            let (u, off) = crate::sphere::frame().truck_uv(p);
+            return (u, self.mid_r + off);
+        }
         if let Some((c, rad, a0, sign)) = self.circle {
             let d = p - c;
             let u = (sign * (d.y.atan2(d.x) - a0)).rem_euclid(TAU);
@@ -1112,6 +1153,9 @@ impl TrackLayout {
 
     /// Ligne centrale en `u` : (point, direction de la course, côté des r croissants, courbure)
     pub(crate) fn frame(&self, u: f32) -> (Vec2, Vec2, Vec2, f32) {
+        if self.open {
+            return crate::sphere::frame().truck_frame(u);
+        }
         if let Some((c, rad, a0, sign)) = self.circle {
             let a = a0 + sign * u;
             let (sa, ca) = a.sin_cos();
@@ -1134,6 +1178,9 @@ impl TrackLayout {
 
     /// Point du monde en (u, r)
     pub(crate) fn point(&self, u: f32, r: f32) -> Vec2 {
+        if self.open {
+            return crate::sphere::frame().road_point(u, r - self.mid_r);
+        }
         let (p, _, n, _) = self.frame(u);
         p + n * (r - self.mid_r)
     }

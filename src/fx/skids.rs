@@ -56,9 +56,7 @@ pub(crate) fn spawn_skid_pair(
         commands.spawn((
             Mesh3d(skid.mesh.clone()),
             MeshMaterial3d(mat),
-            Transform::from_translation(p)
-                .with_rotation(rotation)
-                .with_scale(Vec3::new(0.32 * wide, 1.0, 0.32 * wide)),
+            crate::sphere::settled(Transform::from_translation(p).with_rotation(rotation).with_scale(Vec3::new(0.32 * wide, 1.0, 0.32 * wide))),
             SkidMark { spawned: Instant::now(), life },
             bevy::pbr::NotShadowCaster,
             FarCull(&VIEW_DIST_SMALL),
@@ -87,10 +85,12 @@ pub(crate) fn spawn_skid_strip(commands: &mut Commands, skid: &SkidAssets, groun
     commands.spawn((
         Mesh3d(skid.mesh.clone()),
         MeshMaterial3d(mat),
-        Transform::from_translation(center)
-            .with_rotation(Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch))
-            // un léger recouvrement (+0.06) évite les jours entre deux bandes
-            .with_scale(Vec3::new(0.3 * wide, 1.0, len + 0.06)),
+        // (un léger recouvrement, +0.06, évite les jours entre deux bandes)
+        crate::sphere::settled(
+            Transform::from_translation(center)
+                .with_rotation(Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch))
+                .with_scale(Vec3::new(0.3 * wide, 1.0, len + 0.06)),
+        ),
         SkidMark { spawned: Instant::now(), life },
         // (une trace plate n'a pas besoin de projeter d'ombre)
         bevy::pbr::NotShadowCaster,

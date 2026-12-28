@@ -46,7 +46,8 @@ pub(crate) fn top_bar(ui: &mut egui::Ui, st: &mut EditorState) -> Action {
             }
         });
         ui.menu_button("📂 Ouvrir", |ui| {
-            for (id, name) in st.circuits.clone() {
+            // (la planète ne se dessine pas ici : ses réglages sont dans F1)
+            for (id, name) in st.circuits.clone().into_iter().filter(|c| c.0 != PLANET_CIRCUIT_ID) {
                 let label = if id == BASE_CIRCUIT_ID { format!("{name} (lecture seule)") } else { name.clone() };
                 if ui.button(label).clicked() {
                     match load_circuit(&id) {

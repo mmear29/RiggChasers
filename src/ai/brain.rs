@@ -170,6 +170,14 @@ impl BotBrain {
         }
     }
 
+    /// Planète : les endroits qu'il a en tête, reportés dans un autre repère
+    pub(crate) fn carry(&mut self, to: impl Fn(Vec2) -> Vec2) {
+        self.here = to(self.here);
+        if let Some((p, _)) = &mut self.stroll {
+            *p = to(*p);
+        }
+    }
+
     fn rand(&mut self) -> f32 {
         bot_rand(&mut self.rng)
     }

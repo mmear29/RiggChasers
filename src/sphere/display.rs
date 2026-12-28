@@ -30,6 +30,17 @@ fn bend(at: Vec2, radius: f32, p: Vec2) -> Affine3A {
     Affine3A::from_translation(center) * Affine3A::from_quat(turn) * Affine3A::from_translation(-Vec3::new(p.x, -radius, p.y))
 }
 
+/// Où l'on voit, depuis `eye`, ce qui est en `p` à plat ; rien si la planète le
+/// cache. (Hors de la planète : `p`.)
+pub(crate) fn sight(eye: Vec3, p: Vec3) -> Option<Vec3> {
+    let Some((at, radius)) = curve() else { return Some(p) };
+    let q = bend(at, radius, p.xz()).transform_point3(p);
+    let (from, way) = (eye - Vec3::new(at.x, -radius, at.y), q - eye);
+    // (le point du regard le plus proche du centre de la planète)
+    let t = (-from.dot(way) / way.length_squared().max(1e-6)).clamp(0.0, 1.0);
+    ((from + way * t).length() > radius - 0.3).then_some(q)
+}
+
 type Tree<'w, 's> = Query<'w, 's, (&'static Transform, Option<&'static Children>), With<Parent>>;
 
 fn put(e: Entity, at: Affine3A, tree: &Tree, out: &mut Query<&mut GlobalTransform>) {
@@ -46,16 +57,30 @@ fn set(e: Entity, at: Affine3A, children: Option<&Children>, tree: &Tree, out: &
     }
 }
 
+/// Au début de l'image : les places dessinées redeviennent plates, comme le
+/// calcul du jeu s'y attend (voxels arrachés, étincelles, mini-carte...)
+#[allow(clippy::type_complexity)]
+pub(super) fn flatten_everything(roots: Query<(Entity, &Transform, Option<&Children>), Standing>, tree: Tree, mut out: Query<&mut GlobalTransform>) {
+    for (e, tf, children) in &roots {
+        if tf.translation.y <= super::SKY_HIGH {
+            set(e, tf.compute_affine(), children, &tree, &mut out);
+        }
+    }
+}
+
 /// Après le calcul habituel des places, avant de choisir ce qui est visible
 #[allow(clippy::type_complexity)]
 pub(super) fn curve_everything(
-    roots: Query<(Entity, &Transform, Option<&Children>, Has<Truck>), (Standing, Without<LocalCar>)>,
+    roots: Query<(Entity, &Transform, Option<&Children>, Has<Truck>), Standing>,
     tree: Tree,
     parts: Query<(Option<&TruckRamp>, Has<TruckWheel>)>,
     mut out: Query<&mut GlobalTransform>,
 ) {
     let Some((at, radius)) = curve() else { return };
     for (e, tf, children, truck) in &roots {
+        if tf.translation.y > super::SKY_HIGH {
+            continue;
+        }
         if !truck {
             set(e, bend(at, radius, tf.translation.xz()) * tf.compute_affine(), children, &tree, &mut out);
             continue;
@@ -85,13 +110,15 @@ pub(super) fn curve_everything(
     }
 }
 
-/// Place à plat d'un repère à l'autre, pour une chose posée ou en l'air
-pub(super) fn carry(tf: &mut Transform, from: &Frame, to: &Frame) {
+/// Place à plat d'un repère à l'autre, pour une chose posée ou en l'air ; rend
+/// de combien elle a tourné
+pub(crate) fn carry(tf: &mut Transform, from: &Frame, to: &Frame) -> f32 {
     let (p, yaw) = from.carry(tf.translation.xz(), to);
     (tf.translation.x, tf.translation.z) = (p.x, p.y);
     if yaw.abs() > 1e-7 {
         tf.rotation = (Quat::from_rotation_y(yaw) * tf.rotation).normalize();
     }
+    yaw
 }
 
 #[cfg(test)]
