@@ -19,6 +19,15 @@ pub(crate) fn touch_on() -> bool {
     *ON.get_or_init(|| cfg!(target_os = "android") || (cfg!(feature = "banc") && std::env::var("BANC_TACTILE").is_ok_and(|v| v == "1")))
 }
 
+/// L'éditeur de circuit sur téléphone : retiré pour l'instant (demande de
+/// l'auteur). `true` le remet dans le menu, rien d'autre à changer.
+const PHONE_EDITOR: bool = false;
+
+/// L'éditeur est-il proposé dans le menu ?
+pub(crate) fn editor_on() -> bool {
+    PHONE_EDITOR || !touch_on()
+}
+
 /// 0 : pas d'écran tactile ; 1 : écran couché ; 2 : écran debout
 static WAY: AtomicU8 = AtomicU8::new(0);
 

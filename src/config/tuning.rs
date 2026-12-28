@@ -1221,6 +1221,12 @@ crate::knobs! {
     RUT_WEAR: KF = KF::new(8.0), [0.0, 40.0], Live,
         "Salissure du sol",
         "Vitesse à laquelle le sol prend la couleur de la boue sous les roues.";
+    SIDE_DIG: KB = KB::new(true), [0.0, 1.0], Next,
+        "Routes ajoutées : se creusent",
+        "Les routes ajoutées au pinceau en boue ou en herbe prennent les ornières et les cratères, comme la piste. Décoché : leur sol ne bouge jamais.";
+    SEAM_WALL: KB = KB::new(true), [0.0, 1.0], Next,
+        "Jonctions : paroi de terre",
+        "Là où une route ajoutée au pinceau touche la piste, une paroi de terre bouche le trou quand la piste se creuse. La conduite n'en dépend pas.";
     TERRAIN_PER_FRAME: KU = KU::new(if cfg!(target_os = "android") { 1 } else { 0 }), [0.0, 20.0], Live,
         "Ornières : morceaux de sol par image",
         "Nombre de morceaux de sol redessinés au plus à chaque image, les plus proches d'abord. 0 : tous, 12 fois par seconde. 1 sur un téléphone : les ornières lointaines apparaissent un peu plus tard. La conduite n'en dépend pas.";

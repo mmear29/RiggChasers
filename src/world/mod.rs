@@ -3,6 +3,8 @@
 pub(crate) mod track;
 pub(crate) mod layout;
 pub(crate) mod terrain;
+pub(crate) mod seam;
+pub(crate) mod side_ruts;
 pub(crate) mod ground;
 pub(crate) mod decor;
 pub(crate) mod reset;
@@ -54,7 +56,7 @@ impl Plugin for WorldPlugin {
             .add_systems(Update, (booth::update_booths.run_if(crate::ui::loading::garage_covered), booth::take_thumbs, booth_lights::update_show_lights.after(booth::update_booths)).after(GameSet::Hud))
             .add_systems(Update, build::apply_circuit.before(crate::ai::manage_bots).before(GameSet::Input))
             .add_systems(Update, build::rebuild_props.after(build::apply_circuit))
-            .add_systems(Update, (refresh_ground_colors, carve_ruts, slam_marks, ramp_grooves, update_terrain_meshes).chain().in_set(GameSet::Terrain))
+            .add_systems(Update, (refresh_ground_colors, carve_ruts, slam_marks, ramp_grooves, update_terrain_meshes, side_ruts::show_side_ruts).chain().in_set(GameSet::Terrain))
             .add_systems(Update, reset::reset_world_on_new_match.after(crate::ai::manage_bots).before(GameSet::Input).run_if(crate::ui::loading::not_held))
             .add_systems(Update, animate_grass.in_set(GameSet::Terrain).after(update_terrain_meshes))
             .add_event::<station::CarParked>()

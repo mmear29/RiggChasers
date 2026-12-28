@@ -103,6 +103,10 @@ fn windowed() {
         app.add_systems(Update, open_screen);
         sphere::plug(&mut app);
     }
+    // BANC_DEBUG="4:ouvre 6:detache 12:rattache 14:ferme" : menu de debug (F1)
+    if std::env::var("BANC_DEBUG").is_ok() {
+        app.add_systems(Update, debug_steps.before(crate::ui::debug_menu::debug_menu_key));
+    }
     // BANC_RESEAU=hote ou joueur : partie en réseau entre deux jeux de ce PC
     if std::env::var("BANC_RESEAU").is_ok() {
         app.add_systems(Update, reseau::network_match);
@@ -147,6 +151,10 @@ fn windowed() {
     // BANC_CRATERES="x,z;x,z" : quatre explosions à chacun de ces endroits du circuit
     if std::env::var("BANC_CRATERES").is_ok() {
         app.add_systems(Update, craters.before(GameSet::Items));
+    }
+    // BANC_LABOURE : une voiture imaginaire laboure le sol sans arrêt
+    if std::env::var("BANC_LABOURE").is_ok() {
+        app.add_systems(Update, plough_ground.before(update_terrain_meshes));
     }
     // BANC_MINE="devant,droite[,s]" : une mine posée là, à s secondes (1)
     // BANC_HUILE : pareil, une flaque de goudron
@@ -518,6 +526,47 @@ fn turn_window(real: Res<Time<Real>>, windows: Query<Entity, With<bevy::window::
     }
 }
 
+/// BANC_DEBUG : le menu de debug, à des instants donnés (aussi `croix` : celle
+/// de sa fenêtre, `quitte` : celle du jeu). Dans un essai (BANC_ECRAN=sphere).
+fn debug_steps(
+    real: Res<Time<Real>>,
+    mut menu: ResMut<crate::ui::debug_menu::DebugMenu>,
+    windows: Query<(Entity, &Window, Has<bevy::window::PrimaryWindow>)>,
+    monitors: Query<&bevy::window::Monitor>,
+    mut closes: EventWriter<bevy::window::WindowCloseRequested>,
+    mut done: Local<usize>,
+    mut seen: Local<String>,
+) {
+    let line = windows.iter().map(|(_, w, game)| format!("[jeu={game} {:?} {}x{} devant={}]", w.position, w.width(), w.height(), w.focused)).collect::<Vec<_>>().join(" ");
+    if *seen != line {
+        println!("FENETRES {:.1} s ouvert={} {line}", real.elapsed_secs(), menu.open);
+        *seen = line;
+    }
+    let steps = env_or("BANC_DEBUG", String::new());
+    let Some((at, what)) = steps.split_whitespace().nth(*done).and_then(|s| s.split_once(':')) else { return };
+    if real.elapsed_secs() < at.parse().unwrap_or(0.0) {
+        return;
+    }
+    if *done == 0 {
+        println!("ECRANS {:?}", monitors.iter().map(|m| (m.physical_position, m.physical_size())).collect::<Vec<_>>());
+    }
+    *done += 1;
+    println!("DEBUG {what}");
+    match what {
+        "ouvre" => menu.open = true,
+        "ferme" => menu.open = false,
+        "detache" => menu.place.detached = true,
+        "rattache" => menu.place.detached = false,
+        _ => {
+            for (window, _, game) in &windows {
+                if game == (what == "quitte") {
+                    closes.send(bevy::window::WindowCloseRequested { window });
+                }
+            }
+        }
+    }
+}
+
 /// BANC_CLICS="4:900,20 5:910,60" : clics de souris (instant depuis le
 /// lancement, place dans la fenêtre) pour les écrans faits avec egui (éditeur,
 /// salon...) ; la vraie souris ne bouge pas. Écrit l'écran et le nombre de PNJ.
@@ -525,7 +574,8 @@ fn turn_window(real: Res<Time<Real>>, windows: Query<Entity, With<bevy::window::
 /// BANC_EDITEUR=1 : ouvre l'éditeur au lieu de lancer une partie.
 fn clicks(
     real: Res<Time<Real>>,
-    window: Query<Entity, With<bevy::window::PrimaryWindow>>,
+    // (BANC_CLICS_MENU=1 : dans la fenêtre du menu de debug)
+    windows: Query<(Entity, Has<bevy::window::PrimaryWindow>), With<Window>>,
     state: Res<State<AppState>>,
     bots: Query<(), With<crate::ai::Bot>>,
     mut moves: EventWriter<CursorMoved>,
@@ -543,7 +593,8 @@ fn clicks(
     let Some((at, place)) = all.split_whitespace().nth(local.0).and_then(|c| c.split_once(':')) else { return };
     let (place, hold) = place.split_once('!').map_or((place, 0.0), |(a, h)| (a, h.parse::<f32>().unwrap_or(0.0)));
     let (place, to) = place.split_once('>').map_or((place, None), |(a, b)| (a, Some(b)));
-    let (Ok(at), Some((x, y)), Ok(window)) = (at.parse::<f32>(), place.split_once(','), window.get_single()) else { return };
+    let (Ok(at), Some((x, y)), Some((window, _))) =
+        (at.parse::<f32>(), place.split_once(','), windows.iter().find(|(_, game)| *game != (env_or("BANC_CLICS_MENU", 0u8) == 1))) else { return };
     if real.elapsed_secs() < at {
         return;
     }
@@ -767,6 +818,28 @@ fn craters(mut playing: Local<f32>, mut done: Local<u32>, time: Res<Time>, state
         let v: Vec<f32> = p.split(',').filter_map(|x| x.trim().parse().ok()).collect();
         if let [x, z] = v[..] {
             net.booms.push(Boom { pos: Vec2::new(x, z), owner: KILLER_NONE, mine: None });
+        }
+    }
+}
+
+/// BANC_LABOURE="x,z,x,z" : quatre roues vont et viennent entre ces deux endroits
+/// du circuit, à 20 m/s, un peu à côté à chaque passage : le pire cas pour le
+/// sol, à comparer avec `SIDE_DIG=0` puis `1`
+fn plough_ground(mut run: Local<f32>, time: Res<Time>, state: Res<State<AppState>>, mut ground: ResMut<Ground>) {
+    let v: Vec<f32> = env_or("BANC_LABOURE", String::new()).split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    let (&[a, b, c, d], AppState::Playing) = (v.as_slice(), state.get()) else { return };
+    let (from, to) = (Vec2::new(a, b), Vec2::new(c, d));
+    let step = 20.0 * time.delta_secs().min(0.1);
+    *run += step;
+    let trip = *run / from.distance(to).max(1.0);
+    let k = if trip as u32 % 2 == 0 { trip.fract() } else { 1.0 - trip.fract() };
+    let across = (to - from).normalize_or(Vec2::X).perp();
+    let shift = (trip.floor() * 1.7) % 6.0 - 3.0;
+    for wheel in [-0.8, 0.8] {
+        let p = from.lerp(to, k) + across * (shift + wheel);
+        // (deux essieux : deux fois le même sillon)
+        for _ in 0..2 {
+            ground.terrain.carve(p.x, p.y, step * RUT_PER_METER.get());
         }
     }
 }

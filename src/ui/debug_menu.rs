@@ -10,7 +10,10 @@
 //! gabarits des voitures et le mode en cours. Ils s'enregistrent dans le
 //! fichier de la voiture ou du mode (une voiture = un fichier, un mode = un
 //! fichier), pas dans la config.
+//!
+//! Il se détache dans une vraie fenêtre, pour un autre écran (`debug_window.rs`).
 
+use super::debug_window::{DebugPlace, DebugWindow};
 use crate::config::knobs::{find_knob, Apply, Entry, Family, FixedEntry, Kind, KnobVal};
 use crate::config::tuning::{fixed_list, knob_list};
 use crate::*;
@@ -46,6 +49,8 @@ pub(crate) struct DebugMenu {
     /// Le gabarit d'une voiture a été changé (relu des fichiers en fin d'essai)
     cars_edited: bool,
     paused: bool,
+    /// Dans une fenêtre à part, et où
+    pub(crate) place: DebugPlace,
 }
 
 impl Default for DebugMenu {
@@ -64,6 +69,7 @@ impl Default for DebugMenu {
             car: 0,
             cars_edited: false,
             paused: false,
+            place: DebugPlace::load(),
         }
     }
 }
@@ -161,13 +167,36 @@ pub(crate) fn debug_menu_ui(
     mut time: ResMut<Time<Virtual>>,
     mut setup: ResMut<MatchSetup>,
     mut local: Query<&mut DrivenCar, With<LocalCar>>,
+    windows: Query<(Entity, &Window), With<DebugWindow>>,
 ) {
-    if !menu.open || !allowed(&screen, &test) {
+    if !menu.open {
+        return;
+    }
+    let menu = &mut *menu;
+    let mut restart = false;
+    if menu.place.detached {
+        // (elle s'ouvre au début de l'image suivante)
+        let Ok((entity, window)) = windows.get_single() else { return };
+        let Some(ctx) = contexts.try_ctx_for_entity_mut(entity) else { return };
+        let playing = allowed(&screen, &test);
+        egui::CentralPanel::default().show(ctx, |ui| {
+            if playing {
+                menu_body(ui, menu, &mut time, &mut restart);
+            } else {
+                ui.centered_and_justified(|ui| ui.label("Le menu revient quand l'essai reprend."));
+            }
+        });
+        // sur cette fenêtre, la souris et le texte ne sont pas pour le jeu ;
+        // les autres touches si : on conduit sans avoir à cliquer sur le jeu
+        menu.pointer_over = window.focused || window.cursor_position().is_some() || ctx.is_using_pointer();
+        menu.typing = window.focused && writing(ctx);
+        restart_test(restart, &mut local, &mut setup);
+        return;
+    }
+    if !allowed(&screen, &test) {
         return;
     }
     let Some(ctx) = contexts.try_ctx_mut() else { return };
-    let menu = &mut *menu;
-    let mut restart = false;
     let screen_h = ctx.screen_rect().height();
     egui::Window::new("Menu de debug  (F1)")
         .id(egui::Id::new("debug_menu"))
@@ -175,50 +204,63 @@ pub(crate) fn debug_menu_ui(
         .default_size(egui::vec2(640.0, (screen_h - 40.0).max(300.0)))
         .resizable(true)
         .collapsible(true)
-        .show(ctx, |ui| {
-            toolbar(ui, menu, &mut time, &mut restart);
-            ui.separator();
-            // onglets des familles
-            ui.horizontal(|ui| {
-                for fam in Family::ALL {
-                    let n = knob_list().iter().filter(|e| e.family == fam && e.modified()).count();
-                    let text = if n > 0 { format!("{}  ({n})", fam.label()) } else { fam.label().to_string() };
-                    let sel = menu.family == fam && menu.search.is_empty();
-                    if ui.selectable_label(sel, egui::RichText::new(text).strong()).clicked() {
-                        menu.family = fam;
-                        menu.search.clear();
-                    }
-                }
-            });
-            if menu.search.is_empty() {
-                sub_tabs(ui, menu);
-            }
-            ui.separator();
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                if !menu.search.is_empty() {
-                    search_results(ui, menu);
-                } else {
-                    let fi = family_index(menu.family);
-                    let group = menu.group[fi].clone();
-                    match group.as_str() {
-                        CARS_TAB => cars_panel(ui, menu),
-                        MODE_TAB => mode_panel(ui, menu),
-                        _ => knob_grid(ui, &group, entries_of(menu.family, &group, menu.only_modified), fixed_of(menu.family, &group)),
-                    }
-                }
-            });
-        });
+        .show(ctx, |ui| menu_body(ui, menu, &mut time, &mut restart));
     menu.pointer_over = ctx.is_pointer_over_area() || ctx.is_using_pointer();
-    menu.typing = ctx.memory(|m| m.focused()).is_some_and(|id| egui::widgets::text_edit::TextEditState::load(ctx, id).is_some());
-    if restart {
-        // comme « Rejouer » : retour sur la grille, monde remis à neuf,
-        // et le brouillon appliqué (valeurs « à la prochaine partie » comprises)
-        if let Ok(mut car) = local.get_single_mut() {
-            car.placed_as = None;
-            car.out = false;
-        }
-        setup.start_match();
+    menu.typing = writing(ctx);
+    restart_test(restart, &mut local, &mut setup);
+}
+
+/// On écrit dans une case de texte
+fn writing(ctx: &egui::Context) -> bool {
+    ctx.memory(|m| m.focused()).is_some_and(|id| egui::widgets::text_edit::TextEditState::load(ctx, id).is_some())
+}
+
+/// Comme « Rejouer » : retour sur la grille, monde remis à neuf, et le
+/// brouillon appliqué (valeurs « à la prochaine partie » comprises)
+fn restart_test(asked: bool, local: &mut Query<&mut DrivenCar, With<LocalCar>>, setup: &mut MatchSetup) {
+    if !asked {
+        return;
     }
+    if let Ok(mut car) = local.get_single_mut() {
+        car.placed_as = None;
+        car.out = false;
+    }
+    setup.start_match();
+}
+
+/// Tout le contenu du menu, dans le jeu ou dans sa fenêtre
+fn menu_body(ui: &mut egui::Ui, menu: &mut DebugMenu, time: &mut Time<Virtual>, restart: &mut bool) {
+    toolbar(ui, menu, time, restart);
+    ui.separator();
+    // onglets des familles
+    ui.horizontal(|ui| {
+        for fam in Family::ALL {
+            let n = knob_list().iter().filter(|e| e.family == fam && e.modified()).count();
+            let text = if n > 0 { format!("{}  ({n})", fam.label()) } else { fam.label().to_string() };
+            let sel = menu.family == fam && menu.search.is_empty();
+            if ui.selectable_label(sel, egui::RichText::new(text).strong()).clicked() {
+                menu.family = fam;
+                menu.search.clear();
+            }
+        }
+    });
+    if menu.search.is_empty() {
+        sub_tabs(ui, menu);
+    }
+    ui.separator();
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        if !menu.search.is_empty() {
+            search_results(ui, menu);
+        } else {
+            let fi = family_index(menu.family);
+            let group = menu.group[fi].clone();
+            match group.as_str() {
+                CARS_TAB => cars_panel(ui, menu),
+                MODE_TAB => mode_panel(ui, menu),
+                _ => knob_grid(ui, &group, entries_of(menu.family, &group, menu.only_modified), fixed_of(menu.family, &group)),
+            }
+        }
+    });
 }
 
 fn family_index(f: Family) -> usize {
@@ -368,7 +410,7 @@ fn toolbar(ui: &mut egui::Ui, menu: &mut DebugMenu, time: &mut Time<Virtual>, re
             menu.say(format!("Les parties se joueront avec « {} »", config_label(&base)), true);
         }
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.button("↺ Tout remettre par défaut").on_hover_text("Toutes les valeurs reprennent celles de la config par défaut").clicked() {
             for e in knob_list() {
                 e.reset();
@@ -389,6 +431,18 @@ fn toolbar(ui: &mut egui::Ui, menu: &mut DebugMenu, time: &mut Time<Virtual>, re
             }
         }
         ui.checkbox(&mut menu.only_modified, "Seulement les valeurs changées");
+        if touch_on() {
+            return;
+        }
+        ui.separator();
+        if menu.place.detached {
+            if ui.button("🗖 Remettre dans le jeu").on_hover_text("Le menu revient par-dessus l'image du jeu").clicked() {
+                menu.place.detached = false;
+            }
+            ui.checkbox(&mut menu.place.front, "Toujours devant").on_hover_text("La fenêtre du menu reste devant les autres, même quand on clique sur le jeu");
+        } else if ui.button("🗗 Détacher").on_hover_text("Met le menu dans une fenêtre à part, à poser sur un autre écran").clicked() {
+            menu.place.detached = true;
+        }
     });
     ui.horizontal(|ui| {
         ui.label("🔍");

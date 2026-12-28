@@ -19,6 +19,7 @@ pub(crate) mod team_hud;
 pub(crate) mod touch_hud;
 pub(crate) mod touch_keys;
 pub(crate) mod debug_menu;
+pub(crate) mod debug_window;
 pub(crate) mod pad_nav;
 
 use crate::*;
@@ -87,6 +88,7 @@ impl Plugin for UiPlugin {
             .init_resource::<debug_menu::DebugMenu>()
             .add_systems(PreUpdate, debug_menu::debug_menu_input_guard.after(bevy_egui::EguiPreUpdateSet::ProcessInput))
             .add_systems(Update, (debug_menu::debug_menu_key, debug_menu::debug_menu_end_of_test))
+            .add_systems(First, debug_window::debug_window.run_if(resource_exists::<bevy_egui::EguiUserTextures>))
             .add_systems(Update, debug_menu::debug_menu_ui.after(debug_menu::debug_menu_key).run_if(resource_exists::<bevy_egui::EguiUserTextures>))
             .init_resource::<crate::editor::EditorTest>()
             .init_resource::<crate::editor::SelectedCircuit>()

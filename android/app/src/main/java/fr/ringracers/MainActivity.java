@@ -66,6 +66,15 @@ public class MainActivity extends GameActivity {
     }
 
     /**
+     * « Quitter » dans le menu : le jeu s'arrête et sa fiche quitte aussi la liste des applis
+     * récentes. Sinon il avait l'air de tourner encore.
+     */
+    @Override
+    public void finish() {
+        finishAndRemoveTask();
+    }
+
+    /**
      * Fenêtre fermée par Android ou par le joueur : le programme s'arrête avec elle. Le jeu ne
      * sait pas repartir dans un programme déjà utilisé : la fenêtre suivante se refermait aussitôt.
      */

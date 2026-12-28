@@ -34,7 +34,10 @@ fn swap_window(mut windows: ResMut<ExtractedWindows>, device: Res<RenderDevice>,
     if wanted.is_none() {
         return;
     }
-    let Some(id) = windows.primary else { return };
+    // BANC_PHOTO_MENU=1 : la fenêtre du menu de debug détaché
+    let other = std::env::var("BANC_PHOTO_MENU").is_ok();
+    let id = if other { windows.windows.keys().copied().find(|w| Some(*w) != windows.primary) } else { windows.primary };
+    let Some(id) = id else { return };
     let Some(window) = windows.windows.get_mut(&id) else { return };
     let (Some(format), true) = (window.swap_chain_texture_format, window.swap_chain_texture_view.is_some()) else { return };
     let format = format.add_srgb_suffix();

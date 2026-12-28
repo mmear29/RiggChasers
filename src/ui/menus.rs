@@ -170,7 +170,9 @@ pub(crate) fn rebuild_screen_ui(
                 menu_button(p, f, "Garage", MenuAction::OpenGarage);
                 menu_button(p, f, "Paramètres", MenuAction::OpenSettings);
                 menu_button(p, f, "Classement", MenuAction::OpenLeaderboard);
-                menu_button(p, f, "Éditeur", MenuAction::OpenEditorMenu);
+                if editor_on() {
+                    menu_button(p, f, "Éditeur", MenuAction::OpenEditorMenu);
+                }
                 menu_button(p, f, "Quitter", MenuAction::Quit);
                 menu_note(p, f, &format!("Version {}", crate::build_stamp()));
             });

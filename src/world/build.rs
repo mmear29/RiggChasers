@@ -163,10 +163,15 @@ pub(crate) fn spawn_circuit_world(
 
     // Piste retouchée au pinceau : le sol de la piste ajoutée
     if let Some(mask) = lay.mask.clone() {
-        if let Some(m) = added_track_mesh(terrain, &mask) {
+        if terrain.side.on {
+            crate::world::side_ruts::spawn_side_ground(commands, terrain, &mask, meshes, ground_material);
+        } else if let Some(m) = added_track_mesh(terrain, &mask) {
             commands.spawn((Mesh3d(meshes.add(g.static_mesh(m))), MeshMaterial3d(ground_material.clone()), Transform::default(), CircuitEntity));
         }
     }
+
+    // Parois de terre entre la piste, qui se creuse, et la piste ajoutée
+    crate::world::seam::spawn_seams(commands, terrain, meshes, materials);
 
     // Stations essence
     spawn_stations(commands, &lay, asset_server);
@@ -375,6 +380,8 @@ fn added_track_mesh(terrain: &Terrain, mask: &PaintMask) -> Option<Mesh> {
     let mut vertex = |i: usize, j: usize, positions: &mut Vec<[f32; 3]>, colors: &mut Vec<[f32; 4]>| -> u32 {
         *index.entry((i, j)).or_insert_with(|| {
             let p = lo + Vec2::new(i as f32, j as f32) * STEP;
+            // (le bord suit celui de la piste, là où descend la paroi)
+            let p = if SEAM_WALL.get() { crate::world::seam::snap_to_edge(&terrain.layout, p) } else { p };
             let below = if mask.added(p) { 0.0 } else { 0.02 };
             positions.push([p.x, terrain.height(p.x, p.y) - below, p.y]);
             let n = (p.x * 3.1).sin() * (p.y * 2.3).cos() * 0.03;
@@ -394,7 +401,7 @@ fn added_track_mesh(terrain: &Terrain, mask: &PaintMask) -> Option<Mesh> {
     for j in 0..nz {
         for i in 0..nx {
             let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
-            let any = corners.iter().any(|(a, b)| mask.added(lo + Vec2::new(*a as f32, *b as f32) * STEP));
+            let any = corners.iter().any(|(a, b)| crate::world::seam::on_added(&terrain.layout, mask, lo + Vec2::new(*a as f32, *b as f32) * STEP));
             if !any {
                 continue;
             }

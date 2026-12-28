@@ -26,6 +26,8 @@ pub(crate) struct Terrain {
     trail: Vec<f32>,
     /// Planète : ses ornières, à la place de la grille
     pub(crate) ruts: crate::sphere::ruts::Ruts,
+    /// Ornières des routes ajoutées au pinceau
+    pub(crate) side: crate::world::side_ruts::SideRuts,
 }
 
 /// Points de la grille qui appartiennent à leur partie de piste (voir
@@ -80,6 +82,7 @@ impl Terrain {
             None => Vec::new(),
         };
         Terrain {
+            side: crate::world::side_ruts::SideRuts::new(&layout),
             owned,
             trail,
             na,
@@ -123,6 +126,9 @@ impl Terrain {
         }
         let (fa, fr) = self.grid_pos(x, z);
         let ia = (fa.round() as usize) % self.na;
+        if self.side.on && self.layout.mask.as_ref().is_some_and(|m| m.added(Vec2::new(x, z))) {
+            return self.side.sample(Vec2::new(x, z)).1;
+        }
         self.wear[self.idx(ia, fr.round() as usize)]
     }
 
@@ -141,26 +147,42 @@ impl Terrain {
                 let edge = r.clamp(self.layout.inner_r(), self.layout.outer_r());
                 let beyond = (r - edge).abs();
                 if beyond > 0.0 {
-                    let ribbon = self.ribbon_height(x, z);
+                    let ribbon = self.ribbon_height(&self.heights, x, z);
                     let t = (beyond / 1.5).clamp(0.0, 1.0);
                     let s = t * t * (3.0 - 2.0 * t);
+                    if self.side.on {
+                        // (elle se creuse aussi : sol d'origine, plus son creux)
+                        let origin = self.ribbon_height(&self.original, x, z);
+                        return origin + (self.layout.base_height(u, r) - origin) * s + self.side.joined(p, beyond, ribbon - origin);
+                    }
                     return ribbon + (self.layout.base_height(u, r) - ribbon) * s;
                 }
             }
         }
-        self.ribbon_height(x, z)
+        self.ribbon_height(&self.heights, x, z)
+    }
+
+    /// Hauteur du sol neuf en un point, routes ajoutées comprises
+    pub(super) fn origin_height(&self, p: Vec2) -> f32 {
+        let ribbon = self.ribbon_height(&self.original, p.x, p.y);
+        if !self.layout.mask.as_ref().is_some_and(|m| m.added(p)) {
+            return ribbon;
+        }
+        let (u, r) = self.layout.uv(p);
+        let t = (((r - self.layout.mid_r).abs() - self.layout.half_w) / 1.5).clamp(0.0, 1.0);
+        ribbon + (self.layout.base_height(u, r) - ribbon) * t * t * (3.0 - 2.0 * t)
     }
 
     /// Hauteur du ruban (la grille déformable) en (x, z) ; hors du ruban, la
     /// valeur du bord
-    fn ribbon_height(&self, x: f32, z: f32) -> f32 {
+    fn ribbon_height(&self, heights: &[f32], x: f32, z: f32) -> f32 {
         let (fa, fr) = self.grid_pos(x, z);
         let ia0 = (fa.floor() as usize) % self.na;
         let ia1 = (ia0 + 1) % self.na;
         let ta = (fa - fa.floor()).clamp(0.0, 1.0);
         let ir0 = (fr.floor() as usize).min(self.nr - 2);
         let tr = (fr - ir0 as f32).clamp(0.0, 1.0);
-        let h = |ia: usize, ir: usize| self.heights[self.idx(ia, ir)];
+        let h = |ia: usize, ir: usize| heights[self.idx(ia, ir)];
         let h0 = h(ia0, ir0) * (1.0 - ta) + h(ia1, ir0) * ta;
         let h1 = h(ia0, ir0 + 1) * (1.0 - ta) + h(ia1, ir0 + 1) * ta;
         h0 * (1.0 - tr) + h1 * tr
@@ -246,6 +268,9 @@ impl Terrain {
         if lay.open {
             self.ruts.dig(Vec2::new(x, z), radius, depth, max_depth, wear, rim);
             return;
+        }
+        if self.side.on {
+            self.dig_side(Vec2::new(x, z), radius, depth, max_depth, wear, rim);
         }
         let (a, r) = lay.uv(Vec2::new(x, z));
         if r < lay.inner_r() - radius || r > lay.outer_r() + radius {
@@ -542,9 +567,16 @@ pub(crate) fn update_terrain_meshes(
     mut ground: ResMut<Ground>,
     mut meshes: ResMut<Assets<Mesh>>,
     q: Query<(&TerrainChunk, &Mesh3d)>,
+    seams: Query<(&crate::world::seam::SeamWall, &Mesh3d)>,
     cameras: Query<&GlobalTransform, With<PlayerView>>,
     mut waiting: Local<Vec<f32>>,
 ) {
+    // (la paroi des jonctions suit le sol du même morceau, à la même image)
+    let close_seam = |t: &Terrain, chunk: usize, meshes: &mut Assets<Mesh>| {
+        if let Some((_, mesh)) = seams.iter().find(|(s, _)| s.0 == chunk) {
+            meshes.insert(&mesh.0, crate::world::seam::seam_mesh(t, chunk));
+        }
+    };
     let limit = TERRAIN_PER_FRAME.get();
     if limit > 0 {
         let ground = &mut *ground;
@@ -567,6 +599,7 @@ pub(crate) fn update_terrain_meshes(
             if let Some(mesh) = meshes.get_mut(&mesh3d.0) {
                 refresh_chunk_mesh(&ground.terrain, chunk, mesh);
             }
+            close_seam(&ground.terrain, chunk, &mut meshes);
             ground.terrain.dirty[chunk] = 0;
         }
         return;
@@ -581,6 +614,7 @@ pub(crate) fn update_terrain_meshes(
             if let Some(mesh) = meshes.get_mut(&mesh3d.0) {
                 refresh_chunk_mesh(&ground.terrain, chunk.0, mesh);
             }
+            close_seam(&ground.terrain, chunk.0, &mut meshes);
         }
     }
     for d in ground.terrain.dirty.iter_mut() {
