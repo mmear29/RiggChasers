@@ -8,6 +8,7 @@
 //! la même partout. Le gabarit est borné (voir `sanitized`) pour qu'aucune
 //! voiture ne puisse tricher par sa forme.
 
+use crate::vehicle::tyres::TyreStyle;
 use crate::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -46,6 +47,9 @@ pub(crate) struct CarDef {
     /// Pot d'échappement (absent : placé d'après la carrosserie)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) exhaust: Option<ExhaustDef>,
+    /// Dessin des pneus (vehicle/tyres.rs) : route, crampons ou slick
+    #[serde(default)]
+    pub(crate) tyre: TyreStyle,
     /// Où se pose le chapeau (absent : au milieu du toit)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) hat: Option<[f32; 3]>,
@@ -280,6 +284,7 @@ pub(crate) fn builtin_cars() -> Vec<CarDef> {
         lights: builtin_lights(id),
         exhaust: None,
         hat: None,
+        tyre: TyreStyle::default(),
     };
     let voxel = |prefix: &str, parts: [([f32; 3], [f32; 3]); 8]| CarModelKind::Voxel {
         prefix: prefix.into(),

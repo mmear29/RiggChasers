@@ -118,11 +118,8 @@ pub(crate) fn garage_actions(
         }
         GarageAction::Target(t) => edit.target = t as usize,
         GarageAction::Color(c) => {
-            if edit.target == 0 {
-                edit.look.body = c;
-            } else {
-                edit.look.parts[edit.target - 1] = c;
-            }
+            let target = edit.target;
+            *edit.look.target(target) = c;
         }
         GarageAction::Glass => edit.look.solid_glass = !edit.look.solid_glass,
         GarageAction::Hat(h) => edit.look.hat = h,
@@ -296,6 +293,7 @@ pub(crate) fn garage_ui(
                         line(c, k + 1, name, look.parts[k]);
                     }
                 }
+                line(c, TYRE_TARGET, "Liseré des pneus", look.tyre);
                 button(c, GarageAction::Glass, 216.0, 36.0, false, JustifyContent::Center, |b| {
                     label(b, f, if look.solid_glass { "Vitres : couleur pleine" } else { "Vitres : teintées" }, 16.0, Color::WHITE);
                 });
@@ -328,9 +326,9 @@ pub(crate) fn garage_ui(
                     });
                     button(r, GarageAction::Model(1), 50.0, 38.0, false, JustifyContent::Center, |b| label(b, f, "▶", 20.0, Color::WHITE));
                 });
-                let now = if edit.target == 0 { look.body } else { look.parts[edit.target - 1] };
+                let now = *look.clone().target(edit.target);
                 row(c, |r| {
-                    let origin = if edit.target == 0 { "D'origine" } else { "Comme la voiture" };
+                    let origin = origin_name(edit.target);
                     button(r, GarageAction::Color(0), 152.0, 42.0, now == 0, JustifyContent::Center, |b| label(b, f, origin, 15.0, Color::WHITE));
                     for n in 1..=COLOR_COUNT as u8 {
                         button(r, GarageAction::Color(n), 46.0, 42.0, now == n, JustifyContent::Center, |b| swatch(b, garage_color(n).map(|c| c.1), 32.0, 28.0));
@@ -437,11 +435,12 @@ fn tall_garage(commands: &mut Commands, f: &HudFonts, garage: &Garage, edit: &Ga
                                     line(k + 1, name, look.parts[k]);
                                 }
                             }
+                            line(TYRE_TARGET, "Pneus", look.tyre);
                             button(g, GarageAction::Glass, 220.0, 50.0, false, mid, |b| label(b, f, if look.solid_glass { "Vitres pleines" } else { "Vitres teintées" }, 16.0, Color::WHITE));
                         });
-                        let now = if edit.target == 0 { look.body } else { look.parts[edit.target - 1] };
+                        let now = *look.clone().target(edit.target);
                         grid(c, &mut |g| {
-                            let origin = if edit.target == 0 { "D'origine" } else { "Comme la voiture" };
+                            let origin = origin_name(edit.target);
                             button(g, GarageAction::Color(0), WIDE, 50.0, now == 0, mid, |b| label(b, f, origin, 18.0, Color::WHITE));
                             for n in 1..=COLOR_COUNT as u8 {
                                 button(g, GarageAction::Color(n), 82.0, 58.0, now == n, mid, |b| swatch(b, garage_color(n).map(|c| c.1), 60.0, 40.0));
@@ -468,6 +467,15 @@ fn tall_garage(commands: &mut Commands, f: &HudFonts, garage: &Garage, edit: &Ga
                 });
             });
         });
+}
+
+/// Sans couleur choisie, ce que devient ce qu'on peint
+fn origin_name(target: usize) -> &'static str {
+    match target {
+        0 => "D'origine",
+        TYRE_TARGET => "Sans liseré",
+        _ => "Comme la voiture",
+    }
 }
 
 fn row(p: &mut ChildBuilder, build: impl FnOnce(&mut ChildBuilder)) {

@@ -61,8 +61,8 @@ pub(crate) enum MenuAction {
     /// Graphismes (voir config/graphics.rs)
     CycleQuality,
     ToggleVsync,
-    ToggleShadows,
-    ToggleLightShadows,
+    /// Ombres : sans, allégées, complètes
+    CycleShadows,
     ToggleSimpleTrees,
     ToggleScenery,
     ToggleFullscreen,
@@ -74,6 +74,9 @@ pub(crate) enum MenuAction {
     ToggleHalo,
     ToggleHollows,
     ToggleReflections,
+    ToggleGrading,
+    ToggleSpeedBlur,
+    ToggleAutoRes,
     CycleSmoke,
     ToggleGpuMeshes,
     ToggleAntialiasing,
@@ -208,25 +211,30 @@ pub(crate) fn rebuild_screen_ui(
                                 menu_button(c, f, &format!("{}  Plein écran", mark(g.fullscreen)), MenuAction::ToggleFullscreen);
                             }
                             menu_button(c, f, &format!("{}  Synchro écran", mark(g.vsync)), MenuAction::ToggleVsync);
+                            if !touch_on() {
+                                menu_button(c, f, &format!("{}  Résolution auto", mark(g.auto_res)), MenuAction::ToggleAutoRes);
+                            }
                             menu_button(c, f, &format!("{}  Anticrénelage", mark(g.antialiasing)), MenuAction::ToggleAntialiasing);
-                            menu_button(c, f, &format!("{}  Ombres", mark(g.shadows)), MenuAction::ToggleShadows);
-                            menu_button(c, f, &format!("{}  Ombres allégées", mark(g.light_shadows)), MenuAction::ToggleLightShadows);
+                            let shadows = if !g.shadows { "sans" } else if g.light_shadows { "allégées" } else { "complètes" };
+                            menu_button(c, f, &format!("Ombres : {shadows}"), MenuAction::CycleShadows);
                         });
                         menu_column(row, f, "Effets", |c| {
                             menu_button(c, f, &format!("{}  Parallax du sol", mark(g.parallax)), MenuAction::ToggleParallax);
                             menu_button(c, f, &format!("{}  Halo lumineux", mark(g.halo)), MenuAction::ToggleHalo);
                             menu_button(c, f, &format!("{}  Ombres des creux", mark(g.hollows)), MenuAction::ToggleHollows);
                             menu_button(c, f, &format!("{}  Reflets du ciel", mark(g.reflections)), MenuAction::ToggleReflections);
-                            menu_button(c, f, &format!("Fumées : {}", g.smoke.label()), MenuAction::CycleSmoke);
-                            menu_note(c, f, if touch_on() { "Images : belles ; boules : minimum" } else { "Volumes : belles ; images : légères ; boules : minimum" });
+                            menu_button(c, f, &format!("{}  Couleurs du ciel", mark(g.grading)), MenuAction::ToggleGrading);
+                            menu_button(c, f, &format!("{}  Flou de vitesse", mark(g.speed_blur)), MenuAction::ToggleSpeedBlur);
                         });
                         menu_column(row, f, "Décor", |c| {
+                            menu_button(c, f, &format!("Fumées : {}", g.smoke.label()), MenuAction::CycleSmoke);
                             menu_button(c, f, &format!("{}  Décor 3D", mark(g.scenery)), MenuAction::ToggleScenery);
                             menu_button(c, f, &format!("{}  Arbres simplifiés", mark(g.simple_trees)), MenuAction::ToggleSimpleTrees);
                             menu_button(c, f, &format!("{}  Affichage limité", mark(g.view_distance)), MenuAction::ToggleViewDistance);
                             menu_note(c, f, &format!("Arbres jusqu'à {:.0} m, herbe jusqu'à {:.0} m", VIEW_DIST_TREE.get(), VIEW_DIST_GRASS.get()));
                             menu_button(c, f, &format!("{}  Mémoire vidéo", mark(g.gpu_only_meshes)), MenuAction::ToggleGpuMeshes);
                             menu_note(c, f, "Décor allégé ; à la prochaine partie");
+                            menu_note(c, f, if touch_on() { "Fumées : images, belles ; boules, minimum" } else { "Fumées : volumes, belles ; images, légères" });
                         });
                     });
                 } else if tab == SettingsTab::Audio {
@@ -499,8 +507,7 @@ pub(crate) fn menu_actions(
                         | MenuAction::ToggleTestRockets
                         | MenuAction::ToggleFastTruckEvents
                         | MenuAction::ToggleVsync
-                        | MenuAction::ToggleShadows
-                        | MenuAction::ToggleLightShadows
+                        | MenuAction::CycleShadows
                         | MenuAction::ToggleSimpleTrees
                         | MenuAction::ToggleScenery
                         | MenuAction::ToggleFullscreen
@@ -509,6 +516,9 @@ pub(crate) fn menu_actions(
                         | MenuAction::ToggleHalo
                         | MenuAction::ToggleHollows
                         | MenuAction::ToggleReflections
+                        | MenuAction::ToggleGrading
+                        | MenuAction::ToggleSpeedBlur
+                        | MenuAction::ToggleAutoRes
                         | MenuAction::ToggleGpuMeshes
                         | MenuAction::ToggleAntialiasing
                         | MenuAction::ToggleMinimap
@@ -601,8 +611,13 @@ pub(crate) fn menu_actions(
                 MenuAction::ToggleChat => settings.show_chat = !settings.show_chat,
                 MenuAction::CycleQuality => graphics.next_quality(),
                 MenuAction::ToggleVsync => graphics.vsync = !graphics.vsync,
-                MenuAction::ToggleShadows => graphics.shadows = !graphics.shadows,
-                MenuAction::ToggleLightShadows => graphics.light_shadows = !graphics.light_shadows,
+                MenuAction::CycleShadows => {
+                    (graphics.shadows, graphics.light_shadows) = match (graphics.shadows, graphics.light_shadows) {
+                        (false, _) => (true, true),
+                        (true, true) => (true, false),
+                        (true, false) => (false, true),
+                    }
+                }
                 MenuAction::ToggleSimpleTrees => graphics.simple_trees = !graphics.simple_trees,
                 MenuAction::ToggleFullscreen => graphics.fullscreen = !graphics.fullscreen,
                 MenuAction::ToggleShell => graphics.grey_shell = !graphics.grey_shell,
@@ -613,6 +628,9 @@ pub(crate) fn menu_actions(
                 MenuAction::ToggleHalo => graphics.halo = !graphics.halo,
                 MenuAction::ToggleHollows => graphics.hollows = !graphics.hollows,
                 MenuAction::ToggleReflections => graphics.reflections = !graphics.reflections,
+                MenuAction::ToggleGrading => graphics.grading = !graphics.grading,
+                MenuAction::ToggleSpeedBlur => graphics.speed_blur = !graphics.speed_blur,
+                MenuAction::ToggleAutoRes => graphics.auto_res = !graphics.auto_res,
                 MenuAction::ToggleGpuMeshes => graphics.gpu_only_meshes = !graphics.gpu_only_meshes,
                 MenuAction::ToggleAntialiasing => graphics.antialiasing = !graphics.antialiasing,
                 MenuAction::Solo => {

@@ -79,15 +79,19 @@ pub(crate) fn car_visuals(
             MeshMaterial3d(dark.clone()),
             Transform::from_xyz(0.0, body_y + 0.5, 0.2),
         ));
-        let wheel = meshes.add(Cylinder::new(WHEEL_RADIUS, 0.32));
+        let wheel = meshes.add(super::tyres::plain_tyre(WHEEL_RADIUS, 0.16));
+        let hub = meshes.add(Cylinder::new(WHEEL_RADIUS * 0.56, 0.3));
+        let steel = materials.add(StandardMaterial { base_color: Color::srgb(0.66, 0.68, 0.72), metallic: 0.9, perceptual_roughness: 0.25, ..default() });
         let lying = Quat::from_rotation_z(FRAC_PI_2);
         for (sx, sz) in [(-1.0, -1.2), (1.0, -1.2), (-1.0, 1.2), (1.0, 1.2)] {
             let mut w = p.spawn((
                 Mesh3d(wheel.clone()),
-                MeshMaterial3d(dark.clone()),
-                Transform::from_xyz(sx * 0.95, WHEEL_RADIUS, sz).with_rotation(lying),
+                super::tyres::PlainTyre,
+                Transform::from_xyz(sx * 0.95, WHEEL_RADIUS, sz),
             ));
-            w.insert(WheelRot::new(lying, sz < 0.0, WHEEL_RADIUS));
+            w.insert(WheelRot::new(Quat::IDENTITY, sz < 0.0, WHEEL_RADIUS)).with_children(|w| {
+                w.spawn((Mesh3d(hub.clone()), MeshMaterial3d(steel.clone()), Transform::from_rotation(lying)));
+            });
             // Seule la voiture du joueur local a une suspension animée par roue
             if is_local {
                 w.insert(Wheel {

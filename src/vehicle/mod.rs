@@ -12,6 +12,8 @@ pub(crate) mod scavenge;
 pub(crate) mod models;
 pub(crate) mod spawn;
 pub(crate) mod panels;
+#[allow(dead_code)] // (code produit par les dérivations de Bevy)
+pub(crate) mod tyres;
 
 use crate::*;
 
@@ -21,15 +23,18 @@ impl Plugin for VehiclePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CarChoice>()
             .init_resource::<look::PaintedMeshes>()
+            .init_resource::<tyres::TyreMeshes>()
+            .add_plugins(MaterialPlugin::<tyres::TyreMaterial> { prepass_enabled: false, ..default() })
             .init_resource::<VoxelChipMaterials>().add_systems(
             Update,
             (update_wheel_suspension, update_wheel_rotation).chain().in_set(GameSet::VehicleVisuals),
         )
+        .add_systems(Update, tyres::dirty_tyres.after(GameSet::Terrain))
         .add_systems(Update, exhaust::boost_flames.after(GameSet::Camera).before(volutes::update_volutes))
         .add_systems(Update, (lights::toggle_lights, lights::update_car_lights).chain().after(GameSet::NetReceive))
         // Allure du Garage : couleurs des pièces, chapeau (les modèles arrivent
         // entre Update et PostUpdate : repeints avant d'être vus)
-        .add_systems(PostUpdate, look::paint_parts.before(bevy::render::view::VisibilitySystems::CalculateBounds))
+        .add_systems(PostUpdate, (look::paint_parts, tyres::fit_tyres, tyres::fit_plain_wheels).before(bevy::render::view::VisibilitySystems::CalculateBounds))
         .add_systems(Update, (hats::sway_hats, hats::spin_propellers).after(GameSet::NetSend))
         // Capot et portes sur charnières (voir `panels.rs`)
         .add_systems(Update, animate_panels.after(GameSet::Physics).before(apply_damage_mask))

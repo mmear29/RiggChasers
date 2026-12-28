@@ -240,5 +240,7 @@ fn run_game() {
         .add_plugins((bevy_egui::EguiPlugin, bevy_obj::ObjPlugin, editor::EditorPlugin));
     #[cfg(target_os = "android")]
     app.add_plugins(config::mobile::MobilePlugin);
+    #[cfg(not(target_os = "android"))]
+    config::small_3d::plug(&mut app);
     app.run();
 }

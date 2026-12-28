@@ -97,9 +97,7 @@ fn windowed() {
         crate::config::last_pass::plug(&mut app);
     }
     #[cfg(not(target_os = "android"))]
-    if touch_on() {
-        crate::config::small_3d::plug(&mut app);
-    }
+    crate::config::small_3d::plug(&mut app);
     // BANC_ECRAN=modes : ouvre cet écran au lieu de lancer une partie
     if std::env::var("BANC_ECRAN").is_ok() && std::env::var("BANC_GARAGE").is_err() {
         app.add_systems(Update, open_screen);
@@ -218,6 +216,11 @@ fn bench(
         g.hollows = env_or("BANC_CREUX", g.hollows as u8) == 1;
         g.reflections = env_or("BANC_REFLETS", g.reflections as u8) == 1;
         g.shadows = env_or("BANC_OMBRES", g.shadows as u8) == 1;
+        // BANC_COULEURS, BANC_FLOU, BANC_RESOLUTION (0 ou 1) : couleurs du ciel,
+        // flou de vitesse, résolution automatique (0 d'office : mesures fidèles)
+        g.grading = env_or("BANC_COULEURS", g.grading as u8) == 1;
+        g.speed_blur = env_or("BANC_FLOU", g.speed_blur as u8) == 1;
+        g.auto_res = env_or("BANC_RESOLUTION", 0u8) == 1;
         // BANC_DECOR=0 : sans le décor 3D autour du circuit
         g.scenery = env_or("BANC_DECOR", g.scenery as u8) == 1;
         // BANC_FUMEES : volumes, images ou boules
@@ -298,7 +301,7 @@ fn bench(
     }
 }
 
-/// BANC_GARAGE="modèle,caisse,capot,porte g,porte d,pare-chocs av,ar,pare-brise,vitres,pot,vitres pleines,chapeau"
+/// BANC_GARAGE="modèle,caisse,capot,porte g,porte d,pare-chocs av,ar,pare-brise,vitres,pot,vitres pleines,chapeau[,pneus]"
 /// (0 pour ce qui ne change pas ; plusieurs voitures séparées par « ; » :
 /// toutes enregistrées dans le garage du banc, la première affichée)
 /// BANC_GARAGE_TOUR=s : passe à la voiture suivante toutes les s secondes
@@ -341,7 +344,10 @@ fn garage_screen(
     *garage = Garage::load();
     for (slot, text) in env_or("BANC_GARAGE", String::new()).split(';').enumerate().take(GARAGE_SLOTS) {
         let v: Vec<u8> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-        let Ok(look) = <PackedLook>::try_from(v.get(1..).unwrap_or(&[])) else { continue };
+        // (12 nombres : sans liseré de pneu)
+        let mut look = PackedLook::default();
+        let Some(given) = v.get(1..).filter(|g| (11..=look.len()).contains(&g.len())) else { continue };
+        look[..given.len()].copy_from_slice(given);
         garage.cars[slot] = Some(SavedCar::new(v[0], CarLook::unpack(look)));
     }
     // (BANC_ECRAN=voitures : l'écran de choix à la place)

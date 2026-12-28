@@ -64,6 +64,7 @@
   },
   "com_y": 0.7,
   "paint": [0.025, 0.133, 0.02],
+  "tyre": "crampons",
   "rocket_style": 1,
   "lights": {
     "front": { "x": 0.6, "y": 0.975, "z": -2.25, "width": 0.3, "height": 0.15 },

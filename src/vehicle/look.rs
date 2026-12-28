@@ -45,6 +45,9 @@ pub(crate) const PAINTED_PARTS: [(PartKind, &str); 8] = [
     (PartKind::Echappement, "Pot d'échappement"),
 ];
 
+/// Les pneus, après les huit pièces
+pub(crate) const TYRE_TARGET: usize = PAINTED_PARTS.len() + 1;
+
 /// Allure choisie pour une voiture (tout à zéro : comme sortie d'usine)
 #[derive(Component, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 #[serde(default)]
@@ -57,9 +60,11 @@ pub(crate) struct CarLook {
     pub(crate) solid_glass: bool,
     /// Chapeau (0 : aucun), voir hats.rs
     pub(crate) hat: u8,
+    /// Liseré des pneus (0 : aucun), voir tyres.rs
+    pub(crate) tyre: u8,
 }
 
-pub(crate) type PackedLook = [u8; 11];
+pub(crate) type PackedLook = [u8; 12];
 
 impl CarLook {
     /// Ce qui vient d'un fichier ou du réseau : numéros inconnus remis à zéro
@@ -67,23 +72,34 @@ impl CarLook {
         let known = |n: u8| if n as usize <= COLOR_COUNT { n } else { 0 };
         self.body = known(self.body);
         self.parts = self.parts.map(known);
+        self.tyre = known(self.tyre);
         self.hat = if self.hat as usize <= HATS.len() { self.hat } else { 0 };
         self
     }
 
-    /// Pour le réseau : couleur, huit pièces, vitres, chapeau
+    /// Pour le réseau : couleur, huit pièces, vitres, chapeau, pneus
     pub(crate) fn pack(&self) -> PackedLook {
-        let mut p = [0; 11];
+        let mut p = [0; 12];
         p[0] = self.body;
         p[1..9].copy_from_slice(&self.parts);
-        (p[9], p[10]) = (self.solid_glass as u8, self.hat);
+        (p[9], p[10], p[11]) = (self.solid_glass as u8, self.hat, self.tyre);
         p
     }
 
     pub(crate) fn unpack(p: PackedLook) -> Self {
         let mut parts = [0; 8];
         parts.copy_from_slice(&p[1..9]);
-        CarLook { body: p[0], parts, solid_glass: p[9] == 1, hat: p[10] }.sanitized()
+        CarLook { body: p[0], parts, solid_glass: p[9] == 1, hat: p[10], tyre: p[11] }.sanitized()
+    }
+
+    /// Couleur que règle la palette du Garage : 0 toute la voiture, puis les
+    /// pièces, puis les pneus (`TYRE_TARGET`)
+    pub(crate) fn target(&mut self, t: usize) -> &mut u8 {
+        match t {
+            0 => &mut self.body,
+            TYRE_TARGET => &mut self.tyre,
+            _ => &mut self.parts[(t - 1).min(7)],
+        }
     }
 
     pub(crate) fn part(&self, kind: PartKind) -> u8 {
@@ -287,8 +303,8 @@ mod tests {
 
     #[test]
     fn unknown_numbers_are_dropped() {
-        let look = CarLook { body: 200, parts: [3, 11, 0, 10, 0, 0, 0, 99], solid_glass: true, hat: 77 }.sanitized();
-        assert_eq!(look, CarLook { body: 0, parts: [3, 0, 0, 10, 0, 0, 0, 0], solid_glass: true, hat: 0 });
+        let look = CarLook { body: 200, parts: [3, 11, 0, 10, 0, 0, 0, 99], solid_glass: true, hat: 77, tyre: 11 }.sanitized();
+        assert_eq!(look, CarLook { body: 0, parts: [3, 0, 0, 10, 0, 0, 0, 0], solid_glass: true, hat: 0, tyre: 0 });
         assert_eq!(CarLook::unpack(look.pack()), look);
         // voiture de police : le noir change, le blanc et l'étoile restent
         let black = [0.011, 0.011, 0.013];

@@ -65,6 +65,17 @@ public class MainActivity extends GameActivity {
         sommeil(true);
     }
 
+    /**
+     * Fenêtre fermée par Android ou par le joueur : le programme s'arrête avec elle. Le jeu ne
+     * sait pas repartir dans un programme déjà utilisé : la fenêtre suivante se refermait aussitôt.
+     */
+    @Override
+    protected void onDestroy() {
+        // (avant super.onDestroy, qui attendrait le jeu pour toujours : écran noir)
+        android.os.Process.killProcess(android.os.Process.myPid());
+        super.onDestroy();
+    }
+
     /** Taille de l'image, téléphone couché ou debout. */
     private void cadre(Configuration config) {
         Point ecran = new Point();

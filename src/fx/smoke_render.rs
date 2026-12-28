@@ -335,6 +335,11 @@ fn choose_pipelines(
     mut pipelines: ResMut<SpecializedRenderPipelines<SmokeGpu>>,
     views: Query<(Entity, &ViewTarget, &Msaa)>,
 ) {
+    // (jamais de fumée en volumes sur téléphone, dont la carte graphique plante
+    // rien qu'en préparant ce programme)
+    if cfg!(target_os = "android") {
+        return;
+    }
     for (e, target, msaa) in &views {
         let id = pipelines.specialize(&cache, &gpu, (msaa.samples(), target.main_texture_format()));
         commands.entity(e).insert(SmokePipeline(id));

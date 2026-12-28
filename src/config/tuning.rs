@@ -1770,6 +1770,40 @@ crate::knobs! {
         "Guerre : zone rouge",
         "Couleur de la terre rougie de la zone rouge.";
 
+    [Graphics, "Couleurs du ciel et flou de vitesse"]
+    GRADE_TINT: KF = KF::new(1.0), [0.0, 3.0], Live,
+        "Couleurs du ciel : teinte",
+        "Avec l'option graphique « Couleurs du ciel » : chaque ciel teinte un peu les ombres et les lumières de l'image (nuit bleutée, volcan chaud...). 0 : aucune teinte.";
+    GRADE_CONTRAST: KF = KF::new(1.0), [0.0, 3.0], Live,
+        "Couleurs du ciel : contraste",
+        "Contraste ajouté par chaque ciel. 0 : aucun.";
+    GRADE_VIVID: KF = KF::new(1.0), [0.0, 4.0], Live,
+        "Couleurs du ciel : vivacité",
+        "Couleurs plus vives, selon le ciel. 0 : comme avant.";
+    BLUR_FORCE: KF = KF::new(0.075), [0.0, 0.4], Live,
+        "Flou de vitesse : force",
+        "Avec l'option graphique « Flou de vitesse » : longueur du flou au bord de l'image, à pleine vitesse. 0 : aucun.";
+    BLUR_FROM: KF = KF::new(20.0), [0.0, 80.0], Live,
+        "Flou de vitesse : début",
+        "Vitesse (m/s) à partir de laquelle le flou apparaît.";
+    BLUR_FULL: KF = KF::new(40.0), [1.0, 120.0], Live,
+        "Flou de vitesse : plein",
+        "Vitesse (m/s) à laquelle il est complet.";
+    BLUR_BOOST: KF = KF::new(1.7), [1.0, 4.0], Live,
+        "Flou de vitesse : sous booster",
+        "Flou multiplié d'autant pendant le booster. 1 : comme sans.";
+    BLUR_CLEAR: KF = KF::new(0.22), [0.0, 0.9], Live,
+        "Flou de vitesse : milieu net",
+        "Rayon (part de la hauteur de l'image) qui reste net autour de l'endroit où l'on va. La voiture suivie est toujours nette.";
+
+    [Graphics, "Résolution automatique"]
+    RES_FPS: KF = KF::new(60.0), [30.0, 240.0], Live,
+        "Images par seconde voulues",
+        "Avec l'option graphique « Résolution auto » (PC) : si le jeu n'y arrive pas, la 3D est dessinée plus petite puis agrandie. Le HUD reste net.";
+    RES_LEAST: KF = KF::new(60.0), [30.0, 100.0], Live,
+        "Finesse minimale (%)",
+        "La 3D n'est jamais dessinée plus petite que cette part de la hauteur de l'écran. Plus bas : plus rapide mais plus flou.";
+
     [Graphics, "Halo lumineux"]
     HALO_STRENGTH: KF = KF::new(0.2), [0.0, 1.0], Live,
         "Force du halo",
@@ -2370,6 +2404,23 @@ crate::knobs! {
     LOCAL_TRUCK_TURN: KF = KF::new(0.12), [-1.0, 1.0], Live,
         "Vue du camion : rotation",
         "Vitesse (rad/s) à laquelle cette caméra tourne autour du camion.";
+
+    [Graphics, "Pneus"]
+    TYRE_COLOR: KC = KC::color(0.170, 0.175, 0.190), [0.0, 1.0], Live,
+        "Couleur de la gomme",
+        "Gris foncé des pneus ; chaque morceau est un peu plus clair ou plus sombre. (Le liseré se choisit au Garage.)";
+    TYRE_DIRT: KF = KF::new(0.7), [0.0, 1.0], Live,
+        "Terre sur les pneus : maximum",
+        "Part du pneu couverte de terre après avoir roulé dans la boue (moins dans l'herbe). 0 : pneus toujours propres. Sans effet sur la conduite.";
+    TYRE_DIRT_SHADE: KF = KF::new(0.5), [0.1, 1.5], Live,
+        "Terre : clarté",
+        "Clarté de la boue collée, comparée au sol de la zone rouge (1 : la même couleur ; moins : mouillée, plus sombre).";
+    TYRE_DIRT_DISTANCE: KF = KF::new(25.0), [1.0, 300.0], Live,
+        "Terre : vite salis (m)",
+        "Distance à rouler dans la boue pour que les pneus soient presque aussi sales que possible. Une roue qui patine se salit aussi.";
+    TYRE_CLEAN_DISTANCE: KF = KF::new(60.0), [1.0, 500.0], Live,
+        "Terre : vite partie (m)",
+        "Distance à rouler sur le dur pour que la terre s'en aille en grande partie.";
 
     [Graphics, "Garage : couleurs et chapeaux"]
     GARAGE_RED: KC = KC::color(0.804, 0.110, 0.094), [0.0, 1.0], Next,
