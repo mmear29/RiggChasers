@@ -155,16 +155,27 @@ impl Kit {
     /// Forme en voxels de `size` mètres : `color` donne la couleur de chaque
     /// case de la boîte (None : vide) ; seules les faces visibles existent
     pub(crate) fn voxels(&mut self, s: Spot, size: f32, lo: IVec3, hi: IVec3, color: impl Fn(IVec3) -> Option<Vec3>) {
-        let inside = |c: IVec3| c.cmpge(lo).all() && c.cmple(hi).all();
         let shape = self.at(s.at);
+        // (les cases pleines d'abord : pour les faces cachées et les creux)
+        let mut full: HashMap<IVec3, Vec3> = HashMap::new();
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
                 for x in lo.x..=hi.x {
                     let cell = IVec3::new(x, y, z);
-                    let Some(paint) = color(cell) else { continue };
+                    if let Some(paint) = color(cell) {
+                        full.insert(cell, paint);
+                    }
+                }
+            }
+        }
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    let cell = IVec3::new(x, y, z);
+                    let Some(&paint) = full.get(&cell) else { continue };
                     for d in [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
                         let next = cell + d;
-                        if inside(next) && color(next).is_some() {
+                        if full.contains_key(&next) {
                             continue;
                         }
                         let n = d.as_vec3();
@@ -172,7 +183,13 @@ impl Kit {
                         let (v, h) = (n.cross(u), size * 0.5);
                         let c = cell.as_vec3() * size + n * h;
                         let q = [c - u * h - v * h, c + u * h - v * h, c + u * h + v * h, c - u * h + v * h].map(|p| s.at + s.rot * p);
-                        shape.face(q, s.rot * n, [paint.extend(1.0); 4], [[0.0; 2]; 4]);
+                        // ombres des creux (content/hollows.rs) : les trois voisins de chaque coin
+                        let (iu, iv) = (u.as_ivec3(), v.round().as_ivec3());
+                        let open = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(a, b)| {
+                            let near = [iu * a, iv * b, iu * a + iv * b].iter().filter(|d| full.contains_key(&(next + **d))).count();
+                            paint.extend(1.0 - 0.2 * near as f32)
+                        });
+                        shape.face(q, s.rot * n, open, [[0.0; 2]; 4]);
                     }
                 }
             }

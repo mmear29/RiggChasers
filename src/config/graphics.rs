@@ -14,6 +14,8 @@
 //! - H : fumées en volumes, en images ou en boules (fx/smoke.rs)
 //! - I : décor 3D autour du circuit (world/scenery)
 //! - L : image HDR et halo lumineux (fx/halo.rs)
+//! - M : ombres des creux, calculées d'avance (content/hollows.rs)
+//! - N : reflets du ciel (fx/reflections.rs)
 //! - K : téléphone debout, couleur de la console (ui/touch_hud.rs)
 //! - F : qualité (Basse / Moyenne / Haute) qui règle tout d'un coup, et
 //!   anticrénelage
@@ -55,6 +57,10 @@ pub(crate) struct Graphics {
     pub(crate) scenery: bool,
     /// L : ce qui brille déborde de lumière (fx/halo.rs)
     pub(crate) halo: bool,
+    /// M : angles rentrants et dessous plus sombres (content/hollows.rs)
+    pub(crate) hollows: bool,
+    /// N : le ciel se reflète sur ce qui brille (fx/reflections.rs)
+    pub(crate) reflections: bool,
     /// K : téléphone debout, console grise (sinon à la couleur de la voiture)
     pub(crate) grey_shell: bool,
     /// Version des réglages d'office (voir `load`) ; 0 : fichier plus ancien
@@ -62,8 +68,9 @@ pub(crate) struct Graphics {
     version: u8,
 }
 
-/// 1 : décor 3D aussi en qualité basse sur téléphone ; 2 : halo lumineux
-const VERSION: u8 = 2;
+/// 1 : décor 3D aussi en qualité basse sur téléphone ; 2 : halo lumineux ;
+/// 3 : ombres des creux et reflets du ciel
+const VERSION: u8 = 3;
 
 /// Niveaux de qualité : chacun règle toutes les options
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -100,6 +107,9 @@ impl Quality {
                 // (un téléphone l'affiche à une trentaine d'images par seconde)
                 scenery: cfg!(target_os = "android"),
                 halo: false,
+                // (presque gratuit, même sur téléphone)
+                hollows: true,
+                reflections: false,
                 grey_shell: false,
                 version: VERSION,
             },
@@ -116,6 +126,8 @@ impl Quality {
                 smoke: if cfg!(target_os = "android") { SmokeSystem::Images } else { SmokeSystem::Volumes },
                 scenery: true,
                 halo: !cfg!(target_os = "android"),
+                hollows: true,
+                reflections: !cfg!(target_os = "android"),
                 grey_shell: false,
                 version: VERSION,
             },
@@ -132,6 +144,8 @@ impl Quality {
                 smoke: if cfg!(target_os = "android") { SmokeSystem::Images } else { SmokeSystem::Volumes },
                 scenery: true,
                 halo: !cfg!(target_os = "android"),
+                hollows: true,
+                reflections: !cfg!(target_os = "android"),
                 grey_shell: false,
                 version: VERSION,
             },
@@ -199,9 +213,18 @@ impl Graphics {
         if g.version < VERSION {
             // (téléphone : le décor était coupé d'office, on le rallume une fois)
             g.scenery |= g.version < 1 && cfg!(target_os = "android");
-            // le halo n'existait pas : éteint pour qui avait choisi la qualité basse
-            g.halo = false;
-            g.halo = g.quality() != Some(Quality::Basse) && !cfg!(target_os = "android");
+            // ce qui n'existait pas : éteint pour qui avait choisi la qualité
+            // basse (sauf les ombres des creux, qui ne coûtent presque rien)
+            let old = g.version;
+            (g.hollows, g.reflections) = (true, false);
+            if old < 2 {
+                g.halo = false;
+            }
+            let rich = g.quality() != Some(Quality::Basse) && !cfg!(target_os = "android");
+            g.reflections = rich;
+            if old < 2 {
+                g.halo = rich;
+            }
             g.version = VERSION;
         }
         g

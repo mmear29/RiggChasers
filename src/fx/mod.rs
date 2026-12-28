@@ -7,6 +7,8 @@ pub(crate) mod skids;
 pub(crate) mod mud;
 pub(crate) mod shield;
 pub(crate) mod halo;
+pub(crate) mod blob;
+pub(crate) mod reflections;
 pub(crate) mod smoke;
 pub(crate) mod smoke_field;
 #[allow(dead_code)] // (code produit par les dérivations de Bevy)
@@ -35,13 +37,16 @@ impl Plugin for FxPlugin {
                     .before(smoke_field::update_smoke_field)
                     .run_if(world_running),
             )
-            .add_systems(Update, (smoke::animate_balls, halo::apply_halo))
+            .add_systems(Update, (smoke::animate_balls, halo::apply_halo, reflections::update_reflections, reflections::polish_vehicles.after(reflections::update_reflections)))
             .add_systems(Update, smoke_field::update_smoke_field.after(GameSet::ItemVisuals).before(GameSet::Terrain).run_if(world_running))
-            .add_systems(Startup, (setup_mud, setup_shield_assets, volutes::setup_volutes))
+            .add_systems(Startup, (setup_mud, setup_shield_assets, volutes::setup_volutes, blob::setup_blobs))
             // (après la caméra : les volutes sont triées de la plus loin à la plus proche)
             .add_systems(Update, (volutes::fade_boom_glow, volutes::update_volute_material, volutes::update_volutes.after(GameSet::Camera)))
             .add_systems(Update, (shield_bubbles.after(GameSet::Physics), animate_shield_pops, spawn_shockwaves.after(GameSet::Physics).after(smoke::ram_clouds), animate_shockwaves))
             .add_systems(Update, (spray_mud.after(GameSet::Physics), update_mud).chain())
+            // (modèles arrivés : avant que quelqu'un les copie)
+            .add_systems(PreUpdate, crate::content::hollows::shade_loaded_models)
+            .add_systems(PostUpdate, blob::update_blobs.before(bevy::transform::TransformSystem::TransformPropagate))
             .add_systems(PostUpdate, keep_voxels_in_play_area.before(bevy::transform::TransformSystem::TransformPropagate))
             .add_systems(Update, (despawn_old_skids, animate_fx, car_fx, animate_sparks, update_debris, spawn_impact_sparks.after(GameSet::Physics), spawn_scrape_sparks.after(GameSet::Physics)));
     }

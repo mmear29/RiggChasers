@@ -60,6 +60,13 @@ impl WallMesh {
         self.index.extend(if flip { [b, b + 2, b + 1, b, b + 3, b + 2] } else { [b, b + 1, b + 2, b, b + 2, b + 3] });
     }
 
+    /// La dernière face est plus sombre à ses coins `low`, au pied du muret
+    /// (ombres des creux : content/hollows.rs)
+    fn foot(&mut self, low: [usize; 2], open: f32) {
+        let k = self.color.len() - 4;
+        low.iter().for_each(|i| self.color[k + i][3] = open);
+    }
+
     /// Pareil, avec une lumière qui tourne en douceur de `n0` (coins 0 et 3) à
     /// `n1` (coins 1 et 2) : pas de facettes dans les virages
     fn round_face(&mut self, q: [Vec3; 4], color: Vec3, n0: Vec3, n1: Vec3) {
@@ -186,6 +193,7 @@ fn wall_meshes(posts: &[Post], colors: [Vec3; 2], base: Vec3) -> Vec<Mesh> {
         for s in [-1.0, 1.0] {
             let (n0, n1) = (a.across * s, b.across * s);
             m.round_face([side(a, s, HEIGHT), side(b, s, HEIGHT), side(b, s, 0.0), side(a, s, 0.0)], color, n0, n1);
+            m.foot([2, 3], 0.55);
             // fondations : des pierres de deux morceaux, décalées d'un rang à l'autre
             for row in 0..rows {
                 let (top, bottom) = (-(row as f32) * course, -(row as f32 + 1.0) * course);

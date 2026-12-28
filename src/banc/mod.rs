@@ -214,6 +214,10 @@ fn bench(
         g.antialiasing = env_or("BANC_LISSAGE", g.antialiasing as u8) == 1;
         // BANC_HALO=0 ou 1 : image HDR et halo lumineux
         g.halo = env_or("BANC_HALO", g.halo as u8) == 1;
+        // BANC_CREUX, BANC_REFLETS, BANC_OMBRES (0 ou 1) : ombres des creux, reflets du ciel, ombres du soleil
+        g.hollows = env_or("BANC_CREUX", g.hollows as u8) == 1;
+        g.reflections = env_or("BANC_REFLETS", g.reflections as u8) == 1;
+        g.shadows = env_or("BANC_OMBRES", g.shadows as u8) == 1;
         // BANC_DECOR=0 : sans le décor 3D autour du circuit
         g.scenery = env_or("BANC_DECOR", g.scenery as u8) == 1;
         // BANC_FUMEES : volumes, images ou boules

@@ -1790,6 +1790,26 @@ crate::knobs! {
         "Cœur blanc",
         "Le milieu des lumières les plus fortes tire vers le blanc. 0 : il garde sa couleur.";
 
+    [Graphics, "Ombres douces et reflets"]
+    HOLLOW_SHADE: KF = KF::new(2.4), [0.0, 5.0], Live,
+        "Ombres des creux : force",
+        "Avec l'option graphique « Ombres des creux » : angles rentrants, passages de roues et dessous plus sombres. 0 : aucune.";
+    BLOB_SHADOW: KF = KF::new(0.7), [0.0, 1.0], Live,
+        "Ombre sous les voitures : force",
+        "Seulement quand l'option « Ombres » est éteinte (qualité basse, téléphone) : ombre douce sous les voitures et le camion. 0 : aucune.";
+    BLOB_DISTANCE: KF = KF::new(90.0), [10.0, 400.0], Live,
+        "Ombre sous les voitures : distance",
+        "Au-delà de cette distance (m) de la caméra, elle n'est pas dessinée.";
+    SKY_REFLECT: KF = KF::new(1.3), [0.0, 3.0], Live,
+        "Reflets du ciel : force",
+        "Avec l'option graphique « Reflets du ciel » : le ciel du circuit se reflète sur la peinture, les vitres, le chrome et les flaques. 0 : aucun.";
+    CAR_SHINE: KF = KF::new(1.0), [0.0, 2.0], Live,
+        "Reflets du ciel : vernis de la peinture",
+        "Avec l'option graphique « Reflets du ciel » : la peinture des voitures et du camion renvoie le ciel comme un vernis. 0 : peinture d'origine.";
+    GLASS_SHINE: KF = KF::new(1.0), [0.0, 2.0], Live,
+        "Reflets du ciel : vitres et chromes",
+        "Avec l'option graphique « Reflets du ciel » : vitres en miroir et chromes polis. 0 : matière d'origine.";
+
     [Graphics, "Ombres et distances d'affichage"]
     SHADOW_CASCADES: KU = KU::new(2), [1.0, 4.0], Live,
         "Ombres allégées : couches",

@@ -5,12 +5,13 @@
 //! à l'écran : elle changerait les couleurs des ciels, de l'eau et des fumées,
 //! dessinées telles qu'on les voit. Ici, chaque objet garde sa couleur finale
 //! (entre 0 et 1), et seul ce qui brille vraiment dépasse 1 ; le halo n'est
-//! calculé que sur ce qui dépasse. Pour cela, deux programmes de Bevy sont
+//! calculé que sur ce qui dépasse. Pour cela, trois programmes de Bevy sont
 //! modifiés au lancement (à revoir au changement de version) :
 //! - `pbr_functions` : un objet ordinaire suit sa courbe tout de suite, et
 //!   garde en plus ce qui dépasse `HALO_THRESHOLD`, et ce qu'il émet
 //!   (`emissive`). Bevy oublie `emissive` pour une matière sans éclairage :
 //!   voir `luminous`, dont la force est `HALO_DECOR` ;
+//! - `pbr_fragment` : les ombres des creux (content/hollows.rs) ;
 //! - `tonemapping` : la fin de l'image ne fait que ramener à l'écran ce qui
 //!   dépasse 1, sans changer sa teinte. Le faire deux fois ne change rien :
 //!   il le faut pour l'écran partagé, où chaque vue repasse sur l'image.
@@ -54,6 +55,43 @@ const END: (&str, &str) = (
     }",
 );
 
+/// Ombres des creux (content/hollows.rs) : gardées dans la transparence de la
+/// couleur des sommets, elles assombrissent les matières opaques éclairées
+const HOLLOWS: (&str, &str) = (
+    "    pbr_input.material.base_color *= pbr_bindings::material.base_color;",
+    "#ifndef PREPASS_PIPELINE
+    let hollow = view.color_grading.midtone_range.y - 2.0;
+    let other = pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS | pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT;
+    if (hollow > 0.0 && (pbr_bindings::material.flags & other) == 0u) {
+        let open = clamp(pbr_input.material.base_color.a, 0.2, 1.0);
+        pbr_input.material.base_color = vec4(pbr_input.material.base_color.rgb * pow(open, hollow), 1.0);
+    }
+#endif
+    pbr_input.material.base_color *= pbr_bindings::material.base_color;",
+);
+
+/// Vernis des voitures (fx/reflections.rs) : au-dessus de 0,8 (jamais atteint
+/// ailleurs), le reflet d'une matière ne vaut que pour le ciel et les lampes.
+/// La lumière ambiante, sans forme, y poserait un voile gris.
+const VARNISH: (&str, &str) = (
+    "    indirect_light += ambient::ambient_light(in.world_position, in.N, in.V, NdotV, diffuse_color, F0, perceptual_roughness, diffuse_occlusion);",
+    "    let soft_F0 = calculate_F0(output_color.rgb, metallic, min(reflectance, max(1.6 - reflectance, 0.5)));
+    indirect_light += ambient::ambient_light(in.world_position, in.N, in.V, NdotV, diffuse_color, soft_F0 * mix(vec3(1.0), tint, 0.75), perceptual_roughness, diffuse_occlusion);",
+);
+
+/// Et ce reflet prend la couleur de la peinture, comme sur une laque
+/// métallisée : un nuage blanc y fait un éclat rouge sur une voiture rouge,
+/// au lieu de la pâlir. Une peinture sombre reste sombre (0,2). Les vitres
+/// (au-dessus de 1,3) gardent mieux les couleurs du ciel.
+const TINTED: (&str, &str) = (
+    "    let F0 = calculate_F0(output_color.rgb, metallic, reflectance);",
+    "    let brightest = max(output_color.r, max(output_color.g, output_color.b));
+    let colored = smoothstep(0.8, 0.85, reflectance) * (0.9 - 0.5 * smoothstep(1.3, 1.45, reflectance));
+    let tint = mix(vec3(1.0), output_color.rgb / max(brightest, 0.2), colored);
+    let F0 = calculate_F0(output_color.rgb, metallic, reflectance);",
+);
+const TINTED_SKY: (&str, &str) = ("            environment_light.specular * specular_occlusion;", "            environment_light.specular * specular_occlusion * tint;");
+
 /// Cette matière sans éclairage (`unlit`) est une lampe, une enseigne, une
 /// fenêtre : elle a un halo. (Le réglage choisi pour le dire ne sert qu'au
 /// verre, il ne change rien d'autre.)
@@ -79,10 +117,11 @@ pub(crate) fn setup_shaders(app: &mut App) {
     let is_end = |s: &Shader| matches!(&s.source, Source::Wgsl(t) if t.contains("#define TONEMAPPING_PASS"));
     let find = |shaders: &Assets<Shader>, ok: &dyn Fn(&Shader) -> bool| shaders.iter().find(|(_, s)| ok(s)).map(|(id, _)| id);
     let pbr = find(&shaders, &|s| s.import_path == ShaderImport::Custom("bevy_pbr::pbr_functions".into()));
+    let fragment = find(&shaders, &|s| s.import_path == ShaderImport::Custom("bevy_pbr::pbr_fragment".into()));
     let end = find(&shaders, &is_end);
     // (simulation sans fenêtre : ces programmes n'y sont pas)
-    let (Some(pbr), Some(end)) = (pbr, end) else { return };
-    for (id, change) in [(pbr, PBR), (end, END)] {
+    let (Some(pbr), Some(fragment), Some(end)) = (pbr, fragment, end) else { return };
+    for (id, change) in [(pbr, PBR), (pbr, VARNISH), (pbr, TINTED), (pbr, TINTED_SKY), (fragment, HOLLOWS), (end, END)] {
         if !shaders.get_mut(id).is_some_and(|s| patch(s, change)) {
             error!("Halo lumineux : un programme de Bevy a changé, couleurs fausses (src/fx/halo.rs)");
         }
@@ -112,8 +151,11 @@ pub(crate) fn apply_halo(
         if !sees {
             continue;
         }
+        // (au-delà de 2 : ombres des creux ; Bevy ne lit pas ce réglage)
+        let hollows = if graphics.hollows { 2.0 + HOLLOW_SHADE.get() } else { 2.0 };
         if !graphics.halo {
-            commands.entity(e).remove::<Bloom>().insert(ColorGrading::default());
+            let global = ColorGradingGlobal { midtones_range: 0.2..hollows, ..default() };
+            commands.entity(e).remove::<Bloom>().insert(ColorGrading { global, ..default() });
             continue;
         }
         commands.entity(e).insert((
@@ -125,7 +167,7 @@ pub(crate) fn apply_halo(
                 ..Bloom::OLD_SCHOOL
             },
             ColorGrading {
-                global: ColorGradingGlobal { exposure: HALO_THRESHOLD.get(), post_saturation: HALO_SOURCE.get(), hue: HALO_WHITE.get(), midtones_range: HALO_DECOR.get()..10.0, ..default() },
+                global: ColorGradingGlobal { exposure: HALO_THRESHOLD.get(), post_saturation: HALO_SOURCE.get(), hue: HALO_WHITE.get(), midtones_range: HALO_DECOR.get()..hollows, ..default() },
                 ..default()
             },
         ));
@@ -144,7 +186,7 @@ mod tests {
         app.add_plugins((bevy::core_pipeline::CorePipelinePlugin, bevy::pbr::PbrPlugin::default()));
         setup_shaders(&mut app);
         let shaders = app.world().resource::<Assets<Shader>>();
-        for (_, to) in [PBR, END] {
+        for (_, to) in [PBR, VARNISH, TINTED, TINTED_SKY, HOLLOWS, END] {
             assert_eq!(shaders.iter().filter(|(_, s)| matches!(&s.source, Source::Wgsl(t) if t.contains(to))).count(), 1);
         }
     }

@@ -18,6 +18,7 @@
 pub(crate) mod car;
 pub(crate) mod garage;
 pub(crate) mod voxels;
+pub(crate) mod hollows;
 pub(crate) mod identity;
 pub(crate) mod mode;
 pub(crate) mod profile;
