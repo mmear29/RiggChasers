@@ -155,6 +155,7 @@ pub(crate) fn spawn_car(
             CarLights::default(),
             HeadlightColors::default(),
             look,
+            Tar::default(),
         ))
         .with_children(|p| {
             body_mat = car_visuals(p, meshes, materials, models, model, (look, slot), is_local);

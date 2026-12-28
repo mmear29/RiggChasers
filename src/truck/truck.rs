@@ -185,6 +185,7 @@ pub(crate) fn spawn_truck(commands: &mut Commands, asset_server: &AssetServer, m
             Transform::from_translation(start_pos).with_rotation(Quat::from_rotation_y(yaw)),
             Visibility::default(),
             SpinSpeed(TRUCK_SPEED.get()),
+            Tar::default(),
             Truck {
                 angle: start_u,
                 ramp_angles: [RAMP_REST_ANGLE.get(); 2],
@@ -406,7 +407,7 @@ pub(crate) fn update_truck(
         let on_oil = wheels_u.iter().any(|&u| {
             [-1.0_f32, 1.0].iter().any(|&side| {
                 let p = probe.anchor + probe.forward() * u + probe.right() * (side * TRUCK_HALF_WIDTH);
-                oil.iter().any(|o| o.distance(p) < OIL_RADIUS.get())
+                oil.iter().any(|o| o.distance(p) < OIL_RADIUS.get() + 0.6)
             })
         });
         if on_oil {

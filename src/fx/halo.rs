@@ -90,7 +90,9 @@ const TINTED: (&str, &str) = (
     let tint = mix(vec3(1.0), output_color.rgb / max(brightest, 0.2), colored);
     let F0 = calculate_F0(output_color.rgb, metallic, reflectance);",
 );
-const TINTED_SKY: (&str, &str) = ("            environment_light.specular * specular_occlusion;", "            environment_light.specular * specular_occlusion * tint;");
+/// Le sol donne aussi sa teinte au ciel qu'il reflète (boue mouillée, `sol.wgsl`),
+/// par une valeur que Bevy réserve au verre : blanche, donc sans effet, ailleurs
+const TINTED_SKY: (&str, &str) = ("            environment_light.specular * specular_occlusion;", "            environment_light.specular * specular_occlusion * tint * in.material.attenuation_color.rgb;");
 
 /// Cette matière sans éclairage (`unlit`) est une lampe, une enseigne, une
 /// fenêtre : elle a un halo. (Le réglage choisi pour le dire ne sert qu'au

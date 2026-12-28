@@ -7,6 +7,7 @@ pub(crate) mod ground;
 pub(crate) mod decor;
 pub(crate) mod reset;
 pub(crate) mod booth;
+pub(crate) mod booth_lights;
 pub(crate) mod build;
 pub(crate) mod border;
 pub(crate) mod paint;
@@ -50,7 +51,7 @@ impl Plugin for WorldPlugin {
             // studio 3D du Garage et vignettes des voitures
             .init_resource::<booth::Booths>()
             .init_resource::<booth::Thumbs>()
-            .add_systems(Update, (booth::update_booths.run_if(crate::ui::loading::garage_covered), booth::take_thumbs).after(GameSet::Hud))
+            .add_systems(Update, (booth::update_booths.run_if(crate::ui::loading::garage_covered), booth::take_thumbs, booth_lights::update_show_lights.after(booth::update_booths)).after(GameSet::Hud))
             .add_systems(Update, build::apply_circuit.before(crate::ai::manage_bots).before(GameSet::Input))
             .add_systems(Update, build::rebuild_props.after(build::apply_circuit))
             .add_systems(Update, (refresh_ground_colors, carve_ruts, slam_marks, ramp_grooves, update_terrain_meshes).chain().in_set(GameSet::Terrain))

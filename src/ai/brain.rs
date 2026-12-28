@@ -752,7 +752,7 @@ impl BotBrain {
             cost += if self.route.is_some() { self.road_lane_cost(lane) } else { tremplin_lane_cost(pos, lane) + boost_pad_lane_cost(pos, lane) };
             for o in &world.oil {
                 let a = self.arc(pos, *o);
-                if a > -2.0 && a < 40.0 && (self.r(*o) - lane).abs() < OIL_RADIUS.get() + 1.3 {
+                if a > -2.0 && a < 40.0 && (self.r(*o) - lane).abs() < OIL_RADIUS.get() + 1.9 {
                     cost += 50.0;
                 }
             }
@@ -1395,7 +1395,7 @@ impl BotBrain {
         // (jamais sur la route du camion, sauf exprès : il glisserait et
         // secouerait ceux qui se soignent dessus... dont nous, bientôt)
         let truck_off = layout().truck_off(pos);
-        let on_truck_path = truck_off < TRUCK_HALF_WIDTH + OIL_RADIUS.get() + 0.5;
+        let on_truck_path = truck_off < TRUCK_HALF_WIDTH + OIL_RADIUS.get() + 1.1;
         if me.inv.oil > 0 && (!on_truck_path || blocking.is_some()) {
             for c in &opponents {
                 let behind = self.arc(c.pos2, pos);

@@ -21,6 +21,7 @@ pub(crate) struct GroundParams {
     b: Vec4,
     sky: Vec4,
     depth: Vec4,
+    mud: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
@@ -146,6 +147,7 @@ fn ground_params(parallax: bool, sky: Option<[f32; 3]>) -> GroundParams {
         sky: sky.extend(SOIL_REFLECT.get()),
         // (les mêmes que dans outils/sols.c, pour un carreau de 1,6 m)
         depth: Vec4::new(0.022, 0.035, 0.045, 0.03),
+        mud: (SOIL_MUD_SKY_COLOR.col().to_linear().to_vec3() * SOIL_MUD_SKY.get()).extend(1.0),
     }
 }
 

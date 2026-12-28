@@ -76,6 +76,7 @@ pub(crate) enum MenuAction {
     ToggleReflections,
     ToggleGrading,
     ToggleSpeedBlur,
+    ToggleNeon,
     ToggleAutoRes,
     CycleSmoke,
     ToggleGpuMeshes,
@@ -225,6 +226,9 @@ pub(crate) fn rebuild_screen_ui(
                             menu_button(c, f, &format!("{}  Reflets du ciel", mark(g.reflections)), MenuAction::ToggleReflections);
                             menu_button(c, f, &format!("{}  Couleurs du ciel", mark(g.grading)), MenuAction::ToggleGrading);
                             menu_button(c, f, &format!("{}  Flou de vitesse", mark(g.speed_blur)), MenuAction::ToggleSpeedBlur);
+                            if !touch_on() {
+                                menu_button(c, f, &format!("{}  Style néon", mark(g.neon)), MenuAction::ToggleNeon);
+                            }
                         });
                         menu_column(row, f, "Décor", |c| {
                             menu_button(c, f, &format!("Fumées : {}", g.smoke.label()), MenuAction::CycleSmoke);
@@ -518,6 +522,7 @@ pub(crate) fn menu_actions(
                         | MenuAction::ToggleReflections
                         | MenuAction::ToggleGrading
                         | MenuAction::ToggleSpeedBlur
+                        | MenuAction::ToggleNeon
                         | MenuAction::ToggleAutoRes
                         | MenuAction::ToggleGpuMeshes
                         | MenuAction::ToggleAntialiasing
@@ -632,6 +637,7 @@ pub(crate) fn menu_actions(
                 MenuAction::ToggleReflections => graphics.reflections = !graphics.reflections,
                 MenuAction::ToggleGrading => graphics.grading = !graphics.grading,
                 MenuAction::ToggleSpeedBlur => graphics.speed_blur = !graphics.speed_blur,
+                MenuAction::ToggleNeon => graphics.neon = !graphics.neon,
                 MenuAction::ToggleAutoRes => graphics.auto_res = !graphics.auto_res,
                 MenuAction::ToggleGpuMeshes => graphics.gpu_only_meshes = !graphics.gpu_only_meshes,
                 MenuAction::ToggleAntialiasing => graphics.antialiasing = !graphics.antialiasing,

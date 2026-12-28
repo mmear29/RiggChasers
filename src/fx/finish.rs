@@ -136,7 +136,7 @@ pub(crate) fn update_finish(
 pub(crate) struct FinishPlugin;
 
 #[derive(RenderLabel, Debug, Clone, PartialEq, Eq, Hash)]
-struct FinishLabel;
+pub(crate) struct FinishLabel;
 
 #[derive(Resource)]
 struct FinishShader(Handle<Shader>);

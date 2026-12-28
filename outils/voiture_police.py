@@ -110,7 +110,7 @@ def png(path, img):
     open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + bloc(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + bloc(b"IDAT", zlib.compress(raw, 9)) + bloc(b"IEND", b""))
 
 
-def icone(path, cells, size=256, sup=3):
+def icone(path, cells, size=256, sup=3, roue_z=ROUE_Z, moyeu="moyeu"):
     """Même vue de trois quarts que les icônes des autres voitures"""
     vox = {p: PAL[col] for p, (_, col) in cells.items()}
     for ii, dehors in ((4, False), (5, True), (-5, False), (-6, True)):
@@ -119,7 +119,7 @@ def icone(path, cells, size=256, sup=3):
                 for e in range(-3, 3):
                     r = math.hypot(b + 0.5, e + 0.5)
                     if r <= 3.1:
-                        vox[ii, 3 + b, round(s * ROUE_Z / V) + e] = PAL["moyeu" if r < 1.6 and dehors else "pneu"]
+                        vox[ii, 3 + b, round(s * roue_z / V) + e] = PAL[moyeu if r < 1.6 and dehors else "pneu"]
     yaw, pitch = math.radians(38), math.radians(24)
 
     def proj(p):

@@ -97,6 +97,7 @@ pub(crate) use net::sync::*;
 pub(crate) use items::flail::Tow;
 pub(crate) use items::items::*;
 pub(crate) use items::visuals::*;
+pub(crate) use items::tar::{OilVisual, Tar};
 pub(crate) use items::rocket_models::*;
 pub(crate) use fx::debris::*;
 pub(crate) use fx::effects::*;

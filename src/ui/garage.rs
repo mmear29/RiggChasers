@@ -91,7 +91,7 @@ pub(crate) fn garage_actions(
                 bg.0 = MENU_BUTTON_HOVER;
                 play_ui(&mut commands, &settings, &ui.hover, 0.35);
             }
-            Interaction::None => bg.0 = MENU_BUTTON_BG,
+            Interaction::None => bg.0 = GARAGE_BUTTON,
             Interaction::Pressed => clicked = Some(*action),
         }
     }
@@ -205,6 +205,8 @@ pub(crate) fn garage_turn(
 }
 
 const PANEL: Color = Color::srgba(0.03, 0.05, 0.10, 0.72);
+/// Fond des boutons : assez sombre pour qu'on les lise devant l'anneau lumineux
+const GARAGE_BUTTON: Color = Color::srgba(0.13, 0.15, 0.22, 0.8);
 const GOLD: Color = Color::srgb(1.0, 0.85, 0.3);
 
 /// Refait l'interface quand quelque chose change
@@ -521,7 +523,7 @@ fn button(p: &mut ChildBuilder, action: GarageAction, width: f32, height: f32, c
         },
         BorderColor(if chosen { GOLD } else { Color::srgba(1.0, 1.0, 1.0, 0.3) }),
         BorderRadius::all(Val::Px(8.0)),
-        BackgroundColor(MENU_BUTTON_BG),
+        BackgroundColor(GARAGE_BUTTON),
         action,
     ))
     .with_children(build);

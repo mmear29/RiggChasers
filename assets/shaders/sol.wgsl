@@ -29,6 +29,8 @@ struct SolParams {
     sky: vec4<f32>,
     // profondeur (m) de chaque sol : asphalte, terre, boue, herbe
     depth: vec4<f32>,
+    // teinte du ciel reflété par la boue (option « Reflets du ciel »)
+    mud: vec4<f32>,
 };
 
 @group(2) @binding(100) var sol_tex: texture_2d_array<f32>;
@@ -215,6 +217,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let dry = k.x * 0.62 + k.y * 0.95 + k.z * 0.80 + k.w * 0.90;
     pbr.material.perceptual_roughness = clamp(mix(mix(dry, 0.42, wet_soil), 0.12, flaque), 0.08, 1.0);
     pbr.material.reflectance = mix(mix(0.12, 0.35, k.x), 0.38, wet_soil);
+    // l'eau est chargée de terre : le ciel s'y reflète en brun, pas en blanc
+    // (lu par le programme de Bevy modifié dans fx/halo.rs)
+    pbr.material.attenuation_color = vec4(mix(vec3(1.0), sol.mud.rgb, smoothstep(0.0, 0.25, wet_soil)), 1.0);
     // les creux reçoivent moins de lumière ambiante
     pbr.diffuse_occlusion *= vec3(mix(1.0, 0.35 + 0.65 * smoothstep(0.0, 0.55, m.b), min(sol.a.y, 1.0) * (1.0 - flaque)));
 

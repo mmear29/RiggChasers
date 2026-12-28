@@ -152,12 +152,10 @@ fn spawn_room(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mu
     let mut mat = |r: u8, g: u8, b: u8, rough: f32, metal: f32| {
         materials.add(StandardMaterial { base_color: Color::srgb_u8(r, g, b), perceptual_roughness: rough, metallic: metal, ..default() })
     };
-    let (floor_a, floor_b) = (mat(92, 96, 106, 0.8, 0.0), mat(80, 84, 95, 0.8, 0.0));
-    let (wall, wall_low) = (mat(58, 78, 112, 0.95, 0.0), mat(34, 46, 72, 0.95, 0.0));
+    let (floor_a, floor_b) = (mat(74, 78, 88, 0.22, 0.0), mat(62, 66, 77, 0.22, 0.0));
+    let (wall, wall_low) = (mat(38, 51, 78, 0.95, 0.0), mat(24, 32, 52, 0.95, 0.0));
     let (stripe, steel, dark) = (mat(255, 186, 40, 0.7, 0.0), mat(120, 126, 138, 0.35, 0.7), mat(26, 28, 34, 0.9, 0.0));
     let (red, wood) = (mat(182, 34, 34, 0.5, 0.1), mat(150, 104, 62, 0.9, 0.0));
-    let glow = |c: Color, k: f32| StandardMaterial { base_color: c, emissive: c.to_linear() * k, ..default() };
-    let neon = materials.add(glow(Color::srgb(0.75, 0.92, 1.0), 5.0));
     let sign = materials.add(StandardMaterial { emissive: Color::srgb(1.0, 0.72, 0.2).to_linear() * 1.6, ..default() });
 
     let at = booth_at(n);
@@ -189,10 +187,6 @@ fn spawn_room(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mu
             block(x, 1.87, z, w + 0.04, 0.14, d + 0.04, &stripe, true);
             block(x, 6.9, z, w, 10.0, d, &wall, true);
         }
-        // néons
-        for (x, y) in [(-5.6, 4.3), (5.6, 4.3)] {
-            block(x, y, -6.95, 3.4, 0.16, 0.12, &neon, true);
-        }
         // établi, caisse à outils, étagère de bidons
         block(6.4, 0.95, -6.2, 3.8, 0.14, 1.2, &wood, false);
         for x in [4.7, 8.1] {
@@ -215,6 +209,7 @@ fn spawn_room(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mu
                 p.spawn((Mesh3d(hub.clone()), MeshMaterial3d(steel.clone()), tf));
             }
         }
+        super::booth_lights::spawn_show_lights(p, meshes, materials, n);
         // enseigne en voxels
         let mesh = voxels_mesh(&letters("GARAGE"), 0.17);
         p.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(sign.clone()), Transform::from_xyz(0.0, 3.55, -6.95), NotShadowCaster));

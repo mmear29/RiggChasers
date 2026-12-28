@@ -431,6 +431,7 @@ pub(crate) fn garage_loading(
     scenes: Query<(&SceneRoot, Option<&SceneInstance>)>,
     car: Query<Entity, With<crate::world::booth::BoothCar>>,
     (server, spawner): (Res<AssetServer>, Res<SceneSpawner>),
+    (graphics, views): (Res<Graphics>, Query<Has<bevy::pbr::environment_map::EnvironmentMapLight>, With<PlayerView>>),
 ) {
     if *screen.get() != AppState::Garage || l.fade <= 0.0 {
         return;
@@ -445,7 +446,8 @@ pub(crate) fn garage_loading(
             let failed = matches!(server.get_load_state(root.0.id()), Some(LoadState::Failed(_)));
             there += (failed || instance.is_some_and(|i| spawner.instance_is_ready(**i))) as usize;
         }
-        let built = !car.is_empty() && there == parts;
+        let shining = !crate::fx::reflections::studio_shines(&graphics) || views.iter().all(|v| v);
+        let built = !car.is_empty() && there == parts && shining;
         let waiting = preparing.count();
         l.most = l.most.max(waiting);
         let photos = thumbs.waiting();

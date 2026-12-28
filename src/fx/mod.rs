@@ -9,6 +9,8 @@ pub(crate) mod shield;
 pub(crate) mod halo;
 #[allow(dead_code)] // (code produit par les dérivations de Bevy)
 pub(crate) mod finish;
+#[allow(dead_code)] // (code produit par les dérivations de Bevy)
+pub(crate) mod neon;
 pub(crate) mod blob;
 pub(crate) mod reflections;
 pub(crate) mod smoke;
@@ -28,7 +30,7 @@ impl Plugin for FxPlugin {
         halo::setup_shaders(app);
         app.add_plugins(MaterialPlugin::<volutes::VoluteMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() })
             .init_resource::<smoke_field::SmokeField>()
-            .add_plugins((finish::FinishPlugin, smoke_render::SmokeRenderPlugin, mesh_memory::MeshMemoryPlugin))
+            .add_plugins((finish::FinishPlugin, neon::NeonPlugin, smoke_render::SmokeRenderPlugin, mesh_memory::MeshMemoryPlugin))
             // toutes les sources de fumée, avant le calcul
             .add_systems(
                 Update,

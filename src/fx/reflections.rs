@@ -26,6 +26,13 @@ const UPSIDE: f32 = 0.5;
 type Face = Vec<[f32; 3]>;
 type Cube = [Face; 6];
 
+/// Les reflets du studio (Garage) : son plafond de tubes, calculé une fois
+#[derive(Default)]
+struct Studio {
+    task: Option<Task<Vec<u8>>>,
+    map: Option<Handle<Image>>,
+}
+
 /// Le ciel dont les reflets sont prêts, ou en cours de calcul
 #[derive(Default)]
 pub(crate) struct Reflected {
@@ -34,6 +41,17 @@ pub(crate) struct Reflected {
     map: Option<Handle<Image>>,
     /// Cube noir : le ciel n'ajoute pas de lumière ambiante
     black: Option<Handle<Image>>,
+    studio: Studio,
+}
+
+/// Le studio a des reflets (l'écran de chargement du Garage les attend)
+pub(crate) fn studio_shines(graphics: &Graphics) -> bool {
+    graphics.reflections && GARAGE_SHOW.get() > 0.0 && GARAGE_SHINE.get() > 0.0
+}
+
+fn studio_cube() -> Cube {
+    let light = crate::world::booth_lights::ceiling_light();
+    std::array::from_fn(|f| (0..SIDE * SIDE).map(|i| [light(direction(f, i % SIDE, i / SIDE, SIDE)); 3]).collect())
 }
 
 /// Direction du milieu d'un carreau (faces dans l'ordre +X -X +Y -Y +Z -Z)
@@ -194,6 +212,24 @@ pub(crate) fn update_reflections(
     (screen, ret): (Res<State<AppState>>, Res<SettingsReturn>),
 ) {
     let Some(mut images) = images else { return };
+    // le Garage : préparé dès le menu, pour être là quand on y entre
+    if state.studio.map.is_none() && studio_shines(&graphics) {
+        let task = state.studio.task.get_or_insert_with(|| AsyncComputeTaskPool::get().spawn(async { blurred(studio_cube()) }));
+        if let Some(data) = block_on(poll_once(task)) {
+            state.studio = Studio { task: None, map: Some(images.add(cube_image(SIDE, LEVELS, data))) };
+        }
+    }
+    if crate::world::booth::in_studio(screen.get()) && studio_shines(&graphics) {
+        let Some(specular_map) = state.studio.map.clone() else { return };
+        let diffuse_map = state.black.get_or_insert_with(|| images.add(cube_image(1, 1, [0, 0, 0, 255].repeat(6)))).clone();
+        let intensity = GARAGE_SHINE.get() * GARAGE_SHOW.get() * 1500.0;
+        for (e, _, lit) in &cams {
+            if lit.is_none_or(|l| l.specular_map != specular_map || l.intensity != intensity) {
+                commands.entity(e).insert(EnvironmentMapLight { diffuse_map: diffuse_map.clone(), specular_map: specular_map.clone(), intensity, rotation: Quat::IDENTITY });
+            }
+        }
+        return;
+    }
     let force = SKY_REFLECT.get();
     let sky = cams.iter().find_map(|(_, s, _)| s).filter(|_| graphics.reflections && force > 0.0 && world_running(screen, ret));
     let Some(sky) = sky else {

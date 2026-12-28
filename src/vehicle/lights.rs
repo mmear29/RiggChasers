@@ -125,6 +125,7 @@ pub(crate) fn update_car_lights(
     };
     for (mut lens, parent, mat) in &mut lenses {
         let Some((on, front, rear, _)) = look(parent.get()) else { continue };
+        let off = cars.get(parent.get()).ok().and_then(|c| car_def(c.2.0).lights().front_off);
         let c = if lens.front { front } else { rear };
         let now = Some((on, c.to_linear(), LIGHT_LENS_GLOW.get()));
         if lens.shown == now {
@@ -135,7 +136,10 @@ pub(crate) fn update_car_lights(
         let s = c.to_srgba();
         // éteint : verre gris clair à l'avant, plastique rouge sombre à l'arrière
         let k = if on { 1.0 } else if lens.front { 0.55 } else { 0.45 };
-        m.base_color = Color::srgb(s.red * k, s.green * k, s.blue * k);
+        m.base_color = match off.filter(|_| lens.front && !on) {
+            Some(o) => Color::srgb(o[0], o[1], o[2]),
+            None => Color::srgb(s.red * k, s.green * k, s.blue * k),
+        };
         // (arrière moins fort : trop brillant, un rouge vire au blanc)
         let glow = LIGHT_LENS_GLOW.get() * if lens.front { 1.0 } else { 0.22 };
         m.emissive = if on { c.to_linear() * glow } else { LinearRgba::BLACK };

@@ -38,6 +38,7 @@ pub(super) fn run() {
         .add_systems(Update, sim_watch_end)
         .add_systems(Update, sim_player.in_set(GameSet::Input).after(keyboard_controls))
         .add_systems(Update, super::conduite::sim_conduite.in_set(GameSet::Input).after(sim_player))
+        .add_systems(Update, sim_climb.in_set(GameSet::Input).after(sim_player))
         .add_systems(Update, sim_god)
         .add_systems(Update, sim_killbot.after(GameSet::Physics))
         .add_systems(Update, sim_bot_idle.after(crate::ai::bot_think).before(GameSet::Physics))
@@ -850,6 +851,64 @@ fn sim_truck_specials(
     }
     if t == 359 {
         println!("LAME essai {} : plus haut {:.1} m, au-dessus du camion au plus bas {:.1} m, derriere {:.1} m, PV {} -> {}", turn % 5, m.0, m.3, m.2, m.1, hp.hp);
+    }
+}
+
+/// Montée sur le camion en marche (`SIM_SCENARIO=montee`, `SIM_PMODEL`) : la
+/// voiture arrive derrière lui, plus ou moins bien alignée sur les planches et
+/// plus ou moins vite, et garde sa ligne. Une ligne par vitesse, puis le total.
+fn sim_climb(
+    mut me: Query<(&mut Transform, &mut VehicleBody, &mut Health, &CarModel, &mut VehicleControls), With<LocalCar>>,
+    ground: Res<Ground>,
+    mut ev: ResMut<TruckEvent>,
+    mut f: Local<u32>,
+    // réussite et temps de chaque essai
+    mut done: Local<Vec<Option<f32>>>,
+    mut exit: EventWriter<AppExit>,
+) {
+    if env_or("SIM_SCENARIO", "race".to_string()) != "montee" { return; }
+    const ASIDE: [f32; 9] = [-0.6, -0.45, -0.3, -0.15, 0.0, 0.15, 0.3, 0.45, 0.6];
+    const FASTER: [f32; 4] = [2.0, 4.0, 7.0, 11.0];
+    const SPAN: u32 = 330;
+    *f += 1;
+    ev.next_in = 100.0;
+    let (Ok((mut tf, mut body, mut hp, model, mut c)), Some(o)) = (me.get_single_mut(), ground.obstacles.first()) else { return };
+    if *f < 200 { return; }
+    let (case, step) = (((*f - 200) / SPAN) as usize, (*f - 200) % SPAN);
+    if case >= ASIDE.len() * FASTER.len() {
+        let name = car_def(model.0).name;
+        for (k, v) in FASTER.iter().enumerate() {
+            let line: Vec<String> = done[k * ASIDE.len()..][..ASIDE.len()].iter().map(|t| t.map_or("  - ".into(), |t| format!("{t:4.1}"))).collect();
+            println!("MONTEE {name:<9} +{v:>4.1} m/s : {}", line.join(" "));
+        }
+        println!("MONTEE {name:<9} réussies {} sur {}", done.iter().flatten().count(), done.len());
+        exit.send(AppExit::Success);
+        return;
+    }
+    let (aside, faster) = (ASIDE[case % ASIDE.len()], FASTER[case / ASIDE.len()]);
+    let (fwd, right) = (o.forward(), o.right());
+    if step == 0 {
+        done.push(None);
+        (hp.hp, hp.dead) = (100, false);
+        let p = o.anchor - fwd * 7.0 + right * aside;
+        body.place(&mut tf, Vec3::new(p.x, ground_height_at(&ground, p.x, p.y) + 0.05, p.y), o.yaw);
+        let v = o.velocity_at(p.x, p.y) + fwd * faster;
+        body.vel = Vec3::new(v.x, 0.0, v.y);
+        return;
+    }
+    let (u, v) = o.local(tf.translation.x, tf.translation.z);
+    let slip = (body.vel.xz() - o.velocity_at(tf.translation.x, tf.translation.z)).dot(fwd);
+    let off = signed_angle(fwd, body.forward().xz().normalize_or_zero());
+    // un joueur correct : il garde sa ligne et sa vitesse d'approche
+    c.steer = ((v - aside) * 0.6 - off * 2.5).clamp(-1.0, 1.0);
+    c.throttle = slip < faster && done[case].is_none();
+    c.handbrake = done[case].is_some();
+    if env_or("SIM_DETAIL", 99usize) == case && step % 6 == 0 {
+        println!("  {step} u={u:.2} v={v:.2} y={:.2} écart de vitesse={slip:.1} cap={off:.2}", tf.translation.y - o.base_y);
+    }
+    let high = tf.translation.y - o.base_y - o.slope * u;
+    if done[case].is_none() && u > TRUCK_RAMP_LEN + 1.5 && high > TRUCK_BED_HEIGHT - 0.3 {
+        done[case] = Some(step as f32 / 60.0);
     }
 }
 

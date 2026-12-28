@@ -33,6 +33,8 @@ pub(crate) struct TyreParams {
     rubber: Vec4,
     stripe: Vec4,
     dirt: Vec4,
+    /// Goudron (items/tar.rs) : couleur et quantité
+    tar: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
@@ -320,7 +322,7 @@ pub(crate) fn fit_tyres(
 
 fn new_tyre(tyres: &mut Assets<TyreMaterial>, look: Option<&CarLook>) -> Tyre {
     let stripe = look.and_then(|l| garage_color(l.tyre)).map_or(Vec4::ZERO, |(_, c)| c.to_linear().to_vec3().extend(1.0));
-    let shown = TyreParams { rubber: rubber(), stripe, dirt: Vec4::ZERO };
+    let shown = TyreParams { rubber: rubber(), stripe, dirt: Vec4::ZERO, tar: Vec4::ZERO };
     let material = tyres.add(TyreMaterial { base: matte(), extension: TyreExt { params: shown } });
     Tyre { material, stripe, dirt: Vec3::ZERO, amount: 0.0, spin: 0.0, shown }
 }
@@ -359,7 +361,7 @@ fn soiled((dirt, amount): (Vec3, f32), soils: [f32; 3], rolled: f32, (grass, mud
 pub(crate) fn dirty_tyres(
     ground: Res<Ground>,
     mut wheels: Query<(&mut Tyre, &WheelRot, &Transform, &Parent)>,
-    vehicles: Query<&Transform, Without<WheelRot>>,
+    vehicles: Query<(&Transform, Option<&Tar>), Without<WheelRot>>,
     tyres: Option<ResMut<Assets<TyreMaterial>>>,
     screen: Res<State<AppState>>,
     ret: Res<SettingsReturn>,
@@ -367,6 +369,7 @@ pub(crate) fn dirty_tyres(
     let Some(mut tyres) = tyres else { return };
     let palette = ground_palette();
     let rubber = rubber();
+    let black = TAR_COLOR.col().to_linear().to_vec3();
     let racing = world_running(screen, ret);
     for (mut tyre, wheel, tf, parent) in &mut wheels {
         // (un tour de roue est compté de 0 à 2π)
@@ -374,7 +377,7 @@ pub(crate) fn dirty_tyres(
         tyre.bypass_change_detection().spin = wheel.spin;
         let rolled = turned.abs() * wheel.radius;
         if racing && rolled > 0.001 {
-            if let Ok(car) = vehicles.get(parent.get()) {
+            if let Ok((car, _)) = vehicles.get(parent.get()) {
                 let low = car.transform_point(tf.translation) - Vec3::Y * wheel.radius;
                 // (en l'air ou sur le camion : rien ne se colle)
                 if (low.y - ground.terrain.height(low.x, low.z)).abs() < 0.15 {
@@ -389,7 +392,9 @@ pub(crate) fn dirty_tyres(
         let step = (tyre.amount * 40.0).round() / 40.0;
         let far = tyre.dirt.distance(tyre.shown.dirt.truncate()) > 0.02;
         let dirt = if far || step != tyre.shown.dirt.w { tyre.dirt.extend(step) } else { tyre.shown.dirt };
-        let now = TyreParams { rubber, stripe: tyre.stripe, dirt };
+        let tarred = vehicles.get(parent.get()).ok().and_then(|v| v.1).map_or(0.0, Tar::amount);
+        let tar = black.extend((tarred * 40.0).round() / 40.0);
+        let now = TyreParams { rubber, stripe: tyre.stripe, dirt, tar };
         if now != tyre.shown {
             tyre.shown = now;
             if let Some(m) = tyres.get_mut(&tyre.material) {

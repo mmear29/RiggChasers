@@ -412,10 +412,10 @@ fn drive_one(
         effects.flail = Tow::Release;
     }
 
-    // ── Effet "flaque d'huile" : on glisse et on ralentit tant qu'on est
-    // dedans, et encore un moment après (comme le camion) : l'arrière chasse
+    // ── Effet "flaque d'huile" : on glisse et on ralentit tant qu'une roue
+    // est dedans, et encore un moment après (comme le camion) : l'arrière chasse
     // de gauche à droite, les roues arrière patinent et fument ──
-    let in_oil = net.oil.iter().any(|o| crate::sphere::seen(o.pos).distance(pos2) < OIL_RADIUS.get());
+    let in_oil = crate::items::tar::touches(net, ground, tf, model);
     if in_oil {
         effects.oil_time = OIL_EFFECT_TIME.get();
     }

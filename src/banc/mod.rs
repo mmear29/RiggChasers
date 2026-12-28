@@ -130,6 +130,9 @@ fn windowed() {
         app.add_systems(Update, jump_shots.after(GameSet::Truck));
     }
     app.add_systems(Update, lap_shots.after(GameSet::Truck));
+    if std::env::var("BANC_NEON_PHOTOS").is_ok() {
+        app.add_systems(Update, neon_shots);
+    }
     if std::env::var("BANC_CLICS").is_ok() || std::env::var("BANC_EDITEUR").is_ok() {
         app.add_systems(First, clicks.after(bevy::time::TimeSystem));
     }
@@ -146,7 +149,8 @@ fn windowed() {
         app.add_systems(Update, craters.before(GameSet::Items));
     }
     // BANC_MINE="devant,droite[,s]" : une mine posée là, à s secondes (1)
-    if std::env::var("BANC_MINE").is_ok() {
+    // BANC_HUILE : pareil, une flaque de goudron
+    if std::env::var("BANC_MINE").is_ok() || std::env::var("BANC_HUILE").is_ok() {
         app.add_systems(Update, lay_mine);
     }
     // BANC_PARTIES="nombre,secondes" : parties à la suite, pour trouver les fuites
@@ -220,6 +224,8 @@ fn bench(
         // flou de vitesse, résolution automatique (0 d'office : mesures fidèles)
         g.grading = env_or("BANC_COULEURS", g.grading as u8) == 1;
         g.speed_blur = env_or("BANC_FLOU", g.speed_blur as u8) == 1;
+        // BANC_NEON=1 : style néon
+        g.neon = env_or("BANC_NEON", 0u8) == 1;
         g.auto_res = env_or("BANC_RESOLUTION", 0u8) == 1;
         // BANC_DECOR=0 : sans le décor 3D autour du circuit
         g.scenery = env_or("BANC_DECOR", g.scenery as u8) == 1;
@@ -454,6 +460,34 @@ fn attached_camera(
     for mut tf in &mut cameras {
         *tf = Transform::from_translation(flat.transform_point(Vec3::new(v[0], v[1], v[2]))).looking_at(flat.transform_point(aim), Vec3::Y);
     }
+}
+
+/// BANC_NEON_PHOTOS="6,9" : à chacun de ces instants de la partie, tout s'arrête et
+/// la même image est prise sans puis avec le style néon (<BANC_NOM>_6s_neon0 et 1)
+fn neon_shots(mut clock: ResMut<Time<Virtual>>, screen: Res<State<AppState>>, mut graphics: ResMut<Graphics>, (mut played, mut turn): (Local<f32>, Local<(usize, u32)>)) {
+    if *screen.get() != AppState::Playing {
+        return;
+    }
+    *played += clock.delta_secs();
+    let Some(at) = env_or("BANC_NEON_PHOTOS", String::new()).split(',').filter_map(|s| s.trim().parse::<f32>().ok()).nth(turn.0) else { return };
+    if *played < at {
+        return;
+    }
+    clock.pause();
+    // (90 images chacun : le programme de la carte graphique a le temps de se préparer)
+    let (neon, wait) = (turn.1 / 90, turn.1 % 90);
+    if wait == 0 {
+        graphics.neon = neon == 1;
+    }
+    if neon > 1 {
+        clock.unpause();
+        *turn = (turn.0 + 1, 0);
+        return;
+    }
+    if wait == 88 {
+        photo::take(format!("{SHOTS_DIR}/{}_{at}s_neon{neon}.png", env_or("BANC_NOM", "capture".to_string())));
+    }
+    turn.1 += 1;
 }
 
 /// BANC_SAUT=n : n captures, tous les dixièmes de seconde, dès que le camion
@@ -738,18 +772,22 @@ fn craters(mut playing: Local<f32>, mut done: Local<u32>, time: Res<Time>, state
 }
 
 /// BANC_MINE="devant,droite[,s]" : une mine à cette distance (m) de notre voiture,
-/// posée après `s` secondes de jeu (1)
+/// posée après `s` secondes de jeu (1). BANC_HUILE : pareil, une flaque de goudron
 fn lay_mine(mut playing: Local<f32>, time: Res<Time>, state: Res<State<AppState>>, mut net: ResMut<Net>, me: Query<&Transform, (With<LocalCar>, Without<Bot>)>) {
     if *state.get() != AppState::Playing {
         return;
     }
     let before = *playing;
     *playing += time.delta_secs();
-    let v: Vec<f32> = env_or("BANC_MINE", String::new()).split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    let v: Vec<f32> = env_or("BANC_MINE", env_or("BANC_HUILE", String::new())).split(',').filter_map(|x| x.trim().parse().ok()).collect();
     let at = v.get(2).copied().unwrap_or(1.0);
     let (true, [ahead, side, ..], Ok(tf)) = (before < at && *playing >= at, v.as_slice(), me.get_single()) else { return };
     let pos = tf.translation.xz() + tf.forward().xz().normalize_or_zero() * *ahead + tf.right().xz().normalize_or_zero() * *side;
-    net.mines.push(MineObj { id: 900_000, pos, owner: 0 });
+    if std::env::var("BANC_MINE").is_ok() {
+        net.mines.push(MineObj { id: 900_000, pos, owner: 0 });
+    } else {
+        spawn_item(&mut net, 1, pos, Vec2::ZERO, 0, KILLER_NONE);
+    }
 }
 
 /// BANC_FOULE=1 : ce que la foule du Colisée (ou la mer du lagon, ou la guerre) fait entendre
@@ -889,6 +927,12 @@ fn no_hud(mut roots: Query<&mut Visibility, (With<Node>, Without<Parent>)>, mut 
 /// et simulation)
 pub(crate) fn forced_knobs() {
     for pair in env_or("BANC_REGLAGES", String::new()).split(',').filter_map(|p| p.split_once('=')) {
+        // (couleurs : rouge/vert/bleu, de 0 à 1)
+        let parts: Vec<f32> = pair.1.split('/').filter_map(|v| v.trim().parse().ok()).collect();
+        if let (Some(e), 3) = (crate::config::knobs::find_knob(pair.0.trim()), parts.len()) {
+            e.knob.set_value(&crate::config::knobs::KnobVal::List(parts), e.min, e.max);
+            continue;
+        }
         if let (Some(e), Ok(v)) = (crate::config::knobs::find_knob(pair.0.trim()), pair.1.trim().parse::<f64>()) {
             // (cases à cocher : 0 ou 1)
             e.knob.set_value(&crate::config::knobs::KnobVal::Num(v), e.min, e.max);

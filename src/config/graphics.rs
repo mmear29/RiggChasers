@@ -17,6 +17,7 @@
 //! - M : ombres des creux, calculées d'avance (content/hollows.rs)
 //! - N : reflets du ciel (fx/reflections.rs)
 //! - O : couleurs propres à chaque ciel, P : flou de vitesse (fx/finish.rs)
+//! - R : style néon (fx/neon.rs)
 //! - Q : résolution automatique, sur PC (config/auto_res.rs)
 //! - K : téléphone debout, couleur de la console (ui/touch_hud.rs)
 //! - F : qualité (Basse / Moyenne / Haute) qui règle tout d'un coup, et
@@ -69,6 +70,8 @@ pub(crate) struct Graphics {
     pub(crate) speed_blur: bool,
     /// Q : 3D plus petite quand le PC ne suit pas (config/auto_res.rs)
     pub(crate) auto_res: bool,
+    /// R : style néon (fx/neon.rs) ; pas encore sur téléphone
+    pub(crate) neon: bool,
     /// K : téléphone debout, console grise (sinon à la couleur de la voiture)
     pub(crate) grey_shell: bool,
     /// Version des réglages d'office (voir `load`) ; 0 : fichier plus ancien
@@ -122,6 +125,7 @@ impl Quality {
                 grading: false,
                 speed_blur: false,
                 auto_res: !cfg!(target_os = "android"),
+                neon: false,
                 grey_shell: false,
                 version: VERSION,
             },
@@ -143,6 +147,7 @@ impl Quality {
                 grading: !cfg!(target_os = "android"),
                 speed_blur: !cfg!(target_os = "android"),
                 auto_res: !cfg!(target_os = "android"),
+                neon: false,
                 grey_shell: false,
                 version: VERSION,
             },
@@ -164,6 +169,7 @@ impl Quality {
                 grading: !cfg!(target_os = "android"),
                 speed_blur: !cfg!(target_os = "android"),
                 auto_res: !cfg!(target_os = "android"),
+                neon: false,
                 grey_shell: false,
                 version: VERSION,
             },
@@ -183,14 +189,14 @@ impl Graphics {
     pub(crate) fn quality(&self) -> Option<Quality> {
         Quality::ALL.into_iter().find(|q| {
             let p = q.preset();
-            // (plein écran, synchro, résolution et console ne font pas partie du niveau de qualité)
+            // (plein écran, synchro, résolution, néon et console ne font pas partie du niveau de qualité)
             self.keep(p) == *self
         })
     }
 
     /// Ces options, avec le plein écran, la synchro et la console choisis
     fn keep(&self, p: Graphics) -> Graphics {
-        Graphics { fullscreen: self.fullscreen, vsync: self.vsync, auto_res: self.auto_res, grey_shell: self.grey_shell, version: self.version, ..p }
+        Graphics { fullscreen: self.fullscreen, vsync: self.vsync, auto_res: self.auto_res, neon: self.neon, grey_shell: self.grey_shell, version: self.version, ..p }
     }
 
     /// Qualité basse : ni reflet de la vitrine, ni faisceaux des autres

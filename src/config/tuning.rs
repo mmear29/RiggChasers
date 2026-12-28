@@ -481,9 +481,9 @@ crate::knobs! {
         "Accélération (m/s gagnés par seconde) pendant le booster.";
 
     [Gameplay, "Objet : flaque d'huile"]
-    OIL_RADIUS: KF = KF::new(2.4), [0.5, 8.0], Live,
+    OIL_RADIUS: KF = KF::new(1.8), [0.5, 8.0], Live,
         "Taille de la flaque",
-        "Rayon (m) de la flaque d'huile.";
+        "Rayon (m) de la flaque de goudron, là où une roue se met à glisser. Les éclaboussures dessinées autour n'ont pas d'effet.";
     OIL_MAX_SPEED: KF = KF::new(9.0), [0.0, 40.0], Live,
         "Vitesse dans l'huile",
         "Vitesse maximale (m/s) d'une voiture qui roule dans la flaque.";
@@ -499,6 +499,27 @@ crate::knobs! {
     OIL_WOBBLE_FREQ: KF = KF::new(5.5), [0.5, 20.0], Live,
         "Rythme de la chasse",
         "Rythme (rad/s) de ce balancement.";
+    TAR_STICK_TIME: KF = KF::new(6.0), [0.0, 30.0], Live,
+        "Goudron collé : durée",
+        "Temps (s) pendant lequel le goudron reste sur la voiture et sème des traces, après la flaque. Sans effet sur la conduite. 0 : rien ne colle.";
+    TAR_TRACK_TIME: KF = KF::new(8.0), [0.0, 60.0], Live,
+        "Goudron : durée des traces",
+        "Temps (s) avant que les traces de goudron laissées au sol disparaissent. 0 : aucune trace.";
+    TAR_BODY: KF = KF::new(1.0), [0.0, 3.0], Live,
+        "Goudron sur la caisse",
+        "Quantité de goudron sur la carrosserie : plus c'est grand, plus il monte haut. 0 : seulement les roues.";
+    TAR_COLOR: KC = KC::color(0.045, 0.040, 0.060), [0.0, 1.0], Live,
+        "Goudron : couleur",
+        "Couleur du goudron ; chaque morceau est un peu plus clair ou plus sombre. Vaut pour les prochaines flaques.";
+    TAR_EDGE_A: KC = KC::color(0.62, 0.50, 0.95), [0.0, 1.0], Live,
+        "Goudron : bord, première couleur",
+        "Une des deux couleurs du bord irisé, qui rend la flaque visible de loin.";
+    TAR_EDGE_B: KC = KC::color(0.35, 0.85, 0.95), [0.0, 1.0], Live,
+        "Goudron : bord, deuxième couleur",
+        "L'autre couleur du bord irisé.";
+    TAR_EDGE_GLOW: KF = KF::new(0.55), [0.0, 1.0], Live,
+        "Goudron : éclat du bord",
+        "Clarté minimale du bord irisé, pour qu'il se voie à l'ombre et la nuit. 0 : éclairé comme le reste.";
     ITEM_DROP_BEHIND: KF = KF::new(3.0), [0.0, 10.0], Live,
         "Distance de pose derrière",
         "Distance (m) derrière la voiture où la flaque est posée.";
@@ -1796,6 +1817,20 @@ crate::knobs! {
         "Flou de vitesse : milieu net",
         "Rayon (part de la hauteur de l'image) qui reste net autour de l'endroit où l'on va. La voiture suivie est toujours nette.";
 
+    [Graphics, "Style néon"]
+    NEON_LINE: KF = KF::new(2.4), [0.5, 8.0], Live,
+        "Épaisseur des contours",
+        "Avec l'option graphique « Style néon » : épaisseur des traits lumineux, en points d'un écran de 1080 points de haut.";
+    NEON_GRID: KF = KF::new(4.0), [0.0, 20.0], Live,
+        "Carreaux au sol",
+        "Côté (m) des carreaux lumineux dessinés au sol. 0 : aucun.";
+    NEON_GLOW: KF = KF::new(1.6), [0.0, 5.0], Live,
+        "Lueur",
+        "Lueur autour des contours. 0 : aucune.";
+    NEON_GROUND: KF = KF::new(0.5), [0.1, 1.5], Live,
+        "Clarté du sol et du décor",
+        "Les voitures restent claires ; le reste est assombri d'autant. 1 : presque comme sans le néon.";
+
     [Graphics, "Résolution automatique"]
     RES_FPS: KF = KF::new(60.0), [30.0, 240.0], Live,
         "Images par seconde voulues",
@@ -1981,8 +2016,14 @@ crate::knobs! {
         "Boue mouillée",
         "Humidité de la boue : flaques dans les creux, sol sombre et brillant, surtout là où on a roulé (0 = sec). N'agit pas sur l'adhérence.";
     SOIL_REFLECT: KF = KF::new(0.0), [0.0, 3.0], Live,
-        "Reflet du ciel",
-        "Force du reflet du ciel sur la boue mouillée.";
+        "Voile couleur du ciel",
+        "Ajoute à la boue mouillée un voile uni de la couleur de l'horizon, même sans l'option « Reflets du ciel ».";
+    SOIL_MUD_SKY: KF = KF::new(2.2), [0.0, 4.0], Live,
+        "Boue : force des reflets du ciel",
+        "Avec l'option graphique « Reflets du ciel » : force du ciel reflété par la boue mouillée. 0 : aucun reflet du ciel sur la boue.";
+    SOIL_MUD_SKY_COLOR: KC = KC::color(0.42, 0.27, 0.18), [0.0, 1.0], Live,
+        "Boue : couleur des reflets du ciel",
+        "Avec l'option graphique « Reflets du ciel » : teinte que prend le ciel dans la boue mouillée. Blanc : reflet clair, comme un miroir.";
     SOIL_LIGHT: KB = KB::new(cfg!(target_os = "android")), [0.0, 1.0], Live,
         "Sol simplifié (téléphone)",
         "Même dessin et mêmes lumières, mais sans reflets brillants ni parallax : bien plus rapide à dessiner. Coché d'office sur un téléphone.";
@@ -2459,6 +2500,15 @@ crate::knobs! {
     GARAGE_AMBIENT: KF = KF::new(500.0), [0.0, 3000.0], Live,
         "Garage : lumière d'ambiance",
         "Éclaire les ombres du Garage.";
+    GARAGE_SHOW: KF = KF::new(1.0), [0.0, 3.0], Live,
+        "Garage : lumières de salon",
+        "Force des tubes en nid d'abeille, des spots et de l'anneau du plateau. 0 : éteints.";
+    GARAGE_SHOW_COLOR: KC = KC::color(0.88, 0.95, 1.0), [0.0, 1.0], Live,
+        "Garage : couleur des lumières de salon",
+        "Couleur des tubes, des spots et de l'anneau. Presque blanc : les couleurs des voitures restent justes.";
+    GARAGE_SHINE: KF = KF::new(2.0), [0.0, 4.0], Live,
+        "Garage : reflets sur la carrosserie",
+        "Avec l'option graphique « Reflets du ciel » : force du reflet des tubes du plafond sur la voiture et sur le sol. 0 : aucun.";
     GARAGE_TURN: KF = KF::new(0.35), [-3.0, 3.0], Live,
         "Garage : vitesse du plateau",
         "Vitesse (rad/s) à laquelle la voiture tourne toute seule tant qu'on n'y touche pas.";

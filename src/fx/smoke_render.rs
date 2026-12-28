@@ -303,9 +303,12 @@ impl SmokeGpu {
 }
 
 impl SpecializedRenderPipeline for SmokeGpu {
-    /// (points d'anticrénelage, format de l'image)
-    type Key = (u32, TextureFormat);
-    fn specialize(&self, (samples, format): Self::Key) -> RenderPipelineDescriptor {
+    /// (points d'anticrénelage, format de l'image, style néon)
+    type Key = (u32, TextureFormat, bool);
+    fn specialize(&self, (samples, format, neon): Self::Key) -> RenderPipelineDescriptor {
+        // (néon : la transparence de l'image retient ce que la fumée laisse voir,
+        // voir fx/neon.rs, qui la remet à 1)
+        let alpha = if neon { BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::OneMinusSrcAlpha, operation: BlendOperation::Add } } else { BlendComponent::OVER };
         RenderPipelineDescriptor {
             label: Some("smoke_pipeline".into()),
             layout: vec![if samples > 1 { self.layout_msaa.clone() } else { self.layout.clone() }],
@@ -318,7 +321,7 @@ impl SpecializedRenderPipeline for SmokeGpu {
                 shader: self.shader.clone(),
                 shader_defs: [(samples > 1, "MULTISAMPLED"), (format == ViewTarget::TEXTURE_FORMAT_HDR, "HALO")].into_iter().filter(|d| d.0).map(|d| d.1.into()).collect(),
                 entry_point: "fragment".into(),
-                targets: vec![Some(ColorTargetState { format, blend: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: ColorWrites::ALL })],
+                targets: vec![Some(ColorTargetState { format, blend: Some(BlendState { alpha, ..BlendState::PREMULTIPLIED_ALPHA_BLENDING }), write_mask: ColorWrites::ALL })],
             }),
             zero_initialize_workgroup_memory: false,
         }
@@ -333,15 +336,15 @@ fn choose_pipelines(
     cache: Res<PipelineCache>,
     gpu: Res<SmokeGpu>,
     mut pipelines: ResMut<SpecializedRenderPipelines<SmokeGpu>>,
-    views: Query<(Entity, &ViewTarget, &Msaa)>,
+    views: Query<(Entity, &ViewTarget, &Msaa, Has<crate::fx::neon::Neon>)>,
 ) {
     // (jamais de fumée en volumes sur téléphone, dont la carte graphique plante
     // rien qu'en préparant ce programme)
     if cfg!(target_os = "android") {
         return;
     }
-    for (e, target, msaa) in &views {
-        let id = pipelines.specialize(&cache, &gpu, (msaa.samples(), target.main_texture_format()));
+    for (e, target, msaa, neon) in &views {
+        let id = pipelines.specialize(&cache, &gpu, (msaa.samples(), target.main_texture_format(), neon));
         commands.entity(e).insert(SmokePipeline(id));
     }
 }

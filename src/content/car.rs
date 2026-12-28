@@ -82,6 +82,9 @@ pub(crate) struct LightsDef {
     pub(crate) front_color: Option<[f32; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) rear_color: Option<[f32; 3]>,
+    /// Verre des phares éteints (absent : gris clair)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) front_off: Option<[f32; 3]>,
 }
 
 /// Une paire de phares : centre (±x, y), face visible (z), taille (m)
@@ -241,7 +244,7 @@ impl CarDef {
         self.lights.unwrap_or_else(|| {
             let b = &self.body;
             let at = |z: f32| LampDef { x: b.half_width * 0.66, y: b.bottom + (b.top - b.bottom) * 0.6, z, width: 0.3, height: 0.15 };
-            LightsDef { front: at(b.front), rear: at(b.rear), front_color: None, rear_color: None }
+            LightsDef { front: at(b.front), rear: at(b.rear), front_color: None, rear_color: None, front_off: None }
         })
     }
 
@@ -262,7 +265,7 @@ fn builtin_lights(id: &str) -> Option<LightsDef> {
         "taxi" => ((0.45, 0.675, -1.65, 0.3, 0.15), (0.45, 0.825, 1.65, 0.3, 0.15)),
         _ => return None,
     };
-    Some(LightsDef { front: lamp(front), rear: lamp(rear), front_color: None, rear_color: None })
+    Some(LightsDef { front: lamp(front), rear: lamp(rear), front_color: None, rear_color: None, front_off: None })
 }
 
 /// Les voitures livrées avec le jeu (et utilisées si leur fichier manque)
