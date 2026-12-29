@@ -252,24 +252,49 @@ impl SmokeMaker<'_, '_> {
                 (v.life, v.size, v.tint, v.opacity) = (l.life, (k * 0.45, k), Vec3::new(c.red, c.green, c.blue) * 0.6, l.alpha.max(0.75));
                 self.commands.spawn(v);
             }
-            SmokeSystem::Boules => {
-                let c = l.color.with_alpha(l.alpha);
-                let materials = &mut self.materials;
-                let mat = self
-                    .balls
-                    .entry(c.to_srgba().to_u8_array())
-                    .or_insert_with(|| materials.add(StandardMaterial { base_color: c, alpha_mode: AlphaMode::Blend, perceptual_roughness: 1.0, ..default() }))
-                    .clone();
-                let end = l.size * power.clamp(0.5, 1.5);
-                self.commands.spawn((
-                    Mesh3d(self.fx.smoke_mesh.clone()),
-                    MeshMaterial3d(mat),
-                    Transform::from_translation(pos).with_scale(Vec3::splat(end * 0.3)),
-                    Smoke { age: 0.0, life: l.life, drift: vel, size: end },
-                    bevy::pbr::NotShadowCaster,
-                ));
-            }
+            SmokeSystem::Boules => self.ball(l.color.with_alpha(l.alpha), pos, vel, l.size * power.clamp(0.5, 1.5), l.life),
         }
+    }
+
+    /// Une bouffée de peinture au Garage : la même fumée que dans le jeu, à la
+    /// couleur `tint`, large de `size` m et assez épaisse pour cacher la voiture
+    pub(crate) fn paint(&mut self, pos: Vec3, vel: Vec3, size: f32, life: f32, tint: Color) {
+        match self.graphics.smoke {
+            SmokeSystem::Volumes => self.field.add(Puff {
+                pos,
+                vel,
+                radius: size * 0.55,
+                volume: size.powi(3) * 0.9,
+                spread: 0.5,
+                look: srgb_of(tint).extend(0.0),
+                life: life * 1.1,
+                fade: (life * 0.4).max(0.05),
+                veil: 1.0,
+            }),
+            SmokeSystem::Images => {
+                *self.seed = self.seed.wrapping_add(1);
+                let v = Volute::puff(pos, vel, *self.seed ^ (pos.x * 977.0) as i32 as u32);
+                // (sous les lampes du studio, une volute est deux fois plus claire que sa teinte)
+                self.commands.spawn(Volute { life, size: (size * 0.5, size * 1.3), tint: tint.to_linear().to_vec3() * 0.5, opacity: 0.95, ..v });
+            }
+            SmokeSystem::Boules => self.ball(tint.with_alpha(0.92), pos, vel, size * 1.15, life),
+        }
+    }
+
+    fn ball(&mut self, color: Color, pos: Vec3, drift: Vec3, size: f32, life: f32) {
+        let materials = &mut self.materials;
+        let mat = self
+            .balls
+            .entry(color.to_srgba().to_u8_array())
+            .or_insert_with(|| materials.add(StandardMaterial { base_color: color, alpha_mode: AlphaMode::Blend, perceptual_roughness: 1.0, ..default() }))
+            .clone();
+        self.commands.spawn((
+            Mesh3d(self.fx.smoke_mesh.clone()),
+            MeshMaterial3d(mat),
+            Transform::from_translation(pos).with_scale(Vec3::splat(size * 0.3)),
+            Smoke { age: 0.0, life, drift, size },
+            bevy::pbr::NotShadowCaster,
+        ));
     }
 
     pub(crate) fn rnd(&mut self) -> f32 {

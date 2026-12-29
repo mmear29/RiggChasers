@@ -1,25 +1,51 @@
 //! Écran « Garage » : la voiture tourne en 3D au milieu (world/booth.rs), les
 //! réglages autour. À gauche, les six voitures enregistrées ; à droite, ce
-//! qu'on peint ; en bas, le modèle, les dix couleurs et les chapeaux.
-//! Glisser la souris (ou le stick droit) fait tourner la voiture.
+//! qu'on peint ; en bas, le modèle, les couleurs et les chapeaux. On choisit
+//! une couleur, puis on touche ce qu'on veut peindre, sur la voiture ou dans
+//! la liste (paintshop.rs). Glisser la souris (ou le stick droit) fait
+//! tourner la voiture.
 
+use super::paintshop::*;
 use crate::*;
+use crate::fx::smoke_field::SmokeField;
+use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{MouseMotion, MouseWheel};
 
 /// Ce qu'on est en train de faire dans le garage
 #[derive(Resource)]
 pub(crate) struct GarageEdit {
     pub(crate) slot: usize,
-    model: u8,
-    look: CarLook,
-    /// Ce que peint la palette : 0 toute la voiture, puis les pièces
-    target: usize,
+    pub(super) model: u8,
+    pub(super) look: CarLook,
+    /// L'outil, et la couleur en main (0 : enlever la peinture)
+    pub(super) tool: Tool,
+    pub(super) tint: Tint,
+    /// La même dans le nuancier : teinte (0 à 360), vivacité, clarté
+    pub(super) hsv: [f32; 3],
+    /// Nuancier ouvert ; le stick droit y choisit une couleur
+    picker: bool,
+    pub(super) on_picker: bool,
+    /// Fenêtre des jantes ouverte : la voiture se met de côté
+    rims: bool,
+    /// « Garder » : le prochain clic sur une des quatre cases y met la couleur
+    keeping: bool,
+    /// Coups de pistolet à montrer, et instant où la voiture change de couleur
+    pub(super) sprays: Vec<Spray>,
+    pub(super) blown: Vec<Blown>,
+    /// La pipette vient de prendre une couleur : bruit à jouer
+    pub(super) sipped: bool,
+    /// Changements de cette voiture : à annuler, à rétablir, et son dernier état connu
+    past: Vec<(u8, CarLook)>,
+    future: Vec<(u8, CarLook)>,
+    known: (u8, CarLook),
+    pub(super) show_at: f32,
     /// Un clic de plus à confirmer (quitter sans enregistrer, supprimer...)
     confirm: Option<GarageAction>,
-    note: String,
+    pub(super) note: String,
     /// Dernier geste sur la voiture (s) : elle reprend sa rotation après
-    touched: f32,
-    /// Téléphone debout : page ouverte (0 voitures, 1 couleurs, 2 chapeaux)
+    pub(super) touched: f32,
+    /// Téléphone debout : page ouverte (0 voitures, 1 couleurs, 2 chapeaux,
+    /// 3 jantes)
     page: u8,
     /// Échelle des pompiers sortie
     pub(crate) ladder: bool,
@@ -27,18 +53,73 @@ pub(crate) struct GarageEdit {
 
 impl Default for GarageEdit {
     fn default() -> Self {
-        GarageEdit { slot: 0, model: 1, look: CarLook::default(), target: 0, confirm: None, note: String::new(), touched: -10.0, page: 1, ladder: false }
+        let mut edit = GarageEdit {
+            slot: 0,
+            model: 1,
+            look: CarLook::default(),
+            tool: Tool::Gun,
+            tint: 0,
+            hsv: [0.0, 1.0, 1.0],
+            picker: false,
+            rims: false,
+            on_picker: false,
+            keeping: false,
+            sprays: Vec::new(),
+            blown: Vec::new(),
+            sipped: false,
+            past: Vec::new(),
+            future: Vec::new(),
+            known: (1, CarLook::default()),
+            show_at: 0.0,
+            confirm: None,
+            note: String::new(),
+            touched: -10.0,
+            page: 1,
+            ladder: false,
+        };
+        edit.hold(6);
+        edit
     }
 }
 
 impl GarageEdit {
     pub(crate) fn open(&mut self, garage: &Garage, slot: usize) {
         self.slot = slot;
+        self.show_at = 0.0;
         // (place vide : on part de la voiture affichée, sans rien perdre)
         if let Some((car, model)) = garage.cars.get(slot).and_then(|c| c.as_ref()).and_then(|c| Some((c, c.model()?))) {
             self.model = model;
             self.look = car.look;
         }
+        // (une autre place : on repart de cette voiture-là)
+        (self.past.clear(), self.future.clear());
+        self.known = (self.model, self.look);
+    }
+
+    /// Retient ce qui vient de changer sur la voiture ; vrai s'il y avait du neuf
+    fn note_change(&mut self) -> bool {
+        let now = (self.model, self.look);
+        if now == self.known {
+            return false;
+        }
+        self.past.push(std::mem::replace(&mut self.known, now));
+        if self.past.len() > UNDO_MOST {
+            self.past.remove(0);
+        }
+        self.future.clear();
+        true
+    }
+
+    /// Annule (ou rétablit) le dernier changement ; faux s'il n'y en a pas
+    fn step_back(&mut self, redo: bool) -> bool {
+        let (from, to) = if redo { (&mut self.future, &mut self.past) } else { (&mut self.past, &mut self.future) };
+        let Some(state) = from.pop() else { return false };
+        to.push(self.known);
+        self.known = state;
+        (self.model, self.look) = state;
+        // (tout de suite, sans nuage)
+        self.show_at = 0.0;
+        true
     }
 
     fn unsaved(&self, garage: &Garage) -> bool {
@@ -49,13 +130,37 @@ impl GarageEdit {
     }
 }
 
+/// Changements gardés pour « annuler »
+const UNDO_MOST: usize = 100;
+
+/// Après les clics : chaque changement de la voiture peut s'annuler
+pub(crate) fn remember(mut edit: ResMut<GarageEdit>) {
+    // (l'interface ne se refait que s'il y a du neuf)
+    if edit.bypass_change_detection().note_change() {
+        edit.set_changed();
+    }
+}
+
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub(crate) enum GarageAction {
     Slot(u8),
     Model(i8),
+    Undo,
+    Redo,
+    /// Peindre ceci (ou en prendre la couleur, avec la pipette)
     Target(u8),
-    Color(u8),
+    Color(Tint),
+    Tool(Tool),
+    /// Ouvrir ou fermer le nuancier
+    Picker,
+    /// Une des quatre couleurs gardées : la prendre, ou y mettre la sienne
+    Kept(u8),
+    Keep,
     Glass,
+    /// Ouvrir ou fermer la fenêtre des jantes
+    Rims,
+    /// Monter cette jante (place dans `RIMS`)
+    Rim(u8),
     Hat(u8),
     /// Sortir ou ranger l'échelle (pompiers)
     Ladder,
@@ -66,29 +171,55 @@ pub(crate) enum GarageAction {
     Page(u8),
 }
 
-pub(crate) fn open_garage(mut edit: ResMut<GarageEdit>, garage: Res<Garage>, mut booths: ResMut<Booths>) {
+pub(crate) fn open_garage(
+    mut commands: Commands,
+    mut edit: ResMut<GarageEdit>,
+    garage: Res<Garage>,
+    mut booths: ResMut<Booths>,
+    (assets, images): (Res<AssetServer>, Option<ResMut<Assets<Image>>>),
+    mut field: ResMut<SmokeField>,
+) {
+    if let Some(mut images) = images {
+        commands.insert_resource(PaintImages::new(&mut images, &assets));
+    }
     let slot = garage.cars.iter().position(|c| c.is_some()).unwrap_or(0);
     *edit = GarageEdit::default();
     edit.open(&garage, slot);
+    field.clear();
     booths.0 = vec![BoothView::default()];
 }
 
-pub(crate) fn close_garage(mut booths: ResMut<Booths>) {
+pub(crate) fn close_garage(mut commands: Commands, mut booths: ResMut<Booths>, mut field: ResMut<SmokeField>, puffs: Query<Entity, Or<(With<Volute>, With<Smoke>)>>) {
     booths.0.clear();
+    field.clear();
+    for e in &puffs {
+        commands.entity(e).despawn();
+    }
 }
 
 /// Les clics (et la manette : voir pad_nav.rs)
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn garage_actions(
     mut commands: Commands,
-    (ui, settings): (Res<UiSounds>, Res<Settings>),
-    (actions, keys): (Res<Actions>, Res<ButtonInput<KeyCode>>),
+    (time, ui, settings): (Res<Time<Real>>, Res<UiSounds>, Res<Settings>),
+    (actions, keys, mut typed): (Res<Actions>, Res<ButtonInput<KeyCode>>, EventReader<KeyboardInput>),
     mut garage: ResMut<Garage>,
     mut edit: ResMut<GarageEdit>,
     mut next: ResMut<NextState<AppState>>,
     mut buttons: Query<(&Interaction, &GarageAction, &mut BackgroundColor), Changed<Interaction>>,
 ) {
     let mut clicked = (actions.pad_back || keys.just_pressed(KeyCode::Escape)).then_some(GarageAction::Leave);
+    // Ctrl+Z : annuler ; Ctrl+Maj+Z (ou Ctrl+Y) : rétablir. La lettre écrite,
+    // et non la place de la touche : elle change d'un clavier à l'autre.
+    let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    for k in typed.read().filter(|k| ctrl && k.state.is_pressed()) {
+        clicked = match &k.logical_key {
+            Key::Character(c) if c.eq_ignore_ascii_case("z") => Some(if shift { GarageAction::Redo } else { GarageAction::Undo }),
+            Key::Character(c) if c.eq_ignore_ascii_case("y") => Some(GarageAction::Redo),
+            _ => clicked,
+        };
+    }
     for (interaction, action, mut bg) in &mut buttons {
         match interaction {
             Interaction::Hovered => {
@@ -104,6 +235,7 @@ pub(crate) fn garage_actions(
     let confirmed = edit.confirm.take() == Some(action);
     let edit = &mut *edit;
     edit.note.clear();
+    let keeping = std::mem::take(&mut edit.keeping);
     let unsaved = edit.unsaved(&garage);
     match action {
         GarageAction::Slot(n) => {
@@ -120,15 +252,56 @@ pub(crate) fn garage_actions(
             let n = car_count().max(1) as i32;
             edit.model = (edit.model as i32 + step as i32).rem_euclid(n) as u8;
         }
-        GarageAction::Target(t) => edit.target = t as usize,
+        GarageAction::Undo | GarageAction::Redo => {
+            let redo = action == GarageAction::Redo;
+            edit.note = match (edit.step_back(redo), redo) {
+                (true, false) => "Changement annulé",
+                (true, true) => "Changement rétabli",
+                (false, false) => "Rien à annuler",
+                (false, true) => "Rien à rétablir",
+            }
+            .into();
+        }
+        GarageAction::Target(t) => match edit.tool {
+            Tool::Gun => edit.paint(t as usize, None, time.elapsed_secs()),
+            Tool::Dropper => edit.take(t as usize),
+        },
         GarageAction::Color(c) => {
-            let target = edit.target;
-            *edit.look.target(target) = c;
+            edit.hold(c);
+            edit.tool = Tool::Gun;
+        }
+        GarageAction::Tool(t) => edit.tool = t,
+        GarageAction::Picker => (edit.picker, edit.rims) = (!edit.picker, false),
+        GarageAction::Rims => (edit.rims, edit.picker) = (!edit.rims, false),
+        // (la jante d'origine de la voiture reste 0 : allure « sortie d'usine »)
+        GarageAction::Rim(n) => edit.look.rim = if n == rim_of(edit.model, None) { 0 } else { n + 1 },
+        GarageAction::Keep if edit.tint == 0 => edit.note = "Choisis d'abord une couleur".into(),
+        GarageAction::Keep => {
+            edit.keeping = !keeping;
+            if edit.keeping {
+                edit.note = "Dans quelle case garder cette couleur ?".into();
+            }
+        }
+        GarageAction::Kept(n) => {
+            let n = n as usize % garage.inks.len();
+            // (case vide : la couleur en main y va tout de suite)
+            if (keeping || garage.inks[n] == 0) && edit.tint != 0 {
+                garage.inks[n] = edit.tint;
+                edit.note = match garage.save() {
+                    Ok(()) => format!("Couleur gardée dans la case {}", n + 1),
+                    Err(e) => format!("Pas gardée : {e}"),
+                };
+            } else if garage.inks[n] != 0 {
+                edit.hold(garage.inks[n]);
+                edit.tool = Tool::Gun;
+            } else {
+                edit.note = "Choisis d'abord une couleur".into();
+            }
         }
         GarageAction::Glass => edit.look.solid_glass = !edit.look.solid_glass,
         GarageAction::Hat(h) => edit.look.hat = h,
         GarageAction::Ladder => edit.ladder = !edit.ladder,
-        GarageAction::Page(k) => edit.page = k,
+        GarageAction::Page(k) => (edit.page, edit.rims) = (k, k == 3),
         GarageAction::Save => {
             let slot = edit.slot;
             garage.cars[slot] = Some(SavedCar::new(edit.model, edit.look));
@@ -189,7 +362,9 @@ pub(crate) fn garage_turn(
     }
     let (now, dt) = (time.elapsed_secs(), time.delta_secs().min(0.1));
     let Some(view) = booths.0.first_mut() else { return };
-    if view.car != Some((edit.model, edit.look)) {
+    // (un coup de pistolet : la nouvelle couleur attend d'être cachée par la fumée)
+    let other = view.car.is_none_or(|c| c.0 != edit.model);
+    if view.car != Some((edit.model, edit.look)) && (other || now >= edit.show_at) {
         view.car = Some((edit.model, edit.look));
     }
     // (elle se range quand on passe à une voiture qui n'en a pas)
@@ -199,7 +374,8 @@ pub(crate) fn garage_turn(
     }
     let step = dt / LADDER_TIME.get().max(0.05);
     view.ladder += (edit.ladder as u8 as f32 - view.ladder).clamp(-step, step);
-    let mut turn = actions.camera * dt * Vec2::new(3.0, -1.2);
+    // (cadre de la manette sur le nuancier : le stick y choisit la couleur)
+    let mut turn = if edit.on_picker { Vec2::ZERO } else { actions.camera * dt * Vec2::new(3.0, -1.2) };
     if *dragging {
         turn += delta * Vec2::new(0.009, 0.005);
     }
@@ -210,11 +386,20 @@ pub(crate) fn garage_turn(
     view.pitch = (view.pitch + turn.y).clamp(0.05, 1.0);
     view.distance = (view.distance - zoom * 0.5).clamp(5.0, 9.5);
     // (téléphone debout : la voiture est au-dessus des boutons)
-    view.lift = if touch_portrait() { 0.25 } else { 0.06 };
-    if now - edit.touched > 4.0 {
+    view.lift = if touch_portrait() { 0.31 } else { 0.06 };
+    if edit.rims {
+        // (de trois quarts, roues bien en vue ; on peut toujours la tourner)
+        if now - edit.touched > 1.0 {
+            let far = (RIM_YAW - view.yaw + PI).rem_euclid(TAU) - PI;
+            view.yaw += far * (1.0 - (-5.0 * dt).exp());
+        }
+    } else if now - edit.touched > 4.0 {
         view.yaw += GARAGE_TURN.get() * dt;
     }
 }
+
+/// Angle de la voiture quand on choisit ses jantes
+const RIM_YAW: f32 = -1.25;
 
 const PANEL: Color = Color::srgba(0.03, 0.05, 0.10, 0.72);
 /// Fond des boutons : assez sombre pour qu'on les lise devant l'anneau lumineux
@@ -229,7 +414,7 @@ pub(crate) fn garage_ui(
     garage: Res<Garage>,
     edit: Res<GarageEdit>,
     (controls, pad): (Res<Controls>, Res<ActivePad>),
-    mut thumbs: ResMut<Thumbs>,
+    (mut thumbs, pics): (ResMut<Thumbs>, Res<PaintImages>),
     mut images: ResMut<Assets<Image>>,
     old: Query<Entity, With<ScreenUi>>,
     screen: Res<State<AppState>>,
@@ -245,11 +430,11 @@ pub(crate) fn garage_ui(
     }
     let f = &*fonts;
     if tall {
-        tall_garage(&mut commands, f, &garage, &edit, &mut thumbs, &mut images);
+        tall_garage(&mut commands, f, &garage, &edit, &pics, &mut thumbs, &mut images);
         return;
     }
     let look = &edit.look;
-    let column = |side: UiRect, width: f32| {
+    let column = |side: UiRect, width: f32, gap: f32| {
         (
             Node {
                 position_type: PositionType::Absolute,
@@ -259,8 +444,8 @@ pub(crate) fn garage_ui(
                 bottom: side.bottom,
                 width: Val::Px(width),
                 flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(6.0),
-                padding: UiRect::all(Val::Px(10.0)),
+                row_gap: Val::Px(gap),
+                padding: UiRect::all(Val::Px(9.0)),
                 ..default()
             },
             BackgroundColor(PANEL),
@@ -275,8 +460,34 @@ pub(crate) fn garage_ui(
             ScreenUi,
         ))
         .with_children(|root| {
-            // ── À gauche : les six places ──
-            root.spawn(column(UiRect { left: Val::Px(16.0), top: Val::Px(16.0), right: Val::Auto, bottom: Val::Auto }, 216.0)).with_children(|c| {
+            // ── À gauche : les six places, le nuancier ou les jantes ──
+            root.spawn(column(UiRect { left: Val::Px(16.0), top: Val::Px(16.0), right: Val::Auto, bottom: Val::Auto }, if edit.rims { 340.0 } else { 216.0 }, 5.0)).with_children(|c| {
+                if edit.rims {
+                    c.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }).with_children(|r| {
+                        label(r, f, "Mes jantes", 20.0, Color::WHITE);
+                        button(r, GarageAction::Rims, 40.0, 30.0, false, JustifyContent::Center, |b| label(b, f, "×", 20.0, Color::WHITE));
+                    });
+                    c.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(6.0), row_gap: Val::Px(6.0), ..default() }).with_children(|g| {
+                        for n in garage.owned_rims() {
+                            rim_card(g, f, &pics, n, rim_of(edit.model, Some(look)) == n, (102.0, 108.0));
+                        }
+                    });
+                    return;
+                }
+                if edit.picker {
+                    label(c, f, "Ma couleur", 20.0, Color::WHITE);
+                    spawn_picker(c, &pics, edit.hsv, 196.0, 170.0);
+                    c.spawn((
+                        Node { height: Val::Px(44.0), border: UiRect::all(Val::Px(1.0)), ..default() },
+                        BackgroundColor(garage_color(edit.tint).map_or(Color::NONE, |c| c.1)),
+                        BorderColor(Color::srgba(1.0, 1.0, 1.0, 0.6)),
+                        BorderRadius::all(Val::Px(6.0)),
+                        TintShown,
+                    ));
+                    small(c, f, "Choisis la teinte sur la barre, puis la nuance dans le carré.", 14.0, 196.0);
+                    button(c, GarageAction::Picker, 196.0, 38.0, false, JustifyContent::Center, |b| label(b, f, "Mes voitures", 16.0, Color::WHITE));
+                    return;
+                }
                 label(c, f, "Mes voitures", 20.0, Color::WHITE);
                 for (n, car) in garage.cars.iter().enumerate() {
                     let car = car.as_ref().and_then(|s| Some((s.model()?, s.look)));
@@ -293,23 +504,22 @@ pub(crate) fn garage_ui(
                 }
             });
             // ── À droite : ce qu'on peint ──
-            root.spawn(column(UiRect { right: Val::Px(16.0), top: Val::Px(16.0), left: Val::Auto, bottom: Val::Auto }, 236.0)).with_children(|c| {
-                label(c, f, "Peindre", 20.0, Color::WHITE);
-                let line = |c: &mut ChildBuilder, k: usize, name: &str, color: u8| {
-                    button(c, GarageAction::Target(k as u8), 216.0, 36.0, edit.target == k, JustifyContent::SpaceBetween, |b| {
-                        label(b, f, name, 15.0, Color::WHITE);
-                        swatch(b, garage_color(color).map(|c| c.1), 34.0, 20.0);
+            root.spawn(column(UiRect { right: Val::Px(16.0), top: Val::Px(16.0), left: Val::Auto, bottom: Val::Auto }, 236.0, 4.0)).with_children(|c| {
+                label(c, f, if edit.tool == Tool::Gun { "Peindre" } else { "Prendre la couleur" }, 20.0, Color::WHITE);
+                for k in targets(edit.model) {
+                    button(c, GarageAction::Target(k as u8), 216.0, 28.0, false, JustifyContent::SpaceBetween, |b| {
+                        label(b, f, target_name(k), 14.0, Color::WHITE);
+                        swatch(b, garage_color(look.target(k)).map(|c| c.1), 34.0, 18.0);
                     });
-                };
-                line(c, 0, "Toute la voiture", look.body);
-                for (k, (kind, name)) in PAINTED_PARTS.iter().enumerate() {
-                    if car_def(edit.model).is_voxel() || !matches!(kind, PartKind::Capot | PartKind::PorteGauche | PartKind::PorteDroite) {
-                        line(c, k + 1, name, look.parts[k]);
-                    }
                 }
-                line(c, TYRE_TARGET, "Liseré des pneus", look.tyre);
-                button(c, GarageAction::Glass, 216.0, 36.0, false, JustifyContent::Center, |b| {
-                    label(b, f, if look.solid_glass { "Vitres : couleur pleine" } else { "Vitres : teintées" }, 16.0, Color::WHITE);
+                button(c, GarageAction::Glass, 216.0, 28.0, false, JustifyContent::Center, |b| {
+                    label(b, f, if look.solid_glass { "Vitres : couleur pleine" } else { "Vitres : teintées" }, 14.0, Color::WHITE);
+                });
+                button(c, GarageAction::Rims, 216.0, 42.0, edit.rims, JustifyContent::SpaceBetween, |b| {
+                    let n = rim_of(edit.model, Some(look)) as usize;
+                    label(b, f, "Jantes", 16.0, Color::WHITE);
+                    small(b, f, RIMS[n].name, 12.0, 74.0);
+                    b.spawn((ImageNode::new(pics.rims[n].clone()), Node { width: Val::Px(34.0), height: Val::Px(34.0), flex_shrink: 0.0, ..default() }));
                 });
             });
             // ── En bas : modèle, couleurs, chapeaux ──
@@ -324,6 +534,8 @@ pub(crate) fn garage_ui(
             })
             .with_children(|c| {
                 row(c, |r| {
+                    step_button(r, &edit, &pics, false, (50.0, 38.0));
+                    r.spawn(Node { width: Val::Px(10.0), ..default() });
                     button(r, GarageAction::Model(-1), 50.0, 38.0, false, JustifyContent::Center, |b| label(b, f, "◀", 20.0, Color::WHITE));
                     let faint = Color::srgba(1.0, 1.0, 1.0, 0.75);
                     let state = if !edit.note.is_empty() {
@@ -339,18 +551,26 @@ pub(crate) fn garage_ui(
                         label(b, f, &state.0, 14.0, state.1);
                     });
                     button(r, GarageAction::Model(1), 50.0, 38.0, false, JustifyContent::Center, |b| label(b, f, "▶", 20.0, Color::WHITE));
+                    r.spawn(Node { width: Val::Px(10.0), ..default() });
+                    step_button(r, &edit, &pics, true, (50.0, 38.0));
                 });
-                let now = *look.clone().target(edit.target);
                 row(c, |r| {
-                    let origin = origin_name(edit.target);
-                    button(r, GarageAction::Color(0), 152.0, 42.0, now == 0, JustifyContent::Center, |b| label(b, f, origin, 15.0, Color::WHITE));
-                    for n in 1..=COLOR_COUNT as u8 {
-                        button(r, GarageAction::Color(n), 46.0, 42.0, now == n, JustifyContent::Center, |b| swatch(b, garage_color(n).map(|c| c.1), 32.0, 28.0));
+                    tool_buttons(r, f, &edit, &pics, 42.0);
+                    button(r, GarageAction::Color(0), 118.0, 42.0, edit.tint == 0, JustifyContent::Center, |b| label(b, f, "Sans peinture", 14.0, Color::WHITE));
+                    for n in 1..=COLOR_COUNT as Tint {
+                        button(r, GarageAction::Color(n), 46.0, 42.0, edit.tint == n, JustifyContent::Center, |b| swatch(b, garage_color(n).map(|c| c.1), 32.0, 28.0));
                     }
+                    button(r, GarageAction::Picker, 62.0, 42.0, edit.picker, JustifyContent::Center, |b| rainbow(b, &pics, 46.0, 28.0));
+                    r.spawn(Node { width: Val::Px(6.0), ..default() });
+                    for (n, tint) in garage.inks.iter().enumerate() {
+                        let chosen = edit.keeping || *tint != 0 && edit.tint == *tint;
+                        button(r, GarageAction::Kept(n as u8), 46.0, 42.0, chosen, JustifyContent::Center, |b| swatch(b, garage_color(*tint).map(|c| c.1), 32.0, 28.0));
+                    }
+                    button(r, GarageAction::Keep, 74.0, 42.0, edit.keeping, JustifyContent::Center, |b| label(b, f, "Garder", 14.0, Color::WHITE));
                 });
                 row(c, |r| {
                     let mut hat = |n: usize, name: &str| {
-                        button(r, GarageAction::Hat(n as u8), 22.0 + 9.0 * name.chars().count().max(6) as f32, 34.0, look.hat as usize == n, JustifyContent::Center, |b| label(b, f, name, 14.0, Color::WHITE));
+                        button(r, GarageAction::Hat(n as u8), 26.0 + 8.0 * name.chars().count().max(7) as f32, 34.0, look.hat as usize == n, JustifyContent::Center, |b| label(b, f, name, 14.0, Color::WHITE));
                     };
                     hat(0, "Sans chapeau");
                     for (n, name) in HATS.iter().enumerate() {
@@ -366,18 +586,21 @@ pub(crate) fn garage_ui(
                     button(r, GarageAction::Leave, 140.0, 42.0, false, JustifyContent::Center, |b| label(b, f, "Retour", 20.0, Color::WHITE));
                 });
                 let hint = if controls.device == InputDevice::Gamepad {
-                    format!("Stick droit : tourner la voiture · {} : retour", pad.style.button(GamepadButton::East))
+                    let what = if edit.picker { "tourner la voiture, ou choisir la nuance quand le cadre est dessus" } else { "tourner la voiture" };
+                    format!("Stick droit : {what} · {} : retour", pad.style.button(GamepadButton::East))
                 } else {
-                    "Glisser la souris : tourner la voiture · molette : s'approcher".to_string()
+                    let click = if edit.tool == Tool::Gun { "la peindre" } else { "prendre sa couleur" };
+                    format!("Cliquer une pièce : {click} · glisser : tourner la voiture · molette : s'approcher · Ctrl+Z : annuler · Ctrl+Maj+Z : rétablir")
                 };
                 label(c, f, &hint, 14.0, Color::srgba(1.0, 1.0, 1.0, 0.7));
             });
+            spawn_pointer(root, f, if edit.tool == Tool::Gun { pics.gun.clone() } else { pics.dropper.clone() }, garage_color(edit.tint).map(|c| c.1).filter(|_| edit.tool == Tool::Gun));
         });
 }
 
 /// Téléphone debout : le nom en haut, la voiture dessous, et en bas trois pages
 /// de gros boutons
-fn tall_garage(commands: &mut Commands, f: &HudFonts, garage: &Garage, edit: &GarageEdit, thumbs: &mut Thumbs, images: &mut Assets<Image>) {
+fn tall_garage(commands: &mut Commands, f: &HudFonts, garage: &Garage, edit: &GarageEdit, pics: &PaintImages, thumbs: &mut Thumbs, images: &mut Assets<Image>) {
     const WIDE: f32 = 448.0;
     let look = &edit.look;
     let mid = JustifyContent::Center;
@@ -401,8 +624,9 @@ fn tall_garage(commands: &mut Commands, f: &HudFonts, garage: &Garage, edit: &Ga
             ScreenUi,
         ))
         .with_children(|root| {
-            // ── En haut : le modèle ──
-            row(root, |r| {
+            // ── En haut : le modèle, puis annuler et rétablir ──
+            root.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), ..default() }).with_children(|top| {
+            row(top, |r| {
                 button(r, GarageAction::Model(-1), 66.0, 66.0, false, mid, |b| label(b, f, "◀", 28.0, Color::WHITE));
                 let state = if !edit.note.is_empty() {
                     (edit.note.clone(), GOLD)
@@ -418,6 +642,11 @@ fn tall_garage(commands: &mut Commands, f: &HudFonts, garage: &Garage, edit: &Ga
                     }
                 });
                 button(r, GarageAction::Model(1), 66.0, 66.0, false, mid, |b| label(b, f, "▶", 28.0, Color::WHITE));
+            });
+            top.spawn(Node { justify_content: JustifyContent::SpaceBetween, ..default() }).with_children(|r| {
+                step_button(r, edit, pics, false, (66.0, 58.0));
+                step_button(r, edit, pics, true, (66.0, 58.0));
+            });
             });
             // ── En bas : la page ouverte, puis les boutons de toujours ──
             let panel = Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(12.0), padding: UiRect::all(Val::Px(10.0)), ..default() };
@@ -440,33 +669,42 @@ fn tall_garage(commands: &mut Commands, f: &HudFonts, garage: &Garage, edit: &Ga
                     }),
                     1 => {
                         grid(c, &mut |g| {
-                            let mut line = |k: usize, name: &str, color: u8| {
-                                button(g, GarageAction::Target(k as u8), 220.0, 50.0, edit.target == k, JustifyContent::SpaceBetween, |b| {
-                                    label(b, f, name, 15.0, Color::WHITE);
-                                    swatch(b, garage_color(color).map(|c| c.1), 30.0, 26.0);
-                                });
-                            };
-                            line(0, "Toute la voiture", look.body);
-                            for (k, (kind, name)) in PAINTED_PARTS.iter().enumerate() {
-                                if car_def(edit.model).is_voxel() || !matches!(kind, PartKind::Capot | PartKind::PorteGauche | PartKind::PorteDroite) {
-                                    line(k + 1, name, look.parts[k]);
-                                }
+                            tool_buttons(g, f, edit, pics, 54.0);
+                            button(g, GarageAction::Color(0), 130.0, 54.0, edit.tint == 0, mid, |b| label(b, f, "Sans peinture", 15.0, Color::WHITE));
+                            button(g, GarageAction::Picker, 130.0, 54.0, edit.picker, mid, |b| rainbow(b, pics, 108.0, 32.0));
+                            for n in 1..=COLOR_COUNT as Tint {
+                                button(g, GarageAction::Color(n), 82.0, 48.0, edit.tint == n, mid, |b| swatch(b, garage_color(n).map(|c| c.1), 60.0, 32.0));
                             }
-                            line(TYRE_TARGET, "Pneus", look.tyre);
-                            button(g, GarageAction::Glass, 220.0, 50.0, false, mid, |b| label(b, f, if look.solid_glass { "Vitres pleines" } else { "Vitres teintées" }, 16.0, Color::WHITE));
-                            if car_def(edit.model).ladder.is_some() {
-                                button(g, GarageAction::Ladder, 220.0, 50.0, edit.ladder, mid, |b| label(b, f, ladder_name(edit), 16.0, Color::WHITE));
+                            for (n, tint) in garage.inks.iter().enumerate() {
+                                let chosen = edit.keeping || *tint != 0 && edit.tint == *tint;
+                                button(g, GarageAction::Kept(n as u8), 82.0, 48.0, chosen, mid, |b| swatch(b, garage_color(*tint).map(|c| c.1), 60.0, 32.0));
                             }
+                            button(g, GarageAction::Keep, 82.0, 48.0, edit.keeping, mid, |b| label(b, f, "Garder", 16.0, Color::WHITE));
                         });
-                        let now = *look.clone().target(edit.target);
+                        if edit.picker {
+                            c.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), ..default() }).with_children(|c| spawn_picker(c, pics, edit.hsv, WIDE, 200.0));
+                        }
                         grid(c, &mut |g| {
-                            let origin = origin_name(edit.target);
-                            button(g, GarageAction::Color(0), WIDE, 50.0, now == 0, mid, |b| label(b, f, origin, 18.0, Color::WHITE));
-                            for n in 1..=COLOR_COUNT as u8 {
-                                button(g, GarageAction::Color(n), 82.0, 58.0, now == n, mid, |b| swatch(b, garage_color(n).map(|c| c.1), 60.0, 40.0));
+                            if edit.picker {
+                                return;
+                            }
+                            for k in targets(edit.model) {
+                                button(g, GarageAction::Target(k as u8), 220.0, 42.0, false, JustifyContent::SpaceBetween, |b| {
+                                    label(b, f, target_name(k), 15.0, Color::WHITE);
+                                    swatch(b, garage_color(look.target(k)).map(|c| c.1), 30.0, 22.0);
+                                });
+                            }
+                            button(g, GarageAction::Glass, 220.0, 42.0, false, mid, |b| label(b, f, if look.solid_glass { "Vitres pleines" } else { "Vitres teintées" }, 16.0, Color::WHITE));
+                            if car_def(edit.model).ladder.is_some() {
+                                button(g, GarageAction::Ladder, 220.0, 42.0, edit.ladder, mid, |b| label(b, f, ladder_name(edit), 16.0, Color::WHITE));
                             }
                         });
                     }
+                    3 => grid(c, &mut |g| {
+                        for n in garage.owned_rims() {
+                            rim_card(g, f, pics, n, rim_of(edit.model, Some(look)) == n, (106.0, 124.0));
+                        }
+                    }),
                     _ => grid(c, &mut |g| {
                         for (n, name) in std::iter::once("Sans chapeau").chain(HATS).enumerate() {
                             let on = look.hat as usize == n;
@@ -476,8 +714,8 @@ fn tall_garage(commands: &mut Commands, f: &HudFonts, garage: &Garage, edit: &Ga
                 }
                 // (sous la page : ils ne bougent pas quand elle change de hauteur)
                 row(c, |r| {
-                    for (k, name) in ["Voitures", "Couleurs", "Chapeaux"].iter().enumerate() {
-                        button(r, GarageAction::Page(k as u8), 145.0, 54.0, edit.page == k as u8, mid, |b| label(b, f, name, 19.0, if edit.page == k as u8 { GOLD } else { Color::WHITE }));
+                    for (k, name) in ["Voitures", "Couleurs", "Chapeaux", "Jantes"].iter().enumerate() {
+                        button(r, GarageAction::Page(k as u8), 107.0, 54.0, edit.page == k as u8, mid, |b| label(b, f, name, 17.0, if edit.page == k as u8 { GOLD } else { Color::WHITE }));
                     }
                 });
                 row(c, |r| {
@@ -489,17 +727,49 @@ fn tall_garage(commands: &mut Commands, f: &HudFonts, garage: &Garage, edit: &Ga
         });
 }
 
+/// Une jante à choisir : son image, puis son nom
+fn rim_card(p: &mut ChildBuilder, f: &HudFonts, pics: &PaintImages, n: u8, chosen: bool, (width, height): (f32, f32)) {
+    button(p, GarageAction::Rim(n), width, height, chosen, JustifyContent::Center, |b| {
+        b.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(4.0), ..default() }).with_children(|c| {
+            c.spawn((ImageNode::new(pics.rims[n as usize].clone()), Node { width: Val::Px(height - 32.0), height: Val::Px(height - 32.0), ..default() }));
+            label(c, f, RIMS[n as usize].name, 11.0, if chosen { GOLD } else { Color::WHITE });
+        });
+    });
+}
+
 fn ladder_name(edit: &GarageEdit) -> &'static str {
     if edit.ladder { "Ranger l'échelle" } else { "Sortir l'échelle" }
 }
 
-/// Sans couleur choisie, ce que devient ce qu'on peint
-fn origin_name(target: usize) -> &'static str {
-    match target {
-        0 => "D'origine",
-        TYRE_TARGET => "Sans liseré",
-        _ => "Comme la voiture",
-    }
+/// Annuler (ou rétablir) : pâle quand il n'y a rien à faire
+fn step_button(p: &mut ChildBuilder, edit: &GarageEdit, pics: &PaintImages, redo: bool, (width, height): (f32, f32)) {
+    let (action, image, any) = if redo { (GarageAction::Redo, &pics.redo, !edit.future.is_empty()) } else { (GarageAction::Undo, &pics.undo, !edit.past.is_empty()) };
+    button(p, action, width, height, false, JustifyContent::Center, |b| {
+        let faint = Color::WHITE.with_alpha(if any { 1.0 } else { 0.25 });
+        b.spawn((ImageNode::new(image.clone()).with_color(faint), Node { width: Val::Px(30.0), height: Val::Px(30.0), flex_shrink: 0.0, ..default() }));
+    });
+}
+
+/// Le pistolet, avec la couleur en main, et la pipette
+fn tool_buttons(p: &mut ChildBuilder, f: &HudFonts, edit: &GarageEdit, pics: &PaintImages, height: f32) {
+    let icon = |b: &mut ChildBuilder, image: &Handle<Image>| {
+        b.spawn((ImageNode::new(image.clone()), Node { width: Val::Px(36.0), height: Val::Px(36.0), flex_shrink: 0.0, ..default() }));
+    };
+    button(p, GarageAction::Tool(Tool::Gun), 88.0, height, edit.tool == Tool::Gun, JustifyContent::Center, |b| {
+        icon(b, &pics.gun);
+        match garage_color(edit.tint) {
+            Some((_, c)) => {
+                b.spawn((Node { width: Val::Px(26.0), height: Val::Px(26.0), border: UiRect::all(Val::Px(1.0)), ..default() }, BackgroundColor(c), BorderColor(Color::WHITE), BorderRadius::all(Val::Px(13.0)), TintShown));
+            }
+            None => label(b, f, "×", 24.0, Color::WHITE),
+        }
+    });
+    button(p, GarageAction::Tool(Tool::Dropper), 52.0, height, edit.tool == Tool::Dropper, JustifyContent::Center, |b| icon(b, &pics.dropper));
+}
+
+/// L'arc-en-ciel du bouton qui ouvre le nuancier
+fn rainbow(p: &mut ChildBuilder, pics: &PaintImages, width: f32, height: f32) {
+    p.spawn((ImageNode::new(pics.hue.clone()), Node { width: Val::Px(width), height: Val::Px(height), flex_shrink: 0.0, ..default() }, BorderRadius::all(Val::Px(5.0))));
 }
 
 fn row(p: &mut ChildBuilder, build: impl FnOnce(&mut ChildBuilder)) {
@@ -549,4 +819,31 @@ fn button(p: &mut ChildBuilder, action: GarageAction, width: f32, height: f32, c
         action,
     ))
     .with_children(build);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changes_are_undone_and_redone_in_order() {
+        let mut e = GarageEdit { known: (1, CarLook::default()), ..default() };
+        assert!(!e.note_change() && !e.step_back(false) && !e.step_back(true));
+        e.look.paint_target(0, 3);
+        assert!(e.note_change());
+        e.look.hat = 2;
+        assert!(e.note_change() && !e.note_change());
+        e.model = 4;
+        assert!(e.note_change());
+        assert!(e.step_back(false) && e.model == 1 && e.look.hat == 2);
+        assert!(e.step_back(false) && e.look.hat == 0 && e.look.body == 3);
+        assert!(e.step_back(true) && e.look.hat == 2);
+        // un nouveau changement : ce qui était annulé est oublié, le reste s'annule encore
+        e.look.rim = 1;
+        assert!(e.note_change() && !e.step_back(true));
+        assert!(e.step_back(false) && e.step_back(false) && e.step_back(false) && !e.step_back(false));
+        assert_eq!((e.model, e.look), (1, CarLook::default()));
+        // (rien de neuf : revenir en arrière n'est pas un changement)
+        assert!(!e.note_change() && e.future.len() == 3);
+    }
 }

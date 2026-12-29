@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ébauches de cinq véhicules, deux propositions chacun : le dessin en voxels
+"""Ébauches de véhicules, deux propositions chacun : le dessin en voxels
 seulement (pas encore dans le jeu). Les images sont faites par Blender :
 
   blender -b -P outils/ebauches_vehicules.py -- <dossier des images> [noms...]
@@ -19,6 +19,8 @@ C = {
     "cuir": (0.20, 0.07, 0.03), "inox": (0.45, 0.47, 0.49), "inox2": (0.50, 0.52, 0.54), "tuyau": (0.80, 0.70, 0.45),
     # (ce qui brille)
     "poste": (0.95, 0.60, 0.03), "poste2": (0.91, 0.565, 0.027), "poste3": (0.74, 0.43, 0.02), "disque": (1.0, 0.86, 0.10), "verre": (0.60, 0.66, 0.72), "bande": (0.075, 0.078, 0.085), "plastique": (0.035, 0.037, 0.042),
+    "gb1": (0.185, 0.225, 0.285), "gb2": (0.170, 0.208, 0.265), "gb3": (0.095, 0.118, 0.155), "ag1": (0.50, 0.515, 0.53), "ag2": (0.47, 0.485, 0.50), "ag3": (0.26, 0.27, 0.285),
+    "argent": (0.74, 0.76, 0.78),
     "G_bleu": (0.02, 0.18, 1.0), "G_phare": (1.0, 0.93, 0.75), "G_feu": (1.0, 0.03, 0.03), "G_cli": (1.0, 0.35, 0.0), "G_cyan": (0.10, 0.75, 1.0),
 }
 
@@ -28,6 +30,7 @@ class D:
         """roues : (place du centre en cases, diamètre en cases, couleur du moyeu[, largeur en cases])"""
         s.texte = None  # (tranche de départ, hauteur du bas en cases, mot) : petites lettres sur les flancs
         s.mobiles, s.recul = [], 1.0  # pièces qui bougent : (cases, axe (hauteur, tranche), angle, glissement) ; recul de la caméra
+        s.fins = []  # petites plaques plus fines qu'un voxel : (x0, x1, y0, y1, z0, z1) en cases, couleur
         s.c, s.r, s.roues = {}, random.Random(4), [r if len(r) == 4 else (*r, 2) for r in roues]
 
     def b(s, i, j, k, col):
@@ -39,6 +42,10 @@ class D:
                     for x in (a, -1 - a):
                         if col is None: s.c.pop((x, b, e), None)
                         else: s.c[x, b, e] = s.r.choice(col) if isinstance(col, tuple) else col
+
+    def fin(s, x0, x1, y0, y1, z0, z1, col, seul=False):
+        s.fins.append((x0, x1, y0, y1, z0, z1, col))
+        if not seul: s.fins.append((-x1, -x0, y0, y1, z0, z1, col))
 
     def corps(s, profil, large, col, bas=1):
         """profil : {tranche k: hauteur du dessus}, tenu jusqu'à la suivante"""
@@ -168,53 +175,19 @@ def pompier_d():
     d = pompier_c(42, 9); d.recul = 1.5; return d
 
 
-# ───────────────────────────── Ambulances ─────────────────────────────
-
-def croix(d, k0, j0, col, i=5):
-    """une croix de 5 cases sur le flanc"""
-    d.b(i, (j0 + 1, j0 + 3), (k0 + 2, k0 + 2), col); d.b(i, j0 + 2, (k0 + 1, k0 + 3), col)
-    d.b(i, j0, k0 + 2, col); d.b(i, j0 + 4, k0 + 2, col); d.b(i, j0 + 2, k0, col); d.b(i, j0 + 2, k0 + 4, col)
-
-
-def ambulance_a():
-    """Fourgon à cellule : la caisse arrière est plus haute et plus large"""
-    d = D((-9, 5, "alu"), (8, 5, "alu"))
-    d.corps({-15: 4, -14: 5, -12: 6, -11: 8, -10: 9, -9: 10, -4: 0}, 4, "blanc"); d.b(5, (1, 5), (-14, -5), "blanc"); d.b((4, 5), 6, (-8, -5), "blanc")
-    d.peint(lambda i, j, k: i <= 3 and -11 <= k <= -9 and 7 <= j <= 9, "vitre"); d.peint(lambda i, j, k: i <= 3 and k == -12 and j == 6, "vitre")
-    d.peint(lambda i, j, k: i == 4 and -9 <= k <= -6 and 6 <= j <= 8, "vitre")
-    d.corps({-4: 11, 16: 0}, 5, "blanc")
-    # bande orange et damier bleu
-    d.peint(lambda i, j, k: i == 5 and j == 3, "orange"); d.peint(lambda i, j, k: i == 5 and j in (4, 5) and k >= -4 and (j + k // 2) % 2 == 0, "bleu")
-    d.peint(lambda i, j, k: i == 5 and j in (4, 5) and k >= -4 and (j + k // 2) % 2 == 1, "fluo")
-    d.peint(lambda i, j, k: i == 5 and k <= -5 and j == 4, "bleu")
-    croix(d, 6, 6, "bleu"); d.b(5, (8, 9), (-2, 3), "vitre")
-    d.b((0, 5), (1, 2), -15, "gris"); d.b((0, 2), 3, -15, "noir"); d.b((3, 4), (3, 4), -15, "G_phare")
-    d.peint(lambda i, j, k: k == 15 and i in (1, 2, 3) and 7 <= j <= 9, "vitre"); d.peint(lambda i, j, k: k == 15 and 2 <= j <= 5, "orange")
-    d.peint(lambda i, j, k: k == 15 and 2 <= j <= 5 and (i + j) % 4 < 2, "fluo"); d.b(5, (4, 5), 15, "G_feu"); d.b(0, (2, 10), 15, "alu")
-    d.passages()
-    d.b((2, 5), 12, (-4, -3), "G_bleu"); d.b((0, 1), 12, (-4, -3), "blanc"); d.b((4, 5), 12, (14, 15), "G_bleu"); d.b((0, 2), 11, (-6, -5), "blanc")
-    return d
-
-
-def ambulance_b():
-    """Grand break des années 60 : long, bas, ailerons et chromes"""
-    d = D((-10, 5, "chrome"), (9, 5, "chrome"))
-    d.corps({-15: 4, -14: 5, -6: 5, 14: 5, 16: 0}, 5, "blanc")
-    d.b((0, 4), 5, (-14, -7), "blanc"); d.b((0, 0), 6, (-13, -8), "blanc")
-    # pavillon tout en vitres
-    d.b((0, 3), 6, -6, "vitre"); d.b((0, 4), (6, 7), -5, "vitre"); d.b((0, 4), (6, 8), (-4, 13), "blanc"); d.b((0, 4), 9, (-4, 13), "blanc"); d.b((0, 3), 10, (-2, 12), "blanc")
-    d.b((0, 3), (7, 8), -4, "vitre")
-    for k0, k1 in ((-4, -1), (1, 5), (7, 12)): d.b(4, (6, 8), (k0, k1), "vitre")
-    d.b(4, (7, 8), (7, 12), "vitre2")
-    # bande rouge-orangé, chromes, ailerons
-    d.b(5, 4, (-14, 15), "orange"); d.b(5, 3, (-14, 15), "chrome"); d.b(5, 6, (7, 15), "blanc"); d.b(5, 7, (11, 15), "blanc")
-    d.b(5, 7, 15, "G_feu"); d.b(5, (5, 6), 15, "G_feu")
-    d.b((0, 5), (1, 2), -15, "chrome"); d.b((0, 2), 3, -15, "gris"); d.b((3, 4), (3, 4), -15, "G_phare"); d.b((0, 2), 4, -15, "chrome")
-    d.b((0, 5), (1, 2), 15, "chrome"); d.b((0, 3), (6, 8), 13, "vitre"); d.b((0, 3), (3, 5), 15, "blanc")
-    d.b(0, 5, (-12, -10), "bleu"); d.b(1, 5, -11, "bleu")
-    d.passages()
-    # gyrophare unique, sirène chromée
-    d.b((0, 0), 11, (-1, 0), "G_bleu"); d.b(2, 11, -1, "chrome"); d.b((2, 3), 11, 11, "G_bleu"); d.b((0, 1), 11, 4, "chrome")
+def pompier_e():
+    """La C raccourcie de trois cases (4,2 m, comme la police) : une au capot, deux aux coffres"""
+    d, otees = pompier_c(), (-6, 1, 2)
+    def ou(k): return k + 1 if k < -6 else k - 2 if k > 2 else k
+    def court(c): return {(i, j, ou(k)): v for (i, j, k), v in c.items() if k not in otees}
+    d.c = court(d.c); d.roues = [(-8, *d.roues[0][1:]), (7, *d.roues[1][1:])]
+    d.mobiles = [(court(c), (y, z - 2), a, g) for c, (y, z), a, g in d.mobiles]
+    # dévidoir refait, un peu plus petit
+    d.b((0, 2), (6, 10), (1, 5), None)
+    for k in range(1, 6):
+        for j in range(6, 11):
+            r = math.hypot(k + .5 - 3.5, j + .5 - 8.5)
+            if r < 2.6: d.b((0, 1), j, k, "tuyau" if r > 1.2 else "gris"); d.b(2, j, k, "chrome" if r < 0.8 else "rouge" if r > 1.6 else "rouge2")
     return d
 
 
@@ -326,46 +299,68 @@ def poste_b():
     return d
 
 
-# ───────────────────────────── Le coupé en inox ─────────────────────────────
+# ───────────────────────────── La BMW 320 Cd de l'auteur (2003) ─────────────────────────────
 
-def coin(I=("inox",) * 7 + ("inox2",)):
-    """le coin en inox des années 80 : capot plat, vitres en trapèze, lames noires"""
-    d = D((-9, 5, "alu"), (8, 5, "alu"))
-    d.corps({-15: 3, -13: 4, -5: 5, 9: 5, 15: 0}, 5, I)
-    d.b((4, 5), 5, (-12, -6), I)
-    d.b((0, 5), 1, (-14, 14), "noir"); d.b(5, 3, (-14, 14), "noir")
-    # habitacle : montants en inox, portes papillon
-    for j, w, k0, k1 in ((6, 4, -4, 8), (7, 4, -2, 6), (8, 3, 0, 4)):
-        d.b((0, w), j, (k0, k1), I)
-        if j < 8: d.b((0, w - 1), j, (k0, k0 + 1), "vitre")
-    d.b((0, 3), 6, (-4, -3), "vitre"); d.b(4, 6, (-2, 3), "vitre"); d.b(4, 7, (0, 3), "vitre"); d.b(4, 6, 5, "vitre")
-    d.b(0, 8, (0, 4), "noir")
-    # lames noires sur le moteur
-    for k in range(5, 13):
-        if k % 2: d.b((0, 3), 7 if k < 7 else 6 if k < 10 else 5, k, "noir")
-    d.b((0, 5), (2, 3), -15, "gris"); d.b((3, 5), 3, -15, "G_phare"); d.b((0, 1), 3, -15, "noir"); d.b(5, 2, -14, "G_cli")
-    d.b((0, 5), 5, 14, "inox"); d.b((0, 5), (2, 4), 14, "noir"); d.b((2, 3), (3, 4), 14, "G_feu"); d.b(4, (3, 4), 14, "G_cli"); d.b(5, (3, 4), 14, "G_feu"); d.b((0, 1), 3, 14, "blanc")
+def bmw(t, sport):
+    """Coupé trois volumes ; t : teinte de la peinture ; sport : pare-chocs et jantes de la photo grise"""
+    T, L = (t + "1",) * 4 + (t + "2",), t + "3"  # L : la même, dans l'ombre (joints, baguettes)
+    d = D((-9, 5, "etoile" if sport else "sept"), (8, 5, "etoile" if sport else "sept"))
+    f = d.fin
+    # trois volumes : capot long, ceinture droite, malle haute ; nez et coins arrondis
+    d.corps({-14: 4, -13: 5, 15: 0}, 5, T); d.b((0, 4), 6, (9, 14), T); d.b(5, (1, 6), (-14, -14), None); d.b(5, (1, 6), 14, None); d.b(5, 5, (-13, -12), None)
+    # habitacle : tout en vitres, puis montants et toit
+    for j, k0, k1 in ((6, -6, 9), (7, -5, 7), (8, -3, 6)): d.b((0, 4), j, (k0, k1), "vitre")
+    d.b((0, 4), 9, (-1, 4), T); d.b((0, 3), 9, (-2, 5), T)
+    d.b(4, 6, (-6, -5), T); d.b(4, 7, (-5, -4), T); d.b(4, 8, (-3, -2), T)
+    d.b(4, 8, (5, 6), T); d.b(4, 7, (6, 7), T); d.b(4, 6, (7, 9), T)
+    f(5, 5.04, 6, 9, 1.75, 2.1, "noir"); f(5, 5.05, 5.98, 6.12, -4.4, 7, "noir")
+    # flancs : baguette, joints de porte, poignée, répétiteur, rétroviseur
+    f(6, 6.06, 3.0, 3.3, -5.9, 5.0, L)
+    for z in (-4.6, 2.5): f(6, 6.02, 1.7, 6, z, z + 0.1, "noir")
+    f(6, 6.02, 1.7, 1.8, -4.6, 2.6, "noir"); f(6, 6.14, 4.85, 5.1, 0.9, 2.1, L); f(6, 6.05, 4.3, 4.55, -6.0, -5.4, "G_cli")
+    f(5.0, 5.95, 6.05, 6.85, -4.3, -3.6, t + "1"); f(5.1, 5.85, 6.15, 6.75, -3.6, -3.55, "vitre2")
+    # face avant : double haricot, doubles phares ronds sous verre, plaque
+    cadre = "noir" if sport else "argent"
+    f(0.12, 1.55, 3.35, 4.75, -14.12, -14, cadre); f(0.27, 1.40, 3.5, 4.6, -14.15, -14, "noir")
+    if not sport:
+        for x in (0.5, 0.8, 1.1): f(x, x + 0.07, 3.5, 4.6, -14.18, -14, "argent")
+    f(2.0, 5.0, 3.85, 4.85, -14.06, -14, "plastique"); d.b(5, 4, -13, "verre")
+    for x in (2.55, 3.85):
+        f(x - 0.42, x + 0.42, 3.93, 4.77, -14.12, -14, "verre"); f(x - 0.27, x + 0.27, 4.08, 4.62, -14.16, -14, "G_phare")
+    f(4.45, 5.0, 4.4, 4.85, -14.14, -14, "G_cli"); f(6, 6.05, 4.4, 4.85, -13, -12.3, "G_cli")
+    f(0, 5.0, 2.95, 3.03, -14.03, -14, "noir")
+    if sport:
+        f(0, 2.9, 1.05, 1.85, -14.05, -14, "noir"); f(3.4, 4.7, 1.25, 2.1, -14.05, -14, "noir"); f(3.8, 4.3, 1.4, 1.9, -14.1, -14, "verre")
+        f(3.2, 5.0, 0.8, 1.0, -14.35, -13, t + "1"); f(5.9, 6.15, 0.75, 1.25, -5.8, 4.9, t + "1")
+    else:
+        f(0, 2.6, 1.2, 1.75, -14.05, -14, "noir"); f(3.5, 4.4, 1.3, 1.95, -14.05, -14, "noir"); f(3.7, 4.2, 1.4, 1.85, -14.1, -14, "verre")
+        f(0, 5.0, 2.45, 2.7, -14.1, -14, L)
+    f(0, 1.6, 2.0, 2.65, -14.16, -14, "blanc"); f(1.35, 1.6, 2.0, 2.65, -14.18, -14, "bleu", True)
+    # capot : deux nervures ; joints de la malle et du capot
+    f(2.6, 2.75, 6, 6.05, -13, -6.2, L); f(0, 4.9, 5.98, 6.03, -13.05, -12.95, "noir")
+    # arrière : feux qui tournent sur l'aile, bande claire, plaque, réflecteurs, sortie double à gauche
+    d.b((3, 4), (4, 5), 14, "G_feu"); d.b(5, (4, 5), 13, "G_feu")
+    f(3.6, 5.0, 4.95, 5.4, 15, 15.07, "verre"); f(6, 6.06, 4.95, 5.4, 13, 14, "verre"); f(3.0, 3.6, 4.1, 4.6, 15, 15.07, "blanc")
+    f(0, 2.95, 4.2, 5.2, 15, 15.02, L); f(0, 1.75, 4.3, 5.05, 15, 15.1, "blanc"); f(-1.75, -1.5, 4.3, 5.05, 15, 15.12, "bleu", True)
+    f(0, 5.0, 3.85, 3.93, 15, 15.03, "noir"); f(0, 5.0, 3.0, 3.25, 15, 15.12, L); f(3.3, 4.5, 1.9, 2.15, 15, 15.06, "G_feu")
+    f(0, 4.6, 7.0, 7.35 if sport else 7.12, 14.3, 15.05, t + "1")
+    for x in (-3.9, -3.1): f(x, x + 0.6, 0.75, 1.3, 13.5, 15.25, "chrome", True); f(x + .12, x + .48, 0.87, 1.18, 15.2, 15.28, "noir", True)
+    if sport: f(0, 3.0, 1.0, 1.5, 15, 15.05, "noir")
+    d.passages()
     return d
 
 
-def coupe_a():
-    d = coin(); d.passages(); return d
+def bmw_a():
+    """Gris-bleu, comme sur la photo de dos : baguettes, calandre chromée, jantes à sept branches"""
+    return bmw("gb", False)
 
 
-def coupe_b():
-    """La version bricolée pour voyager : câbles, bobines, réacteurs, néons"""
-    d = coin(); d.passages()
-    # deux gros réacteurs au-dessus du pare-chocs arrière
-    d.b((2, 4), (6, 8), (10, 14), "gris"); d.b((2, 4), (6, 8), 15, "alu"); d.b(3, 7, 15, "G_cyan"); d.b((2, 4), 9, (11, 13), "alu"); d.b(3, 9, 12, "noir")
-    d.b((0, 1), (6, 7), (9, 14), "alu2"); d.b(0, 8, (9, 12), "blanc"); d.b(0, 9, (9, 11), "blanc"); d.b(0, 10, 10, "G_cli")
-    # anneaux lumineux et câbles tout autour
-    d.b(5, 5, (-4, 9), "G_cyan"); d.b(5, 4, (-3, 8), "noir"); d.b(5, 6, (7, 9), "gris"); d.b((1, 4), 5, -5, "G_cyan"); d.b(3, 5, (-13, -6), "noir")
-    d.b((0, 4), 4, -14, "G_cyan"); d.b(3, 8, (0, 6), "gris"); d.b(4, 8, (2, 3), "G_cyan")
-    d.b((0, 0), (9, 11), 8, "alu"); d.b((0, 1), 11, 8, "chrome")
-    return d
+def bmw_b():
+    """Gris argent, comme sur la photo de face : pare-chocs sport, calandre noire, jantes à branches doubles"""
+    return bmw("ag", True)
 
 
-TOUT = {n: f for n, f in globals().items() if n[-2:] in ("_a", "_b", "_c", "_d") and callable(f)}
+TOUT = {n: f for n, f in globals().items() if n[-2:] in ("_a", "_b", "_c", "_d", "_e") and callable(f)}
 FACES = [((1, 0, 0), ((1, 0, 0), (1, 1, 0), (1, 1, 1), (1, 0, 1))), ((-1, 0, 0), ((0, 0, 1), (0, 1, 1), (0, 1, 0), (0, 0, 0))),
          ((0, 1, 0), ((0, 1, 0), (0, 1, 1), (1, 1, 1), (1, 1, 0))), ((0, -1, 0), ((0, 0, 1), (0, 0, 0), (1, 0, 0), (1, 0, 1))),
          ((0, 0, 1), ((1, 0, 1), (1, 1, 1), (0, 1, 1), (0, 0, 1))), ((0, 0, -1), ((0, 0, 0), (0, 1, 0), (1, 1, 0), (1, 0, 0)))]
@@ -387,6 +382,77 @@ def lettres(texte, c=0.041):
     return f
 
 
+def matieres():
+    """matières de Blender, faites à la demande"""
+    import bpy
+    mats = {}
+
+    def mat(c):
+        if c not in mats:
+            m = mats[c] = bpy.data.materials.new(c); m.use_nodes = True
+            b = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"); b.inputs["Base Color"].default_value = (*C[c], 1)
+            metal = c in ("chrome", "inox", "inox2") or c[:2] in ("gb", "ag")
+            b.inputs["Roughness"].default_value = 0.25 if "vitre" in c or c in ("chrome", "alu", "inox", "inox2") else 0.38 if metal else 0.5
+            b.inputs["Metallic"].default_value = 0.55 if c in ("chrome", "inox", "inox2") else 0.25 if metal else 0.0
+            if c[:2] == "G_": b.inputs["Emission Color"].default_value = (*C[c], 1); b.inputs["Emission Strength"].default_value = 0.8 if c == "G_phare" else 1.2
+        return mats[c]
+    return mat
+
+
+def objet(nom, faces, mat):
+    """faces : (points, couleur)"""
+    import bpy
+    me = bpy.data.meshes.new(nom); cols = sorted({c for _, c in faces}); pts = [p for f, _ in faces for p in f]
+    me.from_pydata(pts, [], [tuple(range(4 * n, 4 * n + 4)) for n in range(len(faces))])
+    for c in cols: me.materials.append(mat(c))
+    for p, (_, c) in zip(me.polygons, faces): p.material_index = cols.index(c)
+    o = bpy.data.objects.new(nom, me); bpy.context.scene.collection.objects.link(o); return o
+
+
+def pose(d, nom, mat):
+    """le véhicule entier (Blender : avant vers +y, haut vers +z) ; rend ses objets"""
+    import bpy
+    objs = []
+    faces = [([((i + a) * V, -(k + e) * V, (j + b) * V) for a, b, e in q], c) for (i, j, k), c in d.c.items() for n, q in FACES if (i + n[0], j + n[1], k + n[2]) not in d.c]
+    for cases, (y0, z0), angle, glisse in d.mobiles:
+        assert not set(cases) & set(d.c), nom + " : une pièce mobile traverse la caisse"
+        assert angle or (min(k for _, _, k in cases) >= -15 and max(j for _, j, _ in cases) < 13), nom
+        s, co_ = math.sin(math.radians(angle)), math.cos(math.radians(angle))
+        for (i, j, k), c in cases.items():
+            for n, q in FACES:
+                if (i + n[0], j + n[1], k + n[2]) in cases: continue
+                pts = []
+                for a, b, e in q:
+                    y, z = j + b - y0, k + e - glisse - z0
+                    pts.append(((i + a) * V, -(z0 + z * co_ + y * s) * V, (y0 + y * co_ - z * s) * V))
+                faces.append((pts, c))
+    for x0, x1, y0, y1, z0, z1, c in d.fins:
+        faces += [([((x1 if a else x0) * V, -(z1 if e else z0) * V, (y1 if b else y0) * V) for a, b, e in q], c) for _, q in FACES]
+    if d.texte: faces += lettres(d.texte)
+    objs.append(objet(nom, faces, mat))
+    for z, n, moyeu, large in d.roues:
+        r = n * V / 2
+        for s in (-1, 1):
+            def rond(rr, e, x, c, nb):
+                bpy.ops.mesh.primitive_cylinder_add(vertices=nb, radius=rr, depth=e, location=(s * x, -z * V, r), rotation=(0, math.pi / 2, 0))
+                o = bpy.context.object; o.data.materials.append(mat(c)); objs.append(o)
+            rond(r, large * V, 0.9 - large * V / 2 - 0.005, "noir", 22)
+            if moyeu not in ("sept", "etoile"):
+                rond(r * 0.56, large * V + 0.02, 0.9 - large * V / 2 - 0.005, moyeu, 8); continue
+            # jante à branches : cercle, fond sombre, branches, moyeu
+            rond(r * 0.76, 0.02, 0.898, "alu", 24); rond(r * 0.67, 0.02, 0.902, "plastique", 24); rond(r * 0.20, 0.02, 0.912, "alu", 12)
+            nb, large_b, ecart = (7, 0.062, 0.0) if moyeu == "sept" else (5, 0.030, 0.034)
+            for m in range(nb):
+                for cote in ((0,) if not ecart else (-1, 1)):
+                    a = math.tau * m / nb + 0.3
+                    q = []
+                    for u, v in ((0.0, -1), (r * 0.70, -1), (r * 0.70, 1), (0.0, 1)):
+                        w = v * large_b / 2 + cote * ecart * (0.7 + u / r)
+                        q.append((s * 0.916, -z * V + u * math.cos(a) - w * math.sin(a), r + u * math.sin(a) + w * math.cos(a)))
+                    objs.append(objet("branche", [(q, "alu"), (q[::-1], "alu")], mat))
+    return objs
+
+
 def images(dossier, noms):
     import bpy
     from mathutils import Vector
@@ -394,25 +460,7 @@ def images(dossier, noms):
     sc = bpy.context.scene
     try: sc.render.engine = "BLENDER_EEVEE"
     except TypeError: sc.render.engine = "BLENDER_EEVEE_NEXT"
-    mats = {}
-
-    def mat(c):
-        if c not in mats:
-            m = mats[c] = bpy.data.materials.new(c); m.use_nodes = True
-            b = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"); b.inputs["Base Color"].default_value = (*C[c], 1)
-            b.inputs["Roughness"].default_value = 0.25 if "vitre" in c or c in ("chrome", "alu", "inox", "inox2") else 0.5
-            b.inputs["Metallic"].default_value = 0.55 if c in ("chrome", "inox", "inox2") else 0.0
-            if c[:2] == "G_": b.inputs["Emission Color"].default_value = (*C[c], 1); b.inputs["Emission Strength"].default_value = 0.8 if c == "G_phare" else 1.2
-        return mats[c]
-
-    def objet(nom, faces):
-        """faces : (points, couleur)"""
-        me = bpy.data.meshes.new(nom); cols = sorted({c for _, c in faces}); pts = [p for f, _ in faces for p in f]
-        me.from_pydata(pts, [], [tuple(range(4 * n, 4 * n + 4)) for n in range(len(faces))])
-        for c in cols: me.materials.append(mat(c))
-        for p, (_, c) in zip(me.polygons, faces): p.material_index = cols.index(c)
-        o = bpy.data.objects.new(nom, me); sc.collection.objects.link(o); return o
-
+    mat = matieres()
     m = bpy.data.materials.new("sol"); m.use_nodes = True
     next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED").inputs["Base Color"].default_value = (0.36, 0.39, 0.42, 1)
     bpy.ops.mesh.primitive_plane_add(size=400); bpy.context.object.data.materials.append(m)
@@ -423,35 +471,15 @@ def images(dossier, noms):
     cam = bpy.data.cameras.new("c"); co = bpy.data.objects.new("c", cam); sc.collection.objects.link(co); sc.camera = co; cam.lens = 62
     sc.render.resolution_x, sc.render.resolution_y = 720, 500
     for nom in noms:
-        d = TOUT[nom](); objs = []
+        d = TOUT[nom]()
         ks = [p[2] for p in d.c]; js = [p[1] for p in d.c]; xs = [p[0] for p in d.c]
         print(f"GABARIT {nom} : {max(xs) - min(xs) + 1} x {max(ks) - min(ks) + 1} x {max(js) + 1} cases, {len(d.c)} voxels")
         assert max(xs) - min(xs) < 12 and max(ks) - min(ks) < 31 and max(js) < 13, nom
-        # (Blender : avant vers +y, haut vers +z)
-        faces = [([((i + a) * V, -(k + e) * V, (j + b) * V) for a, b, e in q], c) for (i, j, k), c in d.c.items() for n, q in FACES if (i + n[0], j + n[1], k + n[2]) not in d.c]
-        for cases, (y0, z0), angle, glisse in d.mobiles:
-            assert not set(cases) & set(d.c), nom + " : une pièce mobile traverse la caisse"
-            assert angle or (min(k for _, _, k in cases) >= -15 and max(j for _, j, _ in cases) < 13), nom
-            s, co_ = math.sin(math.radians(angle)), math.cos(math.radians(angle))
-            for (i, j, k), c in cases.items():
-                for n, q in FACES:
-                    if (i + n[0], j + n[1], k + n[2]) in cases: continue
-                    pts = []
-                    for a, b, e in q:
-                        y, z = j + b - y0, k + e - glisse - z0
-                        pts.append(((i + a) * V, -(z0 + z * co_ + y * s) * V, (y0 + y * co_ - z * s) * V))
-                    faces.append((pts, c))
-        if d.texte: faces += lettres(d.texte)
-        objs.append(objet(nom, faces))
-        for z, n, moyeu, large in d.roues:
-            for s in (-1, 1):
-                r = n * V / 2
-                for (rr, e, x, c, nb) in ((r, large * V, 0.9 - large * V / 2 - 0.005, "noir", 22), (r * 0.56, large * V + 0.02, 0.9 - large * V / 2 - 0.005, moyeu, 8)):
-                    bpy.ops.mesh.primitive_cylinder_add(vertices=nb, radius=rr, depth=e, location=(s * x, -z * V, r), rotation=(0, math.pi / 2, 0))
-                    o = bpy.context.object; o.data.materials.append(mat(c)); objs.append(o)
-        for vue, a in (("av", -38), ("co", -66), ("ar", 142)):
+        objs = pose(d, nom, mat)
+        for vue, a in (("av", -38), ("co", -66), ("ar", 142), ("fa", -14), ("do", 164)):
             t = math.radians(a); cible = Vector((0, 0, 0.82 + (d.recul - 1) * 2.4))
-            co.location = cible + Vector((math.sin(t) * 9.2, math.cos(t) * 9.2, 3.6)) * d.recul; co.rotation_euler = (cible - co.location).to_track_quat("-Z", "Y").to_euler()
+            co.location = cible + Vector((math.sin(t) * 9.2, math.cos(t) * 9.2, 1.5 if vue in ("fa", "do") else 3.6)) * d.recul; co.rotation_euler = (cible - co.location).to_track_quat("-Z", "Y").to_euler()
+            cam.lens = 88 if vue in ("fa", "do") else 62
             so.rotation_euler = (math.radians(44), 0, math.radians(180 - a - 42))
             sc.render.filepath = f"{dossier}/{nom}_{vue}.png"; bpy.ops.render.render(write_still=True)
         for o in objs: bpy.data.objects.remove(o)

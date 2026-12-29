@@ -2,11 +2,10 @@
 """Voiture de police : dessine ses voxels et écrit ses fichiers.
 
   python outils/voiture_police.py        -> assets/models/police_*.glb,
-                                            assets/cars/police.json,
-                                            assets/icons/voiture_police.png
+                                            assets/cars/police.json
 Repère du jeu : x vers la droite, y en haut, avant vers -z ; une case = 0,15 m.
 """
-import json, math, os, random, struct, sys, zlib
+import json, math, os, random, sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -103,56 +102,6 @@ def dessine():
     return c
 
 
-def png(path, img):
-    h, w, _ = img.shape
-    raw = b"".join(b"\0" + img[y].tobytes() for y in range(h))
-    bloc = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
-    open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + bloc(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + bloc(b"IDAT", zlib.compress(raw, 9)) + bloc(b"IEND", b""))
-
-
-def icone(path, cells, size=256, sup=3, roue_z=ROUE_Z, moyeu="moyeu", colonnes=(4, 5), n=6):
-    """Même vue de trois quarts que les icônes des autres voitures"""
-    vox = {p: PAL[col] for p, (_, col) in cells.items()}
-    essieux = roue_z if isinstance(roue_z, tuple) else (-roue_z, roue_z)
-    for ii, dehors in [(c, i == max(colonnes)) for i in colonnes for c in (i, -1 - i)]:
-        for z in essieux:
-            for b in range(n):
-                for e in range(n):
-                    r = math.hypot(b - (n - 1) / 2, e - (n - 1) / 2)
-                    if r <= n / 2 + 0.1:
-                        vox[ii, b, round(z / V - n / 2) + e] = PAL[moyeu if r < n * 0.27 and dehors else "pneu"]
-    yaw, pitch = math.radians(38), math.radians(24)
-
-    def proj(p):
-        x, y, z = p
-        a, b = x * math.cos(yaw) - z * math.sin(yaw), x * math.sin(yaw) + z * math.cos(yaw)
-        return a, -(y * math.cos(pitch) + b * math.sin(pitch)), -y * math.sin(pitch) + b * math.cos(pitch)
-
-    ombre = {(0, 1, 0): 1.12, (-1, 0, 0): 0.88, (1, 0, 0): 0.88, (0, 0, -1): 0.74, (0, 0, 1): 0.74, (0, -1, 0): 0.5}
-    polys = []
-    for (i, j, k), rgb in vox.items():
-        for n, coins in FACES:
-            if (i + n[0], j + n[1], k + n[2]) in vox or proj(n)[2] > 0:
-                continue
-            pts = [proj(((i + a) * V, (j + b) * V, (k + d) * V)) for a, b, d in coins]
-            polys.append((sum(p[2] for p in pts), [(p[0], p[1]) for p in pts], [min(1.0, c * ombre[n]) for c in rgb]))
-    pts = np.array([q for _, p, _ in polys for q in p])
-    lo, hi = pts.min(0), pts.max(0)
-    n = size * sup
-    sc = n * 0.74 / (hi - lo)[0]
-    img = np.zeros((n, n, 4))
-    for _, p, rgb in sorted(polys, key=lambda t: -t[0]):
-        q = (np.array(p) - (lo + hi) / 2) * sc + n / 2
-        x0, y0 = np.floor(q.min(0)).astype(int); x1, y1 = np.ceil(q.max(0)).astype(int) + 1
-        X, Y = np.meshgrid(np.arange(x0, x1) + 0.5, np.arange(y0, y1) + 0.5)
-        d = [(q[(m + 1) % 4][0] - q[m][0]) * (Y - q[m][1]) - (q[(m + 1) % 4][1] - q[m][1]) * (X - q[m][0]) for m in range(4)]
-        dans = np.all([v >= -0.5 for v in d], 0) | np.all([v <= 0.5 for v in d], 0)
-        img[y0:y1, x0:x1][dans] = [*rgb, 1.0]
-    a = img.reshape(size, sup, size, sup, 4).mean((1, 3))
-    a[..., :3] /= np.maximum(a[..., 3:], 1e-6)
-    png(path, (np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8))
-
-
 def main():
     assets = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets")
     cells = dessine()
@@ -183,6 +132,7 @@ def main():
         "roof": {"half_width": 0.6, "top": 1.6, "front": -0.6, "rear": 1.05},
         "com_y": 0.6,
         "paint": [r3(float(x)) for x in outil.lin(PAL["noir"])],
+        "rim": "tole_noire",
         "rocket_style": 0,
         "hat": [0.0, 1.65, 0.15],
         "lights": {
@@ -197,7 +147,9 @@ def main():
     }
     with open(f"{assets}/cars/police.json", "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(voiture, indent=2, ensure_ascii=False) + "\n")
-    icone(f"{assets}/icons/voiture_police.png", cells)
+    # (coffre et tracés ; la miniature se photographie dans le jeu : CLAUDE.md)
+    import traces
+    traces.trace("police", assets)
 
 
 if __name__ == "__main__":

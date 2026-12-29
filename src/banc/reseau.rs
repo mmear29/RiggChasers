@@ -47,6 +47,10 @@ pub(super) fn network_match(
         if let Some(car) = std::env::var("BANC_VOITURE").ok().and_then(|v| cars().get(v.parse::<usize>().ok()?).cloned()) {
             lobby.my_car = car.id;
         }
+        // BANC_ALLURE="#ff8800,0,..." : couleurs de notre voiture (voir `look_from`)
+        if let Some(look) = std::env::var("BANC_ALLURE").ok().and_then(|t| super::look_from(&t)) {
+            lobby.my_look = look;
+        }
         if !host && lobby.content_ready() {
             lobby.my_ready = true;
         }

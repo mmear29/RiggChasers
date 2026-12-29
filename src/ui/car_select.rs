@@ -66,7 +66,7 @@ pub(crate) fn spawn_car_menu(commands: &mut Commands, asset_server: &AssetServer
                             } else {
                                 b.spawn((ImageNode::new(asset_server.load(def.icon.clone())), size));
                             }
-                            b.spawn((Text::new(def.name.clone()), TextFont { font: fonts.bold.clone(), font_size: 20.0, ..default() }, TextColor(Color::WHITE)));
+                            b.spawn((Text::new(def.name.clone()), TextFont { font: fonts.bold.clone(), font_size: 20.0, ..default() }, TextColor(Color::WHITE), TextLayout::new_with_justify(JustifyText::Center)));
                         });
                     }
                 });

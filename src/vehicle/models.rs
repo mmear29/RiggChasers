@@ -101,8 +101,9 @@ impl CarDims {
 pub(crate) struct CarModels {
     /// Roue de chaque voiture (index = numéro de modèle ; None : voiture simple)
     pub(crate) wheels: Vec<Option<Handle<Scene>>>,
-    /// Pièces détachables de chaque voiture voxel (dans l'ordre de `PartKind::ALL`)
-    pub(crate) parts: Vec<Option<[Handle<Scene>; 8]>>,
+    /// Pièces détachables de chaque voiture voxel (dans l'ordre de
+    /// `PartKind::ALL` ; rien pour celles qu'elle n'a pas)
+    pub(crate) parts: Vec<Option<[Option<Handle<Scene>>; 9]>>,
 }
 
 /// Modèle choisi au menu de départ (None tant que le joueur n'a pas choisi)

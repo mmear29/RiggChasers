@@ -2,9 +2,9 @@
 //! (Garage), et terre qui s'y colle en roulant puis s'en va sur le dur.
 //!
 //! Seulement pour l'œil : le pneu dessiné a le rayon et la largeur de la roue
-//! d'origine, dont la physique ne change pas. Les modèles `..._roue.glb`
-//! gardent leur jante ; leur gomme, unie, est remplacée dès que la roue
-//! apparaît (`fit_tyres`). Matière : assets/shaders/pneu.wgsl. Rien en réseau
+//! d'origine, dont la physique ne change pas. Les modèles `..._roue.glb` ne
+//! donnent plus que cette taille : gomme et jante sont remplacées dès que la
+//! roue apparaît (`fit_tyres`, jantes dans rims.rs). Le camion garde la sienne. Matière : assets/shaders/pneu.wgsl. Rien en réseau
 //! pour la terre : chacun la calcule d'après l'endroit où roule la voiture.
 
 use crate::*;
@@ -63,9 +63,31 @@ pub(crate) struct Tyre {
     shown: TyreParams,
 }
 
-/// Pneus déjà fabriqués, partagés entre les roues pareilles
+/// Pneus et jantes déjà fabriqués, partagés entre les roues pareilles
 #[derive(Resource, Default)]
-pub(crate) struct TyreMeshes(HashMap<(AssetId<Mesh>, TyreStyle), Handle<Mesh>>);
+pub(crate) struct TyreMeshes {
+    /// Camion : le pneu fait d'après son modèle
+    truck: HashMap<(AssetId<Mesh>, TyreStyle), Handle<Mesh>>,
+    tyres: HashMap<(TyreStyle, [u32; 3]), Handle<Mesh>>,
+    rims: HashMap<(u8, [u32; 2], bool), Handle<Mesh>>,
+    metal: Option<Handle<StandardMaterial>>,
+}
+
+impl TyreMeshes {
+    /// Le pneu et la jante `n` d'une roue (rayon `r`, demi-largeur `half`)
+    fn wheel(&mut self, meshes: &mut Assets<Mesh>, style: TyreStyle, (r, half): (f32, f32), n: u8, left: bool) -> (Handle<Mesh>, Handle<Mesh>) {
+        // (au dixième de millimètre : mêmes roues, même maillage)
+        let key = |v: f32| (v * 10_000.0).round() as u32;
+        let hole = r * RIMS[n as usize].size;
+        let tyre = self.tyres.entry((style, [r, half, hole].map(key))).or_insert_with(|| meshes.add(tyre_around(style, r, half, hole)));
+        let rim = self.rims.entry((n, [r, half].map(key), left)).or_insert_with(|| meshes.add(rim_mesh(n, r, half, left)));
+        (tyre.clone(), rim.clone())
+    }
+
+    fn metal(&mut self, materials: &mut Assets<StandardMaterial>) -> Handle<StandardMaterial> {
+        self.metal.get_or_insert_with(|| materials.add(rim_metal())).clone()
+    }
+}
 
 // ───────────────────────── Fabrication ─────────────────────────
 
@@ -126,9 +148,17 @@ impl TyreStyle {
     }
 }
 
+/// La place de la jante, au milieu du flanc
+enum Hub<'a> {
+    /// Un trou rond de ce rayon (jantes de rims.rs)
+    Round(f32),
+    /// Les cases où est la jante d'un modèle (camion)
+    Cells(&'a dyn Fn(f32, f32) -> bool),
+}
+
 /// Le pneu d'une roue couchée sur l'axe x : rayon `r`, demi-largeur `half`.
-/// `hub(y, z)` : là où est la jante, laissée libre.
-fn tyre_shape(style: TyreStyle, r: f32, half: f32, hub: &dyn Fn(f32, f32) -> bool) -> Shape {
+/// `hub` : là où est la jante, laissée libre.
+fn tyre_shape(style: TyreStyle, r: f32, half: f32, hub: Hub) -> Shape {
     let mut s = Shape::default();
     let (depth, per_turn, rows) = style.tread();
     let count = (r / 0.075).round().max(4.0) as i32;
@@ -136,10 +166,14 @@ fn tyre_shape(style: TyreStyle, r: f32, half: f32, hub: &dyn Fn(f32, f32) -> boo
     let under = r - depth;
     // ── Flancs, en voxels deux fois plus fins que ceux de la voiture ──
     let middle = |k: i32| (k as f32 + 0.5) * cell;
-    let mut rim = 0.0_f32;
+    let mut rim = if let Hub::Round(d) = hub { d } else { 0.0 };
+    let free = |y: i32, z: i32| match hub {
+        Hub::Round(d) => (middle(y).abs() + cell * 0.5).hypot(middle(z).abs() + cell * 0.5) <= d,
+        Hub::Cells(f) => f(middle(y), middle(z)),
+    };
     for y in -count..count {
         for z in -count..count {
-            if hub(middle(y), middle(z)) {
+            if free(y, z) && matches!(hub, Hub::Cells(_)) {
                 rim = rim.max(middle(y).hypot(middle(z)));
             }
         }
@@ -150,7 +184,7 @@ fn tyre_shape(style: TyreStyle, r: f32, half: f32, hub: &dyn Fn(f32, f32) -> boo
             let (cy, cz) = (middle(y), middle(z));
             let d = cy.hypot(cz);
             // (aucun coin ne dépasse de la roue)
-            if (cy.abs() + cell * 0.5).hypot(cz.abs() + cell * 0.5) > r || d > under || hub(cy, cz) {
+            if (cy.abs() + cell * 0.5).hypot(cz.abs() + cell * 0.5) > r || d > under || free(y, z) {
                 continue;
             }
             let stripe = (d - line).abs() < cell * 0.6;
@@ -162,6 +196,17 @@ fn tyre_shape(style: TyreStyle, r: f32, half: f32, hub: &dyn Fn(f32, f32) -> boo
             let (a, b) = ((cy - cell * 0.5, cz - cell * 0.5), (cy + cell * 0.5, cz + cell * 0.5));
             for x in [-half, half] {
                 let mut q = [Vec3::new(x, a.0, a.1), Vec3::new(x, b.0, a.1), Vec3::new(x, b.0, b.1), Vec3::new(x, a.0, b.1)];
+                if let Hub::Round(hole) = hub {
+                    // (carré coupé en partant du coin le plus près du milieu,
+                    // sinon une moitié se retourne au bord du trou)
+                    let near = (0..4).min_by(|&i, &j| q[i].length_squared().total_cmp(&q[j].length_squared())).unwrap_or(0);
+                    q.rotate_left(near);
+                    // (les coins tombés dans le trou reviennent sur son bord)
+                    for p in &mut q {
+                        let out = (hole / p.y.hypot(p.z).max(0.001)).max(1.0);
+                        (p.y, p.z) = (p.y * out, p.z * out);
+                    }
+                }
                 if x < 0.0 {
                     q.swap(1, 3);
                 }
@@ -172,13 +217,15 @@ fn tyre_shape(style: TyreStyle, r: f32, half: f32, hub: &dyn Fn(f32, f32) -> boo
     // ── Fond des sculptures, tout autour ──
     let at = |x: f32, a: f32, d: f32| Vec3::new(x, a.sin() * d, a.cos() * d);
     let sides = 28;
+    // (pneu bas : le raccord s'arrête à la jante)
+    let foot = (under - cell * 1.6).max(if let Hub::Round(d) = hub { d } else { 0.0 });
     for k in 0..sides {
         let (a, b) = (k as f32 / sides as f32 * TAU, (k + 1) as f32 / sides as f32 * TAU);
         s.face([at(-half, a, under), at(half, a, under), at(half, b, under), at(-half, b, under)], 0.55, [0.7; 4], false, 0.1 + 0.3 * dice(k, 5));
         // (raccord avec les voxels du flanc, en escalier)
         for x in [-half, half] {
             let x = x * 0.985;
-            let mut q = [at(x, a, under - cell * 1.6), at(x, a, under), at(x, b, under), at(x, b, under - cell * 1.6)];
+            let mut q = [at(x, a, foot), at(x, a, under), at(x, b, under), at(x, b, foot)];
             if x > 0.0 {
                 q.swap(1, 3);
             }
@@ -241,7 +288,7 @@ fn tyre_from(style: TyreStyle, rubber: &Mesh, rim: &Mesh) -> Mesh {
     let size = floats3(rubber, Mesh::ATTRIBUTE_POSITION).iter().fold(Vec3::ZERO, |m, p| m.max(Vec3::from(*p).abs()));
     let metal = side_faces(rim);
     let hub = |y: f32, z: f32| metal.iter().any(|t| covers(t, y, z));
-    let mut s = tyre_shape(style, size.y, size.x, &hub);
+    let mut s = tyre_shape(style, size.y, size.x, Hub::Cells(&hub));
     // (le fond d'un moyeu creux est en gomme : on le garde)
     for t in side_faces(rubber) {
         let m = (t[0] + t[1] + t[2]) / 3.0;
@@ -252,10 +299,9 @@ fn tyre_from(style: TyreStyle, rubber: &Mesh, rim: &Mesh) -> Mesh {
     s.mesh()
 }
 
-/// Roue toute simple (voiture d'origine) : pneu, et disque au milieu
-pub(crate) fn plain_tyre(r: f32, half: f32) -> Mesh {
-    let hub = |y: f32, z: f32| y.hypot(z) < r * 0.5;
-    tyre_shape(TyreStyle::Route, r, half, &hub).mesh()
+/// Le pneu autour d'une jante ronde de rayon `rim`
+pub(crate) fn tyre_around(style: TyreStyle, r: f32, half: f32, rim: f32) -> Mesh {
+    tyre_shape(style, r, half, Hub::Round(rim)).mesh()
 }
 
 // ───────────────────────── En jeu ─────────────────────────
@@ -271,13 +317,13 @@ pub(crate) fn fit_tyres(
     added: Query<Entity, (Added<Mesh3d>, With<MeshMaterial3d<StandardMaterial>>)>,
     shapes: Query<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
     (parents, children): (Query<&Parent>, Query<&Children>),
-    wheels: Query<(), With<WheelRot>>,
+    wheels: Query<&Transform, With<WheelRot>>,
     cars: Query<(&CarModel, Option<&CarLook>)>,
     mut made: ResMut<TyreMeshes>,
-    assets: (Option<ResMut<Assets<Mesh>>>, Option<Res<Assets<StandardMaterial>>>, Option<ResMut<Assets<TyreMaterial>>>),
+    assets: (Option<ResMut<Assets<Mesh>>>, Option<ResMut<Assets<StandardMaterial>>>, Option<ResMut<Assets<TyreMaterial>>>),
     mut waiting: Local<Vec<Entity>>,
 ) {
-    let (Some(mut meshes), Some(materials), Some(mut tyres)) = assets else { return };
+    let (Some(mut meshes), Some(mut materials), Some(mut tyres)) = assets else { return };
     let mut again = Vec::new();
     for e in std::mem::take(&mut *waiting).into_iter().chain(&added) {
         let Some(wheel) = parents.iter_ancestors(e).find(|a| wheels.contains(*a)) else { continue };
@@ -291,8 +337,28 @@ pub(crate) fn fit_tyres(
         }
         let car = parents.iter_ancestors(e).find_map(|a| cars.get(a).ok());
         let style = car.map_or(TyreStyle::Camion, |(m, _)| car_def(m.0).tyre);
+        if let Some((model, look)) = car {
+            // (seule la taille de la roue vient du modèle)
+            let Some(rubber) = meshes.get(&mesh.0) else {
+                again.push(e);
+                continue;
+            };
+            let half = floats3(rubber, Mesh::ATTRIBUTE_POSITION).iter().fold(0.0, |m: f32, p| m.max(p[0].abs()));
+            let left = wheels.get(wheel).is_ok_and(|t| t.translation.x < 0.0);
+            let (shape, rim) = made.wheel(&mut meshes, style, (car_def(model.0).wheels.radius, half), rim_of(model.0, look), left);
+            let metal = made.metal(&mut materials);
+            let all: Vec<Entity> = parents.get(e).ok().and_then(|p| children.get(p.get()).ok()).map_or(Vec::new(), |all| all.iter().copied().filter(|c| *c != e).collect());
+            let mut rims = all.into_iter().filter(|c| shapes.get(*c).is_ok_and(|s| materials.get(&s.1 .0).is_some_and(|m| m.metallic > 0.5)));
+            if let Some(first) = rims.next() {
+                commands.entity(first).insert((Mesh3d(rim), MeshMaterial3d(metal)));
+            }
+            let tyre = new_tyre(&mut tyres, look);
+            commands.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().insert((Mesh3d(shape), MeshMaterial3d(tyre.material.clone())));
+            commands.entity(wheel).insert(tyre);
+            continue;
+        }
         let key = (mesh.0.id(), style);
-        let shape = match made.0.get(&key) {
+        let shape = match made.truck.get(&key) {
             Some(h) => h.clone(),
             None => {
                 let rim = parents.get(e).ok().and_then(|p| children.get(p.get()).ok()).and_then(|all| {
@@ -309,11 +375,11 @@ pub(crate) fn fit_tyres(
                     _ => continue,
                 };
                 let h = meshes.add(new);
-                made.0.insert(key, h.clone());
+                made.truck.insert(key, h.clone());
                 h
             }
         };
-        let tyre = new_tyre(&mut tyres, car.and_then(|(_, l)| l));
+        let tyre = new_tyre(&mut tyres, None);
         commands.entity(e).remove::<MeshMaterial3d<StandardMaterial>>().insert((Mesh3d(shape), MeshMaterial3d(tyre.material.clone())));
         commands.entity(wheel).insert(tyre);
     }
@@ -328,15 +394,30 @@ fn new_tyre(tyres: &mut Assets<TyreMaterial>, look: Option<&CarLook>) -> Tyre {
 }
 
 /// Voiture d'origine : ses roues sont faites ici, sans fichier
-pub(crate) fn fit_plain_wheels(mut commands: Commands, bare: Query<(Entity, &Parent), Added<PlainTyre>>, looks: Query<&CarLook>, tyres: Option<ResMut<Assets<TyreMaterial>>>) {
-    let Some(mut tyres) = tyres else { return };
-    for (e, parent) in &bare {
-        let tyre = new_tyre(&mut tyres, looks.get(parent.get()).ok());
-        commands.entity(e).insert((MeshMaterial3d(tyre.material.clone()), tyre));
+#[allow(clippy::type_complexity)]
+pub(crate) fn fit_plain_wheels(
+    mut commands: Commands,
+    bare: Query<(Entity, &Parent, &Transform), Added<PlainTyre>>,
+    cars: Query<(&CarModel, Option<&CarLook>)>,
+    mut made: ResMut<TyreMeshes>,
+    assets: (Option<ResMut<Assets<Mesh>>>, Option<ResMut<Assets<StandardMaterial>>>, Option<ResMut<Assets<TyreMaterial>>>),
+) {
+    let (Some(mut meshes), Some(mut materials), Some(mut tyres)) = assets else { return };
+    for (e, parent, tf) in &bare {
+        let (model, look) = cars.get(parent.get()).map_or((0, None), |(m, l)| (m.0, l));
+        let tyre = new_tyre(&mut tyres, look);
+        let (shape, rim) = made.wheel(&mut meshes, car_def(model).tyre, (WHEEL_RADIUS, PLAIN_HALF), rim_of(model, look), tf.translation.x < 0.0);
+        let metal = made.metal(&mut materials);
+        commands.entity(e).insert((Mesh3d(shape), MeshMaterial3d(tyre.material.clone()), tyre)).with_children(|w| {
+            w.spawn((Mesh3d(rim), MeshMaterial3d(metal), Transform::default()));
+        });
     }
 }
 
-/// Roue de la voiture d'origine, dont la gomme attend sa matière
+/// Demi-largeur des roues de la voiture d'origine (m)
+const PLAIN_HALF: f32 = 0.16;
+
+/// Roue de la voiture d'origine : pneu et jante restent à poser
 #[derive(Component)]
 pub(crate) struct PlainTyre;
 
@@ -412,10 +493,12 @@ mod tests {
     fn tyres_keep_their_size() {
         for style in [TyreStyle::Route, TyreStyle::Crampons, TyreStyle::Slick, TyreStyle::Camion] {
             for r in [0.375, 0.45, 0.55, 0.6] {
-                let s = tyre_shape(style, r, 0.15, &|y, z| y.hypot(z) < 0.2);
+                let s = tyre_shape(style, r, 0.15, Hub::Round(r * 0.7));
                 let far = s.pos.iter().map(|p| p[1].hypot(p[2])).fold(0.0, f32::max);
                 assert!((far - r).abs() < 0.001, "{style:?} {r} : {far}");
                 assert!(s.pos.iter().all(|p| p[0].abs() <= 0.1545));
+                // (la jante reste à découvert)
+                assert!(s.pos.iter().all(|p| p[1].hypot(p[2]) > r * 0.7 - 0.001));
                 assert!(s.pos.len() < 9000, "{style:?} {r} : {} sommets", s.pos.len());
                 // chaque face regarde vers le dehors
                 for f in s.idx.chunks_exact(3) {

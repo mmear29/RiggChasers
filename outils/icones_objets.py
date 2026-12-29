@@ -29,6 +29,11 @@ COULEURS = {
     "fleau": ("#8A96AC", "#525E76", "#DCE4F0"),
     "baril": ("#E8262B", "#A81420", "#FF7A74"),
     "patate": ("#C98F4C", "#96622C", "#EFC07C"),
+    # outils du Garage
+    "pistolet": ("#FF3347", "#C4142B", "#FF8C97"),
+    "pipette": ("#2E8BFF", "#1A5FD0", "#8CC4FF"),
+    "annuler": ("#FFFFFF", "#C3CEDD", "#FFFFFF"),
+    "retablir": ("#FFFFFF", "#C3CEDD", "#FFFFFF"),
     # exemples d'objets futurs
     "aimant": ("#FF4FA8", "#C41F75", "#FFA6D3"),
     "eclair": ("#FFCB1F", "#D99400", "#FFE88A"),
@@ -90,6 +95,10 @@ PIXELS = {
     "fleau": ["......w.....g", "..w...1..w.gg", "...1.111.1gg.", "....11111g...", "...3111112...", "..133111122..", "w.1311111122w", "..111111122..", "...11111122..", "....111222...", "...2.122.2...", "..w...2...w..", "......w......"],
     "baril": ["...ggggg....", "..gdddggg...", ".ggggggggg..", ".331111122..", ".311111122..", ".ggggggggg..", ".ddyyddyyd..", ".dyyddyydd..", ".yyddyyddy..", ".ggggggggg..", ".331111122..", ".311111122..", "..ggggggg..."],
     "patate": ["......oy....", ".....yy.o...", ".....d......", "...33111....", "..3311111...", ".331111221..", ".3111111111.", ".3112111111.", ".1111111122.", ".1111121122.", "..11111122..", "...1122222..", ".....222...."],
+    "pistolet": ["......dDd.....", ".....33111....", ".....31112....", ".....11122....", "......ggg.....", "1..gwwwwwwgg..", ".1ggwggggggDD.", "1.1gggggggDDD.", ".1....d.gDDd..", "1.....d.gDDd..", ".......dgDDd..", "........gDDd..", "........dddd.."],
+    "pipette": ["........ddd.", ".......dDddd", "....dd.ddddd", ".....dddddd.", "....wwddd...", "...wwwgddd..", "..w31gg.dd..", ".w311g......", ".w11g.......", "w11g........", "1gg.........", "1..........."],
+    "annuler": ["...w........", "..ww........", ".wwwwwww....", "wwwwwwwwww..", ".wwwwwwwwww.", "..ww...gwwww", "...w.....www", "..........ww", ".........www", "........wwwg", "....gwwwwwg.", "....gwwwgg.."],
+    "retablir": ["........w...", "........ww..", "....wwwwwww.", "..wwwwwwwwww", ".wwwwwwwwww.", "wwwwg...ww..", "www.....w...", "ww..........", "www.........", "gwww........", ".gwwwwwg....", "..ggwwwg...."],
     "aimant": ["www....www", "www....www", "www....www", "311....112", "311....112", "311....112", "3111..1112", "3111111122", ".31111122.", "..111122.."],
     "eclair": ["......3111", ".....3111.", "....3111..", "...3111...", "..31111111", ".31111112.", "....3112..", "...3112...", "..3112....", "..312.....", ".32......."],
 }
@@ -173,7 +182,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         for style, dessin in STYLES.items():
             os.makedirs(os.path.join(sys.argv[1], style), exist_ok=True)
-            # (la balle n'est dessinée qu'en pixels)
+            # (la balle et les outils du Garage ne sont dessinés qu'en pixels)
             for nom in (n for n in COULEURS if style == "pixels" or n in AUTOCOLLANT):
                 with open(os.path.join(sys.argv[1], style, nom + ".svg"), "w", encoding="utf-8") as f:
                     f.write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 72 72" width="256" height="256">{dessin(nom)}</svg>')

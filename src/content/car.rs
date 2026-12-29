@@ -53,6 +53,9 @@ pub(crate) struct CarDef {
     /// Dessin des pneus (vehicle/tyres.rs) : route, crampons ou slick
     #[serde(default)]
     pub(crate) tyre: TyreStyle,
+    /// Sa jante (vehicle/rims.rs) ; une autre peut être choisie au Garage
+    #[serde(default)]
+    pub(crate) rim: String,
     /// Où se pose le chapeau (absent : au milieu du toit)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) hat: Option<[f32; 3]>,
@@ -82,11 +85,18 @@ pub(crate) struct ExhaustDef {
     pub(crate) y: f32,
     pub(crate) z: f32,
     pub(crate) size: f32,
+    /// Milieu des deux sorties (0 : celui de la voiture)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) center: f32,
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
 }
 
 impl ExhaustDef {
     pub(crate) fn tips(&self) -> Vec<Vec3> {
-        let at = |x: f32| Vec3::new(x, self.y, self.z);
+        let at = |x: f32| Vec3::new(self.center + x, self.y, self.z);
         if self.x > 0.01 { vec![at(-self.x), at(self.x)] } else { vec![at(0.0)] }
     }
 }
@@ -104,6 +114,9 @@ pub(crate) struct LightsDef {
     /// Verre des phares éteints (absent : gris clair)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) front_off: Option<[f32; 3]>,
+    /// Doubles phares : un verre carré à chaque bout de la largeur
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) front_pair: bool,
 }
 
 /// Un feu de gyrophare : centre, demi-tailles (m), couleur (sRGB) ; les feux
@@ -198,6 +211,14 @@ impl CarDef {
         (Vec3::new(0.0, (b.bottom + b.top) * 0.5, (b.front + b.rear) * 0.5), Vec3::splat(0.1))
     }
 
+    /// A-t-elle cette pièce ? Seul le coffre peut manquer (4x4, monoplace...)
+    pub(crate) fn has_part(&self, kind: PartKind) -> bool {
+        match &self.model {
+            CarModelKind::Voxel { parts, .. } => kind != PartKind::Coffre || parts.contains_key(kind.file_suffix()),
+            _ => !kind.is_panel(),
+        }
+    }
+
     /// Gabarit physique (utilisé par la physique commune)
     pub(crate) fn dims(&self) -> CarDims {
         let w = &self.wheels;
@@ -244,6 +265,8 @@ impl CarDef {
         if let Some(e) = &mut self.exhaust {
             // (il ne doit presque pas dépasser : il traverserait les murs)
             e.x = e.x.clamp(0.0, self.body.half_width - 0.1);
+            let room = self.body.half_width - 0.1 - e.x;
+            e.center = e.center.clamp(-room, room);
             e.y = e.y.clamp(self.body.bottom, self.roof.top);
             e.z = e.z.clamp(0.0, self.body.rear + 0.05);
             e.size = e.size.clamp(0.05, 0.2);
@@ -272,7 +295,7 @@ impl CarDef {
     pub(crate) fn exhaust(&self) -> ExhaustDef {
         self.exhaust.unwrap_or_else(|| {
             let b = &self.body;
-            ExhaustDef { x: b.half_width * 0.6, y: b.bottom + 0.14, z: b.rear + 0.04, size: 0.11 }
+            ExhaustDef { x: b.half_width * 0.6, y: b.bottom + 0.14, z: b.rear + 0.04, size: 0.11, center: 0.0 }
         })
     }
 
@@ -281,7 +304,7 @@ impl CarDef {
         self.lights.unwrap_or_else(|| {
             let b = &self.body;
             let at = |z: f32| LampDef { x: b.half_width * 0.66, y: b.bottom + (b.top - b.bottom) * 0.6, z, width: 0.3, height: 0.15 };
-            LightsDef { front: at(b.front), rear: at(b.rear), front_color: None, rear_color: None, front_off: None }
+            LightsDef { front: at(b.front), rear: at(b.rear), front_color: None, rear_color: None, front_off: None, front_pair: false }
         })
     }
 
@@ -302,7 +325,7 @@ fn builtin_lights(id: &str) -> Option<LightsDef> {
         "taxi" => ((0.45, 0.675, -1.65, 0.3, 0.15), (0.45, 0.825, 1.65, 0.3, 0.15)),
         _ => return None,
     };
-    Some(LightsDef { front: lamp(front), rear: lamp(rear), front_color: None, rear_color: None, front_off: None })
+    Some(LightsDef { front: lamp(front), rear: lamp(rear), front_color: None, rear_color: None, front_off: None, front_pair: false })
 }
 
 /// Les voitures livrées avec le jeu (et utilisées si leur fichier manque)
@@ -327,13 +350,20 @@ pub(crate) fn builtin_cars() -> Vec<CarDef> {
         hat: None,
         ladder: None,
         tyre: TyreStyle::default(),
+        rim: match id {
+            "bolide" => "turbine",
+            "4x4" => "tout_terrain",
+            "taxi" => "enjoliveur",
+            _ => "cinq_branches",
+        }
+        .into(),
     };
-    let voxel = |prefix: &str, parts: [([f32; 3], [f32; 3]); 8]| CarModelKind::Voxel {
+    let voxel = |prefix: &str, parts: &[([f32; 3], [f32; 3])]| CarModelKind::Voxel {
         prefix: prefix.into(),
         parts: PartKind::ALL
             .iter()
             .zip(parts)
-            .map(|(k, (c, h))| (k.file_suffix().to_string(), PartGeom { center: c, half: h }))
+            .map(|(k, (c, h))| (k.file_suffix().to_string(), PartGeom { center: *c, half: *h }))
             .collect(),
     };
     let bx = |half_width: f32, bottom: f32, top: f32, front: f32, rear: f32| BoxDef { half_width, bottom, top, front, rear };
@@ -358,7 +388,7 @@ pub(crate) fn builtin_cars() -> Vec<CarDef> {
             "icons/voiture_bolide.png",
             voxel(
                 "models/bolide",
-                [
+                &[
                     ([0.0, 0.675, 0.0], [0.9, 0.525, 2.1]),
                     ([0.0, 0.975, -0.525], [0.6, 0.075, 0.075]),
                     ([0.075, 0.975, 0.15], [0.675, 0.075, 0.6]),
@@ -382,7 +412,7 @@ pub(crate) fn builtin_cars() -> Vec<CarDef> {
             "icons/voiture_4x4.png",
             voxel(
                 "models/4x4",
-                [
+                &[
                     ([0.0, 1.125, 0.0], [0.9, 0.825, 2.25]),
                     ([0.0, 1.5, -0.825], [0.6, 0.15, 0.075]),
                     ([0.0, 1.5, -0.225], [0.75, 0.15, 0.525]),
@@ -406,7 +436,7 @@ pub(crate) fn builtin_cars() -> Vec<CarDef> {
             "icons/voiture_taxi.png",
             voxel(
                 "models/taxi",
-                [
+                &[
                     ([0.0, 0.975, 0.0], [0.75, 0.825, 1.65]),
                     ([0.0, 1.275, -0.675], [0.45, 0.225, 0.075]),
                     ([0.0, 1.275, 0.225], [0.6, 0.225, 0.825]),
@@ -552,8 +582,11 @@ mod tests {
             assert_eq!(*c, c.clone().sanitized(), "{} : gabarit hors limites", c.id);
             assert!(std::path::Path::new("assets").join(&c.icon).exists(), "{} : icône", c.id);
             let CarModelKind::Voxel { prefix, parts } = &c.model else { continue };
-            for name in PartKind::ALL.iter().map(|k| k.file_suffix()).chain(["roue"]) {
-                assert!(std::path::Path::new(&format!("assets/{prefix}_{name}.glb")).exists(), "{} : {name}", c.id);
+            let there = |name: &str| std::path::Path::new(&format!("assets/{prefix}_{name}.glb")).exists();
+            assert!(there("roue"), "{} : roue", c.id);
+            for k in PartKind::ALL {
+                // (le coffre est facultatif, mais jamais oublié d'un côté)
+                assert_eq!(there(k.file_suffix()), c.has_part(k), "{} : {}", c.id, k.file_suffix());
             }
             // (sans jante en métal, la roue garderait sa gomme en cubes : `fit_tyres`)
             let wheel = std::fs::read(format!("assets/{prefix}_roue.glb")).unwrap();

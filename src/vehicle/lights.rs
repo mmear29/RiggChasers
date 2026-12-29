@@ -76,16 +76,21 @@ pub(crate) fn spawn_car_lights(p: &mut ChildBuilder, meshes: &mut Assets<Mesh>, 
     for (lamp, front) in [(l.front, true), (l.rear, false)] {
         let out = if front { -1.0 } else { 1.0 };
         let depth = VOXEL_SIZE + 0.02;
-        let mesh = meshes.add(Cuboid::new(lamp.width + 0.02, lamp.height + 0.02, depth));
+        // (doubles phares : deux verres carrés au lieu d'un)
+        let pair = front && l.front_pair;
+        let mesh = meshes.add(Cuboid::new(if pair { lamp.height } else { lamp.width } + 0.02, lamp.height + 0.02, depth));
+        let apart = (lamp.width - lamp.height) * 0.5;
         for side in [-1.0_f32, 1.0] {
             // (dépasse d'un cheveu : il recouvre le phare peint sur le modèle)
             let at = Vec3::new(side * lamp.x, lamp.y, lamp.z);
-            p.spawn((
-                Mesh3d(mesh.clone()),
-                MeshMaterial3d(materials.add(StandardMaterial { perceptual_roughness: 0.25, ..default() })),
-                Transform::from_translation(at + Vec3::Z * out * (0.02 - depth * 0.5)),
-                CarLens { front, shown: None },
-            ));
+            for x in if pair { &[-1.0_f32, 1.0][..] } else { &[0.0][..] } {
+                p.spawn((
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(materials.add(StandardMaterial { perceptual_roughness: 0.25, ..default() })),
+                    Transform::from_translation(at + Vec3::new(x * apart, 0.0, out * (0.02 - depth * 0.5))),
+                    CarLens { front, shown: None },
+                ));
+            }
             if front {
                 p.spawn((
                     SpotLight { intensity: 0.0, shadows_enabled: false, ..default() },

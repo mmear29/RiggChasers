@@ -168,6 +168,10 @@ fn sim_control(
     if scenario == "heal" && f == 200 {
         bhealth.hp = 35;
     }
+    // SIM_COFFRE=1 : elle a aussi perdu coffre et pot, à lui rendre sur le camion
+    if scenario == "heal" && f == 260 && env_or("SIM_COFFRE", 0u8) == 1 {
+        net.booms.push(Boom { pos: btf.transform_point(Vec3::new(0.0, 0.0, 2.8)).xz(), owner: KILLER_NONE, mine: None });
+    }
     if scenario == "flap" && f == 200 {
         bhealth.hp = 56;
     }
@@ -198,7 +202,7 @@ fn sim_control(
         bhealth.hp = 38;
     }
     if scenario == "panels2" {
-        for (frame, off, name) in [(300u32, Vec3::new(-2.2, 0.0, 0.0), "gauche"), (500, Vec3::new(0.0, 0.0, -2.8), "avant"), (700, Vec3::new(2.2, 0.0, 0.0), "droite")] {
+        for (frame, off, name) in [(300u32, Vec3::new(-2.2, 0.0, 0.0), "gauche"), (500, Vec3::new(0.0, 0.0, -2.8), "avant"), (700, Vec3::new(2.2, 0.0, 0.0), "droite"), (900, Vec3::new(0.0, 0.0, 2.8), "arrière")] {
             if f == frame - 2 { bhealth.hp = 60; bhealth.immune = 0.0; }
             if f == frame {
                 let p = btf.transform_point(off);
@@ -396,10 +400,10 @@ fn sim_trace2(q: Query<(&Transform, &VehicleBody, &VehicleControls, &Bot, &Activ
     }
 }
 
-fn sim_mask(q: Query<(&CarDamage, &Health), With<Bot>>, mut last: Local<u16>, time: Res<Time>) {
-    for (d, h) in &q {
+fn sim_mask(q: Query<(&CarDamage, &Health, &CarModel), With<Bot>>, mut last: Local<u16>, time: Res<Time>) {
+    for (d, h, m) in &q {
         if d.mask != *last {
-            println!("[{:6.2}] MASK {:08b} -> {:08b} hp={}", time.elapsed_secs(), *last, d.mask, h.hp);
+            println!("[{:6.2}] MASK {:010b} -> {:010b} hp={} ({})", time.elapsed_secs(), *last, d.mask, h.hp, car_def(m.0).id);
             *last = d.mask;
         }
     }

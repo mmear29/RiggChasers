@@ -20,13 +20,15 @@ pub(crate) enum PartKind {
     Capot,
     PorteGauche,
     PorteDroite,
+    /// Seulement les voitures qui en ont un (`CarDef::has_part`)
+    Coffre,
     /// Fabriqué par le code (exhaust.rs), le même pour toutes les voitures
     Echappement,
 }
 
 impl PartKind {
     /// Les pièces qui ont chacune leur modèle 3D (.glb)
-    pub(crate) const ALL: [PartKind; 8] = [
+    pub(crate) const ALL: [PartKind; 9] = [
         PartKind::Carrosserie,
         PartKind::PareBrise,
         PartKind::Vitres,
@@ -35,11 +37,17 @@ impl PartKind {
         PartKind::Capot,
         PartKind::PorteGauche,
         PartKind::PorteDroite,
+        PartKind::Coffre,
     ];
 
     /// Pièces de tôle : elles se cabossent et perdent des voxels aux chocs
     pub(crate) fn is_sheet_metal(self) -> bool {
-        matches!(self, PartKind::Carrosserie | PartKind::Capot | PartKind::PorteGauche | PartKind::PorteDroite)
+        self == PartKind::Carrosserie || self.is_panel()
+    }
+
+    /// Pièces sur charnière, en tôle fine
+    pub(crate) fn is_panel(self) -> bool {
+        matches!(self, PartKind::Capot | PartKind::PorteGauche | PartKind::PorteDroite | PartKind::Coffre)
     }
 
     /// Nom du fichier de la pièce : `models/<modèle>_<suffixe>.glb`
@@ -53,6 +61,7 @@ impl PartKind {
             PartKind::Capot => "capot",
             PartKind::PorteGauche => "porte_g",
             PartKind::PorteDroite => "porte_d",
+            PartKind::Coffre => "coffre",
             PartKind::Echappement => "echappement",
         }
     }
@@ -76,10 +85,11 @@ pub(crate) const DMG_REAR_GONE: u16 = 16;
 pub(crate) const DMG_HOOD_GONE: u16 = 32;
 pub(crate) const DMG_DOOR_L_GONE: u16 = 64;
 pub(crate) const DMG_DOOR_R_GONE: u16 = 128;
-/// Capot et portes (voitures voxel seulement)
-pub(crate) const DMG_PANELS: u16 = DMG_HOOD_GONE | DMG_DOOR_L_GONE | DMG_DOOR_R_GONE;
 pub(crate) const DMG_EXHAUST_GONE: u16 = 256;
-pub(crate) const DMG_ALL: u16 = 511;
+pub(crate) const DMG_TRUNK_GONE: u16 = 512;
+/// Capot, portes et coffre (voitures voxel seulement)
+pub(crate) const DMG_PANELS: u16 = DMG_HOOD_GONE | DMG_DOOR_L_GONE | DMG_DOOR_R_GONE | DMG_TRUNK_GONE;
+pub(crate) const DMG_ALL: u16 = 1023;
 
 /// État des pièces d'une voiture : `mask` est ce qui doit être (décidé par
 /// les dégâts pour notre voiture, reçu du réseau pour les autres), `applied`
@@ -469,7 +479,7 @@ pub(crate) fn apply_dents(
     // juste après une réapparition (invulnérable), la voiture neuve ne se
     // cabosse pas (et ne perd rien : elle n'a pas perdu de PV)
     if health.immune <= 0.0 && !hits.is_empty() {
-    // la tôle encore en place : carrosserie, capot et portes
+    // la tôle encore en place : carrosserie, capot, portes et coffre
     let sheet: Vec<Entity> = parts
         .iter()
         .filter(|(_, part, parent)| parent.get() == car && part.kind.is_sheet_metal())
@@ -477,7 +487,7 @@ pub(crate) fn apply_dents(
         .collect();
     let panel_meshes: Vec<Entity> = parts
         .iter()
-        .filter(|(_, part, parent)| parent.get() == car && matches!(part.kind, PartKind::Capot | PartKind::PorteGauche | PartKind::PorteDroite))
+        .filter(|(_, part, parent)| parent.get() == car && part.kind.is_panel())
         .flat_map(|(e, _, _)| children.iter_descendants(e).collect::<Vec<_>>())
         .collect();
     for e in sheet {
@@ -488,7 +498,7 @@ pub(crate) fn apply_dents(
         let Some((handle, orig)) = own_mesh_copy(&mut commands, &mut meshes, &mut materials, e, &mut mesh3d, original, mat) else {
             continue;
         };
-        // le capot et les portes, en tôle fine, se cabossent davantage
+        // le capot, les portes et le coffre, en tôle fine, se cabossent davantage
         let depth_gain = if panel_meshes.contains(&e) { PANEL_DENT_GAIN.get() } else { 1.0 };
         let Some(mesh) = meshes.get_mut(&handle) else { continue };
         let has_colors = mesh.attribute(Mesh::ATTRIBUTE_COLOR).is_some();
@@ -620,9 +630,9 @@ pub(crate) fn local_damage_rules(
     if hp <= MAX_HP.get() * 20 / 100 {
         mask |= DMG_REAR_GONE;
     }
-    // Capot et portes : sous `CAR_PANELS_HP`, un choc frontal arrache le
+    // Capot, portes et coffre : sous `CAR_PANELS_HP`, un choc frontal arrache le
     // capot, un choc sur un flanc la porte de ce côté, un choc arrière le
-    // pot d'échappement (au-dessus, ils se
+    // coffre et le pot d'échappement (au-dessus, ils se
     // cabossent et battent sur leurs charnières : voir `panels.rs`)
     if hp < CAR_PANELS_HP.get() && !health.dead && health.shield <= 0.0 {
         let inv_rot = tf.rotation.inverse();
@@ -636,7 +646,7 @@ pub(crate) fn local_damage_rules(
             } else if flat.x > 0.5 {
                 *mask |= DMG_DOOR_R_GONE;
             } else if flat.z > 0.55 {
-                *mask |= DMG_EXHAUST_GONE;
+                *mask |= DMG_EXHAUST_GONE | DMG_TRUNK_GONE;
             }
         };
         for hit in impacts.iter().filter(|h| h.entity == entity) {
@@ -653,8 +663,12 @@ pub(crate) fn local_damage_rules(
         }
     }
     // (la voiture d'origine n'a ni capot ni portes à part)
-    if !car_def(model.0).is_voxel() {
+    let def = car_def(model.0);
+    if !def.is_voxel() {
         mask &= !DMG_PANELS;
+    }
+    if !def.has_part(PartKind::Coffre) {
+        mask &= !DMG_TRUNK_GONE;
     }
     let inv = tf.compute_affine().inverse();
     for hit in impacts.iter().filter(|h| h.entity == entity) {
@@ -794,12 +808,15 @@ pub(crate) fn apply_damage_mask(
                 | PartKind::Capot
                 | PartKind::PorteGauche
                 | PartKind::PorteDroite
+                | PartKind::Coffre
                 | PartKind::Echappement => {
                     let (bit, dir) = match part.kind {
                         PartKind::PareChocAvant => (DMG_FRONT_GONE, Vec3::NEG_Z),
                         PartKind::PareChocArriere => (DMG_REAR_GONE, Vec3::Z),
                         // le capot s'envole vers le haut et l'avant
                         PartKind::Capot => (DMG_HOOD_GONE, Vec3::new(0.0, 1.2, -0.6)),
+                        // et le coffre vers le haut et l'arrière
+                        PartKind::Coffre => (DMG_TRUNK_GONE, Vec3::new(0.0, 1.2, 0.6)),
                         PartKind::PorteGauche => (DMG_DOOR_L_GONE, Vec3::NEG_X),
                         PartKind::Echappement => (DMG_EXHAUST_GONE, Vec3::Z),
                         _ => (DMG_DOOR_R_GONE, Vec3::X),

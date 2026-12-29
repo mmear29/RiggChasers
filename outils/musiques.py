@@ -1396,7 +1396,31 @@ def pouet():
     save("pouet", fade(x / np.abs(x).max(), 0.02) * 0.6)
 
 
-ALL = {f.__name__: f for f in (nuit, volcan, lune, grenier, colisee, lagon, vagues, guerre, front, helico, canon, dca, foule_boucle, foule_ola, foule_clameur, foule_oh, cornu, fleau_choc, fleau_sol, fleau_roule, fleau_lache, plein, special, borne, pompe, huile_roule, huile_colle, patate_tic, patate_passe, manche, victoire, defile, pouet)}
+def pistolet():
+    """Pistolet à peinture : la gâchette, puis l'air et la peinture qui sifflent"""
+    d = 0.75
+    t = tt(d)
+    x = filt(noise(d), 9000, 1800) * (1 + 0.25 * np.sin(2 * np.pi * 31 * t)) + 0.5 * filt(noise(d), 1400, 500)
+    x *= np.minimum(1, t / 0.03) * np.clip((d - t) / 0.35, 0, 1) ** 1.5
+    n = int(0.02 * SR)
+    x = x / np.abs(x).max()
+    x[:n] += 0.8 * noise(0.02)[:n] / 3 * np.linspace(1, 0, n) ** 2
+    save("pistolet", fade(x / np.abs(x).max(), 0.02) * 0.6)
+
+
+def pipette():
+    """Pipette : une goutte aspirée, qui monte et se referme"""
+    d = 0.2
+    t = tt(d)
+    f = 330 + 900 * np.clip(t / 0.12, 0, 1) ** 1.6
+    x = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.minimum(1, t / 0.006) * np.clip((0.14 - t) / 0.07, 0, 1) ** 1.3
+    # la petite bulle qui claque à la fin
+    k = np.maximum(t - 0.12, 0)
+    x += 0.7 * np.sin(2 * np.pi * (1500 * k - 3200 * k ** 2)) * (t > 0.12) * np.exp(-k * 55)
+    save("pipette", fade(x / np.abs(x).max(), 0.01) * 0.6)
+
+
+ALL = {f.__name__: f for f in (nuit, volcan, lune, grenier, colisee, lagon, vagues, guerre, front, helico, canon, dca, foule_boucle, foule_ola, foule_clameur, foule_oh, cornu, fleau_choc, fleau_sol, fleau_roule, fleau_lache, plein, special, borne, pompe, huile_roule, huile_colle, patate_tic, patate_passe, manche, victoire, defile, pouet, pistolet, pipette)}
 wanted = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else list(ALL)
 for name in wanted:
     ALL[name]()

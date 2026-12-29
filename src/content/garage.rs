@@ -33,6 +33,10 @@ pub(crate) struct Garage {
     format: String,
     /// Places 1 à 6 (vide : `null`)
     pub(crate) cars: Vec<Option<SavedCar>>,
+    /// Les couleurs gardées par le joueur (0 : case vide)
+    pub(crate) inks: [Tint; 4],
+    /// Jantes gagnées, par leur nom dans `RIMS`, en plus de celles des voitures
+    pub(crate) rims: Vec<String>,
 }
 
 impl Garage {
@@ -48,6 +52,7 @@ impl Garage {
         });
         g.format = "ring_racers_garage".into();
         g.cars.resize(GARAGE_SLOTS, None);
+        g.inks = g.inks.map(|n| if garage_color(n).is_some() { n } else { 0 });
         for c in g.cars.iter_mut().flatten() {
             c.look = c.look.sanitized();
         }
@@ -58,6 +63,13 @@ impl Garage {
         let _ = std::fs::create_dir_all(saves!(""));
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         std::fs::write(GARAGE_FILE, text).map_err(|e| format!("{GARAGE_FILE} : {e}"))
+    }
+
+    /// Les jantes du joueur (places dans `RIMS`) : celles de ses voitures, et
+    /// celles qu'il a gagnées
+    pub(crate) fn owned_rims(&self) -> Vec<u8> {
+        let cars: Vec<u8> = (0..car_count()).map(|m| rim_of(m, None)).collect();
+        (0..RIMS.len() as u8).filter(|n| cars.contains(n) || self.rims.iter().any(|id| rim_index(id) == Some(*n))).collect()
     }
 
     /// Toutes les voitures qu'on peut choisir : celles du jeu, puis celles du
@@ -88,6 +100,9 @@ mod tests {
     #[test]
     fn old_and_odd_garage_files_open() {
         let g: Garage = serde_json::from_str(r#"{"cars":[null,{"car":"taxi"},{"car":"inconnue","look":{"body":3}}]}"#).unwrap();
+        assert_eq!(g.inks, [0; 4]);
+        // (une jante gagnée qui n'existe plus est ignorée)
+        assert_eq!(Garage { rims: vec!["disparue".into()], ..default() }.owned_rims(), g.owned_rims());
         assert_eq!(g.choices().len(), car_count() as usize + 1);
         let taxi = car_index("taxi").unwrap();
         assert_eq!(look_name(taxi, &CarLook { body: 1, hat: 2, ..default() }), "Taxi · rouge · cowboy");

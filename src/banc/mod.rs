@@ -9,6 +9,7 @@
 mod fuites;
 mod conduite;
 mod local;
+mod icones;
 mod photo;
 mod reseau;
 mod simulation;
@@ -147,6 +148,19 @@ fn windowed() {
     // BANC_EXPLOSIONS="devant,droite[,s]" : une explosion là toutes les s secondes (3)
     if std::env::var("BANC_EXPLOSIONS").is_ok() {
         app.add_systems(Update, explosions.before(GameSet::Items));
+    }
+    // BANC_ICONES=dossier : miniatures des voitures (icones.rs)
+    if std::env::var("BANC_ICONES").is_ok() {
+        app.add_systems(Update, (icones::icons, icones::leave).chain());
+    }
+    // BANC_ABIME=n : pièces perdues par notre voiture dès 1 s (somme de `DMG_...` ; 512 : le coffre)
+    if std::env::var("BANC_ABIME").is_ok() {
+        app.add_systems(Update, |mut playing: Local<f32>, time: Res<Time>, state: Res<State<AppState>>, mut me: Query<&mut CarDamage, With<LocalCar>>| {
+            *playing += if *state.get() == AppState::Playing { time.delta_secs() } else { 0.0 };
+            if let (true, Ok(mut dmg)) = (*playing > 1.0 && *playing < 1.5, me.get_single_mut()) {
+                dmg.mask |= env_or("BANC_ABIME", 0u16) & DMG_ALL;
+            }
+        });
     }
     // BANC_CRATERES="x,z;x,z" : quatre explosions à chacun de ces endroits du circuit
     if std::env::var("BANC_CRATERES").is_ok() {
@@ -346,6 +360,7 @@ fn garage_screen(
     mut next: ResMut<NextState<AppState>>,
     (time, mut edit): (Res<Time<Real>>, ResMut<crate::ui::garage::GarageEdit>),
     mut buttons: Query<(&crate::ui::garage::GarageAction, &mut Interaction)>,
+    (mut keys, mut typed): (ResMut<ButtonInput<KeyCode>>, EventWriter<bevy::input::keyboard::KeyboardInput>),
 ) {
     *frame += 1;
     // BANC_GARAGE_CLIC=1 : peint en turquoise, met la couronne, enregistre, puis relit le fichier
@@ -353,6 +368,7 @@ fn garage_screen(
         use crate::ui::garage::GarageAction as A;
         let wanted = match *frame {
             200 => Some(A::Color(5)),
+            210 => Some(A::Target(0)),
             220 => Some(A::Hat(6)),
             240 => Some(A::Save),
             _ => None,
@@ -364,6 +380,22 @@ fn garage_screen(
         }
         if *frame == 260 {
             println!("GARAGE enregistré : {:?}", Garage::load().cars[0]);
+        }
+    }
+    // BANC_CTRL="6:z 7:Z" : Ctrl+Z (ou Ctrl+Maj+Z) à ces instants
+    let past = time.elapsed_secs() - time.delta_secs();
+    for (at, key) in env_or("BANC_CTRL", String::new()).split(' ').filter_map(|s| s.split_once(':')) {
+        let at: f32 = at.parse().unwrap_or(0.0);
+        let held = [(KeyCode::ControlLeft, true), (KeyCode::ShiftLeft, key.chars().all(char::is_uppercase))];
+        if past < at - 0.2 && time.elapsed_secs() >= at - 0.2 {
+            held.iter().filter(|h| h.1).for_each(|h| keys.press(h.0));
+        }
+        if past < at && time.elapsed_secs() >= at {
+            use bevy::input::{keyboard::{Key, KeyboardInput}, ButtonState};
+            typed.send(KeyboardInput { key_code: KeyCode::KeyW, logical_key: Key::Character(key.into()), state: ButtonState::Pressed, repeat: false, window: Entity::PLACEHOLDER });
+        }
+        if past < at + 0.2 && time.elapsed_secs() >= at + 0.2 {
+            held.iter().for_each(|h| keys.release(h.0));
         }
     }
     // BANC_ECHELLE="s,s" : à ces instants, clique sur « Sortir l'échelle »
@@ -387,15 +419,25 @@ fn garage_screen(
     }
     *garage = Garage::load();
     for (slot, text) in env_or("BANC_GARAGE", String::new()).split(';').enumerate().take(GARAGE_SLOTS) {
-        let v: Vec<u8> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-        // (12 nombres : sans liseré de pneu)
-        let mut look = PackedLook::default();
-        let Some(given) = v.get(1..).filter(|g| (11..=look.len()).contains(&g.len())) else { continue };
-        look[..given.len()].copy_from_slice(given);
-        garage.cars[slot] = Some(SavedCar::new(v[0], CarLook::unpack(look)));
+        let Some((model, look)) = text.split_once(',').and_then(|(m, rest)| Some((m.trim().parse().ok()?, look_from(rest)?))) else { continue };
+        garage.cars[slot] = Some(SavedCar::new(model, look));
     }
     // (BANC_ECRAN=voitures : l'écran de choix à la place)
     next.set(if env_or("BANC_ECRAN", String::new()) == "voitures" { AppState::CarSelect } else { AppState::Garage });
+}
+
+/// Une allure écrite en nombres : caisse, 8 pièces, vitres pleines, chapeau
+/// (puis, si on veut, liseré des pneus, carrosserie seule et jante) ; « #ff8800 » :
+/// couleur libre
+pub(super) fn look_from(text: &str) -> Option<CarLook> {
+    let tint = |x: &str| x.strip_prefix('#').map_or_else(|| x.parse().ok(), |h| Tint::from_str_radix(h, 16).ok().map(|h| h | 1 << 24));
+    let given: Vec<Tint> = text.split(',').filter_map(|x| tint(x.trim())).collect();
+    let mut look = PackedLook::default();
+    if !(11..=look.len()).contains(&given.len()) {
+        return None;
+    }
+    look[..given.len()].copy_from_slice(&given);
+    Some(CarLook::unpack(look))
 }
 
 /// BANC_ECRAN=menu, modes, voitures, garage, classement, rejoindre, salon, fin,
@@ -641,7 +683,7 @@ fn clicks(
     if local.1 == last && real.elapsed_secs() < at + hold {
         return;
     }
-    if env_or("BANC_TACTILE", 0u8) == 1 {
+    if env_or("BANC_TACTILE", 0u8) == 1 || env_or("BANC_DOIGT", 0u8) == 1 {
         use bevy::input::touch::{TouchInput, TouchPhase};
         let phase = match local.1 {
             0 => TouchPhase::Started,

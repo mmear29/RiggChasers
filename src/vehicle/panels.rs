@@ -1,4 +1,4 @@
-//! Capot et portes montés sur charnières : leur liberté de mouvement est
+//! Capot, portes et coffre montés sur charnières : leur liberté de mouvement est
 //! proportionnelle aux dégâts de la voiture. Neuve (100 PV), ils restent
 //! fermés ; plus elle est abîmée, plus ils se décollent, restent entrouverts,
 //! se tordent et battent au gré des accélérations, des bosses et de la
@@ -44,8 +44,8 @@ pub(crate) struct PanelHinge {
 }
 
 impl PanelHinge {
-    /// Charnière du capot (bord arrière, axe transversal) ou d'une porte (bord
-    /// avant, axe vertical), d'après le centre et les demi-tailles de la pièce
+    /// Charnière du capot (bord arrière, axe transversal), du coffre (bord
+    /// avant) ou d'une porte (bord avant, axe vertical), d'après le centre et les demi-tailles de la pièce
     pub(crate) fn for_part(kind: PartKind, center: Vec3, half: Vec3) -> Option<Self> {
         let base = |pivot: Vec3, axis: Vec3, open_dir: Vec3, twist_sign: f32, max_open: f32, rest_max: f32, wind_sign: f32, phase: f32| PanelHinge {
             out: open_dir,
@@ -77,6 +77,17 @@ impl PanelHinge {
                 PANEL_REST_OPEN.get() * 0.75,
                 1.0,
                 0.0,
+            )),
+            PartKind::Coffre => Some(base(
+                Vec3::new(center.x, center.y + half.y, center.z - half.z),
+                Vec3::NEG_X,
+                // (un portillon debout, comme celui de la Deuche, part en arrière)
+                if half.y > half.z { Vec3::Z } else { Vec3::Y },
+                -1.0,
+                1.0,
+                PANEL_REST_OPEN.get() * 0.9,
+                -0.5,
+                5.6,
             )),
             PartKind::PorteGauche => Some(base(
                 Vec3::new(center.x - half.x, center.y, center.z - half.z),
@@ -208,7 +219,7 @@ pub(crate) fn animate_panels(
 }
 
 /// Tôle froissée : à mesure que la voiture s'abîme (et que la pièce prend des
-/// coups directs), le capot et les portes se couvrent de plis et de bosses,
+/// coups directs), le capot, les portes et le coffre se couvrent de plis et de bosses,
 /// creusés ou bombés, de plus en plus profonds. Les soins les résorbent
 /// (`relax_dents_while_healing`) ; une voiture neuve repart à zéro.
 pub(crate) fn crumple_panels(
@@ -253,7 +264,7 @@ pub(crate) fn crumple_panels(
             let mut seed = h.seed.wrapping_add(n.wrapping_mul(7919));
             let out = h.out;
             // deux axes dans le plan de la pièce
-            let (ua, va) = if out.y.abs() > 0.5 { (Vec3::X, Vec3::Z) } else { (Vec3::Z, Vec3::Y) };
+            let (ua, va) = if out.y.abs() > 0.5 { (Vec3::X, Vec3::Z) } else if out.z.abs() > 0.5 { (Vec3::X, Vec3::Y) } else { (Vec3::Z, Vec3::Y) };
             let (hu, hv) = (h.half.dot(ua).abs(), h.half.dot(va).abs());
             let face = h.center + out * h.half.dot(out).abs();
             let a = face + ua * (r(&mut seed) * 2.0 - 1.0) * hu * 0.85 + va * (r(&mut seed) * 2.0 - 1.0) * hv * 0.85;

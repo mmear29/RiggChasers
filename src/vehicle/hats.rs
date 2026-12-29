@@ -1,4 +1,4 @@
-//! Les chapeaux du Garage : huit modèles en voxels fabriqués par le code,
+//! Les chapeaux du Garage : dix modèles en voxels fabriqués par le code,
 //! posés sur le toit. Ils ne comptent pas dans les collisions (choix de
 //! l'auteur) : un chapeau peut donc traverser un mur ou le camion. Il
 //! ballotte un peu avec les accélérations.
@@ -8,7 +8,7 @@ use crate::*;
 
 /// Noms des chapeaux, numérotés à partir de 1 (0 : aucun). Tout nouveau
 /// chapeau s'ajoute à la fin.
-pub(crate) const HATS: [&str; 8] = ["Sorcière", "Cowboy", "Noël", "Haut-de-forme", "Chapeau de paille", "Couronne", "Viking", "Casquette à hélice"];
+pub(crate) const HATS: [&str; 10] = ["Sorcière", "Cowboy", "Noël", "Haut-de-forme", "Chapeau de paille", "Couronne", "Viking", "Casquette à hélice", "Policier", "Pompier"];
 const PROPELLER_HAT: u8 = 8;
 
 /// Un chapeau sur sa voiture, et son balancement
@@ -259,6 +259,98 @@ fn hat_cells(hat: u8) -> VoxelShape {
             }
             for y in 7..=8 {
                 cells.insert(IVec3::new(0, y, 0), hub);
+            }
+        }
+        9 => {
+            // policier : casquette plate bleu nuit, relevée devant, plaque dorée
+            let (navy, seam, band) = (c(26, 38, 84), c(18, 27, 62), c(20, 21, 27));
+            let (visor, shine, gold, silver) = (c(16, 16, 20), c(62, 64, 76), c(250, 198, 50), c(214, 220, 230));
+            for y in 0..=3 {
+                layer(&mut cells, y, (0.0, 0.0), (7.0, 7.0), &|_, dz| {
+                    // (le galon argenté fait tout le tour, la jugulaire dorée seulement devant)
+                    Some(if y == 3 { silver } else if y == 1 && dz < -3.0 { gold } else { band })
+                });
+            }
+            for x in -10i32..=10 {
+                for z in -10i32..=10 {
+                    let r = Vec2::new(x as f32, z as f32).length();
+                    if r <= 9.9 {
+                        // le dessous s'évase, le dessus monte vers l'avant et s'arrondit au bord
+                        let lift = (1.0 - z as f32 * 0.17).max(0.0);
+                        let low = 4.0 + (r - 7.0).max(0.0) * 0.8;
+                        let high = 6.2 + lift * 1.2 - (r - 7.8).max(0.0) * 0.9;
+                        for y in low.round() as i32..=high.round() as i32 {
+                            cells.insert(IVec3::new(x, y, z), if r > 9.0 { seam } else { navy });
+                        }
+                    }
+                }
+            }
+            for x in -7i32..=7 {
+                for z in -12i32..=-4 {
+                    let d = (x as f32 / 7.4).powi(2) + ((z as f32 + 4.5) / 7.6).powi(2);
+                    if d <= 1.0 && Vec2::new(x as f32, z as f32).length() > 6.4 {
+                        cells.insert(IVec3::new(x, if z < -9 { 0 } else { 1 }, z), if d > 0.78 { shine } else { visor });
+                        cells.insert(IVec3::new(x, 0, z), visor);
+                    }
+                }
+            }
+            // la plaque : un écusson à pointe, cœur argenté
+            for (y, wide) in [(3, 0), (4, 1), (5, 2), (6, 2), (7, 1)] {
+                for x in -wide..=wide {
+                    for z in if y < 5 { -9..=-7 } else { -10..=-8 } {
+                        cells.insert(IVec3::new(x, y, z), if x == 0 && (5..=6).contains(&y) { silver } else { gold });
+                    }
+                }
+            }
+        }
+        10 => {
+            // pompier : casque rouge à crête, long couvre-nuque, écusson doré
+            let (red, rib, trim) = (c(206, 22, 22), c(150, 12, 16), c(34, 30, 32));
+            let (gold, white, flash) = (c(250, 194, 44), c(240, 240, 236), c(214, 240, 40));
+            for x in -10i32..=10 {
+                for z in -10i32..=14 {
+                    let (fx, fz) = (x as f32 / 9.6, z as f32 / if z > 0 { 14.2 } else { 9.8 });
+                    let d = fx * fx + fz * fz;
+                    if d <= 1.0 {
+                        let y = if z > 8 { 0 } else { 1 };
+                        cells.insert(IVec3::new(x, y, z), if d > 0.84 { trim } else { red });
+                        cells.insert(IVec3::new(x, y + 1, z), if d > 0.84 { rib } else { red });
+                    }
+                }
+            }
+            for y in 1..=10 {
+                let k = (1.0 - ((y as f32 - 2.0).max(0.0) / 9.2).powi(2)).max(0.02).sqrt();
+                layer(&mut cells, y, (0.0, 0.5), (7.2 * k, 8.4 * k), &|dx, dz| {
+                    // huit nervures, et une bande qui brille sur les côtés et derrière
+                    let a = (dz.atan2(dx) / TAU * 8.0).rem_euclid(1.0);
+                    let edge = (dx / (7.2 * k)).powi(2) + (dz / (8.4 * k)).powi(2) > 0.6;
+                    Some(if (3..=4).contains(&y) && edge && dz > -5.0 { flash } else if edge && !(0.12..=0.88).contains(&a) { rib } else { red })
+                });
+            }
+            // la crête, du front à la nuque
+            for z in -8i32..=9 {
+                let t = (z as f32 - 0.5) / 8.9;
+                let top = (2.0 + 10.4 * (1.0 - t * t).max(0.0).sqrt()).round() as i32;
+                for y in 3..=top {
+                    cells.insert(IVec3::new(0, y, z), if y >= top - 1 { gold } else { rib });
+                }
+            }
+            // l'écusson, debout devant
+            for (y, wide) in [(2, 1i32), (3, 2), (4, 3), (5, 3), (6, 3), (7, 3), (8, 2), (9, 1), (10, 0)] {
+                for x in -wide..=wide {
+                    let edge = x.abs() == wide || y == 2;
+                    // (une flamme, et non une croix rouge : cet emblème-là est protégé)
+                    let flame = match y {
+                        3 => x == 0,
+                        4 | 5 => x.abs() <= 1,
+                        6 => x == 0 || x == 1,
+                        7 | 8 => x == 0,
+                        _ => false,
+                    };
+                    for z in -10..=-9 {
+                        cells.insert(IVec3::new(x, y, z), if edge { gold } else if flame { if y <= 4 && x == 0 { gold } else { red } } else { white });
+                    }
+                }
             }
         }
         _ => {

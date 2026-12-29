@@ -2,15 +2,14 @@
 """Deuche : dessine ses voxels et écrit ses fichiers.
 
   python outils/voiture_deuche.py        -> assets/models/deuche_*.glb,
-                                            assets/cars/deuche.json,
-                                            assets/icons/voiture_deuche.png
+                                            assets/cars/deuche.json
 Repère du jeu : x vers la droite, y en haut, avant vers -z ; une case = 0,15 m.
 """
 import json, math, os, random, sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import voiture_police as police
+import voiture_police  # (ses couleurs)
 import voxlord_to_car as outil
 from voxlord_to_car import MAT_OF, PAL, V, write_glb
 
@@ -148,6 +147,7 @@ def main():
         "roof": {"half_width": 0.6, "top": 1.95, "front": -0.6, "rear": 1.35},
         "com_y": 0.64,
         "paint": [round(float(x), 3) for x in outil.lin(PAL["r1"])],
+        "rim": "tole",
         "rocket_style": 0,
         # une sortie de chaque côté de la plaque ; chapeau sur la capote roulée
         "exhaust": {"x": 0.3, "y": 0.53, "z": 1.86, "size": 0.09},
@@ -160,7 +160,8 @@ def main():
     }
     with open(f"{assets}/cars/deuche.json", "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(voiture, indent=2, ensure_ascii=False) + "\n")
-    police.icone(f"{assets}/icons/voiture_deuche.png", cells, roue_z=ROUE_Z, moyeu="jante")
+    import traces
+    traces.trace("deuche", assets)
 
 
 if __name__ == "__main__":

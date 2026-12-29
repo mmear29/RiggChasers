@@ -423,7 +423,8 @@ pub(crate) fn load_car_models(asset_server: &AssetServer) -> CarModels {
         parts: cars()
             .iter()
             .map(|c| {
-                c.prefix().map(|p| PartKind::ALL.map(|k| asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("{p}_{}.glb", k.file_suffix())))))
+                let load = |p: &str, k: PartKind| c.has_part(k).then(|| asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("{p}_{}.glb", k.file_suffix()))));
+                c.prefix().map(|p| PartKind::ALL.map(|k| load(p, k)))
             })
             .collect(),
     }

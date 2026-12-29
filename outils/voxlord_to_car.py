@@ -83,10 +83,14 @@ def sans_inutile(gltf):
     return gltf
 
 
-def write_glb(path, voxels, origin_offset=(0.0, 0.0, 0.0), name="piece"):
+def write_glb(path, voxels, origin_offset=(0.0, 0.0, 0.0), name="piece", faces=()):
     """voxels : liste de (cellule (i,j,k), couleur sRGB, nom de couleur). Chaque
-    voxel a ses 6 faces (le jeu arrache les voxels un par un)."""
-    by_mat = {}
+    voxel a ses 6 faces (le jeu arrache les voxels un par un). faces : détails
+    plus fins, (quatre coins en mètres, normale, couleur sRGB, nom de couleur)."""
+    by_mat, fines = {}, {}
+    for coins, n, rgb, cname in faces:
+        fines.setdefault(MAT_INDEX[MAT_OF[cname]], []).append((coins, n, rgb))
+        by_mat.setdefault(MAT_INDEX[MAT_OF[cname]], [])
     for cell, rgb, cname in voxels:
         by_mat.setdefault(MAT_INDEX[MAT_OF[cname]], []).append((cell, rgb))
     bin_parts, views, accessors, prims = [], [], [], []
@@ -110,6 +114,11 @@ def write_glb(path, voxels, origin_offset=(0.0, 0.0, 0.0), name="piece"):
                     nrm.append(n)
                     col.append(c)
                 idx += [base, base + 1, base + 2, base, base + 2, base + 3]
+        for coins, n, rgb in fines.get(mat, ()):
+            base = len(pos)
+            for p in coins:
+                pos.append(tuple(p)); nrm.append(n); col.append(list(lin(rgb)) + [1.0])
+            idx += [base, base + 1, base + 2, base, base + 2, base + 3]
         P = np.array(pos, dtype="<f4"); N = np.array(nrm, dtype="<f4"); C = np.array(col, dtype="<f4"); I = np.array(idx, dtype="<u4")
         vp = add_view(P.tobytes(), 34962); vn = add_view(N.tobytes(), 34962); vc = add_view(C.tobytes(), 34962); vi = add_view(I.tobytes(), 34963)
         a0 = len(accessors)

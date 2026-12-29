@@ -193,7 +193,11 @@ pub(crate) fn couch_lobby(
                 let at = choices.iter().position(|c| *c == (seat.model, seat.look)).or_else(|| choices.iter().position(|c| c.0 == seat.model)).unwrap_or(0);
                 (seat.model, seat.look) = choices[cycle(at, step, choices.len())];
             }
-            1 => seat.look.body = cycle(seat.look.body as usize, step, COLOR_COUNT + 1) as u8,
+            1 => {
+                // (couleur libre : on repart du début)
+                let now = Some(seat.look.body as usize).filter(|n| *n <= COLOR_COUNT).unwrap_or(0);
+                seat.look.paint_target(0, cycle(now, step, COLOR_COUNT + 1) as Tint);
+            }
             2 => seat.look.hat = cycle(seat.look.hat as usize, step, HATS.len() + 1) as u8,
             // (chacun peut choisir ; sans effet dans un mode sans équipes)
             3 => seat.team = 3 - seat.team.clamp(1, 2),

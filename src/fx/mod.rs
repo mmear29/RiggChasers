@@ -50,7 +50,7 @@ impl Plugin for FxPlugin {
                     .run_if(world_running),
             )
             .add_systems(Update, (smoke::animate_balls, halo::apply_halo, reflections::update_reflections, reflections::polish_vehicles.after(reflections::update_reflections)))
-            .add_systems(Update, smoke_field::update_smoke_field.after(GameSet::ItemVisuals).before(GameSet::Terrain).run_if(world_running))
+            .add_systems(Update, smoke_field::update_smoke_field.after(GameSet::ItemVisuals).before(GameSet::Terrain).run_if(world_running.or(in_state(AppState::Garage))))
             .add_systems(Startup, (setup_mud, setup_shield_assets, volutes::setup_volutes, blob::setup_blobs))
             // (après la caméra : les volutes sont triées de la plus loin à la plus proche)
             .add_systems(Update, (volutes::fade_boom_glow, volutes::update_volute_material, volutes::update_volutes.after(GameSet::Camera)))

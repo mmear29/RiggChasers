@@ -229,6 +229,7 @@ pub(crate) fn repair_parts(
         (PartKind::Capot, DMG_HOOD_GONE, CAR_PANELS_HP.get() - 1),
         (PartKind::PorteGauche, DMG_DOOR_L_GONE, CAR_PANELS_HP.get() - 1),
         (PartKind::PorteDroite, DMG_DOOR_R_GONE, CAR_PANELS_HP.get() - 1),
+        (PartKind::Coffre, DMG_TRUNK_GONE, CAR_PANELS_HP.get() - 1),
         (PartKind::Echappement, DMG_EXHAUST_GONE, CAR_PANELS_HP.get() - 1),
     ] {
         if dmg.applied & bit != 0 && above(pct) {
@@ -262,6 +263,7 @@ pub(crate) fn repair_parts(
     let out = match kind {
         PartKind::PareChocAvant => Vec3::new(0.0, 0.6, -1.6),
         PartKind::PareChocArriere | PartKind::Echappement => Vec3::new(0.0, 0.6, 1.6),
+        PartKind::Coffre => Vec3::new(0.0, 1.4, 0.8),
         PartKind::PorteGauche => Vec3::new(-1.6, 0.3, 0.0),
         PartKind::PorteDroite => Vec3::new(1.6, 0.3, 0.0),
         _ => Vec3::new(0.0, 1.6, 0.0),
@@ -274,7 +276,7 @@ pub(crate) fn repair_parts(
     let half = match kind {
         PartKind::PareChocAvant | PartKind::PareChocArriere | PartKind::Echappement => Vec3::new(0.85, 0.2, 0.15),
         PartKind::Vitres => Vec3::new(0.75, 0.2, 0.6),
-        PartKind::Capot => Vec3::new(0.75, 0.1, 0.6),
+        PartKind::Capot | PartKind::Coffre => Vec3::new(0.75, 0.1, 0.6),
         PartKind::PorteGauche | PartKind::PorteDroite => Vec3::new(0.12, 0.4, 0.55),
         _ => Vec3::new(0.7, 0.2, 0.1),
     };

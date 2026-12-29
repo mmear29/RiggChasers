@@ -15,6 +15,7 @@ pub(crate) mod spawn;
 pub(crate) mod panels;
 #[allow(dead_code)] // (code produit par les dérivations de Bevy)
 pub(crate) mod tyres;
+pub(crate) mod rims;
 
 use crate::*;
 
@@ -32,7 +33,7 @@ impl Plugin for VehiclePlugin {
         )
         .add_systems(Update, tyres::dirty_tyres.after(GameSet::Terrain))
         .add_systems(Update, exhaust::boost_flames.after(GameSet::Camera).before(volutes::update_volutes))
-        .add_systems(Update, (lights::toggle_lights, lights::update_car_lights, lights::update_beacons).chain().after(GameSet::NetReceive))
+        .add_systems(Update, (lights::toggle_lights, lights::update_car_lights.after(booth::update_booths), lights::update_beacons).chain().after(GameSet::NetReceive))
         // Allure du Garage : couleurs des pièces, chapeau (les modèles arrivent
         // entre Update et PostUpdate : repeints avant d'être vus)
         .add_systems(PostUpdate, (look::paint_parts, tyres::fit_tyres, tyres::fit_plain_wheels).before(bevy::render::view::VisibilitySystems::CalculateBounds))

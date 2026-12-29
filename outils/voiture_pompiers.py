@@ -11,7 +11,7 @@ L'échelle coulissante n'est pas dans les modèles : le jeu la fabrique d'après
 import json, math, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import voiture_police as police
+import voiture_police  # (ses couleurs)
 import voitures_sport as sport
 from voxlord_to_car import MAT_OF, PAL, V
 
@@ -71,7 +71,7 @@ def pompiers():
     plein = lambda a, j, e, n: all((a + x, j + y, e + z) in d.c for x in range(-n, n + 1) for y in range(-n, n + 1) for z in range(-n, n + 1))
     for p in [p for p in d.c if plein(*p, 2)]: del d.c[p]
     return d.c, {
-        "name": "Pompiers", "rayon": r, "essieux": zr, "large": 2, "x": 0.75, "jante": "chrome", "peinture": "r1", "tyre": "route",
+        "name": "Pompiers", "rayon": r, "essieux": zr, "large": 2, "x": 0.75, "jante": "chrome", "rim": "poids_lourd", "peinture": "r1", "tyre": "route",
         "body": {"half_width": 0.9, "bottom": 0.15, "top": 1.05, "front": -2.25, "rear": 2.4},
         "roof": {"half_width": 0.75, "top": 1.95, "front": -0.75, "rear": 2.25},
         "exhaust": {"x": 0.33, "y": 0.36, "z": 2.42, "size": 0.075}, "hat": [0.0, 1.95, -0.62],
@@ -83,14 +83,6 @@ if __name__ == "__main__":
     assets = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets")
     cells, g = pompiers()
     sport.ecrit(assets, "pompiers", cells, g)
-    # l'échelle repliée, pour l'icône : le petit tronçon dans le grand
-    vue = dict(cells)
-    for k in range(-3, 14):
-        for i in (0, 1, 2):
-            for x in (i, -1 - i):
-                if i == 2 and k > 0: vue[x, 11, k] = vue[x, 12, k] = (CAISSE, "alu")
-                if i == 1 and k < 13 or i == 0 and k % 2: vue[x, 12, k] = (CAISSE, "chrome")
-    police.icone(f"{assets}/icons/voiture_pompiers.png", vue, roue_z=g["essieux"], moyeu="chrome", colonnes=range(4, 6), n=6)
     chemin = f"{assets}/cars/pompiers.json"
     voiture = json.load(open(chemin, encoding="utf-8"))
     feu = lambda x, y, z, a, b, c: {"center": [x, y, z], "half": [a, b, c], "color": [0.05, 0.25, 1.0]}
@@ -102,3 +94,5 @@ if __name__ == "__main__":
     voiture["ladder"] = {"y": 1.65, "z": 2.1, "length": 1.95, "tip": 2.55, "reach": 1.35, "angle": 42.0}
     with open(chemin, "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(voiture, indent=2, ensure_ascii=False) + "\n")
+    import traces
+    traces.trace("pompiers", assets)

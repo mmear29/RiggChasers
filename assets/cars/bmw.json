@@ -1,0 +1,184 @@
+{
+  "format": "ring_racers_car",
+  "version": 1,
+  "id": "bmw",
+  "name": "BMW 320 Cd",
+  "author": "Ring Racers",
+  "icon": "icons/voiture_bmw.png",
+  "model": {
+    "kind": "voxel",
+    "prefix": "models/bmw",
+    "parts": {
+      "capot": {
+        "center": [
+          0.0,
+          0.825,
+          -1.425
+        ],
+        "half": [
+          0.75,
+          0.075,
+          0.525
+        ]
+      },
+      "carrosserie": {
+        "center": [
+          0.0,
+          0.825,
+          0.075
+        ],
+        "half": [
+          0.9,
+          0.675,
+          2.175
+        ]
+      },
+      "coffre": {
+        "center": [
+          0.0,
+          0.825,
+          1.875
+        ],
+        "half": [
+          0.6,
+          0.225,
+          0.375
+        ]
+      },
+      "parebrise": {
+        "center": [
+          0.0,
+          1.125,
+          -0.6
+        ],
+        "half": [
+          0.6,
+          0.225,
+          0.3
+        ]
+      },
+      "parechoc_ar": {
+        "center": [
+          0.0,
+          0.375,
+          2.175
+        ],
+        "half": [
+          0.75,
+          0.225,
+          0.075
+        ]
+      },
+      "parechoc_av": {
+        "center": [
+          0.0,
+          0.375,
+          -2.025
+        ],
+        "half": [
+          0.75,
+          0.225,
+          0.075
+        ]
+      },
+      "porte_d": {
+        "center": [
+          0.825,
+          0.6,
+          -0.075
+        ],
+        "half": [
+          0.075,
+          0.3,
+          0.525
+        ]
+      },
+      "porte_g": {
+        "center": [
+          -0.825,
+          0.6,
+          -0.075
+        ],
+        "half": [
+          0.075,
+          0.3,
+          0.525
+        ]
+      },
+      "vitres": {
+        "center": [
+          0.0,
+          1.125,
+          0.45
+        ],
+        "half": [
+          0.75,
+          0.225,
+          1.05
+        ]
+      }
+    }
+  },
+  "wheels": {
+    "radius": 0.375,
+    "x": 0.75,
+    "front_z": -1.35,
+    "rear_z": 1.2
+  },
+  "body": {
+    "half_width": 0.9,
+    "bottom": 0.15,
+    "top": 1.05,
+    "front": -2.1,
+    "rear": 2.25
+  },
+  "roof": {
+    "half_width": 0.75,
+    "top": 1.5,
+    "front": -0.9,
+    "rear": 1.5
+  },
+  "com_y": 0.45,
+  "paint": [
+    0.361,
+    0.38,
+    0.404
+  ],
+  "rim": "doubles_branches",
+  "rocket_style": 0,
+  "exhaust": {
+    "x": 0.06,
+    "y": 0.24,
+    "z": 2.27,
+    "size": 0.05,
+    "center": -0.52
+  },
+  "tyre": "route",
+  "hat": [
+    0.0,
+    1.5,
+    0.27
+  ],
+  "lights": {
+    "front": {
+      "x": 0.48,
+      "y": 0.6525,
+      "z": -2.1,
+      "width": 0.275,
+      "height": 0.08
+    },
+    "rear": {
+      "x": 0.6,
+      "y": 0.75,
+      "z": 2.25,
+      "width": 0.3,
+      "height": 0.3
+    },
+    "front_pair": true,
+    "front_off": [
+      0.93,
+      0.95,
+      0.98
+    ]
+  }
+}

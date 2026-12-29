@@ -360,11 +360,11 @@ crate::knobs! {
         "Enfoncement max",
         "Enfoncement maximal (m) de la carrosserie à un même endroit.";
     CAR_PANELS_HP: KI = KI::new(40), [0.0, 100.0], Live,
-        "PV sous lesquels capot et portes se détachent",
-        "Sous ces points de vie (strictement), un choc assez fort arrache le capot ou une porte.";
+        "PV sous lesquels capot, portes et coffre se détachent",
+        "Sous ces points de vie (strictement), un choc assez fort arrache le capot, le coffre ou une porte.";
     PANEL_DETACH_SPEED: KF = KF::new(4.0), [0.0, 30.0], Live,
         "Choc qui arrache une pièce",
-        "Vitesse de choc minimale (m/s) pour arracher la pièce du côté touché (capot devant, porte sur le côté), une fois sous le seuil de PV.";
+        "Vitesse de choc minimale (m/s) pour arracher la pièce du côté touché (capot devant, coffre derrière, porte sur le côté), une fois sous le seuil de PV.";
     PANEL_REST_OPEN: KF = KF::new(0.3), [0.0, 1.5], Live,
         "Entrebâillement des portes abîmées",
         "Ouverture au repos (rad) d'une porte très abîmée (un peu moins pour le capot).";
@@ -378,8 +378,8 @@ crate::knobs! {
         "Dégât par coup direct",
         "Dégâts ajoutés à une pièce (0..1) par coup direct.";
     PANEL_DENT_GAIN: KF = KF::new(1.6), [0.0, 5.0], Live,
-        "Bosses sur capot et portes",
-        "Les bosses sont plus profondes sur le capot et les portes (multiplicateur).";
+        "Bosses sur capot, portes et coffre",
+        "Les bosses sont plus profondes sur le capot, les portes et le coffre (multiplicateur).";
     PANEL_CRUMPLE_STEP: KF = KF::new(0.08), [0.01, 1.0], Live,
         "Tôle froissée : fréquence",
         "Un pli de plus sur le capot et les portes chaque fois que leurs dégâts (0..1) augmentent de ce pas.";
@@ -2700,6 +2700,21 @@ crate::knobs! {
     GARAGE_TURN: KF = KF::new(0.35), [-3.0, 3.0], Live,
         "Garage : vitesse du plateau",
         "Vitesse (rad/s) à laquelle la voiture tourne toute seule tant qu'on n'y touche pas.";
+    SPRAY_TIME: KF = KF::new(1.1), [0.0, 4.0], Live,
+        "Garage : durée de la fumée de peinture",
+        "Temps (s) du nuage de couleur quand on peint une pièce ; la nouvelle couleur apparaît dedans. 0 : tout de suite, sans fumée.";
+    SPRAY_AMOUNT: KF = KF::new(1.0), [0.0, 3.0], Live,
+        "Garage : quantité de fumée de peinture",
+        "Nombre de bouffées de couleur quand on peint une pièce (moitié moins en qualité basse).";
+    SPRAY_SIZE: KF = KF::new(0.6), [0.1, 2.0], Live,
+        "Garage : taille des bouffées de peinture",
+        "Taille (m) d'une bouffée de couleur, à son plus gros.";
+    SPRAY_VOLUME: KF = KF::new(0.6), [0.0, 1.5], Live,
+        "Garage : son du pistolet à peinture",
+        "Volume du sifflement du pistolet à peinture. 0 : muet.";
+    DROPPER_VOLUME: KF = KF::new(0.5), [0.0, 1.5], Live,
+        "Garage : son de la pipette",
+        "Volume du petit bruit quand la pipette prend une couleur. 0 : muet.";
     LADDER_TIME: KF = KF::new(2.2), [0.1, 10.0], Live,
         "Garage : durée de sortie de l'échelle",
         "Temps (s) que met l'échelle des pompiers à se lever et à coulisser au Garage.";

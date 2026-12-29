@@ -125,6 +125,7 @@ pub(crate) use vehicle::scavenge::*;
 pub(crate) use vehicle::models::*;
 pub(crate) use vehicle::look::*;
 pub(crate) use vehicle::hats::*;
+pub(crate) use vehicle::rims::*;
 pub(crate) use vehicle::ladder::*;
 pub(crate) use vehicle::spawn::*;
 pub(crate) use vehicle::panels::*;

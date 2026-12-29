@@ -60,7 +60,7 @@ pub(crate) struct BoothRoom(usize);
 #[derive(Component)]
 pub(crate) struct OnTurntable(usize);
 #[derive(Component)]
-pub(crate) struct BoothCar(u8, CarLook);
+pub(crate) struct BoothCar(pub(crate) u8, pub(crate) CarLook);
 
 /// Monte et démonte les studios, change les voitures, place les caméras
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -389,7 +389,7 @@ pub(crate) fn take_thumbs(
         return;
     }
     let Some(&(model, look)) = thumbs.queue.front() else { return };
-    let ready = models.parts.get(model as usize).and_then(|p| p.as_ref()).is_none_or(|p| p.iter().all(|h| server.is_loaded_with_dependencies(h)));
+    let ready = models.parts.get(model as usize).and_then(|p| p.as_ref()).is_none_or(|p| p.iter().flatten().all(|h| server.is_loaded_with_dependencies(h)));
     if !ready {
         return;
     }

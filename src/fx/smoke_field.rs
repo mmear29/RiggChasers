@@ -833,7 +833,7 @@ pub(crate) fn update_smoke_field(
     cars: Query<(Entity, &Transform, &CarModel, &DrivenCar, &VehicleBody, &ActiveEffects), Without<RemoteCar>>,
     remotes: Query<(Entity, &Transform, &RemoteCar, &RemoteMotion), Without<DrivenCar>>,
     mut last: Local<HashMap<Entity, Vec3>>,
-    graphics: Res<Graphics>,
+    (graphics, screen): (Res<Graphics>, Res<State<AppState>>),
 ) {
     // Fumées en images ou en boules (téléphone, qualité basse) : le nuage en
     // volume ne serait jamais affiché, il ne sert qu'aux PNJ, pour savoir s'ils
@@ -866,7 +866,8 @@ pub(crate) fn update_smoke_field(
     if !field.marks.is_empty() {
         field.clear();
     }
-    let size = FUMI_CELL.get().max(FUMI_CELL_MIN.get()).max(0.2);
+    // (Garage : la voiture est tout près, et le nuage tout petit)
+    let size = if *screen.get() == AppState::Garage { 0.2 } else { FUMI_CELL.get().max(FUMI_CELL_MIN.get()).max(0.2) };
     if field.cell != size {
         field.clear();
         field.cell = size;

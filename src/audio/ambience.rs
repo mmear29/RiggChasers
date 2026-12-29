@@ -9,6 +9,8 @@ pub(crate) struct UiSounds {
     pub(crate) hover: Handle<AudioSource>,
     pub(crate) click: Handle<AudioSource>,
     pub(crate) toggle: Handle<AudioSource>,
+    pub(crate) spray: Handle<AudioSource>,
+    pub(crate) dropper: Handle<AudioSource>,
 }
 
 #[derive(Component)]
@@ -47,6 +49,8 @@ pub(crate) fn setup_ambience_sounds(commands: &mut Commands, asset_server: &Asse
         hover: asset_server.load("sounds/ui_survol.ogg"),
         click: asset_server.load("sounds/ui_clic.ogg"),
         toggle: asset_server.load("sounds/ui_case.ogg"),
+        spray: asset_server.load("sounds/pistolet.ogg"),
+        dropper: asset_server.load("sounds/pipette.ogg"),
     });
 }
 

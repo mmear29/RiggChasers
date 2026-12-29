@@ -16,7 +16,7 @@ const LENGTH: f32 = 0.6;
 
 /// Centre et demi-tailles de la pièce (repère de la voiture)
 pub(crate) fn exhaust_box(e: &ExhaustDef) -> (Vec3, Vec3) {
-    (Vec3::new(0.0, e.y, e.z - LENGTH * 0.5), Vec3::new(e.x + e.size, e.size, LENGTH * 0.5))
+    (Vec3::new(e.center, e.y, e.z - LENGTH * 0.5), Vec3::new(e.x + e.size, e.size, LENGTH * 0.5))
 }
 
 /// Le pot, centré sur sa pièce : une sortie chromée de chaque côté, un tuyau

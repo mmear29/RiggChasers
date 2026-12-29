@@ -55,7 +55,7 @@ pub(crate) fn car_visuals(
         // la cabine est placée par rapport à elle.
         let body_y = CAR_CLEARANCE.get() + 0.3;
         // Carrosserie découpée en petits carreaux : elle peut se cabosser
-        let body_mesh = subdivided_box(Vec3::new(1.8, 0.6, 3.6), 8);
+        let body_mesh = subdivided_box(PLAIN_BODY, 8);
         let original = match body_mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
             Some(bevy::render::mesh::VertexAttributeValues::Float32x3(p)) => p.clone(),
             _ => Vec::new(),
@@ -67,6 +67,8 @@ pub(crate) fn car_visuals(
         ))
         .with_children(|b| {
             b.spawn((Mesh3d(meshes.add(body_mesh)), MeshMaterial3d(body_mat.clone()), Transform::default(), DentOriginal(original)));
+            // (ils se cabossent avec elle)
+            b.spawn((Mesh3d(meshes.add(plain_lines())), MeshMaterial3d(dark.clone()), Transform::default()));
         });
         // Pare-brise, vitres latérales et pare-chocs : pièces qui peuvent casser ou tomber
         for kind in [PartKind::PareBrise, PartKind::Vitres, PartKind::PareChocAvant, PartKind::PareChocArriere] {
@@ -77,19 +79,10 @@ pub(crate) fn car_visuals(
             MeshMaterial3d(dark.clone()),
             Transform::from_xyz(0.0, body_y + 0.5, 0.2),
         ));
-        let wheel = meshes.add(super::tyres::plain_tyre(WHEEL_RADIUS, 0.16));
-        let hub = meshes.add(Cylinder::new(WHEEL_RADIUS * 0.56, 0.3));
-        let steel = materials.add(StandardMaterial { base_color: Color::srgb(0.66, 0.68, 0.72), metallic: 0.9, perceptual_roughness: 0.25, ..default() });
-        let lying = Quat::from_rotation_z(FRAC_PI_2);
         for (sx, sz) in [(-1.0, -1.2), (1.0, -1.2), (-1.0, 1.2), (1.0, 1.2)] {
-            let mut w = p.spawn((
-                Mesh3d(wheel.clone()),
-                super::tyres::PlainTyre,
-                Transform::from_xyz(sx * 0.95, WHEEL_RADIUS, sz),
-            ));
-            w.insert(WheelRot::new(Quat::IDENTITY, sz < 0.0, WHEEL_RADIUS)).with_children(|w| {
-                w.spawn((Mesh3d(hub.clone()), MeshMaterial3d(steel.clone()), Transform::from_rotation(lying)));
-            });
+            // (pneu et jante : `fit_plain_wheels`)
+            let mut w = p.spawn((super::tyres::PlainTyre, Visibility::default(), Transform::from_xyz(sx * 0.95, WHEEL_RADIUS, sz)));
+            w.insert(WheelRot::new(Quat::IDENTITY, sz < 0.0, WHEEL_RADIUS));
             w.insert(Wheel { local_xz: Vec2::new(sx * 0.95, sz), offset: 0.0, vel: 0.0, base_y: WHEEL_RADIUS });
         }
     } else {
@@ -98,7 +91,7 @@ pub(crate) fn car_visuals(
         // La caisse en pièces détachables : chaque pièce est posée à son
         // centre (son modèle décalé d'autant), pour pouvoir tomber et tourner
         // sur elle-même une fois arrachée
-        for kind in PartKind::ALL {
+        for kind in PartKind::ALL.into_iter().filter(|k| def.has_part(*k)) {
             spawn_car_part(p, meshes, materials, models, model, &look, kind);
         }
         let wheel_scene = models.wheels.get(k).cloned().flatten().unwrap_or_default();
@@ -150,6 +143,50 @@ pub(crate) fn spawn_car(
     (entity, body_mat)
 }
 
+/// Caisse de la voiture d'origine
+const PLAIN_BODY: Vec3 = Vec3::new(1.8, 0.6, 3.6);
+
+/// Voiture d'origine : tracés des portes, du capot et du coffre, sur la caisse
+/// (repère de la carrosserie). Coupés en petits bouts : ils suivent ses bosses.
+fn plain_lines() -> Mesh {
+    // un trait : d'un point à l'autre, large de `w`, face à `n`
+    let mut lines: Vec<(Vec3, Vec3, Vec3)> = Vec::new();
+    let mut frame = |a: Vec3, b: Vec3, c: Vec3, d: Vec3, n: Vec3| lines.extend([(a, b, n), (b, c, n), (c, d, n), (d, a, n)]);
+    let (x, y, z) = (PLAIN_BODY.x / 2.0 + 0.004, PLAIN_BODY.y / 2.0 + 0.004, PLAIN_BODY.z / 2.0);
+    for s in [-1.0_f32, 1.0] {
+        let p = |h: f32, l: f32| Vec3::new(s * x, h, l);
+        frame(p(-0.2, -0.55), p(0.27, -0.55), p(0.27, 0.65), p(-0.2, 0.65), Vec3::X * s);
+        // poignée
+        frame(p(0.17, 0.38), p(0.2, 0.38), p(0.2, 0.56), p(0.17, 0.56), Vec3::X * s);
+    }
+    // capot devant, coffre derrière
+    for (from, to) in [(-z + 0.06, -0.72), (1.12, z - 0.06)] {
+        let p = |a: f32, l: f32| Vec3::new(a, y, l);
+        frame(p(-0.72, from), p(0.72, from), p(0.72, to), p(-0.72, to), Vec3::Y);
+    }
+    let (mut positions, mut normals, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+    for (a, b, n) in lines {
+        let along = (b - a).normalize_or_zero();
+        let side = n.cross(along) * 0.011;
+        let count = ((b - a).length() / 0.12).ceil().max(1.0) as u32;
+        for k in 0..count {
+            let (from, to) = (a.lerp(b, k as f32 / count as f32) - along * 0.011, a.lerp(b, (k + 1) as f32 / count as f32) + along * 0.011);
+            let base = positions.len() as u32;
+            for q in [from - side, to - side, to + side, from + side] {
+                positions.push(q.to_array());
+                normals.push(n.to_array());
+            }
+            indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
+        }
+    }
+    let uvs = vec![[0.0_f32, 0.0]; positions.len()];
+    Mesh::new(PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_indices(bevy::render::mesh::Indices::U32(indices))
+}
+
 /// Crée une pièce détachable de voiture (enfant de la voiture), posée à son
 /// centre. Sert à la construction de la voiture et à sa réparation sur le
 /// camion. (La carrosserie de la voiture d'origine est faite à part.)
@@ -198,8 +235,8 @@ pub(crate) fn spawn_car_part(
                     })
                     .id();
             }
-            // (pas de capot ni de portes à part sur la voiture d'origine)
-            PartKind::Carrosserie | PartKind::Capot | PartKind::PorteGauche | PartKind::PorteDroite | PartKind::Echappement => {
+            // (pas de capot, de portes ni de coffre à part sur la voiture d'origine)
+            _ => {
                 return p.spawn((Transform::default(), Visibility::default())).id()
             }
         };
@@ -213,7 +250,7 @@ pub(crate) fn spawn_car_part(
     }
     let i = PartKind::ALL.iter().position(|x| *x == kind).unwrap_or(0);
     let (center, half) = def.part(kind);
-    let scene = models.parts.get(model as usize).and_then(|p| p.as_ref()).map(|p| p[i].clone()).unwrap_or_default();
+    let scene = models.parts.get(model as usize).and_then(|p| p.as_ref()).and_then(|p| p[i].clone()).unwrap_or_default();
     let mut e = p.spawn((CarPart { kind, half }, Transform::from_translation(center), Visibility::default()));
     e.with_children(|b| {
         b.spawn((SceneRoot(scene), Transform::from_translation(-center)));
@@ -221,7 +258,7 @@ pub(crate) fn spawn_car_part(
     if let Some(paint) = PartPaint::new(model, kind, look) {
         e.insert(paint);
     }
-    // capot et portes : montés sur charnières
+    // capot, portes et coffre : montés sur charnières
     if let Some(hinge) = PanelHinge::for_part(kind, center, half) {
         e.insert(hinge);
     }
