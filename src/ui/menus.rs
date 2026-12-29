@@ -50,6 +50,7 @@ pub(crate) enum MenuAction {
     OpenCircuitEditor,
     /// Menu de l'éditeur -> ébauche du circuit en sphère
     OpenSphere,
+    OpenMudLab,
     /// Paramètres : onglets
     TabGeneral,
     TabGraphics,
@@ -79,6 +80,7 @@ pub(crate) enum MenuAction {
     ToggleNeon,
     ToggleAutoRes,
     CycleSmoke,
+    CycleMud,
     ToggleGpuMeshes,
     ToggleAntialiasing,
     /// Paramètres > Contrôles
@@ -129,11 +131,15 @@ pub(crate) fn rebuild_screen_ui(
     (controls, pad, rebinding, controls_tab): (Res<Controls>, Res<ActivePad>, Res<Rebinding>, Res<ControlsTab>),
     (picker, sel, identity, play, mut shown_edits): (Res<Picker>, Res<crate::editor::SelectedCircuit>, Res<PlayerIdentity>, Res<LocalPlay>, Local<u32>),
     (garage, mut thumbs, mut images): (Res<Garage>, ResMut<Thumbs>, ResMut<Assets<Image>>),
-    (mut shown_error, mut shown_way): (Local<Option<String>>, Local<bool>),
+    (mut shown_error, mut shown_way, mut waited, victory): (Local<Option<String>>, Local<bool>, Local<bool>, Res<Victory>),
 ) {
     // (téléphone tourné : la page n'a plus la même forme)
     let turned = std::mem::replace(&mut *shown_way, touch_portrait()) != touch_portrait();
+    // (danse du vainqueur : l'écran de fin attend qu'elle soit finie)
+    let wait = *screen.get() == AppState::GameOver && victory.running();
+    let waited = std::mem::replace(&mut *waited, wait) != wait;
     if !screen.is_changed()
+        && !waited
         && !turned
         && !picker.is_changed()
         && !(*screen.get() == AppState::CarSelect && (sel.is_changed() || identity.is_changed()))
@@ -220,6 +226,9 @@ pub(crate) fn rebuild_screen_ui(
                             menu_button(c, f, &format!("{}  Anticrénelage", mark(g.antialiasing)), MenuAction::ToggleAntialiasing);
                             let shadows = if !g.shadows { "sans" } else if g.light_shadows { "allégées" } else { "complètes" };
                             menu_button(c, f, &format!("Ombres : {shadows}"), MenuAction::CycleShadows);
+                            if !touch_on() {
+                                menu_button(c, f, &format!("Boue : {}", g.mud.short()), MenuAction::CycleMud);
+                            }
                         });
                         menu_column(row, f, "Effets", |c| {
                             menu_button(c, f, &format!("{}  Parallax du sol", mark(g.parallax)), MenuAction::ToggleParallax);
@@ -351,6 +360,7 @@ pub(crate) fn rebuild_screen_ui(
             let mine: Vec<_> = garage.choices().into_iter().skip(car_count() as usize).map(|(m, l)| (m, l, thumbs.get(&mut images, m, l))).collect();
             spawn_car_menu(&mut commands, &asset_server, f, &choices, &identity.pseudo, &mine);
         }
+        AppState::GameOver if wait => {}
         AppState::GameOver => {
             menu_root(&mut commands).with_children(|p| {
                 menu_title(p, f, outcome.text.as_deref().unwrap_or(if outcome.won { "Vous avez gagné !" } else { "Vous avez perdu !" }), 56.0);
@@ -390,6 +400,10 @@ pub(crate) fn rebuild_screen_ui(
                 if !touch_on() {
                     menu_button(p, f, "Sphère (ébauche)", MenuAction::OpenSphere);
                     menu_note(p, f, "Essai sur une petite planète, avec 3 PNJ. Touches 1 à 5 : aller aux pôles, sur les routes, au camion");
+                }
+                if !touch_on() {
+                    menu_button(p, f, "Essai de boue", MenuAction::OpenMudLab);
+                    menu_note(p, f, "Un grand terrain, un PNJ et un camion à l'arrêt, booster sans fin. Touches 1, 2, 3 : les trois boues, 0 : l'actuelle, 4 : autre voiture");
                 }
                 menu_button(p, f, "Retour", MenuAction::BackToMain);
             });
@@ -543,7 +557,10 @@ pub(crate) fn menu_actions(
                 MenuAction::OpenEditorMenu => next_screen.set(AppState::EditorMenu),
                 MenuAction::OpenCircuitEditor => next_screen.set(AppState::Editor),
                 MenuAction::OpenSphere => {
-                    try_planet.send(crate::sphere::TryPlanet { bots: 3 });
+                    try_planet.send(crate::sphere::TryPlanet { bots: 3, mud: false });
+                }
+                MenuAction::OpenMudLab => {
+                    try_planet.send(crate::sphere::TryPlanet { bots: 1, mud: true });
                 }
                 MenuAction::OpenLeaderboard => next_screen.set(AppState::Leaderboard),
                 MenuAction::OpenSettings => {
@@ -633,6 +650,7 @@ pub(crate) fn menu_actions(
                 MenuAction::ToggleScenery => graphics.scenery = !graphics.scenery,
                 MenuAction::ToggleViewDistance => graphics.view_distance = !graphics.view_distance,
                 MenuAction::CycleSmoke => graphics.smoke = graphics.smoke.next(),
+                MenuAction::CycleMud => graphics.mud = graphics.mud.next(),
                 MenuAction::ToggleParallax => graphics.parallax = !graphics.parallax,
                 MenuAction::ToggleHalo => graphics.halo = !graphics.halo,
                 MenuAction::ToggleHollows => graphics.hollows = !graphics.hollows,
@@ -735,14 +753,14 @@ pub(crate) fn escape_menu(
     mut next_screen: ResMut<NextState<AppState>>,
     mut settings_return: ResMut<SettingsReturn>,
     chat: Res<Chat>,
-    (mut play, mut tab, loading, picker): (ResMut<LocalPlay>, ResMut<SettingsTab>, Res<super::loading::Loading>, Res<Picker>),
+    (mut play, mut tab, loading, picker, victory): (ResMut<LocalPlay>, ResMut<SettingsTab>, Res<super::loading::Loading>, Res<Picker>, Res<Victory>),
 ) {
     // Échap, ou Start à la manette (et le bouton « retour » pour refermer les
     // paramètres). Éditeur et écrans du réseau : Échap n'ouvre pas les
     // paramètres ; en train d'écrire dans le chat, Échap annule le message ;
     // pendant une réassignation, Échap l'annule.
     let pressed = keys.just_pressed(KeyCode::Escape) || actions.pad_menu || (actions.pad_back && *screen.get() == AppState::Settings);
-    if !pressed || picker.open.is_some() || loading.on() || chat.typing || rebinding.busy() || matches!(*screen.get(), AppState::Editor | AppState::Join | AppState::Lobby | AppState::LocalLobby | AppState::Garage) {
+    if !pressed || picker.open.is_some() || victory.running() || loading.on() || chat.typing || rebinding.busy() || matches!(*screen.get(), AppState::Editor | AppState::Join | AppState::Lobby | AppState::LocalLobby | AppState::Garage) {
         return;
     }
     if *screen.get() == AppState::Settings {

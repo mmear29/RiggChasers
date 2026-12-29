@@ -125,6 +125,8 @@ fn here(d: Vec3) -> Place {
 #[derive(Event)]
 pub(crate) struct TryPlanet {
     pub(crate) bots: u8,
+    /// Le terrain d'essai de la boue à la place
+    pub(crate) mud: bool,
 }
 
 /// Partie d'essai sur la planète, comme celles de l'éditeur : F1 et touches de
@@ -139,7 +141,12 @@ fn start_trial(
     mut me: Query<(Entity, (&mut DrivenCar, &mut CarModel, &mut CarDamage, &mut PlayerProfile), &CarLook), With<LocalCar>>,
 ) {
     let Some(asked) = asked.read().last() else { return };
-    active.set(PLANET_CIRCUIT_ID, CircuitData::planet());
+    if asked.mud {
+        active.set("essai_boue", CircuitData::mud_lab());
+        crate::fx::mud_lab::plain_mode();
+    } else {
+        active.set(PLANET_CIRCUIT_ID, CircuitData::planet());
+    }
     (net.enabled, net.role, net.my_index) = (false, Role::Host, Some(0));
     net.remote.clear();
     // la dernière voiture choisie (sinon la première des voitures en voxels)
@@ -215,7 +222,7 @@ pub(crate) fn reframe(
     mut volutes: Query<&mut Volute>,
     mut clouds: Query<&mut BoomCloud>,
     (mut crates, mut rockets): (Query<&mut TowCrate>, Query<&mut RocketVisual>),
-    (mut booms, mut vanished, mut flails, mut game): (ResMut<RecentBooms>, ResMut<VanishedRockets>, ResMut<crate::items::flail::Flails>, ResMut<TeamGame>),
+    (mut booms, mut vanished, mut flails, mut game, mut mud): (ResMut<RecentBooms>, ResMut<VanishedRockets>, ResMut<crate::items::flail::Flails>, ResMut<TeamGame>, ResMut<crate::fx::mud_lab::MudLab>),
     (mut net, mut ground, mut smoke): (ResMut<Net>, ResMut<Ground>, ResMut<crate::fx::smoke_field::SmokeField>),
     orbits: Res<CameraOrbits>,
 ) {
@@ -296,6 +303,7 @@ pub(crate) fn reframe(
     for mut r in &mut rockets {
         r.carry(|p| point(p).0);
     }
+    mud.carry(point);
     for f in &mut flails.list {
         f.carry(point);
     }
@@ -306,8 +314,12 @@ pub(crate) fn reframe(
     let (p, yaw) = point(ball.pos);
     (ball.pos, ball.vel) = (p, Quat::from_rotation_y(yaw) * ball.vel);
     let net = &mut *net;
-    let spots = net.oil.iter_mut().map(|o| &mut o.pos);
-    let spots = spots.chain(net.mines.iter_mut().map(|m| &mut m.pos)).chain(net.booms.iter_mut().map(|b| &mut b.pos));
+    for o in &mut net.oil {
+        let yaw;
+        (o.pos, yaw) = old.carry(o.pos, &new);
+        o.dir = turned(o.dir, yaw);
+    }
+    let spots = net.mines.iter_mut().map(|m| &mut m.pos).chain(net.booms.iter_mut().map(|b| &mut b.pos));
     for p in spots.chain(booms.0.iter_mut().map(|b| &mut b.0)) {
         *p = old.carry(*p, &new).0;
     }

@@ -115,7 +115,7 @@ pub(crate) fn drive(
         }
         let mut others: Vec<OtherCar> = all.iter().filter(|(e, _)| *e != Some(c.entity)).map(|(_, o)| *o).collect();
         // Option de test « figer les PNJ » : les voitures des PNJ restent sur place
-        let frozen = c.local.is_none() && settings.freeze_npcs && testing();
+        let frozen = c.local.is_none() && (settings.freeze_npcs && testing() || layout().data.lab);
         // Planète : chaque voiture roule dans un repère centré sur elle, où tout
         // est exact (celui du jeu l'est pour la voiture suivie)
         let view = crate::sphere::around(c.tf.translation.xz());
@@ -223,6 +223,7 @@ fn drive_one(
         race.best = None;
         car.placed_as = Some(index);
         inv.booster = 0;
+        inv.booster_time = 0.0;
         inv.oil = 0;
         inv.rocket = 0;
         inv.mine = 0;
@@ -313,6 +314,7 @@ fn drive_one(
     // ── Zone de la piste : vert = ramassage, neutre = rien, rouge = utilisation ──
     let pos2 = Vec2::new(tf.translation.x, tf.translation.z);
     // (une route ajoutée au pinceau compte comme zone neutre)
+    let zone_before = race.zone;
     race.zone = zone_at_point(pos2);
 
     // Sélection de l'objet, n'importe où sur la piste : molette (haut =
@@ -338,9 +340,23 @@ fn drive_one(
         // Dans la zone verte, on reçoit automatiquement un exemplaire de
         // chacun des objets que le mode permet (au plus un de chaque type).
         let allowed = active_mode().rules.items;
-        inv.booster = allowed.booster as u8;
-        inv.oil = allowed.oil as u8;
-        inv.rocket = allowed.rocket as u8;
+        // (son tier est tiré au sort en entrant)
+        let fresh = zone_before != Zone::Pickup;
+        if allowed.booster {
+            inv.take_booster(fresh);
+        } else {
+            inv.booster = 0;
+        }
+        if allowed.oil {
+            inv.take_oil(fresh);
+        } else {
+            inv.oil = 0;
+        }
+        if allowed.rocket {
+            inv.take_rocket(fresh);
+        } else {
+            inv.rocket = 0;
+        }
         inv.mine = allowed.mine as u8;
         inv.shield = allowed.shield as u8;
         inv.smoke = allowed.smoke as u8;
@@ -349,13 +365,25 @@ fn drive_one(
     // Profil « objets à volonté » : le stock se remplit aussitôt, avec tous
     // les objets (même ceux que le mode interdit)
     if powers.items_unlimited {
-        inv.booster = 1;
-        inv.oil = 1;
-        inv.rocket = 1;
+        inv.take_booster(false);
+        inv.take_oil(false);
+        inv.take_rocket(false);
         inv.mine = 1;
         inv.shield = 1;
         inv.smoke = 1;
         inv.flail = 1;
+    }
+    // (essai de boue : booster et vies sans fin)
+    if layout().data.lab {
+        (inv.booster, inv.booster_tier, inv.selected) = (1, 1, ItemKind::Booster);
+        *lives = Lives::default();
+    }
+    // Booster de tier 3 allumé : son temps passe, puis il disparaît
+    if inv.booster_time > 0.0 {
+        inv.booster_time -= dt;
+        if inv.booster_time <= 0.0 {
+            (inv.booster, inv.booster_time) = (0, 0.0);
+        }
     }
     // Utilisation : clic gauche sur l'objet sélectionné, dans la zone rouge
     // (armée depuis la zone grise), ou n'importe où avec le profil qui le permet
@@ -364,20 +392,20 @@ fn drive_one(
     if can_use && !health.dead && !frozen && controls.use_item {
         match inv.selected {
             ItemKind::Booster if inv.booster > 0 => {
-                inv.booster -= 1;
+                inv.use_booster();
                 effects.boost = Some(Timer::from_seconds(BOOST_DURATION.get(), TimerMode::Once));
                 snd.boost_start = true;
             }
             ItemKind::Oil if inv.oil > 0 => {
                 inv.oil -= 1;
                 let drop_pos = pos2 - Vec2::new(forward.x, forward.z) * ITEM_DROP_BEHIND.get();
-                request_item_use(net, 1, drop_pos, Vec2::ZERO, 0, index);
+                request_item_use(net, 1, drop_pos, Vec2::new(forward.x, forward.z), inv.oil_kind as u8, index);
             }
             ItemKind::Rocket if inv.rocket > 0 => {
                 inv.rocket -= 1;
                 let fire_pos = pos2 + Vec2::new(forward.x, forward.z) * ITEM_FIRE_AHEAD.get();
                 // chaque voiture tire la roquette de sa couleur
-                request_item_use(net, 2, fire_pos, Vec2::new(forward.x, forward.z), rocket_style_for_model(model), index);
+                request_item_use(net, 2, fire_pos, Vec2::new(forward.x, forward.z), pack_rocket(rocket_style_for_model(model), inv.rocket_tier), index);
             }
             ItemKind::Mine if inv.mine > 0 => {
                 inv.mine -= 1;
@@ -415,10 +443,17 @@ fn drive_one(
     // ── Effet "flaque d'huile" : on glisse et on ralentit tant qu'une roue
     // est dedans, et encore un moment après (comme le camion) : l'arrière chasse
     // de gauche à droite, les roues arrière patinent et fument ──
-    let in_oil = crate::items::tar::touches(net, ground, tf, model);
+    // (mauve : elle colle au lieu de faire glisser ; multicolore : la vue se
+    // brouille aussi)
+    let puddle = crate::items::tar::touches(net, ground, tf, model);
+    let in_oil = puddle.is_some_and(OilKind::slides);
     if in_oil {
         effects.oil_time = OIL_EFFECT_TIME.get();
     }
+    let in_glue = puddle == Some(OilKind::Glue);
+    effects.glue_time = if in_glue { GLUE_TIME.get() } else { (effects.glue_time - dt).max(0.0) };
+    let glue = if in_glue { 1.0 } else { (effects.glue_time / GLUE_TIME.get().max(0.01)).min(1.0) };
+    effects.dazzled = if puddle == Some(OilKind::Rainbow) { RAINBOW_BLUR_TIME.get() } else { (effects.dazzled - dt).max(0.0) };
     effects.oil_time = (effects.oil_time - dt).max(0.0);
     let oil = effects.oil_time / OIL_EFFECT_TIME.get();
     if oil > 0.0 {
@@ -540,6 +575,7 @@ fn drive_one(
         dead,
         in_oil,
         oil,
+        glue,
         collide_with_cars: health.immune <= 0.0,
         donut,
         // plus elle est abîmée, moins elle roule bien (et elle tire d'un côté)
@@ -991,6 +1027,10 @@ fn drive_one(
     // (accélérateur : l'hôte compte l'essence, mode Baril)
     if crate::teams::uses_gas(&controls, body.speed) {
         state[8] += STATE_GAS_FLAG;
+    }
+    // (roues qui patinent : chacun calcule la boue chez lui)
+    if rear_spin.0 != 0.0 {
+        state[8] += STATE_SPIN_FLAG;
     }
     if !is_local {
         publish_state(net, false, index, state, race.laps);

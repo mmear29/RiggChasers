@@ -102,3 +102,44 @@ pub(super) fn chain_matches(world: &mut World, mut w: Local<Watch>) {
     w.match_n += 1;
     (w.t, w.next, w.frames, w.since) = (0.0, 5.0, 0, 0.0);
 }
+
+/// BANC_MATIERES=s : à cet instant, combien de matières de chaque sorte, d'où
+/// elles viennent, et combien sont vraiment différentes. DirectX 12 n'a de place
+/// que pour 2048 échantillonneurs, et chaque matière en prend six.
+pub(super) fn count_materials(world: &mut World, mut done: Local<bool>) {
+    let at: f32 = env_or("BANC_MATIERES", 5.0);
+    if *done || world.resource::<Time<Real>>().elapsed_secs() < at {
+        return;
+    }
+    *done = true;
+    let mats = world.resource::<Assets<StandardMaterial>>();
+    let server = world.resource::<AssetServer>();
+    let mut from: HashMap<String, usize> = HashMap::new();
+    let mut kinds: HashSet<String> = HashSet::new();
+    let mut copies: HashMap<String, usize> = HashMap::new();
+    for (id, m) in mats.iter() {
+        let path = server.get_path(id).map_or("(code)".to_string(), |p| {
+            let file = p.path().file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            file.split('_').next().unwrap_or("").to_string()
+        });
+        *from.entry(path).or_default() += 1;
+        let key = format!("{m:?}");
+        if server.get_path(id).is_none() {
+            *copies.entry(format!("{:?} m{:.2} r{:.2} e{:?} {:?}", m.base_color.to_srgba().to_u8_array(), m.metallic, m.perceptual_roughness, m.emissive.to_u8_array(), m.alpha_mode)).or_default() += 1;
+        }
+        kinds.insert(key);
+    }
+    let mut from: Vec<_> = from.into_iter().collect();
+    from.sort_by_key(|f| std::cmp::Reverse(f.1));
+    println!("MATIERES simples={} differentes={} {from:?}", mats.len(), kinds.len());
+    let mut copies: Vec<_> = copies.into_iter().filter(|c| c.1 > 1).collect();
+    copies.sort_by_key(|c| std::cmp::Reverse(c.1));
+    println!("MATIERES faites par le code, en plusieurs copies : {copies:?}");
+    println!(
+        "MATIERES pneus={} goudron={} sol={} boosters={}",
+        world.resource::<Assets<crate::vehicle::tyres::TyreMaterial>>().len(),
+        world.resource::<Assets<crate::items::tar::TarMaterial>>().len(),
+        world.resource::<Assets<crate::world::surface::GroundMaterial>>().len(),
+        world.resource::<Assets<crate::world::boost_pad::BoostPadMaterial>>().len(),
+    );
+}

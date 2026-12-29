@@ -108,8 +108,10 @@ fn volumes(mut t: Local<f32>, time: Res<Time<Real>>, sinks: Query<&AudioSink>, g
 }
 
 pub(super) fn plug(app: &mut App) {
-    if env_or("BANC_ECRAN", String::new()) == "sphere" {
+    if ["sphere", "boue"].contains(&env_or("BANC_ECRAN", String::new()).as_str()) {
         app.add_systems(Update, open);
+        // BANC_BOUE=0 à 3 : la boue de l'essai (9 : appuie sur 1, 2, 3, 4, 0 tour à tour) ; écrit son temps de calcul
+        app.add_systems(Update, mud.before(GameSet::Input).run_if(crate::fx::mud_lab::in_lab));
     }
     app.add_systems(Update, volumes.after(GameSet::Hud).run_if(on_planet));
     app.add_systems(Update, way_out.before(controls));
@@ -134,11 +136,30 @@ pub(super) fn simulate() {
     app.run();
 }
 
+fn mud(mut frame: Local<u32>, mut keys: ResMut<ButtonInput<KeyCode>>, time: Res<Time>, mut last: Local<u32>, mut lab: ResMut<crate::fx::mud_lab::MudLab>, cars: Query<(&crate::fx::mud_lab::Muddy, &VehicleBody)>) {
+    if *frame == 0 {
+        lab.style = crate::fx::mud_lab::MudStyle::ALL[env_or("BANC_BOUE", 1usize).min(3)];
+    }
+    *frame += 1;
+    if env_or("BANC_BOUE", 1usize) == 9 && (time.elapsed_secs() / 1.5) as u32 != *last {
+        *last = (time.elapsed_secs() / 1.5) as u32;
+        let key = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit0][*last as usize % 5];
+        println!("TOUCHE {key:?}");
+        keys.press(key);
+    } else {
+        keys.release_all();
+    }
+    if *frame % 120 == 0 {
+        println!("SALIS {:?} relevé {:.1} ms", lab.dirt(), lab.cost.2);
+        println!("BOUE {:?} : mouvement {:.2} ms, dessin {:.2} ms, voiture {:.2?}", lab.style, lab.cost.0, lab.cost.1, cars.iter().map(|c| (c.0.amount, c.1.vel.length())).collect::<Vec<_>>());
+    }
+}
+
 fn open(mut frame: Local<u32>, mut trial: EventWriter<TryPlanet>) {
     *frame += 1;
     super::forced_knobs();
     if *frame == 15 {
-        trial.send(TryPlanet { bots: env_or("BANC_PNJ", 0) });
+        trial.send(TryPlanet { bots: env_or("BANC_PNJ", (env_or("BANC_ECRAN", String::new()) == "boue") as u8), mud: env_or("BANC_ECRAN", String::new()) == "boue" });
     }
 }
 

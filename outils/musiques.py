@@ -1228,6 +1228,62 @@ def pompe():
     save("pompe", x / np.abs(x).max() * 0.75)
 
 
+def _boucle(d):
+    """Une boucle vide, et de quoi y poser un bruit sans couture"""
+    x = np.zeros(int(d * SR))
+
+    def pose(at, c):
+        x[(int(at * SR) + np.arange(len(c))) % len(x)] += c
+    return x, pose
+
+
+def huile_roule():
+    """Des roues qui pataugent dans l'huile : clapots gras, bulles qui éclatent (boucle)"""
+    d = 2.4
+    x, pose = _boucle(d)
+    n = len(x)
+    t = np.arange(n) / SR
+    # le film d'huile qu'on écrase : un souffle grave qui va et vient
+    x += filt(rng.standard_normal(n), 520, 110) * (0.55 + 0.45 * np.sin(2 * np.pi * 10 / d * t)) * 0.5
+    # clapots : du bruit dont le timbre s'ouvre puis se referme
+    for k in range(15):
+        s = 0.10 + 0.07 * rng.random()
+        u = tt(s)
+        c = filt(rng.standard_normal(len(u)), 700 + 900 * rng.random(), 260) * np.sin(np.pi * u / s) ** 2
+        pose((k + 0.5 * rng.random()) * d / 15, c * (1.0 + 0.7 * rng.random()))
+    # « bloup » : des bulles, la note monte et s'arrête net
+    for k in range(30):
+        s = 0.035 + 0.06 * rng.random()
+        u = tt(s)
+        f = 130 + 260 * rng.random()
+        c = np.sin(2 * np.pi * np.cumsum(f * (1 + 1.6 * (u / s) ** 2)) / SR) * np.sin(np.pi * u / s) ** 0.8 * np.exp(-u * 9)
+        pose((k + 0.8 * rng.random()) * d / 30, c * (0.35 + 0.5 * rng.random()))
+    save("huile_roule", np.tanh(x / np.abs(x).max() * 1.8) * 0.75)
+
+
+def huile_colle():
+    """Des roues qui s'arrachent à la mauve : ça s'étire, ça se décolle, ça claque (boucle)"""
+    d = 2.4
+    x, pose = _boucle(d)
+    for k in range(9):
+        # décollement : des petits crans de plus en plus serrés
+        s = 0.20 + 0.10 * rng.random()
+        at = (k + 0.3 * rng.random()) * d / 9
+        u = tt(s)
+        crans = np.sin(2 * np.pi * np.cumsum(45 + 150 * (u / s) ** 1.5) / SR)
+        c = filt(rng.standard_normal(len(u)), 2600, 500) * np.clip(crans, 0, 1) ** 3 * np.sin(np.pi * u / s) ** 0.7
+        pose(at, c * 1.1)
+        # le fil qui se tend
+        f = 150 + 70 * rng.random()
+        c = np.sin(2 * np.pi * np.cumsum(f * (1 + 0.9 * (u / s) ** 2)) / SR) * np.sin(np.pi * u / s) * 0.35
+        pose(at, c)
+        # et qui casse
+        u = tt(0.05)
+        pose(at + s, np.sin(2 * np.pi * np.cumsum(900 * np.exp(-u * 45) + 160) / SR) * np.exp(-u * 70) * (0.9 + 0.4 * rng.random()))
+    x += filt(rng.standard_normal(len(x)), 380, 90) * 0.35
+    save("huile_colle", np.tanh(x / np.abs(x).max() * 1.7) * 0.75)
+
+
 def patate_tic():
     t = tt(0.09)
     save("patate_tic", fade(np.sin(2 * np.pi * 1500 * t) * np.exp(-t * 70) + 0.5 * np.sin(2 * np.pi * 620 * t) * np.exp(-t * 55), 0.01) * 0.7)
@@ -1250,7 +1306,97 @@ def manche():
     save("manche", fade(x / np.abs(x).max() * 0.7, 0.2))
 
 
-ALL = {f.__name__: f for f in (nuit, volcan, lune, grenier, colisee, lagon, vagues, guerre, front, helico, canon, dca, foule_boucle, foule_ola, foule_clameur, foule_oh, cornu, fleau_choc, fleau_sol, fleau_roule, fleau_lache, plein, special, borne, pompe, patate_tic, patate_passe, manche)}
+def victoire():
+    """Danse du vainqueur : huit temps à 120 (4 s), puis l'accord s'éteint"""
+    b = 0.5
+    n = int((8 * b + 1.3) * SR)
+    x = np.zeros(n)
+
+    def add(c, at, g):
+        i = int(at * SR)
+        c = c[: n - i]
+        x[i:i + len(c)] += c * g
+
+    # grosse caisse sur chaque temps, mains et caisse claire entre deux
+    for k in range(8):
+        add(kick(), k * b, 0.95)
+        add(hat(), (k + 0.5) * b, 0.30)
+        add(hat(), (k + 0.25) * b, 0.14)
+        add(hat(), (k + 0.75) * b, 0.14)
+        if k % 2:
+            add(snare(), k * b, 0.55)
+    # basse qui saute
+    for k, m in enumerate("C2 C2 F2 F2 G2 G2 C2 C2".split()):
+        for h, o in ((0, 0), (0.5, 12)):
+            add(pluck(hz(midi(m) + o), 0.24, 0.2, 900), (k + h) * b, 0.75)
+    # cuivres : le thème, tierce au-dessus ; le saut a sa montée, l'arrivée son coup
+    for at, m, d in ((0, "G4", .2), (.5, "G4", .12), (.75, "G4", .12), (1, "C5", .42), (2, "A4", .2), (2.5, "C5", .2), (3, "F5", .42),
+                     (4, "G4", .12), (4.25, "A4", .12), (4.5, "B4", .12), (4.75, "D5", .12), (5, "G5", .40), (6, "E5", .2), (6.5, "D5", .2), (7, "C5", 1.1)):
+        for o, g in ((0, 0.5), (4 if m in ("C5", "F5", "G4", "G5") else 3, 0.3), (-12, 0.28)):
+            add(brass(hz(midi(m) + o), d + 0.05), at * b, g)
+    # (le saut : ça monte, et ça retombe)
+    t = tt(0.62)
+    add(np.sin(2 * np.pi * np.cumsum(380 + 900 * np.sin(np.pi * t / 0.62)) / SR) * np.sin(np.pi * t / 0.62), 4.6 * b, 0.28)
+    add(taiko(58, 0.8), 5.85 * b, 0.8)
+    add(cymbale(1.6)[: int(1.6 * SR)], 7 * b, 0.5)
+    add(cymbale(1.2)[: int(1.2 * SR)], 0, 0.35)
+    for k in range(6):
+        add(bell(hz(midi("C6") + (0, 4, 7, 12, 16, 19)[k]), 1, 2.76, 1.2, 0.3), 7 * b + 0.06 * k, 0.14)
+    x = np.tanh(1.4 * x / np.abs(x).max())
+    save("victoire", fade(x, 0.5) * 0.72)
+
+
+def defile():
+    """Défilé de l'équipe gagnante : une marche de douze temps à 120 (6 s)"""
+    b = 0.5
+    n = int((12 * b + 1.4) * SR)
+    x = np.zeros(n)
+
+    def add(c, at, g):
+        i = int(at * SR)
+        c = c[: n - i]
+        x[i:i + len(c)] += c * g
+
+    for k in range(12):
+        add(kick(), k * b, 0.9 if k % 2 == 0 else 0.5)
+        if k % 2:
+            add(snare(), k * b, 0.5)
+        # roulement de caisse claire, comme une fanfare
+        for h, g in ((0.5, 0.26), (0.75, 0.18)):
+            add(snare(0.14), (k + h) * b, g)
+    for h in range(8):
+        add(snare(0.12), (10 + h / 8) * b, 0.12 + 0.04 * h)
+    # le tuba : poum, poum
+    for k, m in enumerate("C2 G2 C2 G2 F2 C2 G2 D2 C2 G2 G2 C2".split()):
+        add(brass(hz(midi(m)), 0.26), k * b, 0.55)
+        add(pluck(hz(midi(m)), 0.24, 0.2, 700), k * b, 0.6)
+    for at, m, d in ((0, "C5", .3), (.75, "C5", .1), (1, "E5", .3), (2, "G5", .42), (3, "E5", .2), (3.5, "G5", .2),
+                     (4, "A5", .42), (5, "G5", .2), (5.5, "F5", .2), (6, "G5", .3), (6.75, "F5", .1), (7, "D5", .4),
+                     (8, "E5", .2), (8.5, "F5", .2), (9, "G5", .2), (9.5, "A5", .2), (10, "B5", .4), (11, "C6", 1.2)):
+        for o, g in ((-12, 0.5), (-5 if m in ("C5", "C6", "D5", "G5") else -4, 0.3), (-24, 0.2)):
+            add(brass(hz(midi(m) + o), d + 0.05), at * b, g)
+        add(bell(hz(midi(m) + 12), 0.8, 2.76, 1.0, 0.2), at * b, 0.07)
+    add(cymbale(1.2)[: int(1.2 * SR)], 0, 0.35)
+    add(cymbale(1.0)[: int(1.0 * SR)], 6 * b, 0.25)
+    add(cymbale(1.6)[: int(1.6 * SR)], 11 * b, 0.55)
+    add(taiko(58, 0.8), 11 * b, 0.8)
+    x = np.tanh(1.4 * x / np.abs(x).max())
+    save("defile", fade(x, 0.5) * 0.72)
+
+
+def pouet():
+    """Klaxon de voiture : deux notes ensemble, deux coups (« tut tut »)"""
+    x = np.zeros(int(0.42 * SR))
+    for at, d in ((0.0, 0.11), (0.17, 0.2)):
+        t = tt(d)
+        c = sum(np.tanh(2.2 * np.sin(2 * np.pi * f * t + 0.4 * np.sin(2 * np.pi * 2 * f * t))) for f in (415, 523))
+        c = filt(c, 3200, 250) * np.minimum(1, t / 0.008) * np.minimum(1, (d - t) / 0.03).clip(0)
+        i = int(at * SR)
+        x[i:i + len(c)] += c
+    save("pouet", fade(x / np.abs(x).max(), 0.02) * 0.6)
+
+
+ALL = {f.__name__: f for f in (nuit, volcan, lune, grenier, colisee, lagon, vagues, guerre, front, helico, canon, dca, foule_boucle, foule_ola, foule_clameur, foule_oh, cornu, fleau_choc, fleau_sol, fleau_roule, fleau_lache, plein, special, borne, pompe, huile_roule, huile_colle, patate_tic, patate_passe, manche, victoire, defile, pouet)}
 wanted = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else list(ALL)
 for name in wanted:
     ALL[name]()

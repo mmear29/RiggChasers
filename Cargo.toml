@@ -23,6 +23,12 @@ windows = { version = "0.62", features = [
     "Win32_System_IO",
 ] }
 
+# copie de la bibliothèque graphique, avec une seule correction : en DirectX 12,
+# les échantillonneurs sont partagés (src/dx12/descriptor.rs, `SamplerTables`),
+# sinon le jeu plante à quatre joueurs. À refaire au changement de version de Bevy
+[patch.crates-io]
+wgpu-hal = { path = "vendor/wgpu-hal" }
+
 [features]
 # banc d'essai : simulation sans fenêtre, captures, mesure des images/s
 # (voir src/banc/mod.rs et CLAUDE.md)

@@ -21,11 +21,13 @@ pub(crate) struct GarageEdit {
     touched: f32,
     /// Téléphone debout : page ouverte (0 voitures, 1 couleurs, 2 chapeaux)
     page: u8,
+    /// Échelle des pompiers sortie
+    pub(crate) ladder: bool,
 }
 
 impl Default for GarageEdit {
     fn default() -> Self {
-        GarageEdit { slot: 0, model: 1, look: CarLook::default(), target: 0, confirm: None, note: String::new(), touched: -10.0, page: 1 }
+        GarageEdit { slot: 0, model: 1, look: CarLook::default(), target: 0, confirm: None, note: String::new(), touched: -10.0, page: 1, ladder: false }
     }
 }
 
@@ -55,6 +57,8 @@ pub(crate) enum GarageAction {
     Color(u8),
     Glass,
     Hat(u8),
+    /// Sortir ou ranger l'échelle (pompiers)
+    Ladder,
     Save,
     Delete,
     Leave,
@@ -123,6 +127,7 @@ pub(crate) fn garage_actions(
         }
         GarageAction::Glass => edit.look.solid_glass = !edit.look.solid_glass,
         GarageAction::Hat(h) => edit.look.hat = h,
+        GarageAction::Ladder => edit.ladder = !edit.ladder,
         GarageAction::Page(k) => edit.page = k,
         GarageAction::Save => {
             let slot = edit.slot;
@@ -187,6 +192,13 @@ pub(crate) fn garage_turn(
     if view.car != Some((edit.model, edit.look)) {
         view.car = Some((edit.model, edit.look));
     }
+    // (elle se range quand on passe à une voiture qui n'en a pas)
+    if car_def(edit.model).ladder.is_none() {
+        view.ladder = 0.0;
+        edit.bypass_change_detection().ladder = false;
+    }
+    let step = dt / LADDER_TIME.get().max(0.05);
+    view.ladder += (edit.ladder as u8 as f32 - view.ladder).clamp(-step, step);
     let mut turn = actions.camera * dt * Vec2::new(3.0, -1.2);
     if *dragging {
         turn += delta * Vec2::new(0.009, 0.005);
@@ -347,6 +359,9 @@ pub(crate) fn garage_ui(
                 });
                 row(c, |r| {
                     button(r, GarageAction::Save, 190.0, 42.0, false, JustifyContent::Center, |b| label(b, f, "Enregistrer", 20.0, GOLD));
+                    if car_def(edit.model).ladder.is_some() {
+                        button(r, GarageAction::Ladder, 190.0, 42.0, edit.ladder, JustifyContent::Center, |b| label(b, f, ladder_name(&edit), 17.0, Color::WHITE));
+                    }
                     button(r, GarageAction::Delete, 170.0, 42.0, false, JustifyContent::Center, |b| label(b, f, "Vider la place", 17.0, Color::WHITE));
                     button(r, GarageAction::Leave, 140.0, 42.0, false, JustifyContent::Center, |b| label(b, f, "Retour", 20.0, Color::WHITE));
                 });
@@ -439,6 +454,9 @@ fn tall_garage(commands: &mut Commands, f: &HudFonts, garage: &Garage, edit: &Ga
                             }
                             line(TYRE_TARGET, "Pneus", look.tyre);
                             button(g, GarageAction::Glass, 220.0, 50.0, false, mid, |b| label(b, f, if look.solid_glass { "Vitres pleines" } else { "Vitres teintées" }, 16.0, Color::WHITE));
+                            if car_def(edit.model).ladder.is_some() {
+                                button(g, GarageAction::Ladder, 220.0, 50.0, edit.ladder, mid, |b| label(b, f, ladder_name(edit), 16.0, Color::WHITE));
+                            }
                         });
                         let now = *look.clone().target(edit.target);
                         grid(c, &mut |g| {
@@ -469,6 +487,10 @@ fn tall_garage(commands: &mut Commands, f: &HudFonts, garage: &Garage, edit: &Ga
                 });
             });
         });
+}
+
+fn ladder_name(edit: &GarageEdit) -> &'static str {
+    if edit.ladder { "Ranger l'échelle" } else { "Sortir l'échelle" }
 }
 
 /// Sans couleur choisie, ce que devient ce qu'on peint

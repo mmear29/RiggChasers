@@ -5,6 +5,7 @@ pub(crate) mod controls;
 pub(crate) mod damage;
 pub(crate) mod exhaust;
 pub(crate) mod hats;
+pub(crate) mod ladder;
 pub(crate) mod look;
 pub(crate) mod lights;
 pub(crate) mod repair;
@@ -31,11 +32,12 @@ impl Plugin for VehiclePlugin {
         )
         .add_systems(Update, tyres::dirty_tyres.after(GameSet::Terrain))
         .add_systems(Update, exhaust::boost_flames.after(GameSet::Camera).before(volutes::update_volutes))
-        .add_systems(Update, (lights::toggle_lights, lights::update_car_lights).chain().after(GameSet::NetReceive))
+        .add_systems(Update, (lights::toggle_lights, lights::update_car_lights, lights::update_beacons).chain().after(GameSet::NetReceive))
         // Allure du Garage : couleurs des pièces, chapeau (les modèles arrivent
         // entre Update et PostUpdate : repeints avant d'être vus)
         .add_systems(PostUpdate, (look::paint_parts, tyres::fit_tyres, tyres::fit_plain_wheels).before(bevy::render::view::VisibilitySystems::CalculateBounds))
         .add_systems(Update, (hats::sway_hats, hats::spin_propellers).after(GameSet::NetSend))
+        .add_systems(Update, ladder::move_ladders.after(booth::update_booths))
         // Capot et portes sur charnières (voir `panels.rs`)
         .add_systems(Update, animate_panels.after(GameSet::Physics).before(apply_damage_mask))
         .add_systems(Update, crumple_panels.after(apply_dents).before(apply_damage_mask))

@@ -234,13 +234,13 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
             i += 1;
             let mut oil = Vec::new();
             for _ in 0..oil_count {
-                if body.len() < i + 12 {
+                if body.len() < i + 21 {
                     break;
                 }
                 let id = u32::from_le_bytes(body[i..i + 4].try_into().unwrap());
-                let pos = crate::sphere::from_wire(Vec2::new(f(body, i + 4), f(body, i + 8))).0;
-                oil.push(OilSlick { id, pos, spawned: Instant::now(), life: OIL_LIFETIME.get() });
-                i += 12;
+                let (pos, dir) = crate::sphere::from_wire_dir(Vec2::new(f(body, i + 4), f(body, i + 8)), Vec2::new(f(body, i + 12), f(body, i + 16)));
+                oil.push(OilSlick { id, pos, dir, kind: OilKind::from_number(body[i + 20]), spawned: Instant::now(), life: OIL_LIFETIME.get() });
+                i += 21;
             }
             net.oil = oil;
 
@@ -254,8 +254,8 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
                 let id = u32::from_le_bytes(body[i..i + 4].try_into().unwrap());
                 let pos = Vec2::new(f(body, i + 4), f(body, i + 8));
                 let (pos, dir) = crate::sphere::from_wire_dir(pos, Vec2::new(f(body, i + 12), f(body, i + 16)));
-                let style = body[i + 20];
-                rockets.push(RocketObj { id, pos, dir, spawned: Instant::now(), style, owner: KILLER_NONE });
+                let (style, tier) = unpack_rocket(body[i + 20]);
+                rockets.push(RocketObj { id, pos, dir, spawned: Instant::now(), style, owner: KILLER_NONE, tier, target: None });
                 i += 21;
             }
             net.rockets = rockets;
@@ -326,6 +326,11 @@ pub(crate) fn state_smoking(s: &CarState) -> bool {
 /// Accélère-t-elle ?
 pub(crate) fn state_gas(s: &CarState) -> bool {
     state_flag(s, STATE_GAS_FLAG)
+}
+
+/// Ses roues arrière patinent-elles ?
+pub(crate) fn state_spinning(s: &CarState) -> bool {
+    state_flag(s, STATE_SPIN_FLAG)
 }
 
 /// Ses phares sont-ils allumés ?

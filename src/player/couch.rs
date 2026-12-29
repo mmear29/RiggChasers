@@ -257,12 +257,13 @@ pub(crate) fn pick_views(
 pub(crate) fn manage_views(
     mut commands: Commands,
     play: Res<LocalPlay>,
-    (screen, ret): (Res<State<AppState>>, Res<SettingsReturn>),
+    (screen, ret, victory): (Res<State<AppState>>, Res<SettingsReturn>, Res<Victory>),
     window: Query<&Window, With<PrimaryWindow>>,
     mut cams: Query<(Entity, &PlayerView, &mut Camera, &Transform)>,
 ) {
     let on = in_match(screen.get(), &ret) || *screen.get() == AppState::LocalLobby;
-    let views = if on { play.views() } else { 1 };
+    // (danse du vainqueur : la même image pour tous, en grand)
+    let views = if on && !victory.staged() { play.views() } else { 1 };
     let size = window.get_single().map_or(UVec2::ZERO, |w| w.physical_size());
     // (téléphone debout : l'image du jeu est dans l'écran de la console)
     let factor = window.get_single().map_or(1.0, |w| w.scale_factor());

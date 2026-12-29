@@ -44,8 +44,34 @@ pub(crate) struct CarBeam {
     front: bool,
 }
 
+/// Un feu de gyrophare, ou sa lueur : son rang, sa couleur, et s'il brille
+#[derive(Component)]
+pub(crate) struct Beacon {
+    odd: bool,
+    color: Color,
+    lit: Option<bool>,
+}
+
 /// Verres et lumières d'une voiture (enfants de son entité)
 pub(crate) fn spawn_car_lights(p: &mut ChildBuilder, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, def: &CarDef) {
+    for (n, b) in def.beacons.iter().enumerate() {
+        let (at, color) = (Vec3::from(b.center), Color::srgb(b.color[0], b.color[1], b.color[2]));
+        let beacon = || Beacon { odd: n % 2 == 1, color, lit: None };
+        // (un cheveu plus gros que le feu peint sur le modèle)
+        let size = Vec3::from(b.half) * 2.0 + 0.012;
+        p.spawn((
+            Mesh3d(meshes.add(Cuboid::from_size(size))),
+            MeshMaterial3d(materials.add(StandardMaterial { base_color: color, perceptual_roughness: 0.2, ..default() })),
+            Transform::from_translation(at),
+            beacon(),
+        ));
+        p.spawn((
+            PointLight { intensity: 0.0, shadows_enabled: false, range: 11.0, color, ..default() },
+            Transform::from_translation(at + Vec3::Y * 0.45 + Vec3::X * at.x.signum() * 0.35),
+            Visibility::Hidden,
+            beacon(),
+        ));
+    }
     let l = def.lights();
     for (lamp, front) in [(l.front, true), (l.rear, false)] {
         let out = if front { -1.0 } else { 1.0 };
@@ -98,9 +124,11 @@ pub(crate) fn toggle_lights((usual, play): (Res<Actions>, Res<LocalPlay>), scree
 pub(crate) fn update_car_lights(
     graphics: Res<Graphics>,
     cars: Query<(&CarLights, &HeadlightColors, &CarModel, Has<Seat>)>,
-    mut lenses: Query<(&mut CarLens, &Parent, &MeshMaterial3d<StandardMaterial>)>,
+    mut lenses: Query<(&mut CarLens, &Parent, &mut MeshMaterial3d<StandardMaterial>)>,
     mut spots: Query<(&CarBeam, &mut SpotLight, &Parent, &mut Transform, &mut Visibility)>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
+    // (une matière par couleur de verre, la même pour toutes les voitures)
+    mut glass: Local<HashMap<[u32; 6], Handle<StandardMaterial>>>,
 ) {
     let Some(mut materials) = materials else { return };
     // couleurs de chaque voiture, une fois par image
@@ -123,7 +151,7 @@ pub(crate) fn update_car_lights(
     let set = |v: &mut Mut<Visibility>, on: bool| {
         v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
     };
-    for (mut lens, parent, mat) in &mut lenses {
+    for (mut lens, parent, mut mat) in &mut lenses {
         let Some((on, front, rear, _)) = look(parent.get()) else { continue };
         let off = cars.get(parent.get()).ok().and_then(|c| car_def(c.2.0).lights().front_off);
         let c = if lens.front { front } else { rear };
@@ -132,17 +160,23 @@ pub(crate) fn update_car_lights(
             continue;
         }
         lens.shown = now;
-        let Some(m) = materials.get_mut(&mat.0) else { continue };
         let s = c.to_srgba();
         // éteint : verre gris clair à l'avant, plastique rouge sombre à l'arrière
         let k = if on { 1.0 } else if lens.front { 0.55 } else { 0.45 };
-        m.base_color = match off.filter(|_| lens.front && !on) {
+        let base = match off.filter(|_| lens.front && !on) {
             Some(o) => Color::srgb(o[0], o[1], o[2]),
             None => Color::srgb(s.red * k, s.green * k, s.blue * k),
         };
         // (arrière moins fort : trop brillant, un rouge vire au blanc)
         let glow = LIGHT_LENS_GLOW.get() * if lens.front { 1.0 } else { 0.22 };
-        m.emissive = if on { c.to_linear() * glow } else { LinearRgba::BLACK };
+        let emissive = if on { c.to_linear() * glow } else { LinearRgba::BLACK };
+        let b = base.to_srgba();
+        let key = [b.red, b.green, b.blue, emissive.red, emissive.green, emissive.blue].map(f32::to_bits);
+        // (un réglage qui défile dans le menu F1 ne doit pas en laisser des centaines)
+        if glass.len() > 40 {
+            glass.clear();
+        }
+        mat.0 = glass.entry(key).or_insert_with(|| materials.add(StandardMaterial { base_color: base, emissive, perceptual_roughness: 0.25, ..default() })).clone();
     }
     for (beam, mut light, parent, mut tf, mut vis) in &mut spots {
         let Some((on, front, rear, beams)) = look(parent.get()) else { continue };
@@ -163,5 +197,51 @@ pub(crate) fn update_car_lights(
         light.outer_angle = HEADLIGHT_ANGLE.get().to_radians();
         light.inner_angle = light.outer_angle * 0.35;
         tf.rotation = Quat::from_rotation_x(-HEADLIGHT_TILT.get().to_radians());
+    }
+}
+
+/// Le gyrophare tourne : un feu, puis l'autre. Éteint sur une voiture hors
+/// service ; dans les menus, les deux restent allumés
+#[allow(clippy::type_complexity)]
+pub(crate) fn update_beacons(
+    time: Res<Time>,
+    graphics: Res<Graphics>,
+    cars: Query<(&Transform, &CarStatus)>,
+    eyes: Query<&GlobalTransform, (With<Camera3d>, With<PlayerView>)>,
+    mut q: Query<(&mut Beacon, &Parent, Option<&mut MeshMaterial3d<StandardMaterial>>, Option<(&mut PointLight, &mut Visibility)>)>,
+    materials: Option<ResMut<Assets<StandardMaterial>>>,
+    mut seen: Local<u64>,
+) {
+    let Some(mut materials) = materials else { return };
+    let fresh = std::mem::replace(&mut *seen, knobs_generation()) != knobs_generation();
+    let turn = (time.elapsed_secs() * BEACON_RATE.get()).fract();
+    for (mut b, parent, glass, light) in &mut q {
+        let car = cars.get(parent.get()).ok();
+        // (chaque feu brille un peu moins de la moitié du tour)
+        let lit = match car {
+            Some((_, s)) if status_base(s.0) == STATUS_DEAD || status_base(s.0) == STATUS_OUT => false,
+            Some(_) if BEACON_RATE.get() > 0.0 => (turn + if b.odd { 0.5 } else { 0.0 }).fract() < 0.42,
+            _ => true,
+        };
+        if let Some((mut l, mut vis)) = light {
+            // (lueur : pas en qualité basse, ni trop loin pour qu'on la voie)
+            let near = car.is_some_and(|c| eyes.iter().any(|e| e.translation().distance(c.0.translation) < 70.0));
+            let on = lit && near && !graphics.low() && BEACON_POWER.get() > 0.0;
+            vis.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+            if on {
+                l.intensity = BEACON_POWER.get() * 1.0e6;
+            }
+            continue;
+        }
+        if b.lit == Some(lit) && !fresh {
+            continue;
+        }
+        b.lit = Some(lit);
+        if let Some(m) = glass.and_then(|g| materials.get_mut(&g.0)) {
+            let c = b.color.to_srgba();
+            let k = if lit { 1.0 } else { 0.32 };
+            m.base_color = Color::srgb(c.red * k, c.green * k, c.blue * k);
+            m.emissive = if lit { b.color.to_linear() * BEACON_GLOW.get() } else { LinearRgba::BLACK };
+        }
     }
 }

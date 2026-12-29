@@ -31,6 +31,7 @@ pub(super) fn headless() -> App {
 pub(super) fn run() {
     let mut app = headless();
     app.add_systems(Update, sim_truck_specials.after(GameSet::Physics))
+        .add_systems(Update, (truck_oil, count_items).after(GameSet::Physics))
         .add_systems(Update, (sim_control, sim_impacts, sim_trace, sim_trace2, sim_mask, sim_flap, sim_dump, sim_rfx, sim_state, sim_debris_truck, sim_bounds, sim_reverse, sim_voxrule, sim_truckev, sim_ram, sim_station, sim_tremplin, sim_truck_jump, sim_paint, sim_booster).after(GameSet::Physics))
         .add_systems(Update, smoke_script.after(GameSet::NetReceive).before(GameSet::Items))
         .add_systems(Update, sim_reset.after(GameSet::Hud))
@@ -321,8 +322,8 @@ pub(super) fn sim_player(mut q: Query<(&Transform, &VehicleBody, &mut VehicleCon
     }
     if mode == "oilstraight" {
         c.throttle = body.speed < 22.0;
-        if *f == 470 { let p = tf.translation.xz() + body.forward().xz().normalize_or_zero() * 8.0; spawn_item(&mut net, 1, p, Vec2::ZERO, 0, KILLER_NONE); }
-        if (470..700).contains(&*f) && *f % 4 == 0 { { let fw = body.forward().xz(); let vv = body.vel.xz(); let slip = fw.angle_to(vv); println!("f{} OILS speed={:.1} slip={:.2} wob={:.2} oil_time={:.2}", *f, body.speed, slip, eff.oil_wobble, eff.oil_time); } }
+        if *f == 470 { let p = tf.translation.xz() + body.forward().xz().normalize_or_zero() * 8.0; spawn_item(&mut net, 1, p, Vec2::ZERO, env_or("SIM_HUILE", 0u8), KILLER_NONE); }
+        if (470..700).contains(&*f) && *f % 4 == 0 { { let fw = body.forward().xz(); let vv = body.vel.xz(); let slip = fw.angle_to(vv); println!("f{} OILS speed={:.1} slip={:.2} wob={:.2} oil_time={:.2} colle={:.2} trouble={:.2}", *f, body.speed, slip, eff.oil_wobble, eff.oil_time, eff.glue_time, eff.dazzled); } }
         return;
     }
     if mode == "oil" && *f == 400 {
@@ -1132,7 +1133,7 @@ pub(super) fn sim_circuit(mut active: ResMut<ActiveCircuit>, mut mode: ResMut<Ac
         data.tremplins.push(TremplinData { x: p.x, z: p.y, yaw, length: v[0], width: v[1], height: v[2] });
         // (le fichier relu doit être le même, et un vieux fichier s'ouvrir)
         let again = CircuitData::from_json(&data.to_json()).expect("relecture");
-        assert!(again.tremplins.len() == data.tremplins.len() && (again.tremplins[0].length - v[0]).abs() < 0.01);
+        assert!(again.tremplins.len() == data.tremplins.len() && (again.tremplins[again.tremplins.len() - 1].length - v[0]).abs() < 0.01);
     }
     // un booster au sol : "longueur,largeur[,position 0..1,décalage,lacet ajouté]"
     if let Ok(s) = std::env::var("SIM_BOOSTER") {
@@ -1195,7 +1196,7 @@ fn sim_watch_end(
     }
     if *state.get() == AppState::GameOver && !*done {
         *done = true;
-        println!("f{} FIN {}", *f, if outcome.won { "gagné" } else { "perdu" });
+        println!("f{} FIN {} {:?}", *f, if outcome.won { "gagné" } else { "perdu" }, outcome.text);
     }
 }
 
@@ -1439,4 +1440,47 @@ pub(crate) fn smoke_script(
 fn yaw_of(tf: &Transform) -> f32 {
     let f = tf.forward();
     (-f.x).atan2(-f.z)
+}
+
+/// Le camion roule sur une flaque (`SIM_SCENARIO=camionhuile`, `SIM_HUILE` :
+/// 0 goudron, 1 multicolore, 2 collante) ; et ce que les voitures tirent au
+/// sort en zone verte, en fin d'essai.
+#[allow(clippy::type_complexity)]
+fn truck_oil(mut f: Local<u32>, mut net: ResMut<Net>, truck: Query<&Truck>, cars: Query<(Entity, &Inventory)>, mut had: Local<HashMap<Entity, (bool, u32)>>, mut drawn: Local<[u32; 3]>) {
+    if env_or("SIM_SCENARIO", "race".to_string()) != "camionhuile" { return; }
+    *f += 1;
+    let Ok(t) = truck.get_single() else { return };
+    if *f == 300 {
+        let a = t.angle + 22.0 / layout().truck_r;
+        let (p, ..) = truck_pose(a);
+        spawn_item(&mut net, 1, p, Vec2::ZERO, env_or("SIM_HUILE", 0u8), KILLER_NONE);
+    }
+    if (280..900).contains(&*f) && *f % 20 == 0 {
+        println!("f{} CAMION vitesse={:.2} huile={:.2} colle={:.2}", *f, t.speed, t.oil_time, t.glue_time);
+    }
+    for (e, inv) in &cars {
+        let now = (inv.oil > 0, inv.draws);
+        if had.insert(e, now).is_some_and(|old| old.1 != now.1) { drawn[inv.oil_kind as usize] += 1; }
+    }
+    if *f % 1800 == 0 { println!("f{} TIRAGES normale={} multicolore={} collante={}", *f, drawn[0], drawn[1], drawn[2]); }
+}
+
+/// Une ligne OBJETS toutes les 30 s : roquettes tirées et boosters allumés par
+/// toutes les voitures, pour chaque tier, et voitures touchées par une explosion
+fn count_items(mut f: Local<u32>, net: Res<Net>, cars: Query<(Entity, &Inventory, &ActiveEffects)>, mut hits: EventReader<RocketHit>, mut last: Local<(u32, HashMap<Entity, f32>)>, mut n: Local<([u32; 3], [u32; 3], usize)>) {
+    *f += 1;
+    for r in net.rockets.iter().filter(|r| r.id >= last.0) {
+        n.0[r.tier as usize - 1] += 1;
+    }
+    last.0 = net.next_item_id;
+    for (e, inv, fx) in &cars {
+        let left = fx.boost.as_ref().map_or(0.0, Timer::remaining_secs);
+        if left > last.1.insert(e, left).unwrap_or(0.0) {
+            n.1[inv.booster_tier.clamp(1, 3) as usize - 1] += 1;
+        }
+    }
+    n.2 += hits.read().count();
+    if *f % 1800 == 0 {
+        println!("[{:5.0}s] OBJETS roquettes={:?} boosters={:?} touchees={}", *f as f32 / 60.0, n.0, n.1, n.2);
+    }
 }

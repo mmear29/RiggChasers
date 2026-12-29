@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
+/// Essai de boue : écart (m) du camion à la ligne du milieu, vers l'extérieur
+const LAB_TRUCK: f32 = 4.0;
+
 /// Une étape du trajet du camion : l'endroit du tracé que l'auteur a attrapé,
 /// et la route où il l'a lâché
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -974,6 +977,11 @@ impl TrackLayout {
         if self.open {
             return crate::sphere::frame().truck_frame(u);
         }
+        if self.data.lab {
+            // (essai de boue : arrêté, à côté du départ)
+            let (p, d, n, k) = self.frame(u);
+            return (p + p.normalize_or_zero() * LAB_TRUCK, d, n, k);
+        }
         match &self.truck_path {
             Some(c) => c.frame(u * self.truck_r),
             None => self.frame(u),
@@ -992,7 +1000,7 @@ impl TrackLayout {
             }
             None => {
                 let (u, r) = self.uv(p);
-                (u, r - self.mid_r)
+                (u, r - self.mid_r - if self.data.lab { LAB_TRUCK } else { 0.0 })
             }
         }
     }

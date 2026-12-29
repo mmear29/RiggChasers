@@ -262,8 +262,8 @@ pub(crate) fn run_truck_events(
             // (sauf si le profil du joueur s'en sert pour changer de voiture).
             // Ils ne marchent que si aucun événement n'est en cours (on est dans `None`).
             // (ni sur la planète, où 1 à 5 posent la voiture ailleurs)
-            let top_row = settings.fast_truck_events && !layout().open && !local_profile.get_single().is_ok_and(|p| p.powers().car_swap);
-            let pressed = |(pad, top): &(KeyCode, KeyCode)| testing() && (keys.just_pressed(*pad) || (top_row && keys.just_pressed(*top)));
+            let top_row = settings.fast_truck_events && !layout().open && !layout().data.lab && !local_profile.get_single().is_ok_and(|p| p.powers().car_swap);
+            let pressed = |(pad, top): &(KeyCode, KeyCode)| testing() && !layout().data.lab && (keys.just_pressed(*pad) || (top_row && keys.just_pressed(*top)));
             const KEYS: [(KeyCode, KeyCode); 6] = [
                 (KeyCode::Numpad1, KeyCode::Digit1),
                 (KeyCode::Numpad2, KeyCode::Digit2),
@@ -282,7 +282,7 @@ pub(crate) fn run_truck_events(
                 return;
             }
             // (le mode en cours peut couper les événements, sauf raccourci de debug)
-            if !active_mode().rules.truck_events && forced.is_none() {
+            if (!active_mode().rules.truck_events || layout().data.lab) && forced.is_none() {
                 ev.next_in = ev.next_in.max(1.0);
             } else if ev.next_in <= 0.0 || forced.is_some() {
                 // tirage au sort, chez l'hôte seulement

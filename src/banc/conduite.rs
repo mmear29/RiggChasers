@@ -89,6 +89,18 @@ pub(super) fn sim_conduite(
     // volant : 1 = à gauche, -1 = à droite
     let (_, d, across, _) = layout().frame(track_angle(run.from));
     let inward = if Vec2::new(d.y, -d.x).dot(across) > 0.0 { -1.0 } else { 1.0 };
+    // (pas plus de 4 s : ensuite la voiture arrive sur une bosse, puis dans le bord)
+    if step == 1 || step == 0 && t < 4.0 {
+        // (la caisse bascule : à l'accélération, au freinage ; roues restées en l'air)
+        let nose = (tf.rotation * Vec3::NEG_Z).y.asin().to_degrees();
+        run.m[4] = if step == 0 { run.m[4].max(nose) } else { run.m[4].min(nose) };
+        if f == 20 || f == 35 || f == 50 { println!("    {:.2} s : nez {nose:.1}°, ressorts {:?}, vitesse {:.0} km/h", f as f32 / 60.0, body.wheel_offset.map(|o| (o * 100.0).round() as i32), speed * 3.6); }
+        if f > 5 {
+            let up = body.wheel_offset.iter().filter(|o| **o <= WHEEL_TRAVEL_MIN.get()).count() as f32;
+            if up > 0.0 && run.m[5] == 0.0 { println!("    {t:.2} s : première roue en l'air, à {:.0} km/h", speed * 3.6); }
+            run.m[5] += up;
+        }
+    }
     match step {
         0 => {
             c.throttle = true;
@@ -97,14 +109,14 @@ pub(super) fn sim_conduite(
             if speed >= 27.8 && run.m[1] == 0.0 { (run.m[1], run.m[3]) = (t, d); }
             if inside && d < straight().1 - 25.0 { run.m[2] = run.m[2].max(speed); } else { c.throttle = false; }
             if f == SPANS[0] - 1 {
-                println!("  {name:<16} 0-50 km/h {:.1} s | 0-100 km/h {:.1} s en {:.0} m | au bout de la ligne droite {:.0} km/h", run.m[0], run.m[1], run.m[3], run.m[2] * 3.6);
+                println!("  {name:<16} 0-50 km/h {:.1} s | 0-100 km/h {:.1} s en {:.0} m | au bout de la ligne droite {:.0} km/h | nez {:.1}°, roues en l'air {}", run.m[0], run.m[1], run.m[3], run.m[2] * 3.6, run.m[4], run.m[5]);
             }
         }
         1 => {
             c.brake = speed > 1.3 && run.m[0] == 0.0;
             if speed <= 1.3 && run.m[0] == 0.0 {
                 (run.m[0], run.m[1]) = (t, tf.translation.xz().distance(run.from));
-                println!("  {name:<16} 100-0 km/h en {:.1} s et {:.0} m", run.m[0], run.m[1]);
+                println!("  {name:<16} 100-0 km/h en {:.1} s et {:.0} m | nez {:.1}°, roues en l'air {}", run.m[0], run.m[1], run.m[4], run.m[5]);
             }
         }
         2..=4 => {

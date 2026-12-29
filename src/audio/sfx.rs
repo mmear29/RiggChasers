@@ -11,6 +11,9 @@ pub(crate) struct ItemSounds {
     pub(crate) rocket_loop: Handle<AudioSource>,
     pub(crate) rocket_bang: Handle<AudioSource>,
     pub(crate) oil: Handle<AudioSource>,
+    /// Rouler dedans : goudron et multicolore, puis collante (boucles)
+    pub(crate) oil_roll: Handle<AudioSource>,
+    pub(crate) glue_roll: Handle<AudioSource>,
     pub(crate) booster: Handle<AudioSource>,
     /// Bouclier : activation et fin (même son), et bourdonnement pendant
     pub(crate) shield: Handle<AudioSource>,
@@ -30,6 +33,11 @@ pub(crate) struct TruckSounds {
     pub(crate) crate_drag: Handle<AudioSource>,
     pub(crate) crate_hit: Handle<AudioSource>,
     pub(crate) special: Handle<AudioSource>,
+    /// Danse du vainqueur
+    pub(crate) victory: Handle<AudioSource>,
+    /// Défilé de l'équipe gagnante, et klaxon de ses voitures
+    pub(crate) parade: Handle<AudioSource>,
+    pub(crate) beep: Handle<AudioSource>,
     pub(crate) pump_rise: Handle<AudioSource>,
     pub(crate) pump_fill: Handle<AudioSource>,
 }
@@ -45,6 +53,8 @@ pub(crate) fn insert_sfx(commands: &mut Commands, asset_server: &AssetServer) {
         rocket_loop: asset_server.load(asset_path("sounds/roquette_vol.ogg")),
         rocket_bang: asset_server.load(asset_path("sounds/roquette_bang.ogg")),
         oil: asset_server.load(asset_path("sounds/huile.ogg")),
+        oil_roll: asset_server.load(asset_path("sounds/huile_roule.ogg")),
+        glue_roll: asset_server.load(asset_path("sounds/huile_colle.ogg")),
         booster: asset_server.load(asset_path("sounds/booster.ogg")),
         shield: asset_server.load(asset_path("sounds/bouclier.ogg")),
         shield_loop: asset_server.load(asset_path("sounds/bouclier_boucle.ogg")),
@@ -59,6 +69,9 @@ pub(crate) fn insert_sfx(commands: &mut Commands, asset_server: &AssetServer) {
         crate_drag: asset_server.load(asset_path("sounds/caisse_trainee.ogg")),
         crate_hit: asset_server.load(asset_path("sounds/caisse_choc.ogg")),
         special: asset_server.load(asset_path("sounds/special.ogg")),
+        victory: asset_server.load(asset_path("sounds/victoire.ogg")),
+        parade: asset_server.load(asset_path("sounds/defile.ogg")),
+        beep: asset_server.load(asset_path("sounds/pouet.ogg")),
         pump_rise: asset_server.load(asset_path("sounds/borne.ogg")),
         pump_fill: asset_server.load(asset_path("sounds/pompe.ogg")),
     });
@@ -285,6 +298,65 @@ pub(crate) fn remote_car_audio(
             snd.boost_start = true;
         }
         track.was_boosting = motion.boosting;
+    }
+}
+
+/// Le bruit d'une voiture dans l'huile, et ce qu'il en reste (1 dedans)
+#[derive(Component)]
+pub(crate) struct OilVoice {
+    kind: OilKind,
+    level: f32,
+    shown: f32,
+}
+
+/// Rouler dans une huile s'entend : ça patauge (goudron, multicolore, un peu
+/// plus aigu) ou ça se décolle (mauve), plus fort en roulant vite, puis ça
+/// s'éteint en une seconde environ après la flaque
+pub(crate) fn oil_audio(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    sounds: Res<ItemSounds>,
+    settings: Res<Settings>,
+    listener: Res<Listener>,
+    screen: Res<State<AppState>>,
+    cars: Query<(Entity, &Transform, &Tar, &SpinSpeed)>,
+    mut voices: Query<(Entity, &Parent, &mut OilVoice, Option<&AudioSink>)>,
+) {
+    let dt = time.delta_secs().min(0.05);
+    let playing = *screen.get() == AppState::Playing;
+    let mut heard: HashSet<Entity> = HashSet::new();
+    for (voice, parent, mut v, sink) in &mut voices {
+        let Ok((car, tf, tar, spin)) = cars.get(parent.get()) else { continue };
+        let inside = tar.wading();
+        if inside.is_some_and(|k| (k == OilKind::Glue) != (v.kind == OilKind::Glue)) {
+            commands.entity(voice).despawn_recursive(); // une autre huile
+            continue;
+        }
+        heard.insert(car);
+        v.level = if inside.is_some() { 1.0 } else { v.level * (-2.2 * dt).exp() };
+        let rolling = (spin.0.abs() / 6.0).min(1.0);
+        let wanted = if playing { v.level * rolling } else { 0.0 };
+        v.shown += (wanted - v.shown) * (1.0 - (-25.0 * dt).exp());
+        if v.level < 0.03 {
+            commands.entity(voice).despawn_recursive();
+            continue;
+        }
+        if let Some(sink) = sink {
+            sink.set_volume(v.shown * OIL_SOUND_VOLUME.get() * settings.sfx_gain() * listener.gain_at(tf.translation));
+            #[cfg(feature = "banc")]
+            if crate::banc::env_or("BANC_JOUEUR", 0u8) == 1 {
+                println!("SON huile {:?} niveau={:.2} volume={:.4} en_marche={}", v.kind, v.shown, sink.volume(), !sink.is_paused());
+            }
+            sink.set_speed(0.85 + 0.35 * (spin.0.abs() / 25.0).min(1.0) + if v.kind == OilKind::Rainbow { 0.25 } else { 0.0 });
+        }
+    }
+    for (car, _, tar, _) in &cars {
+        let Some(kind) = tar.wading().filter(|_| playing && !heard.contains(&car)) else { continue };
+        let sound = if kind == OilKind::Glue { &sounds.glue_roll } else { &sounds.oil_roll };
+        let voice = commands
+            .spawn((AudioPlayer::new(sound.clone()), PlaybackSettings::LOOP.with_volume(Volume::new(0.0)), OilVoice { kind, level: 1.0, shown: 0.0 }))
+            .id();
+        commands.entity(car).add_child(voice);
     }
 }
 

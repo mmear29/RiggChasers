@@ -20,6 +20,7 @@ pub(crate) struct TruckNews {
     pub(crate) angle: f32,
     pub(crate) speed: f32,
     pub(crate) oil_time: f32,
+    pub(crate) glue_time: f32,
     pub(crate) wobble_phase: f32,
     pub(crate) event: Option<TruckEventKind>,
     pub(crate) time_left: f32,
@@ -33,21 +34,26 @@ pub(crate) struct TruckNews {
 #[derive(Resource, Default)]
 pub(crate) struct HostNews {
     pub(crate) truck: Option<TruckNews>,
+    /// Vainqueur annoncé par l'hôte (modes sans arbitre), et dans quelle
+    /// partie du salon
+    pub(crate) winner: Option<(u32, u8)>,
 }
 
 const EVENTS: [TruckEventKind; 6] = TruckEventKind::ALL;
 
-/// Nombres qui parlent du camion, avant ceux de la partie
-const TRUCK_NUMBERS: usize = 11;
+/// Nombres qui parlent du camion, puis du vainqueur, avant ceux de la partie
+const TRUCK_NUMBERS: usize = 13;
 
-pub(crate) fn send_news(net: Res<Net>, lobby: Res<Lobby>, game: Res<TeamGame>, event: Res<TruckEvent>, truck: Query<&Truck>) {
+pub(crate) fn send_news(net: Res<Net>, lobby: Res<Lobby>, game: Res<TeamGame>, event: Res<TruckEvent>, (victory, setup): (Res<Victory>, Res<MatchSetup>), truck: Query<&Truck>) {
     if !net.enabled || !matches!(net.role, Role::Host) || !net.send_timer.just_finished() {
         return;
     }
     let Ok(t) = truck.get_single() else { return };
     let kind = event.active.map_or(0, |k| 1 + EVENTS.iter().position(|e| *e == k).unwrap_or(0));
     let (stop, side) = event.pump.unwrap_or((0.0, 0.0));
-    let mut n = vec![lobby.info.epoch as f32, t.angle, t.speed, t.oil_time, t.wobble_phase, kind as f32, event.time_left, event.next_in, event.count as f32, stop, side];
+    // (partie suivante lancée, mais pas encore ici : le vainqueur est l'ancien)
+    let winner = victory.winner_of(setup.epoch).filter(|_| lobby.started_epoch == Some(lobby.info.epoch));
+    let mut n = vec![lobby.info.epoch as f32, t.angle, t.speed, t.oil_time, t.wobble_phase, kind as f32, event.time_left, event.next_in, event.count as f32, stop, side, t.glue_time, winner.map_or(-1.0, |w| w as f32)];
     debug_assert_eq!(n.len(), TRUCK_NUMBERS);
     n.extend(pack_game(&game));
     let mut msg = vec![TAG_NEWS];
@@ -130,6 +136,7 @@ pub(crate) fn read_news(mut net: ResMut<Net>, lobby: Res<Lobby>, setup: Res<Matc
             return;
         }
     };
+    news.winner = (fresh[12] >= 0.0).then_some((fresh[0] as u32, fresh[12] as u8));
     if age > STALE || fresh[1..TRUCK_NUMBERS].iter().any(|v| !v.is_finite()) {
         news.truck = None;
         return;
@@ -139,6 +146,7 @@ pub(crate) fn read_news(mut net: ResMut<Net>, lobby: Res<Lobby>, setup: Res<Matc
         angle: fresh[1] + fresh[2] * age.min(AHEAD) / layout().truck_r,
         speed: fresh[2],
         oil_time: (fresh[3] - age).max(0.0),
+        glue_time: (fresh[11] - age).max(0.0),
         wobble_phase: fresh[4] + age * TRUCK_WOBBLE_RATE,
         event: (fresh[5] as usize).checked_sub(1).and_then(|k| EVENTS.get(k)).copied(),
         time_left: fresh[6] - age,

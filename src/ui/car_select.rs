@@ -189,7 +189,7 @@ pub(crate) fn prepare_local_car(
     car_model.0 = model;
     let mut body = Handle::default();
     commands.entity(entity).insert(look).despawn_descendants().with_children(|p| {
-        body = car_visuals(p, meshes, materials, models, model, (look, slot), true);
+        body = car_visuals(p, meshes, materials, models, model, (look, slot));
     });
     car.body = body;
 }

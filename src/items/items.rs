@@ -20,6 +20,44 @@ pub(crate) enum ItemKind {
 /// Ordre de sélection des objets (molette, boutons de la manette)
 pub(crate) const ITEM_ORDER: [ItemKind; 8] = [ItemKind::Booster, ItemKind::Oil, ItemKind::Rocket, ItemKind::Mine, ItemKind::Shield, ItemKind::Smoke, ItemKind::Flail, ItemKind::Ball];
 
+/// Les sortes d'huile. L'objet est le même (`ItemKind::Oil`) : c'est la zone
+/// verte qui tire la sorte au sort (`OilKind::draw`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub(crate) enum OilKind {
+    /// Le goudron : on glisse
+    #[default]
+    Tar,
+    /// Multicolore : on glisse, et la vue se brouille (`fx/glitch.rs`)
+    Rainbow,
+    /// Mauve : elle colle, on est freiné mais on ne glisse pas
+    Glue,
+}
+
+impl OilKind {
+    pub(crate) const ALL: [OilKind; 3] = [OilKind::Tar, OilKind::Rainbow, OilKind::Glue];
+
+    pub(crate) fn from_number(n: u8) -> Self {
+        Self::ALL.get(n as usize).copied().unwrap_or_default()
+    }
+
+    /// Sorte tirée d'un nombre de 0 à 1 : 3, 2 et 1 chances sur 6 d'office
+    pub(crate) fn draw(roll: f32) -> Self {
+        let odds = [&OIL_ODDS_TAR, &OIL_ODDS_RAINBOW, &OIL_ODDS_GLUE].map(|k| k.get().max(0.0));
+        let mut left = roll * odds.iter().sum::<f32>();
+        for (kind, chance) in Self::ALL.into_iter().zip(odds) {
+            if left < chance {
+                return kind;
+            }
+            left -= chance;
+        }
+        OilKind::Tar
+    }
+
+    pub(crate) fn slides(self) -> bool {
+        self != OilKind::Glue
+    }
+}
+
 /// Une mine posée : elle reste là jusqu'à ce qu'une roue touche son bouton
 /// (ou que la partie soit relancée)
 pub(crate) struct MineObj {
@@ -42,9 +80,36 @@ pub(crate) struct Boom {
 pub(crate) struct OilSlick {
     pub(crate) id: u32,
     pub(crate) pos: Vec2,
+    /// Vers où roulait la voiture : le ruban multicolore s'étire derrière
+    pub(crate) dir: Vec2,
+    pub(crate) kind: OilKind,
     pub(crate) spawned: Instant,
     /// Durée de vie (les flaques lâchées par le camion sèchent plus vite)
     pub(crate) life: Duration,
+}
+
+/// La multicolore : un ruban en zigzag, fait de ronds (place à droite et en
+/// arrière du début, rayon), à l'échelle de `OIL_RADIUS`
+pub(crate) fn ribbon(id: u32, size: f32) -> [(Vec2, f32); 10] {
+    let k = size / 1.8;
+    let start = (id % 7) as f32;
+    std::array::from_fn(|n| {
+        let n = n as f32;
+        (Vec2::new(((n * 0.9 + start).sin() - start.sin() * (1.0 - n / 3.0).max(0.0)) * 0.8, n * 0.66) * k, 0.62 * k)
+    })
+}
+
+impl OilSlick {
+    /// Les ronds où l'on glisse (centre, rayon), la flaque étant en `at`,
+    /// tournée vers `dir` (vue d'une voiture : voir `sphere`)
+    pub(crate) fn spots(&self, (at, dir): (Vec2, Vec2)) -> Vec<(Vec2, f32)> {
+        let size = OIL_RADIUS.get();
+        if self.kind != OilKind::Rainbow {
+            return vec![(at, size)];
+        }
+        let right = Vec2::new(-dir.y, dir.x);
+        ribbon(self.id, size).iter().map(|(p, r)| (at + right * p.x - dir * p.y, *r)).collect()
+    }
 }
 
 pub(crate) struct RocketObj {
@@ -57,26 +122,29 @@ pub(crate) struct RocketObj {
     pub(crate) style: u8,
     /// Numéro de la voiture qui l'a tirée (`KILLER_NONE` : roquette de test)
     pub(crate) owner: u8,
+    /// 1 simple, 2 double (deux roquettes), 3 chercheuse (`tiers.rs`)
+    pub(crate) tier: u8,
+    /// Chercheuse, chez l'hôte : la voiture visée
+    pub(crate) target: Option<u8>,
 }
 
 /// Crée une flaque d'huile (subtype 1), une roquette (subtype 2) ou une mine
 /// (subtype 3), lance la balle (subtype 4 : `dir` est son élan) ou la fait
 /// perdre (subtype 5 : attaque au boost subie). Appelée
 /// par l'hôte, que la demande vienne du réseau ou de son propre joueur.
-/// `style` : modèle de roquette.
+/// `style` : roquette (modèle et tier, `pack_rocket`), ou sorte d'huile (`OilKind`).
 pub(crate) fn spawn_item(net: &mut Net, subtype: u8, pos: Vec2, dir: Vec2, style: u8, owner: u8) {
     let id = net.next_item_id;
     net.next_item_id = net.next_item_id.wrapping_add(1);
     match subtype {
-        1 => net.oil.push(OilSlick { id, pos, spawned: Instant::now(), life: OIL_LIFETIME.get() }),
-        2 => net.rockets.push(RocketObj {
-            id,
-            pos,
-            dir: dir.normalize_or_zero(),
-            spawned: Instant::now(),
-            style: style.min(ROCKET_STYLES as u8 - 1),
-            owner,
-        }),
+        1 => net.oil.push(OilSlick { id, pos, dir: dir.try_normalize().unwrap_or(Vec2::NEG_Y), kind: OilKind::from_number(style), spawned: Instant::now(), life: OIL_LIFETIME.get() }),
+        2 => {
+            let (style, tier) = unpack_rocket(style);
+            for (k, pos) in muzzles(pos, dir, tier).into_iter().enumerate() {
+                net.rockets.push(RocketObj { id: id.wrapping_add(k as u32), pos, dir: dir.normalize_or_zero(), spawned: Instant::now(), style, owner, tier, target: None });
+                net.next_item_id = id.wrapping_add(k as u32 + 1);
+            }
+        }
         3 => net.mines.push(MineObj { id, pos, owner }),
         4 => net.throws.push((owner, pos, dir.clamp_length_max(120.0))),
         5 => net.knocks.push(owner),
@@ -141,34 +209,40 @@ pub(crate) fn host_simulate_items(
     mut net: ResMut<Net>,
     ground: Res<Ground>,
     driven: Query<(&Transform, &Health, &DrivenCar)>,
+    game: Res<TeamGame>,
 ) {
     let net = &mut *net;
     if !matches!(net.role, Role::Host) {
         return;
     }
     let dt = time.delta_secs().min(0.05);
-    for r in net.rockets.iter_mut() {
-        let yaw = crate::sphere::walk(&mut r.pos, r.dir * ROCKET_SPEED.get() * dt);
-        r.dir = crate::sphere::turned(r.dir, yaw);
-    }
     // Voitures pouvant être touchées : celles simulées ici (le joueur, les
     // PNJ) + celles des clients
-    let mut cars: Vec<Vec2> = driven
+    let mut cars: Vec<Prey> = driven
         .iter()
         .filter(|(_, h, d)| h.immune <= 0.0 && !d.out && d.placed_as.is_some())
-        .map(|(t, _, _)| t.translation.xz())
+        .map(|(t, _, d)| Prey { slot: d.slot, pos: t.translation.xz() })
         .collect();
-    for (s, _) in net.remote.values() {
-        if status_base(s[7]) != STATUS_IMMUNE {
-            cars.push(state_place(s).translation.xz());
+    for (slot, (s, _)) in &net.remote {
+        if ![STATUS_IMMUNE, STATUS_OUT].contains(&status_base(s[7])) {
+            cars.push(Prey { slot: *slot, pos: state_place(s).translation.xz() });
         }
+    }
+    for r in net.rockets.iter_mut() {
+        if r.tier == 3 {
+            seek(r, &cars, &game, dt);
+        }
+        let speed = if r.tier == 3 { HOMING_SPEED.get() } else { ROCKET_SPEED.get() };
+        let yaw = crate::sphere::walk(&mut r.pos, r.dir * speed * dt);
+        r.dir = crate::sphere::turned(r.dir, yaw);
     }
     let now = Instant::now();
     let mut booms: Vec<(Vec2, u8)> = Vec::new();
     let lay = layout();
     net.rockets.retain(|r| {
         let hit_wall = lay.wall_clamp(r.pos, 0.2).is_some();
-        let hit_car = cars.iter().any(|c| crate::sphere::gap(r.pos, *c) < ROCKET_RADIUS.get());
+        // (la chercheuse ne se retourne jamais contre qui l'a tirée)
+        let hit_car = cars.iter().any(|c| (r.tier != 3 || c.slot != r.owner) && crate::sphere::gap(r.pos, c.pos) < ROCKET_RADIUS.get());
         // (camion : toute son emprise ; décor fixe comme la station : ses
         // blocs à hauteur de roquette)
         let hit_truck = ground.obstacles.iter().any(|o| {
@@ -182,7 +256,7 @@ pub(crate) fn host_simulate_items(
             booms.push((r.pos, r.owner));
             false
         } else {
-            now.duration_since(r.spawned) < ROCKET_LIFETIME.get()
+            now.duration_since(r.spawned) < if r.tier == 3 { HOMING_LIFE.get() } else { ROCKET_LIFETIME.get() }
         }
     });
     for b in booms {
@@ -332,7 +406,7 @@ pub(crate) fn apply_booms(
 pub(crate) fn spawn_oil_lasting(net: &mut Net, pos: Vec2, life: Duration) {
     let id = net.next_item_id;
     net.next_item_id = net.next_item_id.wrapping_add(1);
-    net.oil.push(OilSlick { id, pos, spawned: Instant::now(), life });
+    net.oil.push(OilSlick { id, pos, dir: Vec2::NEG_Y, kind: OilKind::Tar, spawned: Instant::now(), life });
 }
 
 /// Chaque machine surveille ses propres voitures (le joueur, et les PNJ chez
@@ -405,4 +479,32 @@ pub(crate) fn host_trigger_mine(net: &mut Net, id: u32, victim: u8) {
     let Some(i) = net.mines.iter().position(|m| m.id == id) else { return };
     let m = net.mines.swap_remove(i);
     host_boom(net, Boom { pos: m.pos, owner: m.owner, mine: Some(victim) });
+}
+
+/// Donne à chaque nouvelle voiture sa graine de tirage (vrai hasard, sauf
+/// graine imposée par le banc d'essai)
+pub(crate) fn seed_draws(setup: Res<MatchSetup>, mut cars: Query<(&DrivenCar, &mut Inventory), Added<Inventory>>) {
+    for (car, mut inv) in &mut cars {
+        let seed = setup.seed.unwrap_or_else(crate::ai::seed_from_clock);
+        inv.draws = seed.wrapping_add(car.slot as u32 + 1).wrapping_mul(2_654_435_761);
+    }
+}
+
+#[cfg(test)]
+mod oil_tests {
+    use super::*;
+
+    /// 3, 2 et 1 chances sur 6
+    #[test]
+    fn oil_odds() {
+        let mut n = HashMap::new();
+        let mut seed = 77;
+        for _ in 0..60_000 {
+            *n.entry(OilKind::draw(rand01(&mut seed))).or_insert(0) += 1;
+        }
+        for (kind, sixths) in [(OilKind::Tar, 3.0), (OilKind::Rainbow, 2.0), (OilKind::Glue, 1.0)] {
+            let part = n[&kind] as f32 / 10_000.0;
+            assert!((part - sixths).abs() < 0.08, "{kind:?} : {part} sixièmes");
+        }
+    }
 }

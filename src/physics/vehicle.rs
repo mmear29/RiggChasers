@@ -22,6 +22,9 @@ pub(crate) struct DriveInput {
     /// puis il s'estompe) : moins d'adhérence, vitesse bridée...
     /// (l'arrière qui chasse de gauche à droite : voir `drive_one`)
     pub(crate) oil: f32,
+    /// Huile collante : 1 dedans, puis moins à mesure qu'elle se décolle.
+    /// Freine sans faire glisser
+    pub(crate) glue: f32,
     /// Faux pendant l'invulnérabilité : on traverse les autres voitures
     pub(crate) collide_with_cars: bool,
     /// Donut : frein à main + accélérateur + direction à basse vitesse. La
@@ -219,6 +222,20 @@ pub(crate) fn step_vehicle(
     // rampe) : elle le reste tant qu'elle est au-dessus de son emprise
     let mut carried = body.on_truck;
 
+    // Ressorts qui s'écrasent à l'accélération et au freinage : leur longueur
+    // au repos change, pas la force qu'ils portent (adhérence inchangée, et
+    // aucune roue ne décolle de ce fait)
+    let lean = body.lean.0;
+    let rest = dims.wheels.map(|(_, wz)| if wz < 0.0 { x_rest + lean } else { x_rest - lean });
+    let nose_up = 2.0 * lean / (dims.wheels[2].1 - dims.wheels[0].1).max(0.5);
+    // (à plat près du camion : le nez levé ferait rater ses rampes)
+    let near_truck = carried || ground.obstacles.iter().any(|o| o.carrier && near_footprint(o, com, SUSP_TRUCK.get()));
+    let mut pushed = 0.0_f32; // ce que les pneus poussent vers l'avant (m/s²)
+    // (compression de chaque ressort, telle que l'image d'avant l'a laissée)
+    for k in 0..4 {
+        wheel_x[k] = body.wheel_offset[k] + rest[k];
+    }
+
     for _ in 0..PHYS_SUBSTEPS.get() {
         let mut force = Vec3::new(0.0, -GRAVITY.get(), 0.0);
         let mut torque = Vec3::ZERO;
@@ -242,6 +259,15 @@ pub(crate) fn step_vehicle(
         let platform_v = Vec3::new(pv2.x, 0.0, pv2.y);
         let platform_yaw_rate = -pw; // cap du camion = PI - angle : il diminue
         let speed_now = (v - platform_v).dot(flat_fwd);
+        // Roues au sol : quand l'essieu qui s'allège (l'avant à l'accélération,
+        // l'arrière au freinage) ne porte presque plus rien, la poussée des
+        // pneus cesse peu à peu de faire basculer la voiture
+        let hold = |a: usize, b: usize| {
+            let kept = SUSP_HOLD.get();
+            if kept <= 0.0 || donut || handbrake || near_truck { return 0.0 }
+            (1.0 - (wheel_x[a] + wheel_x[b]) / (2.0 * x_rest) / kept).clamp(0.0, 1.0)
+        };
+        let (hold_front, hold_rear) = (hold(0, 1), hold(2, 3));
         wheel_contact = [false; 4];
         wheel_on_platform = [false; 4];
 
@@ -266,7 +292,7 @@ pub(crate) fn step_vehicle(
                 }
                 best
             };
-            let mut x = wheel_r + x_rest - (center.y - gh);
+            let mut x = wheel_r + rest[k] - (center.y - gh);
             wheel_x[k] = x;
             // Pas de contact : roue en l'air, voiture couchée/retournée, ou
             // sol beaucoup trop haut d'un coup (c'est un mur, pas une pente)
@@ -295,7 +321,7 @@ pub(crate) fn step_vehicle(
                         gh = ground.terrain.height(center.x, center.z);
                         gvel2 = Vec2::ZERO;
                         on_obstacle = false;
-                        x = wheel_r + x_rest - (center.y - gh);
+                        x = wheel_r + rest[k] - (center.y - gh);
                         wheel_x[k] = x;
                     }
                     if modes[mi] == CONTACT_SIDE {
@@ -395,6 +421,7 @@ pub(crate) fn step_vehicle(
             // sortie de donut : les roues arrière patinent sur place
             let mu_long = if input.kick && !is_front { mu_long * DONUT_EXIT_GRIP.get() } else { mu_long };
             let f_long = f_long.clamp(-(mu_long * n_force).max(0.0), (mu_long * n_force).max(0.0));
+            pushed += f_long * f.dot(flat_fwd);
             // Un pneu n'a qu'une réserve d'adhérence : ce qui sert à freiner ou
             // à accélérer manque pour tourner
             let used = f_long.abs() / (mu_long * n_force).max(1e-4);
@@ -404,6 +431,9 @@ pub(crate) fn step_vehicle(
             let fw = Vec3::Y * n_force + f * f_long;
             force += fw;
             torque += rc.cross(fw);
+            // (poussée appliquée plus haut, jusqu'au centre de gravité)
+            let held = if f_long > 0.0 { hold_front } else { hold_rear };
+            torque += (up * (com_y * held)).cross(f * f_long);
             // force latérale appliquée plus haut (voir LAT_FORCE_RAISE)
             let fl = side * f_lat;
             force += fl;
@@ -450,7 +480,9 @@ pub(crate) fn step_vehicle(
         }
         if grounded >= 3 {
             // Rappel vers l'horizontale + amortissement du roulis/tangage
-            torque += up.cross(Vec3::Y) * UPRIGHT_K.get();
+            // (à plat, au basculement de l'accélération ou du freinage près)
+            let level = Quat::from_axis_angle(rot * Vec3::X, nose_up) * Vec3::Y;
+            torque += up.cross(level) * UPRIGHT_K.get();
             let w_tilt = w - up * w.dot(up);
             torque -= w_tilt * UPRIGHT_DAMP.get();
         }
@@ -488,6 +520,13 @@ pub(crate) fn step_vehicle(
         let oil_cap = OIL_MAX_SPEED.get() + (max_speed - OIL_MAX_SPEED.get()).max(0.0) * (1.0 - oily);
         if oily > 0.0 && speed_now > oil_cap {
             force -= flat_fwd * (speed_now - oil_cap) * 3.0;
+        }
+        // Huile collante : pareil, mais elle retient fort
+        if input.glue > 0.0 {
+            let glue_cap = GLUE_MAX_SPEED.get() + (max_speed - GLUE_MAX_SPEED.get()).max(0.0) * (1.0 - input.glue);
+            if speed_now > glue_cap {
+                force -= flat_fwd * (speed_now - glue_cap) * GLUE_PULL.get();
+            }
         }
         // Roquette : la voiture part en toupie
         if stunned {
@@ -664,10 +703,24 @@ pub(crate) fn step_vehicle(
     // Débattement de chaque roue, pour l'affichage (roue pendante en l'air)
     for k in 0..4 {
         body.wheel_offset[k] = if wheel_contact[k] {
-            (wheel_x[k] - x_rest).clamp(WHEEL_TRAVEL_MIN.get(), WHEEL_TRAVEL_MAX.get())
+            (wheel_x[k] - rest[k]).clamp(WHEEL_TRAVEL_MIN.get(), WHEEL_TRAVEL_MAX.get())
         } else {
             WHEEL_TRAVEL_MIN.get()
         };
+    }
+
+    // Plus elle accélère, plus l'arrière s'écrase ; plus elle freine, plus
+    // l'avant plonge
+    let pushed = pushed / PHYS_SUBSTEPS.get() as f32;
+    let (most, full) = if pushed > 0.0 { (SUSP_SQUAT.get(), ACCEL.get()) } else { (SUSP_DIVE.get(), BRAKE.get()) };
+    let limit = SUSP_LIMIT.get();
+    let wish = if near_truck { 0.0 } else { (pushed / full.max(1.0) * most).clamp(-limit, limit) };
+    let (pace, (at, rate)) = (SUSP_SPEED.get(), &mut body.lean);
+    // (par petits pas : reste stable même à 20 images par seconde)
+    for _ in 0..4 {
+        let h = dt / 4.0;
+        *rate += (pace * pace * (wish - *at) - 2.0 * SUSP_DAMP.get() * pace * *rate) * h;
+        *at = (*at + *rate * h).clamp(-limit, limit);
     }
 
     // En l'air / atterrissage / retourné
@@ -724,7 +777,12 @@ pub(crate) fn trip(w: &mut Vec3, rot: Quat, toward: Vec3, speed: f32) {
 /// Le point est au-dessus de l'emprise de l'obstacle (rampes comprises, à
 /// une petite marge près)
 fn over_footprint(obs: &Obstacle, p: Vec3) -> bool {
+    near_footprint(obs, p, 0.5)
+}
+
+/// Pareil, à `margin` mètres près
+fn near_footprint(obs: &Obstacle, p: Vec3, margin: f32) -> bool {
     let (u, v) = obs.local(p.x, p.z);
     let (u0, u1) = obs.segments.iter().fold((f32::MAX, f32::MIN), |(a, b), s| (a.min(s.u_start), b.max(s.u_end)));
-    u >= u0 - 0.5 && u <= u1 + 0.5 && v.abs() <= obs.half_width + 0.5
+    u >= u0 - margin && u <= u1 + margin && v.abs() <= obs.half_width + margin
 }

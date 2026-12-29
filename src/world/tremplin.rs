@@ -394,7 +394,7 @@ impl VoxelMesh {
 
 /// Le modèle à la taille demandée : on monte vers -Z, sol à y = 0, origine au
 /// milieu de l'emprise
-fn tremplin_mesh(l: f32, w: f32, h: f32) -> Mesh {
+pub(crate) fn tremplin_mesh(l: f32, w: f32, h: f32) -> Mesh {
     const V: f32 = VOXEL_SIZE;
     let paint = Paint { steel: rgb(TREMPLIN_STEEL_COLOR.col()), rust: rgb(TREMPLIN_RUST_COLOR.col()), stripe: rgb(TREMPLIN_STRIPE_COLOR.col()) };
     let black = Vec3::splat(0.017);

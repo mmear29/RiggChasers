@@ -368,9 +368,10 @@ impl<'a> TouchHud<'a> {
             at += notch;
         }
         // l'objet choisi, au milieu
+        let picked = inv.tier(items[(self.state.wheel.round().max(0.0) as usize).min(items.len() - 1)]);
         let c = r.center();
         let half = row * 0.55;
-        pen.rect(x + 3.0, c.y - half, w - 6.0, half * 2.0, 11.0, if usable { CYAN } else { Color32::from_rgb(0x7C, 0x88, 0xA4) });
+        pen.rect(x + 3.0, c.y - half, w - 6.0, half * 2.0, 11.0, if usable && picked > 1 { tier_color(picked) } else if usable { CYAN } else { Color32::from_rgb(0x7C, 0x88, 0xA4) });
         pen.rect(x + 6.0, c.y - half + 3.0, w - 12.0, half * 2.0 - 6.0, 9.0, NAVY);
         for (i, kind) in items.iter().enumerate() {
             let d = i as f32 - self.state.wheel;
@@ -380,14 +381,18 @@ impl<'a> TouchHud<'a> {
             let n = inv.count(*kind);
             let empty = n == 0 && !unlimited;
             inner.fade = (1.0 - 0.45 * d.abs()).max(0.2) * if empty { 0.4 } else { 1.0 };
-            inner.icon(c.x, c.y + d * row, w * (0.68 - 0.18 * d.abs().min(1.0)), icons[item_index(*kind)]);
+            let size = w * (0.68 - 0.18 * d.abs().min(1.0));
+            tier_icon(&inner, c.x, c.y + d * row, size, icons[held_look(inv, *kind).1], *kind, inv.tier(*kind));
+            if inv.tier(*kind) > 0 {
+                tier_gems(&inner, x + 12.0 + inv.tier(*kind) as f32 * 3.5, c.y + d * row - row * 0.4, 3.2, inv.tier(*kind));
+            }
             if d.abs() < 0.5 && *kind != ItemKind::Ball {
-                let count = if unlimited { "∞".to_string() } else { n.to_string() };
+                let count = item_count(inv, *kind, unlimited);
                 inner.fade = 1.0;
                 inner.text(x + w - 11.0, c.y + half - 9.0, &count, ink(w * 0.24, WHITE).end());
             }
         }
-        let name = item_look(items[(self.state.wheel.round().max(0.0) as usize).min(items.len() - 1)]).0;
+        let name = held_look(inv, items[(self.state.wheel.round().max(0.0) as usize).min(items.len() - 1)]).0;
         if self.lay.portrait {
             pen.text(c.x, y + h + 17.0, name, ink(14.5, WHITE).mid().edge(1.6));
         } else {

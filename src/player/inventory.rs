@@ -2,11 +2,20 @@
 
 use crate::*;
 
-/// Un emplacement par type d'objet (0 ou 1, pas d'empilement)
+/// Un emplacement par type d'objet (0 ou 1, pas d'empilement ; booster de
+/// tier 2 : ses charges)
 #[derive(Component)]
 pub(crate) struct Inventory {
     pub(crate) booster: u8,
+    /// Tier du booster et de la roquette, tirés au sort (`items/tiers.rs`)
+    pub(crate) booster_tier: u8,
+    pub(crate) rocket_tier: u8,
+    /// Booster de tier 3 allumé : temps (s) où il marche encore à volonté
+    pub(crate) booster_time: f32,
     pub(crate) oil: u8,
+    /// Sorte de cette huile, tirée au sort dans la zone verte (graine : `draws`)
+    pub(crate) oil_kind: OilKind,
+    pub(crate) draws: u32,
     pub(crate) rocket: u8,
     pub(crate) mine: u8,
     pub(crate) shield: u8,
@@ -20,6 +29,58 @@ pub(crate) struct Inventory {
 }
 
 impl Inventory {
+    /// Reçoit une huile : `fresh` (on entre dans la zone verte, ou il n'y en
+    /// avait plus) tire sa sorte au sort
+    pub(crate) fn take_oil(&mut self, fresh: bool) {
+        if fresh || self.oil == 0 {
+            self.oil_kind = OilKind::draw(rand01(&mut self.draws));
+        }
+        self.oil = 1;
+    }
+
+    /// Reçoit un booster, comme une huile ; meilleur et intact, on le garde
+    pub(crate) fn take_booster(&mut self, fresh: bool) {
+        if !fresh && self.booster > 0 {
+            return;
+        }
+        let tier = draw_tier(rand01(&mut self.draws));
+        let intact = self.booster_time <= 0.0 && self.booster == if self.booster_tier == 2 { BOOST_CHARGES.get() as u8 } else { 1 };
+        if intact && self.booster_tier > tier {
+            return;
+        }
+        (self.booster_tier, self.booster_time) = (tier, 0.0);
+        self.booster = if tier == 2 { BOOST_CHARGES.get() as u8 } else { 1 };
+    }
+
+    pub(crate) fn take_rocket(&mut self, fresh: bool) {
+        if !fresh && self.rocket > 0 {
+            return;
+        }
+        let tier = draw_tier(rand01(&mut self.draws));
+        self.rocket_tier = if self.rocket > 0 { tier.max(self.rocket_tier) } else { tier };
+        self.rocket = 1;
+    }
+
+    /// Se sert du booster : une charge, ou le temps du tier 3 qui démarre
+    pub(crate) fn use_booster(&mut self) {
+        if self.booster_tier < 3 {
+            self.booster -= 1;
+        } else if self.booster_time <= 0.0 {
+            self.booster_time = BOOST_FREE_TIME.get().max(0.1);
+        }
+    }
+
+    /// Tier de cet objet (0 : il n'en a pas, ou on n'en a plus)
+    pub(crate) fn tier(&self, kind: ItemKind) -> u8 {
+        match kind {
+            _ if self.count(kind) == 0 => 0,
+            ItemKind::Booster => self.booster_tier,
+            ItemKind::Rocket => self.rocket_tier,
+            ItemKind::Oil => self.oil_kind as u8 + 1,
+            _ => 0,
+        }
+    }
+
     pub(crate) fn count(&self, kind: ItemKind) -> u8 {
         match kind {
             ItemKind::Booster => self.booster,
@@ -36,7 +97,7 @@ impl Inventory {
 
 impl Default for Inventory {
     fn default() -> Self {
-        Inventory { booster: 0, oil: 0, rocket: 0, mine: 0, shield: 0, smoke: 0, flail: 0, ball: 0, before_ball: ItemKind::Booster, selected: ItemKind::Booster }
+        Inventory { booster: 0, booster_tier: 1, rocket_tier: 1, booster_time: 0.0, oil: 0, oil_kind: OilKind::Tar, draws: 1, rocket: 0, mine: 0, shield: 0, smoke: 0, flail: 0, ball: 0, before_ball: ItemKind::Booster, selected: ItemKind::Booster }
     }
 }
 
@@ -55,6 +116,10 @@ pub(crate) struct ActiveEffects {
     /// flaque, et phase de la chasse de l'arrière (comme le camion)
     pub(crate) oil_time: f32,
     pub(crate) oil_phase: f32,
+    /// Huile collante : temps qu'il reste à être freiné (s)
+    pub(crate) glue_time: f32,
+    /// Huile multicolore : temps qu'il reste à voir trouble (s)
+    pub(crate) dazzled: f32,
     /// Angle de chasse appliqué à l'image précédente
     pub(crate) oil_wobble: f32,
     /// Donut : temps depuis le dernier donut (fenêtre pour le petit boost de

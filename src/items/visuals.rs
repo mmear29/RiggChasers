@@ -91,7 +91,8 @@ pub(crate) fn sync_item_visuals(
         let dir = Vec3::new(r.dir.x, 0.0, r.dir.y).normalize_or(Vec3::NEG_Z);
         commands
             .spawn((
-                Transform::from_translation(p).looking_to(dir, Vec3::Y),
+                // (la chercheuse, plus grosse, se reconnaît de loin)
+                Transform::from_translation(p).looking_to(dir, Vec3::Y).with_scale(Vec3::splat(if r.tier == 3 { HOMING_SIZE.get() } else { 1.0 })),
                 Visibility::default(),
                 RocketVisual { id: r.id, style: style as u8, dist: 0.0, last: p, last_nozzle: None, smoke_left: 0.0 },
             ))

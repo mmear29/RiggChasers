@@ -15,6 +15,10 @@ pub(crate) struct Truck {
     pub(crate) speed: f32,
     /// Temps restant à patiner après être passé sur une flaque d'huile
     pub(crate) oil_time: f32,
+    /// Huile collante : temps restant à être retenu (s)
+    pub(crate) glue_time: f32,
+    /// Dernière huile touchée (pour ses roues)
+    pub(crate) oil_kind: OilKind,
     /// Horloge de la chasse de l'arrière sur l'huile
     pub(crate) wobble_phase: f32,
     /// En train de prendre un tremplin (montée, vol, retombée)
@@ -193,6 +197,8 @@ pub(crate) fn spawn_truck(commands: &mut Commands, asset_server: &AssetServer, m
                 slope: 0.0,
                 speed: TRUCK_SPEED.get(),
                 oil_time: 0.0,
+                glue_time: 0.0,
+                oil_kind: OilKind::Tar,
                 wobble_phase: 0.0,
                 jump: None,
                 plough: None,
@@ -403,25 +409,33 @@ pub(crate) fn update_truck(
             TRUCK_RAMP_LEN + TRUCK_BED_LEN + TRUCK_CAB_LEN / 2.0,
         ];
         let seen = crate::sphere::around(probe.anchor);
-        let oil: Vec<Vec2> = net.oil.iter().map(|o| seen.see(o.pos)).collect();
-        let on_oil = wheels_u.iter().any(|&u| {
-            [-1.0_f32, 1.0].iter().any(|&side| {
+        let oil: Vec<(Vec2, f32, OilKind)> = net.oil.iter().flat_map(|o| o.spots(seen.see_dir(o.pos, o.dir)).into_iter().map(|(p, r)| (p, r, o.kind))).collect();
+        for u in wheels_u {
+            for side in [-1.0_f32, 1.0] {
                 let p = probe.anchor + probe.forward() * u + probe.right() * (side * TRUCK_HALF_WIDTH);
-                oil.iter().any(|o| o.distance(p) < OIL_RADIUS.get() + 0.6)
-            })
-        });
-        if on_oil {
-            truck.oil_time = TRUCK_OIL_TIME.get();
+                for (.., kind) in oil.iter().filter(|o| o.0.distance(p) < o.1 + 0.6) {
+                    truck.oil_kind = *kind;
+                    if kind.slides() {
+                        truck.oil_time = TRUCK_OIL_TIME.get();
+                    } else {
+                        truck.glue_time = TRUCK_GLUE_TIME.get();
+                    }
+                }
+            }
         }
     }
     // (en réseau, tout ça se décide chez l'hôte)
     let news = news.truck;
     if let Some(n) = news {
         truck.oil_time = n.oil_time + dt;
+        truck.glue_time = n.glue_time + dt;
         truck.wobble_phase = n.wobble_phase - dt * TRUCK_WOBBLE_RATE;
     }
     truck.oil_time = (truck.oil_time - dt).max(0.0);
+    truck.glue_time = (truck.glue_time - dt).max(0.0);
     let oily = truck.oil_time > 0.0;
+    // (la mauve le retient un peu, sans jamais l'arrêter)
+    let glued = truck.glue_time > 0.0;
     // (il accélère un peu pendant un événement)
     // (mode Chariot : il ne roule que poussé par une équipe)
     let mut convoy = (active_mode().rules.win == WinRule::Convoy).then(|| convoy::truck_wish(&game));
@@ -430,9 +444,15 @@ pub(crate) fn update_truck(
     }
     let truck_r = layout().truck_r;
     let cruise = (convoy.map_or(TRUCK_SPEED.get(), |c| c.0) * event.speed()).min(turn_limit(truck.angle));
-    let target_speed = if oily { cruise * TRUCK_OIL_SPEED_FACTOR.get() } else { cruise };
+    let target_speed = if oily {
+        cruise * TRUCK_OIL_SPEED_FACTOR.get()
+    } else if glued {
+        cruise * TRUCK_GLUE_SPEED.get()
+    } else {
+        cruise
+    };
     // perd vite sa vitesse sur l'huile, la reprend doucement ensuite
-    let rate = if oily || truck.speed > turn_limit(truck.angle) { 3.0 } else { convoy.map_or(0.8, |c| c.1) };
+    let rate = if oily || glued || truck.speed > turn_limit(truck.angle) { 3.0 } else { convoy.map_or(0.8, |c| c.1) };
     match news {
         // chez un joueur en réseau : on rejoint en douceur le camion de l'hôte
         // (trop loin : on saute à sa place)
@@ -472,10 +492,15 @@ pub(crate) fn update_truck(
     spin.0 = if oily && truck.speed > 0.5 { TRUCK_SPEED.get() * 1.6 } else { truck.speed };
     // Option de test « figer les PNJ » : camion figé sur place (il repart en
     // douceur ensuite)
-    if settings.freeze_npcs && testing() {
+    if settings.freeze_npcs && testing() || layout().data.lab {
         truck.speed = 0.0;
         truck.oil_time = 0.0;
+        truck.glue_time = 0.0;
         spin.0 = 0.0;
+        // (essai de boue : garé à sa place, même si le circuit vient de changer)
+        if layout().data.lab {
+            truck.angle = layout().truck_u;
+        }
     }
     truck.angle = normalize_angle(truck.angle + (truck.speed / truck_r) * dt);
 

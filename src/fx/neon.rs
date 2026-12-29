@@ -103,7 +103,7 @@ fn update_neon(
 pub(crate) struct NeonPlugin;
 
 #[derive(bevy::render::render_graph::RenderLabel, Debug, Clone, PartialEq, Eq, Hash)]
-struct NeonLabel;
+pub(crate) struct NeonLabel;
 
 #[derive(Resource)]
 struct NeonShader(Handle<Shader>);

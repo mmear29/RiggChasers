@@ -26,6 +26,9 @@ pub(crate) struct VehicleBody {
     pub(crate) on_truck: bool,
     /// Projetée par un choc au boost : son envol n'est pas bridé (s restantes)
     pub(crate) launched: f32,
+    /// Ressorts à l'accélération (> 0 : l'arrière écrasé) et au freinage
+    /// (< 0 : l'avant) : de combien (m), et vitesse
+    pub(crate) lean: (f32, f32),
 }
 
 impl VehicleBody {
@@ -42,6 +45,7 @@ impl VehicleBody {
             contact_modes: [CONTACT_NONE; BODY_POINT_COUNT + 4],
             on_truck: false,
             launched: 0.0,
+            lean: (0.0, 0.0),
         }
     }
 

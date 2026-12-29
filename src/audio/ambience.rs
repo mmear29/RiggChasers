@@ -68,7 +68,7 @@ pub(crate) fn ambience_audio(
     screen: Res<State<AppState>>,
     (settings, roar): (Res<Settings>, Res<crate::world::scenery::colosseum::Roar>),
     menu_music: Query<&AudioSink, With<MenuMusic>>,
-    race_music: Query<(Entity, &RaceMusic, Option<&AudioSink>)>,
+    (race_music, victory): (Query<(Entity, &RaceMusic, Option<&AudioSink>)>, Res<Victory>),
     ambient: Query<&AudioSink, With<AmbientSound>>,
     // volumes lissés : [musique menu, musique course, ambiance]
     mut smooth: Local<[f32; 3]>,
@@ -85,7 +85,8 @@ pub(crate) fn ambience_audio(
         _ => RACE_MUSIC.get(),
     };
     let targets = [
-        if playing { 0.0 } else { 0.4 },
+        // (la danse du vainqueur a sa propre musique)
+        if playing || victory.running() { 0.0 } else { 0.4 },
         // (changement de décor : l'ancienne musique s'éteint d'abord)
         if playing && !changing { music_volume } else { 0.0 },
         if playing { 0.3 } else { 0.15 },

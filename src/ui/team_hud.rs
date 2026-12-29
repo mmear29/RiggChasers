@@ -261,22 +261,14 @@ pub(crate) fn draw_teams(pen: &Pen, game: &TeamGame, me: Option<u8>) {
     }
 }
 
-/// « SPECIAL EVENT » : les mots tombent en grand l'un après l'autre et
-/// claquent, une bande rayée défile dessous, puis tout s'ouvre et s'efface.
-/// Le crayon est au milieu, en haut.
-pub(crate) fn draw_special(pen: &mut Pen, age: f32) {
-    let long = SPECIAL_TIME.get();
-    if age >= long {
-        return;
-    }
-    let end = ((long - age) / 0.3).clamp(0.0, 1.0);
-    let k = (age / 0.18).min(1.0) * end;
-    // bandes jaunes et noires qui défilent en sens contraire
+/// Fond d'une grande annonce : une plaque sombre entre deux bandes jaunes et
+/// noires qui défilent en sens contraire. `k` : 0 fermée, 1 ouverte
+fn hazard_plate(pen: &mut Pen, age: f32, k: f32, tall: f32) {
     let half = 760.0 * k;
     pen.fade = 0.8 * k;
-    pen.rect(960.0 - half, 352.0, half * 2.0, 236.0, 0.0, Color32::from_rgb(12, 14, 26));
+    pen.rect(960.0 - half, 352.0, half * 2.0, tall, 0.0, Color32::from_rgb(12, 14, 26));
     pen.fade = k;
-    for (y, way) in [(338.0, 1.0), (580.0, -1.0)] {
+    for (y, way) in [(338.0, 1.0), (344.0 + tall, -1.0)] {
         pen.rect(960.0 - half, y, half * 2.0, 22.0, 0.0, GOLD);
         let shift = (age * 150.0 * way).rem_euclid(56.0);
         let mut x = 960.0 - half - 56.0 + shift;
@@ -286,22 +278,78 @@ pub(crate) fn draw_special(pen: &mut Pen, age: f32) {
             x += 56.0;
         }
     }
-    // chaque mot arrive trois fois trop grand, et tremble en se posant
+}
+
+/// Un mot qui arrive trois fois trop grand, `t` secondes après son tour, et
+/// tremble en se posant ; `end` : 1, puis 0 quand l'annonce s'efface
+fn slam(pen: &mut Pen, word: &str, (x, y): (f32, f32), size: f32, colors: &[Color32], (age, t, end): (f32, f32, f32)) {
+    if t <= 0.0 {
+        return;
+    }
+    let drop = (1.0 - t / 0.16).max(0.0);
+    let shake = if drop > 0.0 { 0.0 } else { 9.0 * (-(t - 0.16) * 9.0).exp() * (t * 70.0).sin() };
+    let beat = 1.0 + 0.035 * (age * 11.0).sin();
+    let size = size * (beat + 2.2 * drop * drop) * (1.0 + 0.25 * (1.0 - end));
+    pen.fade = (t / 0.08).min(1.0) * end;
+    pen.text(x + shake, y + size * 0.02 - shake * 0.6, word, ink(size, blend(colors, (age * 1.3).fract())).mid().edge(8.0));
+}
+
+const FLASHY: [Color32; 5] = [GOLD, Color32::WHITE, GOLD, Color32::from_rgb(255, 96, 40), GOLD];
+
+/// « SPECIAL EVENT » : les mots tombent en grand l'un après l'autre et
+/// claquent, une bande rayée défile dessous, puis tout s'ouvre et s'efface.
+/// Le crayon est au milieu, en haut.
+pub(crate) fn draw_special(pen: &mut Pen, age: f32) {
+    let long = SPECIAL_TIME.get();
+    if age >= long {
+        return;
+    }
+    let end = ((long - age) / 0.3).clamp(0.0, 1.0);
+    hazard_plate(pen, age, (age / 0.18).min(1.0) * end, 236.0);
     for (word, x, start) in [("SPECIAL", 716.0, 0.05), ("EVENT", 1246.0, 0.3)] {
-        let t = age - start;
-        if t <= 0.0 {
-            continue;
-        }
-        let drop = (1.0 - t / 0.16).max(0.0);
-        let shake = if drop > 0.0 { 0.0 } else { 9.0 * (-(t - 0.16) * 9.0).exp() * (t * 70.0).sin() };
-        let beat = 1.0 + 0.035 * (age * 11.0).sin();
-        let size = 128.0 * (beat + 2.2 * drop * drop) * (1.0 + 0.25 * (1.0 - end));
-        let color = blend(&[GOLD, Color32::WHITE, GOLD, Color32::from_rgb(255, 96, 40), GOLD], (age * 1.3).fract());
-        pen.fade = (t / 0.08).min(1.0) * end;
-        pen.text(x + shake, 498.0 + size * 0.02 - shake * 0.6, word, ink(size, color).mid().edge(8.0));
+        slam(pen, word, (x, 498.0), 128.0, &FLASHY, (age, age - start, end));
     }
     pen.fade = ((age - 0.6) * 6.0).clamp(0.0, 1.0) * end;
     pen.text(960.0, 558.0, "Camion ×2 : vitesse et récompenses doublées !", ink(32.0, Color32::WHITE).mid().edge(3.0));
+    pen.fade = 1.0;
+}
+
+/// Fin de partie : « WINNER », puis le pseudo du vainqueur à la couleur de sa
+/// voiture (ou l'équipe, à la sienne) ; pendant la danse ou le défilé, une
+/// petite plaque le rappelle en bas
+pub(crate) fn draw_winner(ctx: &bevy_egui::egui::Context, victory: &Victory, color: Color32) {
+    let Some((_, name)) = &victory.winner else { return };
+    let mut pen = Pen::new(ctx);
+    // (téléphone debout : toute la largeur de l'écran)
+    let size = ctx.screen_rect().size();
+    pen.s = (size.x / 1600.0).min(size.y / 1080.0) * HUD_SCALE.get();
+    let (age, long) = (victory.age(), VICTORY_TITLE.get());
+    // (peinture sombre : son nom serait illisible)
+    let color = color.lerp_to_gamma(Color32::WHITE, if (color.r() as u32 + color.g() as u32 + color.b() as u32) < 270 { 0.6 } else { 0.25 });
+    // (nom long : plus petit, il reste dans la plaque)
+    let fit = |size: f32, room: f32| size.min(room / name.chars().count().max(1) as f32 * 1.7);
+    if age < long {
+        pen.at(0.5, 0.42);
+        let end = ((long - age) / 0.3).clamp(0.0, 1.0);
+        hazard_plate(&mut pen, age, (age / 0.18).min(1.0) * end, 330.0);
+        slam(&mut pen, "WINNER", (960.0, 492.0), 150.0, &FLASHY, (age, age - 0.05, end));
+        slam(&mut pen, name, (960.0, 632.0), fit(112.0, 1380.0), &[color, Color32::WHITE, color], (age, age - 0.4, end));
+    } else {
+        pen.at(0.5, 1.0);
+        pen.fade = ((age - long) * 4.0).clamp(0.0, 1.0);
+        pen.rect(560.0, 930.0, 800.0, 96.0, 0.0, Color32::from_rgba_unmultiplied(12, 14, 26, 205));
+        pen.rect(560.0, 926.0, 800.0, 6.0, 0.0, GOLD);
+        pen.rect(560.0, 1024.0, 800.0, 6.0, 0.0, GOLD);
+        if let Some((_, crew)) = &victory.crew {
+            // en équipe : l'équipe, puis les pseudos de ses pilotes
+            pen.text(960.0, 966.0, &format!("WINNER : {name}"), ink(38.0, color).mid().edge(3.0));
+            let size = 30.0_f32.min(760.0 / crew.chars().count().max(1) as f32 * 1.75);
+            pen.text(960.0, 1006.0, crew, ink(size, Color32::WHITE).mid().edge(2.5));
+        } else {
+            pen.text(960.0, 960.0, "WINNER", ink(26.0, GOLD).mid().edge(2.5));
+            pen.text(960.0, 1004.0, name, ink(fit(54.0, 740.0), color).mid().edge(4.0));
+        }
+    }
     pen.fade = 1.0;
 }
 

@@ -51,11 +51,30 @@ pub(crate) fn item_look(kind: ItemKind) -> (&'static str, &'static str) {
     }
 }
 
+/// Pareil pour l'objet que porte cette voiture : chaque huile a son nom et son
+/// image, à la suite des autres dans `ItemIcons`
+pub(crate) fn held_look(inv: &Inventory, kind: ItemKind) -> (&'static str, usize) {
+    match (kind, inv.tier(kind)) {
+        (ItemKind::Oil, 2) => ("HUILE MULTICOLORE", ITEM_ORDER.len() + 2),
+        (ItemKind::Oil, 3) => ("HUILE COLLANTE", ITEM_ORDER.len() + 3),
+        (ItemKind::Rocket, 2) => ("ROQUETTES DOUBLES", item_index(kind)),
+        (ItemKind::Rocket, 3) => ("ROQUETTE CHERCHEUSE", item_index(kind)),
+        (ItemKind::Booster, 2) => ("TRIPLE BOOSTER", item_index(kind)),
+        (ItemKind::Booster, 3) => ("BOOSTER À VOLONTÉ", item_index(kind)),
+        _ => (item_look(kind).0, item_index(kind)),
+    }
+}
+
+/// Images qui suivent celles de `ITEM_ORDER`
+const MORE_ICONS: [&str; 4] = ["baril", "patate", "huile_multicolore", "huile_collante"];
+
 /// Images des objets, mises dans le programme lui-même : elles ne peuvent ni
 /// manquer dans une copie du jeu, ni échouer à se charger
-const ITEM_FILES: [(&str, &[u8]); 10] = [
+const ITEM_FILES: [(&str, &[u8]); 12] = [
     ("booster", include_bytes!("../../assets/textures/objets/booster.png")),
     ("huile", include_bytes!("../../assets/textures/objets/huile.png")),
+    ("huile_multicolore", include_bytes!("../../assets/textures/objets/huile_multicolore.png")),
+    ("huile_collante", include_bytes!("../../assets/textures/objets/huile_collante.png")),
     ("roquette", include_bytes!("../../assets/textures/objets/roquette.png")),
     ("mine", include_bytes!("../../assets/textures/objets/mine.png")),
     ("bouclier", include_bytes!("../../assets/textures/objets/bouclier.png")),
@@ -66,13 +85,13 @@ const ITEM_FILES: [(&str, &[u8]); 10] = [
     ("patate", include_bytes!("../../assets/textures/objets/patate.png")),
 ];
 
-/// Icônes des objets, dans l'ordre de `ITEM_ORDER` ; puis le baril et la patate.
+/// Icônes des objets, dans l'ordre de `ITEM_ORDER`, puis de `MORE_ICONS`.
 /// Données à egui comme les lettres du HUD : si le texte se voit, elles aussi
 pub(crate) struct ItemIcons(Vec<egui::TextureHandle>);
 
 impl ItemIcons {
     fn new(ctx: &egui::Context) -> ItemIcons {
-        let names = ITEM_ORDER.iter().map(|k| if *k == ItemKind::Ball { "balle" } else { item_look(*k).1 }).chain(["baril", "patate"]);
+        let names = ITEM_ORDER.iter().map(|k| if *k == ItemKind::Ball { "balle" } else { item_look(*k).1 }).chain(MORE_ICONS);
         ItemIcons(names.map(|n| ctx.load_texture(format!("objet {n}"), item_image(n), egui::TextureOptions::NEAREST)).collect())
     }
 }
@@ -361,6 +380,59 @@ pub(crate) fn item_index(kind: ItemKind) -> usize {
 
 /// Les objets du mode ; l'objet choisi est
 /// grossi dans un cercle, avec son nom dessous
+/// Couleur d'un tier : gris clair, violet, or
+pub(crate) fn tier_color(tier: u8) -> Color32 {
+    match tier {
+        3 => GOLD,
+        2 => Color32::from_rgb(0xB0, 0x6B, 0xFF),
+        _ => Color32::from_rgb(0xC4, 0xD0, 0xE2),
+    }
+}
+
+/// Un à trois losanges : le tier, lisible même sans les couleurs
+pub(crate) fn tier_gems(pen: &Pen, x: f32, y: f32, size: f32, tier: u8) {
+    for k in 0..tier {
+        let c = x + (k as f32 - (tier - 1) as f32 * 0.5) * size * 2.3;
+        let gem = |r: f32| [(c, y - r), (c + r, y), (c, y + r), (c - r, y)];
+        pen.shape(&gem(size + size * 0.45), NAVY);
+        pen.shape(&gem(size), tier_color(tier));
+    }
+}
+
+/// L'image d'un objet selon son tier : les mêmes images, doublées pour deux
+/// roquettes, avec un viseur pour la chercheuse
+pub(crate) fn tier_icon(pen: &Pen, x: f32, y: f32, size: f32, id: egui::TextureId, kind: ItemKind, tier: u8) {
+    match (kind, tier) {
+        (ItemKind::Rocket, 2) => {
+            pen.icon(x - size * 0.17, y + size * 0.03, size * 0.86, id);
+            pen.icon(x + size * 0.17, y + size * 0.03, size * 0.86, id);
+        }
+        (ItemKind::Rocket, 3) => {
+            pen.icon(x, y, size * 0.92, id);
+            let (cx, cy, r) = (x + size * 0.25, y - size * 0.22, size * 0.17);
+            for (width, color) in [(size * 0.12, NAVY), (size * 0.055, PINK)] {
+                pen.ring(cx, cy, r, width, color);
+                for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                    pen.line(&[(cx + dx * r * 0.55, cy + dy * r * 0.55), (cx + dx * r * 1.5, cy + dy * r * 1.5)], width, color, false);
+                }
+            }
+        }
+        _ => pen.icon(x, y, size, id),
+    }
+}
+
+/// Ce qui est écrit à côté d'un objet : combien il en reste
+pub(crate) fn item_count(inv: &Inventory, kind: ItemKind, unlimited: bool) -> String {
+    match kind {
+        ItemKind::Ball => String::new(),
+        ItemKind::Booster if inv.booster_time > 0.0 => format!("{:.0} s", inv.booster_time.ceil()),
+        _ if unlimited || inv.tier(kind) == 3 && kind == ItemKind::Booster => "∞".to_string(),
+        ItemKind::Booster if inv.booster > 1 => format!("×{}", inv.booster),
+        ItemKind::Rocket if inv.tier(kind) == 2 => "×2".to_string(),
+        _ => inv.count(kind).to_string(),
+    }
+}
+
 fn draw_items(pen: &mut Pen, inv: &Inventory, unlimited: bool, icons: &[egui::TextureId]) {
     let shown = shown_items(inv, unlimited);
     if shown.is_empty() {
@@ -374,20 +446,43 @@ fn draw_items(pen: &mut Pen, inv: &Inventory, unlimited: bool, icons: &[egui::Te
             x += gap(shown[i - 1], *kind);
         }
         let n = inv.count(*kind);
-        let count = if *kind == ItemKind::Ball { String::new() } else if unlimited { "∞".to_string() } else { n.to_string() };
+        let count = item_count(inv, *kind, unlimited);
+        let tier = inv.tier(*kind);
         let empty = n == 0 && !unlimited;
-        let id = icons[item_index(*kind)];
+        let (name, icon) = held_look(inv, *kind);
+        let id = icons[icon];
         if *kind == inv.selected {
             pen.disc(x, 136.5, 41.0, PLATE);
-            pen.ring(x, 136.5, 43.0, 7.0, CYAN);
+            if tier > 1 {
+                // (un halo de sa couleur, plus fort au tier 3)
+                for (r, a) in [(50.0, 0.32), (55.0, 0.16)] {
+                    pen.ring(x, 136.5, r, 6.0, tier_color(tier).gamma_multiply(a * (tier - 1) as f32));
+                }
+            }
+            pen.ring(x, 136.5, 43.0, 7.0, if tier > 1 { tier_color(tier) } else { CYAN });
+            if *kind == ItemKind::Booster && inv.booster_time > 0.0 {
+                // le temps qu'il reste, en vidant l'anneau
+                pen.ring(x, 136.5, 43.0, 7.0, NAVY);
+                pen.arc(x, 136.5, 43.0, 7.0, inv.booster_time / BOOST_FREE_TIME.get().max(0.1), GOLD);
+            }
             pen.fade = if empty { 0.45 } else { 1.0 };
-            pen.icon(x - 7.0, 133.0, 72.0, id);
+            tier_icon(pen, x - 7.0, 133.0, 72.0, id, *kind, tier);
             pen.fade = 1.0;
+            if tier > 0 {
+                tier_gems(pen, x, 94.0, 6.0, tier);
+            }
             pen.text(x + 19.5, 162.0, &count, ink(26.0, WHITE).mid());
-            pen.text(x, 211.0, item_look(*kind).0, ink(22.0, WHITE).mid());
+            pen.text(x, 211.0, name, ink(22.0, WHITE).mid());
         } else {
             pen.fade = if empty { 0.45 } else { 1.0 };
-            pen.icon(x, 114.0, 54.0, id);
+            if tier > 1 {
+                pen.disc(x, 114.0, 28.0, PLATE);
+                pen.ring(x, 114.0, 28.0, 3.5, tier_color(tier));
+            }
+            tier_icon(pen, x, 114.0, if tier > 1 { 46.0 } else { 54.0 }, id, *kind, tier);
+            if tier > 0 {
+                tier_gems(pen, x, 85.0, 4.2, tier);
+            }
             pen.fade = 1.0;
             pen.text(x, 156.0, &count, ink(18.5, WHITE).mid());
         }
@@ -639,7 +734,7 @@ pub(crate) fn race_hud(
     (screen, settings, play, views): (Res<State<AppState>>, Res<Settings>, Res<LocalPlay>, Res<Views>),
     (keys, actions, mut fingers, graphics): (Res<ButtonInput<KeyCode>>, Res<Actions>, ResMut<TouchState>, Res<Graphics>),
     (mut chat, board, lobby, identity): (ResMut<Chat>, Res<Scoreboard>, Res<Lobby>, Res<PlayerIdentity>),
-    (event, game): (Res<TruckEvent>, Res<TeamGame>),
+    (event, game, victory): (Res<TruckEvent>, Res<TeamGame>, Res<Victory>),
     (driven, local): (Query<CarData>, Query<(), With<LocalCar>>),
     remote: Query<(&GlobalTransform, &RemoteCar, &CarLook)>,
     carried: Query<&LooseVoxel, With<Trailing>>,
@@ -655,6 +750,24 @@ pub(crate) fn race_hud(
     let Some(ctx) = contexts.try_ctx_mut().cloned() else { return };
     let ctx = &ctx;
     if !hud_fonts_ready(ctx) {
+        return;
+    }
+    // le vainqueur est fêté : seulement son annonce
+    if victory.running() && state == AppState::GameOver {
+        chat.typing = false;
+        let color = victory.winner.as_ref().and_then(|w| {
+            let own = driven.iter().find(|c| c.2.slot == w.0).map(|c| car_color(c.8 .0 .0, c.8 .1, w.0));
+            if victory.crew.is_some() {
+                return Some(team_ink(w.0));
+            }
+            own.or(remote.iter().find(|r| r.1.index == w.0).map(|r| car_color(r.1.model, r.2, w.0)))
+        });
+        draw_winner(ctx, &victory, color.unwrap_or(Color32::WHITE));
+        return;
+    }
+    // (à plusieurs sur l'écran, scores et cartes recouvriraient les boutons)
+    if play.on() && state == AppState::GameOver {
+        chat.typing = false;
         return;
     }
     let ids: Vec<egui::TextureId> = icons.get_or_insert_with(|| ItemIcons::new(ctx)).0.iter().map(|t| t.id()).collect();
@@ -985,7 +1098,7 @@ mod icon_tests {
     /// Chaque objet a son image, carrée et pas vide
     #[test]
     fn chaque_objet_a_son_icone() {
-        for name in ITEM_ORDER.iter().map(|k| item_look(*k).1).chain(["baril", "patate"]) {
+        for name in ITEM_ORDER.iter().map(|k| item_look(*k).1).chain(MORE_ICONS) {
             let img = item_image(name);
             assert_eq!(img.size[0], img.size[1], "{name}");
             assert!(img.pixels.iter().filter(|p| p.a() > 200).count() > 100, "{name}");

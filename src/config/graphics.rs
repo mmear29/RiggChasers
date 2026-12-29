@@ -12,6 +12,7 @@
 //! - E : décor fixe gardé seulement en mémoire graphique
 //! - G : relief du sol en parallax (world/surface.rs)
 //! - H : fumées en volumes, en images ou en boules (fx/smoke.rs)
+//! - S : boue simple, en voxels, lisse ou en nappes (fx/mud.rs, fx/mud_lab.rs)
 //! - I : décor 3D autour du circuit (world/scenery)
 //! - L : image HDR et halo lumineux (fx/halo.rs)
 //! - M : ombres des creux, calculées d'avance (content/hollows.rs)
@@ -56,6 +57,8 @@ pub(crate) struct Graphics {
     pub(crate) parallax: bool,
     /// H : comment les fumées sont faites (fx/smoke.rs)
     pub(crate) smoke: SmokeSystem,
+    /// S : comment la boue de tout le monde est dessinée chez moi (fx/mud_lab.rs)
+    pub(crate) mud: MudStyle,
     /// I : décor 3D autour du circuit (ville, volcan, lune, grenier, colisée, lagon)
     pub(crate) scenery: bool,
     /// L : ce qui brille déborde de lumière (fx/halo.rs)
@@ -81,8 +84,8 @@ pub(crate) struct Graphics {
 
 /// 1 : décor 3D aussi en qualité basse sur téléphone ; 2 : halo lumineux ;
 /// 3 : ombres des creux et reflets du ciel ; 4 : couleurs du ciel, flou de
-/// vitesse et résolution automatique
-const VERSION: u8 = 4;
+/// vitesse et résolution automatique ; 5 : boue
+const VERSION: u8 = 5;
 
 /// Niveaux de qualité : chacun règle toutes les options
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -116,6 +119,7 @@ impl Quality {
                 antialiasing: false,
                 parallax: false,
                 smoke: SmokeSystem::Images,
+                mud: MudStyle::Old,
                 // (un téléphone l'affiche à une trentaine d'images par seconde)
                 scenery: cfg!(target_os = "android"),
                 halo: false,
@@ -140,6 +144,7 @@ impl Quality {
                 antialiasing: true,
                 parallax: false,
                 smoke: if cfg!(target_os = "android") { SmokeSystem::Images } else { SmokeSystem::Volumes },
+                mud: if cfg!(target_os = "android") { MudStyle::Old } else { MudStyle::Voxels },
                 scenery: true,
                 halo: !cfg!(target_os = "android"),
                 hollows: true,
@@ -162,6 +167,7 @@ impl Quality {
                 antialiasing: true,
                 parallax: true,
                 smoke: if cfg!(target_os = "android") { SmokeSystem::Images } else { SmokeSystem::Volumes },
+                mud: if cfg!(target_os = "android") { MudStyle::Old } else { MudStyle::Voxels },
                 scenery: true,
                 halo: !cfg!(target_os = "android"),
                 hollows: true,
@@ -189,14 +195,16 @@ impl Graphics {
     pub(crate) fn quality(&self) -> Option<Quality> {
         Quality::ALL.into_iter().find(|q| {
             let p = q.preset();
-            // (plein écran, synchro, résolution, néon et console ne font pas partie du niveau de qualité)
+            // (plein écran, synchro, résolution, néon et console ne font pas
+            // partie du niveau de qualité ; ni laquelle des trois belles boues)
             self.keep(p) == *self
         })
     }
 
     /// Ces options, avec le plein écran, la synchro et la console choisis
     fn keep(&self, p: Graphics) -> Graphics {
-        Graphics { fullscreen: self.fullscreen, vsync: self.vsync, auto_res: self.auto_res, neon: self.neon, grey_shell: self.grey_shell, version: self.version, ..p }
+        let mud = if p.mud != MudStyle::Old && self.mud != MudStyle::Old { self.mud } else { p.mud };
+        Graphics { mud, fullscreen: self.fullscreen, vsync: self.vsync, auto_res: self.auto_res, neon: self.neon, grey_shell: self.grey_shell, version: self.version, ..p }
     }
 
     /// Qualité basse : ni reflet de la vitrine, ni faisceaux des autres
@@ -234,6 +242,9 @@ impl Graphics {
         if !g.smoke.fits() {
             g.smoke = SmokeSystem::Images;
         }
+        if cfg!(target_os = "android") {
+            g.mud = MudStyle::Old;
+        }
         if g.version < VERSION {
             // (téléphone : le décor était coupé d'office, on le rallume une fois)
             g.scenery |= g.version < 1 && cfg!(target_os = "android");
@@ -246,9 +257,17 @@ impl Graphics {
             if old < 2 {
                 g.halo = false;
             }
-            (g.grading, g.speed_blur, g.auto_res) = (false, false, !cfg!(target_os = "android"));
+            g.mud = MudStyle::Old;
+            if old < 4 {
+                (g.grading, g.speed_blur, g.auto_res) = (false, false, !cfg!(target_os = "android"));
+            }
             let rich = g.quality() != Some(Quality::Basse) && !cfg!(target_os = "android");
-            (g.grading, g.speed_blur) = (rich, rich);
+            if old < 4 {
+                (g.grading, g.speed_blur) = (rich, rich);
+            }
+            if rich {
+                g.mud = MudStyle::Voxels;
+            }
             if old < 3 {
                 g.reflections = rich;
             }

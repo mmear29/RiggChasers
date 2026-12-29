@@ -38,7 +38,7 @@ pub(crate) fn reset_world_on_new_match(
     mut net: ResMut<Net>,
     mut booms: ResMut<RecentBooms>,
     mut vanished: ResMut<VanishedRockets>,
-    mut smoke: ResMut<crate::fx::smoke_field::SmokeField>,
+    (mut smoke, mut mud, mut muddies): (ResMut<crate::fx::smoke_field::SmokeField>, ResMut<crate::fx::mud_lab::MudLab>, Query<(Entity, &mut crate::fx::mud_lab::Muddy)>),
     junk1: Query<Entity, (Junk1, Without<Parent>)>,
     junk2: Query<Entity, (Junk2, Without<Parent>)>,
     mut trucks: Query<(&mut Transform, &mut Truck, &mut SpinSpeed), Without<DrivenCar>>,
@@ -65,6 +65,7 @@ pub(crate) fn reset_world_on_new_match(
     booms.0.clear();
     vanished.0.clear();
     smoke.clear();
+    mud.wipe(&mut commands, &mut muddies);
 
     // sol : relief et couleur d'origine (plus d'ornières, de cratères, de sillons)
     let t = &mut ground.terrain;
@@ -88,6 +89,7 @@ pub(crate) fn reset_world_on_new_match(
         let speed = if active_mode().rules.win == WinRule::Convoy { 0.0 } else { TRUCK_SPEED.get() };
         truck.speed = speed;
         truck.oil_time = 0.0;
+        truck.glue_time = 0.0;
         truck.wobble_phase = 0.0;
         truck.jump = None;
         spin.0 = speed;

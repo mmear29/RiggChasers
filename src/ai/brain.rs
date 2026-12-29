@@ -1309,9 +1309,16 @@ impl BotBrain {
                     continue;
                 }
                 let d = c.pos2.distance(pos);
-                if !(6.0..36.0).contains(&d) {
+                // (chercheuse : il suffit d'être à peu près en face ; double : plus large)
+                let tier = me.inv.rocket_tier;
+                if !(6.0..if tier == 3 { 60.0 } else { 36.0 }).contains(&d) {
                     continue;
                 }
+                let tolerance = match tier {
+                    3 => d * 0.6,
+                    2 => p.fire_tolerance + ROCKET_PAIR_GAP.get() * 0.5,
+                    _ => p.fire_tolerance,
+                };
                 let t = d / ROCKET_SPEED.get();
                 let predicted = c.pos2 + c.vel2 * t;
                 let from = pos + fwd * ITEM_FIRE_AHEAD.get();
@@ -1323,11 +1330,11 @@ impl BotBrain {
                 let priority = if Some(c.entity) == squatter { 0.0 } else { 1.0 };
                 let score = priority * 10.0 + miss;
                 if best.map_or(true, |b| score < b.0) {
-                    best = Some((score, c.entity, clear && miss < p.fire_tolerance));
+                    best = Some((score, c.entity, (clear || tier == 3 && along > 0.0) && miss < tolerance));
                 }
                 // pas encore dans l'axe : on tourne pour viser (si l'envie y est)
                 let off = signed_angle(fwd, to.normalize_or_zero()).abs();
-                if !(clear && miss < p.fire_tolerance) && off < 0.6 && self.hunt.is_none() && !matches!(self.goal, Goal::Heal | Goal::Collect | Goal::Ball | Goal::Score | Goal::Push) {
+                if !(clear && miss < tolerance) && off < 0.6 && self.hunt.is_none() && !matches!(self.goal, Goal::Heal | Goal::Collect | Goal::Ball | Goal::Score | Goal::Push) {
                     let roll = self.rand();
                     if roll < p.aggression * 0.08 || Some(c.entity) == squatter {
                         self.hunt = Some(c.entity);
@@ -1352,6 +1359,12 @@ impl BotBrain {
         let bump_near = (-5.0..70.0).contains(&to_bump);
         // (sous bouclier, la charge ne nous coûte rien : on fonce sans compter)
         let shielded = me.health.shield > 0.0;
+        // (tier 3 allumé : autant en profiter tant qu'il dure, en ligne droite)
+        if me.inv.booster > 0 && me.inv.booster_time > 0.0 && !me.boosting && !me.car.on_truck && !bump_near && out.steer.abs() < 0.2 && self.rand() < 0.1 {
+            self.pending_item = Some((ItemKind::Booster, 0.05));
+            self.note = "booster à volonté !";
+            return;
+        }
         if me.inv.booster > 0 && (me.health.hp >= p.ram_min_hp || shielded) && !me.car.on_truck && !bump_near {
             for c in &opponents {
                 if c.immune || c.shielded || c.on_truck && Some(c.entity) != squatter {

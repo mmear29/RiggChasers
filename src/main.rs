@@ -47,6 +47,8 @@ mod editor;
 mod content;
 mod social;
 mod teams;
+/// La danse du vainqueur, à la fin de la partie
+mod victory;
 /// Ébauche du circuit en forme de sphère, à part du reste du jeu
 #[allow(dead_code)] // (code produit par les dérivations de Bevy)
 mod sphere;
@@ -94,7 +96,9 @@ pub(crate) use social::scores::*;
 pub(crate) use net::protocol::*;
 pub(crate) use net::session::*;
 pub(crate) use net::sync::*;
+pub(crate) use fx::mud_lab::MudStyle;
 pub(crate) use items::flail::Tow;
+pub(crate) use items::tiers::*;
 pub(crate) use items::items::*;
 pub(crate) use items::visuals::*;
 pub(crate) use items::tar::{OilVisual, Tar};
@@ -121,6 +125,7 @@ pub(crate) use vehicle::scavenge::*;
 pub(crate) use vehicle::models::*;
 pub(crate) use vehicle::look::*;
 pub(crate) use vehicle::hats::*;
+pub(crate) use vehicle::ladder::*;
 pub(crate) use vehicle::spawn::*;
 pub(crate) use vehicle::panels::*;
 pub(crate) use ai::brain::*;
@@ -132,6 +137,7 @@ pub(crate) use audio::car::*;
 pub(crate) use audio::sfx::*;
 pub(crate) use audio::ambience::*;
 pub(crate) use states::*;
+pub(crate) use victory::Victory;
 pub(crate) use config::graphics::*;
 pub(crate) use config::settings::*;
 pub(crate) use ui::widgets::*;

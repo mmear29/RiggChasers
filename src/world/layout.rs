@@ -80,6 +80,9 @@ pub(crate) struct CircuitData {
     /// Circuit en forme de planète (`src/sphere`) : le reste ne compte pas
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) planet: bool,
+    /// Terrain d'essai de la boue (`fx/mud_lab.rs`) : jamais dans un fichier
+    #[serde(skip)]
+    pub(crate) lab: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -280,6 +283,7 @@ impl CircuitData {
             boosters: Vec::new(),
             sky: None,
             planet: false,
+            lab: false,
         }
     }
 
@@ -287,6 +291,24 @@ impl CircuitData {
     pub(crate) fn planet() -> Self {
         let mut c = Self::from_preset(ShapePreset::Ring, 1.0, 1.0);
         (c.name, c.planet, c.sky) = ("Planète (ébauche)".into(), true, Some("lune".into()));
+        c
+    }
+
+    /// Terrain d'essai de la boue : un disque de 128 m, presque plat, avec un
+    /// îlot au milieu, un camion et un PNJ à l'arrêt, une station, un booster devant un
+    /// tremplin et un coin d'herbe
+    pub(crate) fn mud_lab() -> Self {
+        let mut c = Self::from_preset(ShapePreset::Ring, 0.85, 1.0);
+        (c.name, c.lab, c.track_width) = ("Essai de boue".into(), true, 60.0);
+        c.zones = vec![
+            ZoneData { kind: ZoneKind::Use, soil: Soil::Mud, start: 0.0, end: 0.88 },
+            ZoneData { kind: ZoneKind::Use, soil: Soil::Grass, start: 0.88, end: 1.0 },
+        ];
+        // (le milieu du camion en face du départ)
+        (c.start, c.truck_start) = (0.12, 0.08);
+        c.tremplins = vec![TremplinData { x: -34.0, z: 0.0, yaw: 0.0, length: 7.0, width: 6.0, height: 1.3 }];
+        c.boosters = vec![BoostPadData { x: -34.0, z: 18.0, yaw: 0.0, length: 5.0, width: 4.0 }];
+        c.stations = vec![StationData { x: 0.0, z: -34.0, yaw: -90.0 }];
         c
     }
 

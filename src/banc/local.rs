@@ -141,9 +141,9 @@ pub(super) fn local_match(
         let at = |t: f32| before < t && *age >= t;
         let n = |k: &str| s.visits.get(k).copied().unwrap_or(0);
         match now {
-            // 1re fin : rejouer ; 2e : retour au salon
-            AppState::GameOver if at(1.0) && n("fin") == 1 => s.todo.push_back((1, South)),
-            AppState::GameOver if at(1.0) => s.todo.extend([(1, DPadDown), (1, South)]),
+            // 1re fin : rejouer ; 2e : retour au salon (après la danse)
+            AppState::GameOver if at(10.0) && n("fin") == 1 => s.todo.push_back((1, South)),
+            AppState::GameOver if at(10.0) => s.todo.extend([(1, DPadDown), (1, South)]),
             AppState::Playing if at(3.0) && n("partie") == 2 => s.todo.push_back((1, Start)),
             AppState::Settings if at(2.0) => s.todo.push_back((1, East)),
             AppState::Playing if at(3.0) && n("partie") == 3 => {

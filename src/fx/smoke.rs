@@ -69,6 +69,8 @@ pub(crate) enum SmokeKind {
     TruckSoot,
     /// Le camion klaxonne : jets en rythme
     TruckHorn,
+    /// Poussière brune soulevée par les roues en zone verte
+    Dust,
 }
 
 struct Look {
@@ -182,6 +184,16 @@ fn look(kind: SmokeKind) -> Look {
             heat: 0.34,
             size: 3.0,
             alpha: 0.9,
+            ..base
+        },
+        SmokeKind::Dust => Look {
+            color: MUD_DUST_COLOR.col(),
+            volume: MUD_DUST_VOLUME.get() * DUST_EVERY,
+            radius: 0.45,
+            life: MUD_DUST_LIFE.get(),
+            spread: 1.3,
+            size: 1.3,
+            alpha: 0.35,
             ..base
         },
         SmokeKind::TruckHorn => Look {
@@ -349,6 +361,8 @@ pub(crate) fn car_smokes(
         clock[1] += dt;
         if tires > 0.0 && clock[1] >= TIRE_SMOKE_INTERVAL.get() {
             clock[1] = 0.0;
+            // (zone verte : c'est de la terre qui vole, voir `dust`)
+            let tires = tires * (1.0 - 0.9 * crate::fx::mud_lab::soils(tf.translation.xz()).1);
             for side in [-1.0_f32, 1.0] {
                 let pos = tf.transform_point(Vec3::new(side * (def.wheels.x + 0.1), 0.3, def.wheels.rear_z + 0.3));
                 let out = tf.rotation * Vec3::new(side * 1.2, 0.5, 1.2);
@@ -366,6 +380,36 @@ pub(crate) fn car_smokes(
                     smoke.puff(SmokeKind::Exhaust, tf.transform_point(tip + Vec3::Z * 0.15), vel * 0.15 + back, 0.5);
                 }
             }
+        }
+    }
+}
+
+/// Une bouffée de poussière par roue toutes les tant de secondes
+const DUST_EVERY: f32 = 0.05;
+
+/// Zone verte : la terre sèche s'envole derrière les roues (voitures de tout
+/// le monde, et camion quand il accélère)
+pub(crate) fn dust(time: Res<Time>, ground: Res<Ground>, mut rollers: crate::fx::mud_lab::Rollers, mut smoke: SmokeMaker, mut clock: Local<f32>, mut owed: Local<f32>) {
+    let dt = time.delta_secs().min(0.05);
+    if dt <= 0.0 {
+        return;
+    }
+    *owed += dt;
+    let (rolling, _) = rollers.list(&ground, dt);
+    *clock += dt;
+    if *clock < DUST_EVERY {
+        return;
+    }
+    let share = (*owed / DUST_EVERY).min(2.0);
+    (*clock, *owed) = (0.0, 0.0);
+    for r in rolling.iter().filter(|r| r.power > 0.1) {
+        for (at, low) in r.wheels {
+            let (_, green, _) = crate::fx::mud_lab::soils(at.xz());
+            if !low || green < 0.05 {
+                continue;
+            }
+            let w = Vec3::new(smoke.rnd() - 0.5, smoke.rnd() * 0.6, smoke.rnd() - 0.5);
+            smoke.puff(SmokeKind::Dust, at - r.fwd * 0.3 + Vec3::Y * 0.25, r.vel * 0.15 - r.fwd * 1.5 * r.power + w, green * r.power.min(1.0) * share);
         }
     }
 }

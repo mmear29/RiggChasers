@@ -32,7 +32,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let soiled = mix(clean, tyre.dirt.rgb * (0.6 + 0.4 * shade), dirty);
     // (le goudron couvre tout, liseré compris, sans refléter le ciel)
     let tarred = step(in.uv.y * 0.7 + 0.02, tyre.tar.w);
-    pbr.material.base_color = vec4<f32>(mix(soiled, tyre.tar.rgb * shade, tarred), 1.0);
+    var stuck = tyre.tar.rgb;
+    // (rouge négatif : l'huile multicolore)
+    if (stuck.r < 0.0) {
+        let hue = floor(in.uv.y * 9.0) * 0.17 + in.world_position.y * 0.6;
+        let pure = clamp(abs(fract(hue + vec3<f32>(0.0, 0.667, 0.333)) * 6.0 - 3.0) - 1.0, vec3<f32>(0.0), vec3<f32>(1.0));
+        stuck = pow((0.25 + 0.75 * pure) * 0.88, vec3<f32>(2.2));
+    }
+    pbr.material.base_color = vec4<f32>(mix(soiled, stuck * shade, tarred), 1.0);
     pbr.material.perceptual_roughness = mix(pbr.material.perceptual_roughness, 0.55, tarred);
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr);

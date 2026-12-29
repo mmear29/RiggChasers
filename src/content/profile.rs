@@ -120,7 +120,7 @@ pub(crate) fn swap_car_keys(
     let paint = (*look, net.my_index.unwrap_or(0));
     let mut body = Handle::default();
     commands.entity(entity).despawn_descendants().with_children(|p| {
-        body = car_visuals(p, &mut meshes, &mut materials, &models, model, paint, true);
+        body = car_visuals(p, &mut meshes, &mut materials, &models, model, paint);
     });
     car.body = body;
     info!("Profil {} : voiture {}", profile.0.name(), car_def(model).name);

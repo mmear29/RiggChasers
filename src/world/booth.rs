@@ -41,11 +41,13 @@ pub(crate) struct BoothView {
     pub(crate) distance: f32,
     /// Décale la voiture dans l'image (part de la hauteur de vue)
     pub(crate) lift: f32,
+    /// Échelle sortie, de 0 à 1 (pompiers)
+    pub(crate) ladder: f32,
 }
 
 impl Default for BoothView {
     fn default() -> Self {
-        BoothView { car: None, yaw: -0.6, pitch: 0.24, distance: 7.6, lift: 0.0 }
+        BoothView { car: None, yaw: -0.6, pitch: 0.24, distance: 7.6, lift: 0.0, ladder: 0.0 }
     }
 }
 
@@ -70,7 +72,7 @@ pub(crate) fn update_booths(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     rooms: Query<(Entity, &BoothRoom)>,
-    mut turning: Query<(Entity, &OnTurntable, Option<&BoothCar>, &mut Transform), Without<PlayerView>>,
+    mut turning: Query<(Entity, &OnTurntable, Option<&BoothCar>, &mut Transform, Option<&mut LadderOut>), Without<PlayerView>>,
     mut cams: Query<(&PlayerView, &mut Transform, &mut Projection)>,
 ) {
     let on = in_studio(screen.get());
@@ -81,7 +83,7 @@ pub(crate) fn update_booths(
         }
     }
     let mut shown = vec![false; count];
-    for (e, on_table, car, mut tf) in &mut turning {
+    for (e, on_table, car, mut tf, ladder) in &mut turning {
         let view = booths.0.get(on_table.0).filter(|_| on_table.0 < count);
         let keep = view.is_some_and(|v| car.is_none_or(|c| v.car == Some((c.0, c.1))));
         if !keep {
@@ -92,6 +94,9 @@ pub(crate) fn update_booths(
             shown[on_table.0] = true;
         }
         tf.rotation = Quat::from_rotation_y(view.map_or(0.0, |v| v.yaw));
+        if let Some(mut l) = ladder {
+            l.0 = view.map_or(0.0, |v| v.ladder);
+        }
     }
     for (n, view) in booths.0.iter().enumerate().take(count) {
         if !rooms.iter().any(|(_, r)| r.0 == n) {
@@ -101,7 +106,7 @@ pub(crate) fn update_booths(
         if let (Some((model, look)), false) = (view.car, shown[n]) {
             let tf = Transform::from_translation(at + Vec3::Y * 0.12).with_rotation(Quat::from_rotation_y(view.yaw));
             let e = spawn_show_car(&mut commands, &mut meshes, &mut materials, &models, model, look, n as u8, tf);
-            commands.entity(e).insert((OnTurntable(n), BoothCar(model, look)));
+            commands.entity(e).insert((OnTurntable(n), BoothCar(model, look), LadderOut(view.ladder)));
         }
         for (cam, mut tf, mut proj) in &mut cams {
             if cam.0 as usize != n {
@@ -109,8 +114,9 @@ pub(crate) fn update_booths(
             }
             let (s, c) = view.pitch.clamp(0.03, 1.2).sin_cos();
             let fov: f32 = if touch_portrait() { 1.35 } else { 0.8 };
-            let look_at = at + Vec3::Y * 0.95;
-            *tf = Transform::from_translation(look_at + Vec3::new(0.0, s, c) * view.distance).looking_at(look_at, Vec3::Y);
+            // (échelle sortie : on recule et on lève les yeux pour la voir en entier)
+            let look_at = at + Vec3::Y * (0.95 + 0.75 * view.ladder);
+            *tf = Transform::from_translation(look_at + Vec3::new(0.0, s, c) * view.distance * (1.0 + 0.2 * view.ladder)).looking_at(look_at, Vec3::Y);
             if let Projection::Perspective(p) = proj.as_mut() {
                 // (téléphone debout : plus de champ, pour voir toute la voiture)
                 p.fov = fov;
@@ -129,7 +135,7 @@ pub(crate) fn update_booths(
 
 /// Une voiture d'exposition : l'apparence seule, sans physique ni règles
 #[allow(clippy::too_many_arguments)]
-fn spawn_show_car(
+pub(crate) fn spawn_show_car(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
@@ -142,7 +148,7 @@ fn spawn_show_car(
     commands
         .spawn((tf, Visibility::default(), CarModel(model), look, SpinSpeed(0.0), CarSteer { angle: 0.0, last_yaw: 0.0 }, CarLights { wanted: Some(false) }, HeadlightColors::default()))
         .with_children(|p| {
-            car_visuals(p, meshes, materials, models, model, (look, slot), false);
+            car_visuals(p, meshes, materials, models, model, (look, slot));
         })
         .id()
 }

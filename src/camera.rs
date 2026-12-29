@@ -128,10 +128,19 @@ pub(crate) fn camera_follow(
     cars: Query<&Transform, (Or<(With<DrivenCar>, With<RemoteCar>)>, Without<Camera3d>)>,
     truck: Query<&Transform, (With<Truck>, Without<Camera3d>)>,
     mut cams: Query<(&PlayerView, &mut Transform, &Camera, &Projection), With<Camera3d>>,
-    loading: Res<crate::ui::loading::Loading>,
+    (loading, victory): (Res<crate::ui::loading::Loading>, Res<Victory>),
 ) {
     let descent = loading.descent();
     for (view, mut cam, lens, projection) in &mut cams {
+        // danse du vainqueur : elle passe d'un coup au podium (en glissant, elle
+        // traverserait des voitures) et tourne lentement autour
+        let aspect = lens.logical_viewport_size().map_or(1.0, |s| s.x / s.y.max(1.0));
+        if let Some((eye, seen)) = victory.shot(aspect) {
+            let eye = eye.with_y(eye.y.max(ground_height_at(&ground, eye.x, eye.z) + CAM_FLOOR.get()));
+            cam.translation = eye;
+            cam.look_at(seen, Vec3::Y);
+            continue;
+        }
         let n = view.0 as usize % MAX_SEATS;
         let (target, offset, look, aside) = match views.0[n] {
             Watch::Nothing => continue,
@@ -176,7 +185,6 @@ pub(crate) fn camera_follow(
         let seen = target + Vec3::Y * look + side;
         cam.look_at(seen, Vec3::Y);
         if let (Some(t), Projection::Perspective(p)) = (descent.filter(|t| *t < 1.0), projection) {
-            let aspect = lens.logical_viewport_size().map_or(1.0, |s| s.x / s.y.max(1.0));
             // (planète : elle tient tout entière dans l'image)
             let bounds = if lay.open { (target.xz() - lay.mid_r, target.xz() + lay.mid_r) } else { lay.bounds };
             *cam = from_the_sky(t, *cam, seen, bounds, p.fov, aspect);

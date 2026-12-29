@@ -189,6 +189,11 @@ def main():
             "front": {"x": 0.6, "y": 0.675, "z": r3(AVANT * V), "width": 0.3, "height": 0.15},
             "rear": {"x": 0.6, "y": 0.675, "z": r3((ARRIERE + 1) * V), "width": 0.3, "height": 0.15},
         },
+        # gyrophare : les deux feux peints au-dessus, qui brillent en jeu
+        "beacons": [
+            {"center": [-0.375, 1.575, 0.15], "half": [0.225, 0.075, 0.15], "color": [1.0, 0.06, 0.04]},
+            {"center": [0.375, 1.575, 0.15], "half": [0.225, 0.075, 0.15], "color": [0.05, 0.2, 1.0]},
+        ],
     }
     with open(f"{assets}/cars/police.json", "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(voiture, indent=2, ensure_ascii=False) + "\n")

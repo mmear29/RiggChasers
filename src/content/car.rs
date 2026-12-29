@@ -44,6 +44,9 @@ pub(crate) struct CarDef {
     /// Phares (absent : placés d'après la carrosserie)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) lights: Option<LightsDef>,
+    /// Gyrophare (police, secours...)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) beacons: Vec<BeaconDef>,
     /// Pot d'échappement (absent : placé d'après la carrosserie)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) exhaust: Option<ExhaustDef>,
@@ -53,6 +56,22 @@ pub(crate) struct CarDef {
     /// Où se pose le chapeau (absent : au milieu du toit)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) hat: Option<[f32; 3]>,
+    /// Échelle coulissante (pompiers), voir vehicle/ladder.rs
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) ladder: Option<LadderDef>,
+}
+
+/// Échelle sur le toit, vers l'avant : hauteur et place (z) de son axe,
+/// longueur du grand tronçon et jusqu'où va le petit, replié (m) ; une fois
+/// sortie, de combien il glisse (m) et à quel angle elle se lève (degrés)
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub(crate) struct LadderDef {
+    pub(crate) y: f32,
+    pub(crate) z: f32,
+    pub(crate) length: f32,
+    pub(crate) tip: f32,
+    pub(crate) reach: f32,
+    pub(crate) angle: f32,
 }
 
 /// Pot d'échappement : une sortie de chaque côté (±x), ou une seule au milieu
@@ -85,6 +104,15 @@ pub(crate) struct LightsDef {
     /// Verre des phares éteints (absent : gris clair)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) front_off: Option<[f32; 3]>,
+}
+
+/// Un feu de gyrophare : centre, demi-tailles (m), couleur (sRGB) ; les feux
+/// pairs et impairs de la liste s'allument chacun leur tour
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub(crate) struct BeaconDef {
+    pub(crate) center: [f32; 3],
+    pub(crate) half: [f32; 3],
+    pub(crate) color: [f32; 3],
 }
 
 /// Une paire de phares : centre (±x, y), face visible (z), taille (m)
@@ -223,6 +251,15 @@ impl CarDef {
         if let Some(h) = &mut self.hat {
             *h = [h[0].clamp(-1.0, 1.0), h[1].clamp(0.3, 2.5), h[2].clamp(-2.5, 2.5)];
         }
+        if let Some(l) = &mut self.ladder {
+            // (repliée, elle ne doit pas dépasser de la voiture)
+            l.y = l.y.clamp(0.3, 2.5);
+            l.z = l.z.clamp(-1.0, 2.6);
+            l.length = l.length.clamp(0.3, l.z + 2.6);
+            l.tip = l.tip.clamp(0.3, l.z + 2.6);
+            l.reach = l.reach.clamp(0.0, l.length);
+            l.angle = l.angle.clamp(0.0, 80.0);
+        }
         self
     }
 
@@ -285,8 +322,10 @@ pub(crate) fn builtin_cars() -> Vec<CarDef> {
         paint,
         rocket_style: rocket,
         lights: builtin_lights(id),
+        beacons: Vec::new(),
         exhaust: None,
         hat: None,
+        ladder: None,
         tyre: TyreStyle::default(),
     };
     let voxel = |prefix: &str, parts: [([f32; 3], [f32; 3]); 8]| CarModelKind::Voxel {

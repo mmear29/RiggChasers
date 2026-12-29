@@ -369,7 +369,6 @@ pub(crate) fn dirty_tyres(
     let Some(mut tyres) = tyres else { return };
     let palette = ground_palette();
     let rubber = rubber();
-    let black = TAR_COLOR.col().to_linear().to_vec3();
     let racing = world_running(screen, ret);
     for (mut tyre, wheel, tf, parent) in &mut wheels {
         // (un tour de roue est compté de 0 à 2π)
@@ -392,8 +391,8 @@ pub(crate) fn dirty_tyres(
         let step = (tyre.amount * 40.0).round() / 40.0;
         let far = tyre.dirt.distance(tyre.shown.dirt.truncate()) > 0.02;
         let dirt = if far || step != tyre.shown.dirt.w { tyre.dirt.extend(step) } else { tyre.shown.dirt };
-        let tarred = vehicles.get(parent.get()).ok().and_then(|v| v.1).map_or(0.0, Tar::amount);
-        let tar = black.extend((tarred * 40.0).round() / 40.0);
+        let (tarred, color) = vehicles.get(parent.get()).ok().and_then(|v| v.1).map_or((0.0, Vec3::ZERO), |t| (t.amount(), t.paint()));
+        let tar = color.extend((tarred * 40.0).round() / 40.0);
         let now = TyreParams { rubber, stripe: tyre.stripe, dirt, tar };
         if now != tyre.shown {
             tyre.shown = now;

@@ -117,6 +117,8 @@ pub(crate) const STATE_LIGHTS_FLAG: f32 = 64.0;
 pub(crate) const STATE_SMOKE_FLAG: f32 = 128.0;
 /// ... et quand elle accélère (elle brûle de l'essence : mode Baril)
 pub(crate) const STATE_GAS_FLAG: f32 = 256.0;
+/// ... et quand ses roues arrière patinent (boue projetée)
+pub(crate) const STATE_SPIN_FLAG: f32 = 512.0;
 
 // ───────────────────────── Réglages modifiables ─────────────────────────
 
@@ -203,6 +205,27 @@ crate::knobs! {
     UPRIGHT_DAMP: KF = KF::new(2.0), [0.0, 15.0], Live,
         "Amortissement du roulis",
         "Amortit le balancement gauche-droite et avant-arrière quand la voiture est sur ses roues.";
+    SUSP_SQUAT: KF = KF::new(0.075), [0.0, 0.25], Live,
+        "Accélération : l'arrière s'écrase",
+        "De combien (m) les ressorts arrière s'écrasent, et ceux de l'avant se détendent, moteur à fond. Moins on accélère fort, moins ça s'écrase. Ne change ni l'adhérence ni le poids sur les roues : elles restent au sol.";
+    SUSP_DIVE: KF = KF::new(0.06), [0.0, 0.25], Live,
+        "Freinage : l'avant plonge",
+        "De combien (m) les ressorts avant s'écrasent, et ceux de l'arrière se détendent, en freinant à fond.";
+    SUSP_LIMIT: KF = KF::new(0.11), [0.0, 0.3], Live,
+        "Accélération et freinage : au plus",
+        "Écrasement (m) à ne jamais dépasser, même sous booster.";
+    SUSP_HOLD: KF = KF::new(0.8), [0.0, 1.0], Live,
+        "Roues toujours au sol",
+        "Empêche les roues avant de décoller à l'accélération, et celles de l'arrière au freinage : part de leur poids normal sous laquelle la voiture cesse de basculer. 0 : rien ne les retient.";
+    SUSP_TRUCK: KF = KF::new(6.0), [0.0, 20.0], Live,
+        "À plat près du camion",
+        "À cette distance (m) du camion, et dessus, la caisse ne bascule plus à l'accélération ni au freinage : monter sur ses rampes reste aussi facile qu'avant.";
+    SUSP_SPEED: KF = KF::new(9.0), [1.0, 30.0], Live,
+        "Accélération et freinage : vivacité",
+        "Vitesse à laquelle la caisse bascule et revient. Plus haut : plus sec ; plus bas : plus mou.";
+    SUSP_DAMP: KF = KF::new(0.5), [0.1, 1.5], Live,
+        "Accélération et freinage : amorti",
+        "1 : la caisse se pose sans rebond ; plus bas, elle se balance un peu avant de se stabiliser.";
     PHYS_SUBSTEPS: KU = KU::new(12), [2.0, 40.0], Live,
         "Pas de calcul par image",
         "Nombre de petits pas de physique par image. Plus haut : plus stable et rien ne traverse les murs à haute vitesse, mais coûte plus de calcul. Plus bas : risque de voitures qui tremblent ou passent à travers.";
@@ -479,6 +502,23 @@ crate::knobs! {
     BOOST_ACCEL: KF = KF::new(50.0), [5.0, 200.0], Live,
         "Accélération sous booster",
         "Accélération (m/s gagnés par seconde) pendant le booster.";
+    BOOST_CHARGES: KU = KU::new(3), [1.0, 9.0], Live,
+        "Tier 2 : nombre de charges",
+        "Combien de fois on peut se servir du booster de tier 2.";
+    BOOST_FREE_TIME: KF = KF::new(7.0), [1.0, 30.0], Live,
+        "Tier 3 : temps à volonté",
+        "Temps (s) pendant lequel le booster de tier 3 se relance autant de fois qu'on veut, dès qu'on l'allume.";
+
+    [Gameplay, "Tiers d'objets : tirage"]
+    TIER_ODDS_1: KF = KF::new(6.0), [0.0, 10.0], Live,
+        "Tier 1 (simple)",
+        "Chances de recevoir une roquette ou un booster de tier 1 en entrant en zone verte. Ce sont des parts : 6, 3 et 1 font 6, 3 et 1 chances sur 10. (Les huiles ont leurs propres chances.)";
+    TIER_ODDS_2: KF = KF::new(3.0), [0.0, 10.0], Live,
+        "Tier 2 (rare)",
+        "Roquette double, booster à plusieurs charges.";
+    TIER_ODDS_3: KF = KF::new(1.0), [0.0, 10.0], Live,
+        "Tier 3 (très rare)",
+        "Roquette chercheuse, booster à volonté.";
 
     [Gameplay, "Objet : flaque d'huile"]
     OIL_RADIUS: KF = KF::new(1.8), [0.5, 8.0], Live,
@@ -499,6 +539,42 @@ crate::knobs! {
     OIL_WOBBLE_FREQ: KF = KF::new(5.5), [0.5, 20.0], Live,
         "Rythme de la chasse",
         "Rythme (rad/s) de ce balancement.";
+    OIL_ODDS_TAR: KF = KF::new(3.0), [0.0, 10.0], Live,
+        "Tirage : huile normale",
+        "Chances de recevoir le goudron à chaque passage en zone verte. Ce sont des parts : 3, 2 et 1 font 3, 2 et 1 chances sur 6.";
+    OIL_ODDS_RAINBOW: KF = KF::new(2.0), [0.0, 10.0], Live,
+        "Tirage : huile multicolore",
+        "Chances de recevoir l'huile multicolore, qui fait glisser et brouille la vue.";
+    OIL_ODDS_GLUE: KF = KF::new(1.0), [0.0, 10.0], Live,
+        "Tirage : huile collante",
+        "Chances de recevoir l'huile mauve, qui colle et ralentit.";
+    OIL_SOUND_VOLUME: KF = KF::new(0.7), [0.0, 2.0], Live,
+        "Volume dans l'huile",
+        "Volume du bruit des roues qui pataugent dans une huile.";
+    RAINBOW_BLUR_TIME: KF = KF::new(4.0), [0.0, 15.0], Live,
+        "Multicolore : durée du brouillage",
+        "Temps (s) pendant lequel le joueur voit comme sur un vieil écran déréglé, après la flaque multicolore.";
+    RAINBOW_BLUR_FORCE: KF = KF::new(1.0), [0.0, 2.0], Live,
+        "Multicolore : force du brouillage",
+        "Force du flou, des couleurs décalées, de la neige et des bandes. 0 : aucun brouillage.";
+    RAINBOW_BOT_SWAY: KF = KF::new(0.35), [0.0, 1.0], Live,
+        "Multicolore : PNJ désorientés",
+        "Un PNJ n'a pas d'écran : à la place, il zigzague de cette quantité et ne se sert plus de ses objets, aussi longtemps.";
+    GLUE_MAX_SPEED: KF = KF::new(5.0), [0.0, 40.0], Live,
+        "Collante : vitesse dedans",
+        "Vitesse (m/s) vers laquelle l'huile mauve ramène une voiture.";
+    GLUE_PULL: KF = KF::new(5.0), [0.0, 20.0], Live,
+        "Collante : force",
+        "Plus c'est grand, plus l'huile mauve freine fort.";
+    GLUE_TIME: KF = KF::new(2.0), [0.0, 10.0], Live,
+        "Collante : durée",
+        "Temps (s) pour se décoller tout à fait après la flaque mauve ; la vitesse permise remonte peu à peu.";
+    GLUE_COLOR: KC = KC::color(0.52, 0.16, 0.86), [0.0, 1.0], Live,
+        "Collante : couleur",
+        "Couleur de l'huile qui colle. Vaut pour les prochaines flaques.";
+    GLUE_STRETCH: KF = KF::new(3.2), [0.0, 10.0], Live,
+        "Collante : longueur des fils",
+        "Longueur (m) des fils qui s'étirent entre les roues et la flaque avant de casser. 0 : aucun fil. Seulement pour l'œil.";
     TAR_STICK_TIME: KF = KF::new(6.0), [0.0, 30.0], Live,
         "Goudron collé : durée",
         "Temps (s) pendant lequel le goudron reste sur la voiture et sème des traces, après la flaque. Sans effet sur la conduite. 0 : rien ne colle.";
@@ -543,6 +619,27 @@ crate::knobs! {
     BLAST_RADIUS: KF = KF::new(3.0), [0.0, 15.0], Live,
         "Rayon de l'explosion",
         "Tout véhicule dans ce rayon (m) prend les dégâts de la roquette.";
+    ROCKET_PAIR_GAP: KF = KF::new(1.7), [0.4, 6.0], Live,
+        "Tier 2 : écart entre les deux",
+        "Distance (m) entre les deux roquettes du tier 2, qui partent côte à côte.";
+    HOMING_SPEED: KF = KF::new(58.0), [10.0, 200.0], Live,
+        "Tier 3 : vitesse",
+        "Vitesse (m/s) de la roquette chercheuse : moins vite que les autres, mais plus que n'importe quelle voiture.";
+    HOMING_TURN: KF = KF::new(190.0), [10.0, 720.0], Live,
+        "Tier 3 : virage",
+        "De combien de degrés par seconde elle peut tourner vers sa cible. Plus bas : plus facile à esquiver.";
+    HOMING_RANGE: KF = KF::new(130.0), [10.0, 500.0], Live,
+        "Tier 3 : portée de visée",
+        "Distance (m) jusqu'où elle choisit une cible.";
+    HOMING_CONE: KF = KF::new(80.0), [5.0, 180.0], Live,
+        "Tier 3 : angle de visée",
+        "Elle ne choisit qu'une voiture à moins de tant de degrés de sa route (180 : tout autour).";
+    HOMING_LIFE: KD = KD::new(6.0), [0.5, 20.0], Live,
+        "Tier 3 : durée de vol",
+        "Temps (s) avant qu'elle explose d'elle-même.";
+    HOMING_SIZE: KF = KF::new(1.35), [0.5, 3.0], Live,
+        "Tier 3 : taille",
+        "Grosseur de la chercheuse, comparée à une roquette simple (pour l'œil seulement).";
     STUN_DURATION: KF = KF::new(1.3), [0.0, 10.0], Live,
         "Étourdissement",
         "Temps (s) pendant lequel une voiture touchée ne répond plus.";
@@ -873,6 +970,12 @@ crate::knobs! {
     TRUCK_OIL_WOBBLE: KF = KF::new(0.22), [0.0, 1.0], Live,
         "Camion dans l'huile : chasse",
         "... et chasse de l'arrière de cet angle au plus (rad).";
+    TRUCK_GLUE_TIME: KF = KF::new(2.5), [0.0, 10.0], Live,
+        "Camion dans l'huile collante : durée",
+        "Le camion qui roule sur une flaque mauve est retenu pendant ce temps (s)...";
+    TRUCK_GLUE_SPEED: KF = KF::new(0.7), [0.3, 1.0], Live,
+        "Camion dans l'huile collante : vitesse",
+        "... et roule à cette fraction de sa vitesse, sans chasser de l'arrière. Il ne s'arrête jamais.";
     TRUCK_JUMP_MAX_VY: KF = KF::new(6.0), [0.0, 25.0], Live,
         "Saut du camion : élan maximal",
         "Vitesse verticale (m/s) maximale du camion quand il décolle d'un tremplin. Plus bas : il saute moins haut et moins loin.";
@@ -952,6 +1055,32 @@ crate::knobs! {
     START_SIZE: KF = KF::new(1.0), [0.3, 2.0], Live,
         "Taille du compte à rebours",
         "Taille des chiffres et de « GO !! ».";
+
+    [Gameplay, "Danse du vainqueur"]
+    VICTORY_TITLE: KF = KF::new(2.0), [0.0, 10.0], Live,
+        "Annonce « WINNER » (s)",
+        "Fin de partie : temps d'affichage de « WINNER » et du pseudo du vainqueur avant sa danse.";
+    VICTORY_DANCE: KF = KF::new(4.0), [0.0, 10.0], Live,
+        "Durée de la danse (s)",
+        "Temps que dure la danse de la voiture du vainqueur ; sa musique va au même rythme. 0 : ni annonce ni danse, l'écran de fin vient tout de suite.";
+    VICTORY_JUMP: KF = KF::new(1.9), [0.0, 5.0], Live,
+        "Hauteur du saut (m)",
+        "Hauteur du saut pendant la danse. Au-dessus de 1,2 m, la voiture fait un tonneau en l'air.";
+    VICTORY_PARADE: KF = KF::new(6.0), [0.0, 15.0], Live,
+        "Équipes : durée du défilé (s)",
+        "Victoire en équipe : temps que dure le défilé des gagnants ; sa musique va au même rythme. 0 : ni annonce ni défilé, l'écran de fin vient tout de suite.";
+    PARADE_ROLL: KF = KF::new(22.0), [2.0, 60.0], Next,
+        "Équipes : longueur du défilé (m)",
+        "Distance que parcourent les voitures de l'équipe gagnante sur leur tapis (moins si la piste manque de place).";
+    VICTORY_CAM: KF = KF::new(8.5), [4.0, 20.0], Live,
+        "Recul de la caméra (m)",
+        "Distance entre la caméra et la voiture qui danse.";
+    VICTORY_CONFETTI: KI = KI::new(240), [0.0, 1000.0], Next,
+        "Confettis",
+        "Nombre de confettis lancés autour du podium (trois fois moins en qualité basse). 0 : aucun.";
+    VICTORY_VOLUME: KF = KF::new(0.65), [0.0, 1.5], Live,
+        "Volume",
+        "Volume de l'annonce, de la musique et des klaxons.";
 
     [Gameplay, "Parties en manches"]
     ROUND_PAUSE: KF = KF::new(5.0), [0.5, 20.0], Live,
@@ -2071,6 +2200,15 @@ crate::knobs! {
     LIGHT_LENS_GLOW: KF = KF::new(3.0), [0.0, 20.0], Live,
         "Éclat des verres",
         "Brillance des phares allumés, avant et arrière.";
+    BEACON_RATE: KF = KF::new(1.4), [0.0, 5.0], Live,
+        "Gyrophare : rythme",
+        "Allers-retours par seconde entre les deux couleurs (voiture de police). 0 = allumé sans clignoter.";
+    BEACON_GLOW: KF = KF::new(4.0), [0.0, 20.0], Live,
+        "Gyrophare : éclat",
+        "Brillance du gyrophare quand il s'allume.";
+    BEACON_POWER: KF = KF::new(0.9), [0.0, 6.0], Live,
+        "Gyrophare : lumière autour",
+        "Force de la lueur rouge et bleue autour de la voiture (millions de lumens). 0 = il brille sans éclairer.";
 
     [Graphics, "Traces de dérapage par zone"]
     SKID_GREEN_ON: KB = KB::new(false), [0.0, 1.0], Live,
@@ -2160,9 +2298,21 @@ crate::knobs! {
     MUD_SLAM_SPEED: KF = KF::new(20.5), [0.0, 40.0], Live,
         "Gerbe à la retombée",
         "Vitesse de choc au sol (m/s) à partir de laquelle une gerbe de boue part.";
-    MUD_ZONE_AMOUNT: KA3 = KA3::triple(0.25, 0.0, 1.0), [0.0, 3.0], Live,
+    MUD_ZONE_AMOUNT: KA3 = KA3::triple(0.03, 0.0, 1.0), [0.0, 3.0], Live,
         "Boue selon la zone (verte, grise, rouge)",
-        "Quantité de boue projetée dans chaque zone : peu dans l'herbe, rien sur le béton, plein dans la boue.";
+        "Quantité de boue projetée dans chaque zone : quelques gouttes dans l'herbe, rien sur le béton, plein dans la boue.";
+    MUD_BOOM: KF = KF::new(1.0), [0.0, 3.0], Live,
+        "Explosion dans la boue",
+        "Force de la gerbe de boue que soulève une explosion (0 : aucune).";
+    MUD_DUST_VOLUME: KF = KF::new(24.0), [0.0, 100.0], Live,
+        "Poussière en zone verte",
+        "Quantité de poussière brune que soulèvent les roues dans l'herbe (0 : aucune).";
+    MUD_DUST_LIFE: KF = KF::new(1.1), [0.2, 6.0], Live,
+        "Poussière : durée",
+        "Temps (s) que met une bouffée de poussière à disparaître.";
+    MUD_DUST_COLOR: KC = KC::color(0.40, 0.26, 0.14), [0.0, 1.0], Live,
+        "Poussière : couleur",
+        "Couleur de la poussière de la zone verte.";
     MUD_SPREAD_SIDE: KF = KF::new(1.4), [0.0, 10.0], Live,
         "Dispersion sur le côté",
         "Ouverture du jet de boue sur le côté (m/s).";
@@ -2178,6 +2328,38 @@ crate::knobs! {
     MUD_SPLAT_TIME: KF = KF::new(10.5), [0.0, 20.0], Live,
         "Au sol",
         "Au sol, une motte s'efface en ce temps (s).";
+
+    [Graphics, "Belle boue (voxels, lisse, nappes)"]
+    MUD2_AMOUNT: KF = KF::new(1.0), [0.1, 2.0], Live,
+        "Quantité",
+        "Quantité de boue que lâchent les roues (1 = normale).";
+    MUD2_FORCE: KF = KF::new(1.0), [0.3, 2.5], Live,
+        "Force du jet",
+        "Vitesse à laquelle la boue part des roues (1 = normale).";
+    MUD2_SHADE: KF = KF::new(0.29), [0.1, 1.5], Live,
+        "Clarté",
+        "Clarté de la boue, comparée au sol de la zone rouge.";
+    MUD2_VOXEL: KF = KF::new(0.075), [0.03, 0.2], Live,
+        "1 : taille des voxels",
+        "Côté (m) des cubes de la boue en voxels.";
+    MUD2_SMOOTH: KF = KF::new(0.07), [0.04, 0.2], Live,
+        "2 : finesse",
+        "Finesse (m) de la boue lisse : plus petit, plus détaillé et plus lourd à calculer.";
+    MUD2_SPLAT_TIME: KF = KF::new(6.0), [0.5, 30.0], Live,
+        "Au sol",
+        "Temps (s) que met une éclaboussure à disparaître.";
+    MUD2_STUCK_TIME: KF = KF::new(60.0), [1.0, 600.0], Live,
+        "Collée là où elle frappe",
+        "Temps (s) que met la boue reçue par une voiture ou le camion à sécher et disparaître.";
+    MUD2_DRIP: KF = KF::new(0.12), [0.0, 1.0], Live,
+        "Coulures",
+        "Vitesse (m/s) à laquelle la boue trop épaisse coule le long des tôles.";
+    MUD2_COAT_TIME: KF = KF::new(7.0), [0.5, 60.0], Live,
+        "Voiture couverte en",
+        "Temps (s) de donut pour couvrir la voiture de boue.";
+    MUD2_DRY_TIME: KF = KF::new(25.0), [1.0, 300.0], Live,
+        "Voiture propre en",
+        "Temps (s) hors de la boue pour que la voiture redevienne propre.";
 
     [Graphics, "Étincelles des rampes en zone neutre"]
     RAMP_SCRAPE_EVERY: KP2 = KP2::pair(0.3, 1.5), [0.0, 20.0], Live,
@@ -2518,6 +2700,9 @@ crate::knobs! {
     GARAGE_TURN: KF = KF::new(0.35), [-3.0, 3.0], Live,
         "Garage : vitesse du plateau",
         "Vitesse (rad/s) à laquelle la voiture tourne toute seule tant qu'on n'y touche pas.";
+    LADDER_TIME: KF = KF::new(2.2), [0.1, 10.0], Live,
+        "Garage : durée de sortie de l'échelle",
+        "Temps (s) que met l'échelle des pompiers à se lever et à coulisser au Garage.";
     HAT_VOXEL: KF = KF::new(0.06), [0.02, 0.15], Next,
         "Taille des chapeaux",
         "Taille (m) d'un voxel des chapeaux : tout le chapeau grandit avec. Un chapeau ne compte pas dans les collisions.";

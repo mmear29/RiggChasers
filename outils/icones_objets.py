@@ -18,7 +18,9 @@ MARINE = "#14264A"
 # couleur, nuance foncée, nuance claire
 COULEURS = {
     "booster": ("#2E8BFF", "#1A5FD0", "#8CC4FF"),
-    "huile": ("#A052FF", "#6A25C4", "#D3ABFF"),
+    "huile": ("#3C3550", "#221C30", "#A98BFF"),
+    "huile_collante": ("#A052FF", "#6A25C4", "#D3ABFF"),
+    "huile_multicolore": ("#FF4FA8", "#C04BFF", "#FFFFFF"),
     "roquette": ("#FF3347", "#C4142B", "#FF8C97"),
     "mine": ("#FF9418", "#CC6400", "#FFC57A"),
     "bouclier": ("#12C9B4", "#078C82", "#86F2E4"),
@@ -74,10 +76,12 @@ AUTOCOLLANT = {
     "eclair": (0, [("M39 1 L10 36 H27 L20 63 L54 25 H36 L46 1Z", "1"), ("M39 1 H46 L36 25 H54 L48 31 H27Z", "3")]),
 }
 
-PALETTE = {"w": B, "g": G, "d": D, "D": "#66748F", "y": J, "o": O, "r": "#FF3347", "R": "#C4142B", "b": "#2E8BFF", "m": "#6FA557", "n": "#47753A"}
+PALETTE = {"G": "#35D46A", "w": B, "g": G, "d": D, "D": "#66748F", "y": J, "o": O, "r": "#FF3347", "R": "#C4142B", "b": "#2E8BFF", "m": "#6FA557", "n": "#47753A"}
 PIXELS = {
     "booster": ["....gg....", "...gggg...", "....gg....", "..311112..", ".31111112.", ".311yy112.", ".31yy1112.", ".3yyyyy12.", ".311yy112.", ".31yy1112.", ".31111112.", ".31111112.", "..111122.."],
     "huile": [".....11.....", ".....11.....", "....3112....", "....3112....", "...311112...", "..31111112..", "..31111112..", ".3w11111112.", ".3w11111112.", ".3ww1111122.", "..3w111122..", "...111222..."],
+    "huile_collante": [".....11.....", ".....11.....", "....3112....", "...311112...", "..31111112..", ".3w11111112.", ".3ww1111122.", "..3w111122..", "..11222211..", "..1.1.22.2..", "..1...2..2..", "......2....."],
+    "huile_multicolore": [".....rr.....", ".....rr.....", "....rroo....", "....rooo....", "...rooyyy...", "..rooyyyyG..", "..ooyyyGGG..", ".owwyyGGGbb.", ".ywwyGGGbbb.", ".ywwGGbbb22.", "..yGGbbb22..", "...Gbbb22..."],
     "roquette": ["....rr....", "...rrrR...", "..rrrrRR..", "..wwwwgg..", "..wbbbgg..", "..wbbbgg..", "..wwwwgg..", "..wwwwgg..", ".rwwwwggR.", "rrwwwwggRR", "rr.gggg.RR", "r..yooy..R", "....yy...."],
     "mine": ["....rrrrrr....", "...rwwrrrrR...", "...rrrrrrRR...", ".DDDRRRRRRDDD.", "DggggggggggDDD", "DDggggggggDDDd", "yyddyyddyyddyy", "yddyyddyyddyyd", ".dddddddddddd.", "...dddddddd..."],
     "bouclier": ["wwwwwwwwwwww", "w3331112222w", "w3311ww1222w", "w3311ww1222w", "w31wwwwww22w", "w31wwwwww22w", "w3311ww1222w", "w3311ww1222w", ".w33111222w.", "..w311122w..", "...w3122w...", "....wwww...."],

@@ -124,7 +124,7 @@ fn spawn_racer(
 ) -> Entity {
     let (pos, yaw) = start_slot(slot);
     let at = Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(yaw));
-    let (entity, body) = spawn_car(commands, meshes, materials, models, model, (look, slot), at, true);
+    let (entity, body) = spawn_car(commands, meshes, materials, models, model, (look, slot), at);
     let voice = CarVoice::spawn(commands, sounds);
     commands.entity(entity).insert((
         DrivenCar::new(slot, body),
@@ -294,7 +294,8 @@ pub(crate) fn bot_think(
         }
     }
     world.rockets = net.rockets.iter().filter(|r| r.dir != Vec2::ZERO).map(|r| (r.id, r.pos, r.dir)).collect();
-    world.oil = net.oil.iter().map(|o| o.pos).collect();
+    // (le ruban multicolore : trois points sur sa longueur)
+    world.oil = net.oil.iter().flat_map(|o| o.spots((o.pos, o.dir)).into_iter().step_by(4).map(|s| s.0)).collect();
     world.mines = net.mines.iter().map(|m| m.pos).collect();
     // (la borne d'essence du camion s'évite de la même façon)
     world.mines.extend(ground.obstacles.iter().filter(|o| o.passing).map(|o| o.pivot));
@@ -302,8 +303,8 @@ pub(crate) fn bot_think(
 
     // ── Chaque PNJ décide ──
     for (entity, mut bot, mut controls, inv, race, effects) in &mut bots {
-        // Option de test « figer les PNJ » : il ne fait plus rien
-        if settings.freeze_npcs && testing() {
+        // Option de test « figer les PNJ », ou essai de boue : il ne fait plus rien
+        if settings.freeze_npcs && testing() || layout().data.lab {
             *controls = VehicleControls { handbrake: true, ..default() };
             continue;
         }
@@ -349,5 +350,13 @@ pub(crate) fn bot_think(
         bot.brain.carry(|p| view.see(p));
         *controls = view.within(|| bot.brain.update(&bot.profile, &me, world, dt));
         bot.brain.carry(|p| view.back(p).0);
+        // Huile multicolore : pas d'écran à brouiller, il zigzague et n'ose
+        // plus se servir de ses objets
+        if effects.dazzled > 0.0 {
+            let fade = (effects.dazzled / (RAINBOW_BLUR_TIME.get() * 0.4).max(0.01)).min(1.0);
+            let sway = (effects.dazzled * 5.3 + entity.index() as f32).sin();
+            controls.steer = (controls.steer + sway * RAINBOW_BOT_SWAY.get() * fade).clamp(-1.0, 1.0);
+            controls.use_item = false;
+        }
     }
 }

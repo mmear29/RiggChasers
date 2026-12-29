@@ -83,7 +83,7 @@ impl Plugin for GamePlugin {
                 crate::truck::TruckPlugin,
                 crate::items::ItemsPlugin,
                 crate::physics::PhysicsPlugin,
-                (crate::player::PlayerPlugin, crate::player::couch::CouchPlugin),
+                (crate::player::PlayerPlugin, crate::player::couch::CouchPlugin, crate::victory::VictoryPlugin),
                 crate::camera::CameraPlugin,
                 crate::fx::FxPlugin,
                 crate::audio::SoundPlugin,
@@ -122,23 +122,30 @@ pub(crate) struct MatchOutcome {
 ///   en réseau comptent)
 /// - en équipes, à jauges ou en plusieurs manches : quand l'arbitre (chez
 ///   l'hôte) annonce le vainqueur (teams/mod.rs)
+///
+/// Le vainqueur est ensuite fêté devant tout le monde (victory.rs). En réseau,
+/// c'est l'hôte qui le désigne : les autres attendent son annonce.
 #[allow(clippy::too_many_arguments)]
-fn game_flow(
+pub(crate) fn game_flow(
     mut out_of_lives: EventReader<OutOfLives>,
     mut next_screen: ResMut<NextState<AppState>>,
     screen: Res<State<AppState>>,
     setup: Res<MatchSetup>,
     net: Res<Net>,
     mut outcome: ResMut<MatchOutcome>,
-    local: Query<(&DrivenCar, &RaceProgress), With<LocalCar>>,
     (play, seats): (Res<LocalPlay>, Query<(&Seat, &DrivenCar, &RaceProgress)>),
     bots: Query<(&DrivenCar, &RaceProgress), With<crate::ai::Bot>>,
-    (game, board): (Res<TeamGame>, Res<Scoreboard>),
+    (game, board, news): (Res<TeamGame>, Res<Scoreboard>, Res<crate::teams::sync::HostNews>),
+    (mut victory, lobby): (ResMut<Victory>, Res<Lobby>),
 ) {
     if outcome.epoch != Some(setup.epoch) {
         *outcome = MatchOutcome { epoch: Some(setup.epoch), ..default() };
     }
     let eliminated = out_of_lives.read().count() > 0;
+    // (essai de boue : on y roule autant qu'on veut)
+    if layout().data.lab {
+        return;
+    }
     let mode = active_mode();
     let rules = &mode.rules;
     if rules.refereed() {
@@ -156,80 +163,71 @@ fn game_flow(
                 _ => Some(format!("Vous avez gagné !{score}")),
             };
             next_screen.set(AppState::GameOver);
-        }
-        return;
-    }
-    if play.on() {
-        if *screen.get() == AppState::Playing && seats.iter().count() == play.seats.len() && seats.iter().all(|(_, c, _)| c.placed_as.is_some()) {
-            let humans: Vec<_> = seats.iter().map(|(s, c, r)| (s.0, !c.out, r.laps)).collect();
-            let bots: Vec<_> = bots.iter().map(|(c, r)| (!c.out, r.laps)).collect();
-            if let Some(text) = local_result(&humans, &bots, &active_mode().rules, &mut outcome.peak) {
-                outcome.text = Some(text);
-                next_screen.set(AppState::GameOver);
+            if teams {
+                victory.celebrate_team(setup.epoch, w, &game, &board);
+            } else {
+                victory.celebrate(setup.epoch, w, board.name(w));
             }
         }
         return;
     }
-    if eliminated {
+    let over = *screen.get() == AppState::GameOver;
+    if eliminated && !play.on() && !over {
         outcome.won = false;
         next_screen.set(AppState::GameOver);
+    }
+    // (seul ou sur cet écran, la partie s'arrête avec ses joueurs ; en réseau,
+    // un éliminé attend de voir qui gagne)
+    if victory.winner.is_some() || !(*screen.get() == AppState::Playing || over && net.enabled) {
         return;
     }
-    if *screen.get() != AppState::Playing {
+    let mine: Vec<Racer> = seats.iter().filter(|(_, c, _)| c.placed_as.is_some()).map(|(_, c, r)| Racer { slot: c.slot, racing: !c.out, laps: r.laps }).collect();
+    if mine.is_empty() || mine.len() < play.seats.len() {
         return;
     }
-    let Ok((me, my_race)) = local.get_single() else { return };
-    if me.out || me.placed_as.is_none() {
-        return;
-    }
-    if mode.rules.win == WinRule::Laps {
-        let goal = mode.rules.laps.max(1);
-        if my_race.laps >= goal {
-            outcome.won = true;
-            next_screen.set(AppState::GameOver);
-        } else if bots.iter().any(|(_, r)| r.laps >= goal) || (net.enabled && net.remote.values().any(|(s, _)| s[9] >= goal as f32)) {
-            outcome.won = false;
-            next_screen.set(AppState::GameOver);
-        }
-        return;
-    }
-    let bots_alive = bots.iter().filter(|(d, _)| !d.out).count();
-    let remote_alive = if net.enabled {
-        net.remote.values().filter(|(s, _)| status_base(s[7]) != STATUS_OUT).count()
+    let winner = if net.enabled && matches!(net.role, Role::Client(_)) {
+        news.winner.filter(|w| lobby.started_epoch == Some(w.0)).map(|w| w.1)
     } else {
-        0
+        // (à égalité de tours, les joueurs d'ici d'abord)
+        let mut field = mine.clone();
+        field.extend(bots.iter().map(|(c, r)| Racer { slot: c.slot, racing: !c.out, laps: r.laps }));
+        if net.enabled {
+            field.extend(net.remote.iter().map(|(slot, (s, _))| Racer { slot: *slot, racing: status_base(s[7]) != STATUS_OUT, laps: s[9].max(0.0) as u32 }));
+        }
+        find_winner(&field, rules, &mut outcome.peak)
     };
-    let alive = 1 + bots_alive + remote_alive;
-    outcome.peak = outcome.peak.max(alive);
-    if outcome.peak >= 2 && alive == 1 {
-        outcome.won = true;
+    if let Some(w) = winner {
+        outcome.won = mine.iter().any(|r| r.slot == w);
+        outcome.text = (play.on() || !outcome.won).then(|| format!("{} a gagné !", board.name(w)));
+        victory.celebrate(setup.epoch, w, board.name(w));
+        next_screen.set(AppState::GameOver);
+    } else if play.on() && mine.iter().all(|r| !r.racing) {
+        // (plus un seul joueur : la partie s'arrête sans attendre les PNJ)
+        let left = bots.iter().any(|(c, _)| !c.out);
+        outcome.text = Some(if left { "Les PNJ ont gagné !" } else { "Égalité !" }.into());
         next_screen.set(AppState::GameOver);
     }
 }
 
-/// Multijoueur local : la partie est finie quand quelqu'un gagne selon le
-/// mode, ou quand plus aucun joueur n'est en course. Joueurs : (place, en
-/// course, tours) ; PNJ : (en course, tours). `peak` : voir `MatchOutcome`.
-fn local_result(humans: &[(u8, bool, u32)], bots: &[(bool, u32)], rules: &ModeRules, peak: &mut usize) -> Option<String> {
-    let won = |s: u8| Some(format!("{} a gagné !", seat_name(s)));
+/// Une voiture, vue par la règle de fin de partie
+#[derive(Clone, Copy)]
+struct Racer {
+    slot: u8,
+    racing: bool,
+    laps: u32,
+}
+
+/// Le vainqueur, s'il y en a déjà un : le premier au bout de ses tours, ou le
+/// dernier en vie. `peak` : voir `MatchOutcome`.
+fn find_winner(field: &[Racer], rules: &ModeRules, peak: &mut usize) -> Option<u8> {
     if rules.win == WinRule::Laps {
         let goal = rules.laps.max(1);
-        if let Some(h) = humans.iter().filter(|h| h.1 && h.2 >= goal).max_by_key(|h| h.2) {
-            return won(h.0);
-        }
-        if bots.iter().any(|b| b.1 >= goal) {
-            return Some("Un PNJ a gagné !".into());
-        }
+        let best = field.iter().filter(|r| r.racing).map(|r| r.laps).max().filter(|l| *l >= goal)?;
+        return field.iter().find(|r| r.racing && r.laps == best).map(|r| r.slot);
     }
-    let racing: Vec<u8> = humans.iter().filter(|h| h.1).map(|h| h.0).collect();
-    let alive = racing.len() + bots.iter().filter(|b| b.0).count();
-    *peak = (*peak).max(alive);
-    match racing[..] {
-        [] if alive > 0 => Some("Les PNJ ont gagné !".into()),
-        [] => Some("Égalité !".into()),
-        [last] if alive == 1 && *peak >= 2 && rules.win != WinRule::Laps => won(last),
-        _ => None,
-    }
+    let alive: Vec<u8> = field.iter().filter(|r| r.racing).map(|r| r.slot).collect();
+    *peak = (*peak).max(alive.len());
+    (*peak >= 2 && alive.len() == 1).then(|| alive[0])
 }
 
 /// Journal de la partie dans la console (utile pour déboguer)
@@ -298,7 +296,6 @@ pub(crate) fn setup(
         0,
         (CarLook::default(), 0),
         Transform::from_translation(start_slot(0).0),
-        true,
     );
     commands.entity(entity).insert((
         (LocalCar, Seat(0)),
@@ -450,18 +447,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn local_match_ends() {
+    fn the_right_car_wins() {
         let base = active_mode().rules.clone();
         let mut rules = ModeRules { win: WinRule::LastStanding, ..base.clone() };
         let mut peak = 0;
-        let end = |h: &[(u8, bool, u32)], b: &[(bool, u32)], r: &ModeRules, p: &mut usize| local_result(h, b, r, p);
-        assert_eq!(end(&[(0, true, 0), (1, true, 0)], &[], &rules, &mut peak), None);
-        assert_eq!(end(&[(0, false, 0), (1, true, 0)], &[(true, 0)], &rules, &mut peak), None);
-        assert_eq!(end(&[(0, false, 0), (1, true, 0)], &[], &rules, &mut peak).as_deref(), Some("Joueur 2 a gagné !"));
-        assert_eq!(end(&[(0, false, 0), (1, false, 0)], &[(true, 0)], &rules, &mut peak).as_deref(), Some("Les PNJ ont gagné !"));
+        let mut end = |field: &[(u8, bool, u32)], rules: &ModeRules| {
+            let field: Vec<Racer> = field.iter().map(|r| Racer { slot: r.0, racing: r.1, laps: r.2 }).collect();
+            find_winner(&field, rules, &mut peak)
+        };
+        // (seul sur la piste depuis le début : personne ne gagne)
+        assert_eq!(end(&[(0, true, 0)], &rules), None);
+        assert_eq!(end(&[(0, true, 0), (1, true, 0)], &rules), None);
+        assert_eq!(end(&[(0, false, 0), (1, true, 0), (5, true, 0)], &rules), None);
+        assert_eq!(end(&[(0, false, 0), (1, true, 0)], &rules), Some(1));
+        assert_eq!(end(&[(0, false, 0), (1, false, 0)], &rules), None);
         // course aux tours : le dernier en vie doit quand même finir
         rules = ModeRules { win: WinRule::Laps, laps: 3, ..base };
-        assert_eq!(end(&[(0, false, 1), (1, true, 2)], &[], &rules, &mut peak), None);
-        assert_eq!(end(&[(0, true, 3), (1, true, 2)], &[(true, 2)], &rules, &mut peak).as_deref(), Some("Joueur 1 a gagné !"));
+        assert_eq!(end(&[(0, false, 1), (1, true, 2)], &rules), None);
+        assert_eq!(end(&[(0, true, 3), (1, true, 2), (4, true, 3)], &rules), Some(0));
+        assert_eq!(end(&[(0, false, 3), (1, true, 2)], &rules), None);
     }
 }

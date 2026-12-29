@@ -157,9 +157,28 @@ fn windowed() {
         app.add_systems(Update, plough_ground.before(update_terrain_meshes));
     }
     // BANC_MINE="devant,droite[,s]" : une mine posée là, à s secondes (1)
-    // BANC_HUILE : pareil, une flaque de goudron
+    // BANC_HUILE : pareil, une flaque (4e nombre : 0 goudron, 1 multicolore, 2 collante)
     if std::env::var("BANC_MINE").is_ok() || std::env::var("BANC_HUILE").is_ok() {
         app.add_systems(Update, lay_mine);
+    }
+    // BANC_VICTOIRE="place,s" : cette voiture gagne, s secondes après le départ
+    if std::env::var("BANC_VICTOIRE").is_ok() {
+        app.add_systems(Update, force_winner);
+    }
+    // BANC_ELIMINE=s : notre voiture perd sa dernière vie, s secondes après le départ
+    if std::env::var("BANC_ELIMINE").is_ok() {
+        app.add_systems(Update, |mut playing: Local<f32>, time: Res<Time<Real>>, state: Res<State<AppState>>, mut me: Query<(&mut Health, &mut Lives), With<LocalCar>>| {
+            let (before, at) = (*playing, env_or("BANC_ELIMINE", 5.0_f32));
+            *playing += if *state.get() == AppState::Playing { time.delta_secs() } else { 0.0 };
+            if let (true, Ok((mut h, mut l))) = (before < at && *playing >= at, me.get_single_mut()) {
+                (h.dead, h.dead_wait, l.0) = (true, 99.0, 0);
+                println!("ELIMINE à {:.2} s", time.elapsed_secs());
+            }
+        });
+    }
+    // BANC_MATIERES=s : les matières présentes (place comptée en DirectX 12)
+    if std::env::var("BANC_MATIERES").is_ok() {
+        app.add_systems(Last, fuites::count_materials);
     }
     // BANC_PARTIES="nombre,secondes" : parties à la suite, pour trouver les fuites
     if std::env::var("BANC_PARTIES").is_ok() {
@@ -244,6 +263,8 @@ fn bench(
             "boules" => SmokeSystem::Boules,
             _ => g.smoke,
         };
+        // BANC_STYLE_BOUE=0 à 3 : option « Boue » (simple, voxels, lisse, nappes)
+        g.mud = MudStyle::ALL[env_or("BANC_STYLE_BOUE", g.mud as usize).min(3)];
         *graphics = g;
     }
     if *frame == 5 && std::env::var("BANC_EDITEUR").is_ok() {
@@ -345,6 +366,15 @@ fn garage_screen(
             println!("GARAGE enregistré : {:?}", Garage::load().cars[0]);
         }
     }
+    // BANC_ECHELLE="s,s" : à ces instants, clique sur « Sortir l'échelle »
+    let before = time.elapsed_secs() - time.delta_secs();
+    if env_or("BANC_ECHELLE", String::new()).split(',').filter_map(|s| s.trim().parse::<f32>().ok()).any(|s| before < s && time.elapsed_secs() >= s) {
+        for (action, mut state) in &mut buttons {
+            if *action == crate::ui::garage::GarageAction::Ladder {
+                *state = Interaction::Pressed;
+            }
+        }
+    }
     let tour: f32 = env_or("BANC_GARAGE_TOUR", 0.0);
     if *frame > 20 && tour > 0.0 {
         let slot = ((time.elapsed_secs() - 5.0).max(0.0) / tour) as usize % GARAGE_SLOTS;
@@ -409,7 +439,7 @@ fn open_screen(
         "voitures" => AppState::CarSelect,
         "garage" => AppState::Garage,
         // (l'essai du menu Éditeur : voir `sphere::plug`)
-        "sphere" => return,
+        "sphere" | "boue" => return,
         "classement" => AppState::Leaderboard,
         "rejoindre" => AppState::Join,
         "editeur" => AppState::EditorMenu,
@@ -499,10 +529,12 @@ fn neon_shots(mut clock: ResMut<Time<Virtual>>, screen: Res<State<AppState>>, mu
 }
 
 /// BANC_SAUT=n : n captures, tous les dixièmes de seconde, dès que le camion
-/// attaque une montée (noms : <BANC_NOM>_saut0, 1, 2...)
+/// attaque une montée ou le tremplin ajouté (noms : <BANC_NOM>_saut0, 1, 2...)
 fn jump_shots(time: Res<Time>, trucks: Query<&Truck>, mut state: Local<Option<(f32, u32)>>) {
     let Ok(truck) = trucks.get_single() else { return };
-    if state.is_none() && truck.slope > TRUCK_SOOT_SLOPE.get() {
+    // (avec SIM_TREMPLIN : quand il prend ce tremplin)
+    let up = if std::env::var("SIM_TREMPLIN").is_ok() { truck.jump.is_some() } else { truck.slope > TRUCK_SOOT_SLOPE.get() };
+    if state.is_none() && up {
         println!("SAUT à {:.1} s", time.elapsed_secs());
         *state = Some((time.elapsed_secs(), 0));
     }
@@ -687,7 +719,7 @@ fn keys(
     mut playing: Local<f32>,
     time: Res<Time>,
     state: Res<State<AppState>>,
-    mut me: Query<(&mut VehicleControls, &mut Inventory, &ActiveEffects, &mut Transform), With<LocalCar>>,
+    mut me: Query<(&mut VehicleControls, &mut Inventory, &ActiveEffects, &mut Transform, &mut VehicleBody), With<LocalCar>>,
     mut event: ResMut<TruckEvent>,
     mut rockets: Local<f32>,
     mut game: ResMut<TeamGame>,
@@ -710,9 +742,10 @@ fn keys(
     if let Some(at) = std::env::var("BANC_PLACE").ok().and_then(|v| v.parse::<f32>().ok()).filter(|_| before < 0.3) {
         let lay = layout();
         let p = lay.point(at * TAU, lay.mid_r);
-        for (.., mut tf) in &mut me {
+        for (.., mut tf, mut body) in &mut me {
             tf.translation = Vec3::new(p.x, tf.translation.y, p.y);
-            tf.rotation = Quat::from_rotation_y(TremplinData::yaw_along(&lay, p));
+            body.yaw = TremplinData::yaw_along(&lay, p).to_radians();
+            tf.rotation = Quat::from_rotation_y(body.yaw);
         }
     }
     for part in env_or("BANC_TOUCHES", String::new()).split_whitespace() {
@@ -721,7 +754,7 @@ fn keys(
         if !(a..b).contains(&*playing) {
             continue;
         }
-        for (mut c, mut inv, fx, mut tf) in &mut me {
+        for (mut c, mut inv, fx, mut tf, _) in &mut me {
             for k in what.split('+') {
                 match k {
                     // garé sur la première place de la station
@@ -741,6 +774,7 @@ fn keys(
                     "roquette" | "huile" if *playing - *rockets > 0.7 => {
                         *rockets = *playing;
                         (inv.rocket, inv.oil) = (1, 1);
+                        force_tier(&mut inv);
                         c.select = Some(if k == "huile" { ItemKind::Oil } else { ItemKind::Rocket });
                         c.use_item = true;
                     }
@@ -759,7 +793,10 @@ fn keys(
                     "choisirballe" => c.select = Some(ItemKind::Ball),
                     "tirballe" => c.use_item = true,
                     "boost" if fx.boost.is_none() => {
-                        inv.booster = inv.booster.max(1);
+                        if inv.booster == 0 {
+                            inv.booster = 1;
+                            force_tier(&mut inv);
+                        }
                         c.select = Some(ItemKind::Booster);
                         c.use_item = true;
                     }
@@ -859,7 +896,7 @@ fn lay_mine(mut playing: Local<f32>, time: Res<Time>, state: Res<State<AppState>
     if std::env::var("BANC_MINE").is_ok() {
         net.mines.push(MineObj { id: 900_000, pos, owner: 0 });
     } else {
-        spawn_item(&mut net, 1, pos, Vec2::ZERO, 0, KILLER_NONE);
+        spawn_item(&mut net, 1, pos, tf.forward().xz(), v.get(3).map_or(0, |k| *k as u8), KILLER_NONE);
     }
 }
 
@@ -888,6 +925,53 @@ fn crowd_log(
     }
 }
 
+/// BANC_TIER=1 à 3 : tier de nos objets (touches `roquette`, `huile`, `boost`,
+/// et BANC_HUD)
+fn force_tier(inv: &mut Inventory) {
+    let tier = env_or("BANC_TIER", 0u8);
+    if tier > 0 {
+        (inv.rocket_tier, inv.booster_tier, inv.oil_kind) = (tier, tier, OilKind::from_number(tier - 1));
+        inv.booster = if tier == 2 { BOOST_CHARGES.get() as u8 } else { 1 };
+    }
+}
+
+/// BANC_VICTOIRE="place,s" : fin de partie, cette voiture (ou équipe) a gagné (en
+/// réseau : chez l'hôte seulement, les autres l'apprennent de lui)
+fn force_winner(mut playing: Local<f32>, time: Res<Time<Real>>, state: Res<State<AppState>>, mut next: ResMut<NextState<AppState>>, setup: Res<MatchSetup>, (board, mut game): (Res<Scoreboard>, ResMut<TeamGame>), mut victory: ResMut<Victory>, mut was: Local<bool>, mut outcome: ResMut<crate::game::MatchOutcome>) {
+    if victory.running() != *was {
+        *was = !*was;
+        println!("VICTOIRE {} {:?} à {:.2} s", if *was { "commence" } else { "finie" }, victory.winner, time.elapsed_secs());
+    }
+    if *state.get() != AppState::Playing {
+        return;
+    }
+    let v: Vec<f32> = env_or("BANC_VICTOIRE", String::new()).split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    let before = *playing;
+    *playing += time.delta_secs();
+    if let [slot, at, ..] = v[..] {
+        if before < at && *playing >= at {
+            // (l'arbitre fait le reste, comme en vrai : aussi chez les autres joueurs)
+            if active_mode().rules.refereed() && v.len() < 3 {
+                game.winner = Some(slot as u8);
+                game.series.champion = game.winner;
+                game.series.pause = 0.0;
+                return;
+            }
+            if active_mode().rules.teams() {
+                victory.celebrate_team(setup.epoch, slot as u8, &game, &board);
+                // (un 3e nombre : toutes les voitures défilent, comme une grande équipe)
+                if let (Some(_), Some(crew)) = (v.get(2), victory.crew.as_mut()) {
+                    crew.0 = game.teams.keys().copied().collect();
+                }
+            } else {
+                victory.celebrate(setup.epoch, slot as u8, board.name(slot as u8));
+            }
+            outcome.text = Some(format!("{} a gagné !", board.name(slot as u8)));
+            next.set(AppState::GameOver);
+        }
+    }
+}
+
 /// BANC_HUD=1 : de quoi voir tout le HUD (roquette choisie, chat, éliminations)
 fn fill_hud(mut playing: Local<f32>, time: Res<Time>, state: Res<State<AppState>>, mut chat: ResMut<Chat>, mut board: ResMut<Scoreboard>, mut me: Query<(&mut Inventory, &mut Lives), With<LocalCar>>) {
     if *state.get() != AppState::Playing {
@@ -907,7 +991,9 @@ fn fill_hud(mut playing: Local<f32>, time: Res<Time>, state: Res<State<AppState>
             board.show(FeedEvent { seq: 0, killer: killer.into(), victim: victim.into(), kind });
         }
         if let Ok((mut inv, mut lives)) = me.get_single_mut() {
-            inv.selected = ItemKind::Rocket;
+            inv.selected = if env_or("BANC_BOOST", 0u8) == 1 { ItemKind::Booster } else { ItemKind::Rocket };
+            (inv.rocket, inv.oil) = (1, 1);
+            force_tier(&mut inv);
             inv.shield = 0;
             lives.0 = lives.0.min(2);
         }

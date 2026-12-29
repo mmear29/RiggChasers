@@ -1,9 +1,11 @@
-//! Projections de boue (ébauche) : quand les roues patinent (donut, sortie
+//! Projections de boue : quand les roues patinent (donut, sortie
 //! de donut, huile), quand une voiture dérape ou retombe lourdement, de
 //! petites mottes de boue partent des roues. Celles qui touchent une autre
 //! voiture s'y collent quelques secondes, coulent le long de la carrosserie,
 //! puis tombent au sol où elles s'aplatissent et disparaissent.
 //! Rien sur le béton de la zone grise ; beaucoup dans la boue de la zone rouge.
+//! Option graphique « Boue : simple » (qualité basse, téléphone) ; les autres
+//! boues sont dans `mud_lab.rs`.
 
 use crate::*;
 
@@ -61,15 +63,15 @@ fn spawn_blob(commands: &mut Commands, mud: &MudAssets, at: Vec3, vel: Vec3, fro
 }
 
 /// Les roues projettent la boue : patinage (donut, sortie de donut,
-/// huile), dérapage, et grosse retombée au sol
+/// huile), dérapage, grosse retombée au sol, camion qui accélère, explosions
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spray_mud(
     time: Res<Time>,
     mut commands: Commands,
     mud: Res<MudAssets>,
-    ground: Res<Ground>,
-    mut impacts: EventReader<VehicleImpact>,
-    cars: Query<(Entity, &Transform, &VehicleBody, &RearWheelSpin, &CarModel), With<DrivenCar>>,
+    (ground, lab): (Res<Ground>, Res<super::mud_lab::MudLab>),
+    (mut impacts, mut booms): (EventReader<VehicleImpact>, EventReader<BoomSound>),
+    mut rollers: super::mud_lab::Rollers,
     blobs: Query<(), With<MudBlob>>,
     mut acc: Local<HashMap<Entity, f32>>,
     mut seed: Local<u32>,
@@ -78,51 +80,49 @@ pub(crate) fn spray_mud(
     if dt <= 0.0 {
         return;
     }
+    // (option « Boue » : une autre est choisie)
+    if lab.style != MudStyle::Old {
+        impacts.clear();
+        booms.clear();
+        return;
+    }
     let mut budget = MUD_MAX.get().saturating_sub(blobs.iter().count());
-    // mollesse du sol × quantité propre à la zone (peu dans l'herbe)
+    // mollesse du sol × quantité propre à la zone (quelques gouttes dans l'herbe)
     let soft_at = |p: Vec3| {
         let w = soil_mix_at(p.xz());
         let zone = w[0] * MUD_ZONE_AMOUNT.get_arr()[0] + w[1] * MUD_ZONE_AMOUNT.get_arr()[1] + w[2] * MUD_ZONE_AMOUNT.get_arr()[2];
         (w[0] * SOIL_GREEN.get() + w[1] * SOIL_GREY.get() + w[2] * SOIL_RED.get()) * zone
     };
-    for (e, tf, body, spin, model) in &cars {
-        if body.no_wheel_time > 0.0 || body.flipped {
-            continue;
-        }
-        let p = tf.translation;
-        // sur le camion : pas de boue
-        if ground_height_at(&ground, p.x, p.z) > ground.terrain.height(p.x, p.z) + 0.05 {
-            continue;
-        }
-        let soft = soft_at(p);
-        if soft < 0.02 {
-            continue;
-        }
-        let fwd = body.forward();
-        let right = Vec3::new(-fwd.z, 0.0, fwd.x);
-        let lateral = body.vel.dot(right).abs();
+    let (rolling, mut falls) = rollers.list(&ground, dt);
+    for r in &rolling {
+        // (sur le camion ou en l'air : pas de boue)
+        let on: Vec<Vec3> = r.wheels.iter().filter(|w| w.1).map(|w| w.0).collect();
+        let Some(first) = on.first() else { continue };
+        let soft = soft_at(*first);
         // patinage (roues arrière qui tournent dans le vide) + glissade de côté
-        let intensity = (spin.0.abs() / DONUT_WHEEL_SPIN.get()).min(1.0) + ((lateral - 4.0) / 8.0).clamp(0.0, 1.0);
-        if intensity <= 0.0 {
+        let lateral = r.vel.dot(r.right()).abs();
+        let truck = r.wide > 0.2;
+        let intensity = if truck { r.power } else { r.spin.abs().min(1.0) + ((lateral - 4.0) / 8.0).clamp(0.0, 1.0) };
+        if soft < 0.005 || intensity <= 0.0 {
             continue;
         }
-        let a = acc.entry(e).or_insert(0.0);
+        let a = acc.entry(r.car).or_insert(0.0);
         *a += dt * MUD_PER_SEC.get() * intensity * soft.min(1.6);
-        let dims = car_dims(model.0);
         while *a >= 1.0 && budget > 0 {
             *a -= 1.0;
             budget -= 1;
             // une des deux roues arrière, au ras du sol
-            let (wx, wz) = dims.wheels[2 + (rand01(&mut seed) * 2.0) as usize % 2];
-            let at = tf.transform_point(Vec3::new(wx, dims.wheel_r * 0.4, wz));
+            let k = (rand01(&mut seed) * on.len() as f32) as usize % on.len();
+            let at = on[k] + Vec3::Y * r.wheel_r * 0.4;
             // projetée vers l'arrière de la roue, un peu vers le haut : jet serré
-            let back = -fwd * (5.0 + rand01(&mut seed) * 4.0) * if spin.0 < 0.0 { -1.0 } else { 1.0 };
+            let back = -r.fwd * (5.0 + rand01(&mut seed) * 4.0) * if r.spin < 0.0 { -1.0 } else { 1.0 };
             let (up0, up1) = MUD_SPREAD_UP.get();
-            let vel = body.vel * 0.3
+            let out = if k == 0 { -1.0 } else { 1.0 };
+            let vel = r.vel * 0.3
                 + back
                 + Vec3::Y * (up0 + rand01(&mut seed) * (up1 - up0))
-                + right * ((rand01(&mut seed) - 0.5) * 2.0 * MUD_SPREAD_SIDE.get() + wx.signum() * lateral * 0.15);
-            spawn_blob(&mut commands, &mud, at, vel, e, &mut seed);
+                + r.right() * ((rand01(&mut seed) - 0.5) * 2.0 * MUD_SPREAD_SIDE.get() + out * lateral * 0.15);
+            spawn_blob(&mut commands, &mud, at, vel, r.car, &mut seed);
         }
         if *a > 1.0 {
             *a = 1.0;
@@ -130,16 +130,26 @@ pub(crate) fn spray_mud(
     }
     // grosse retombée ou tonneau dans la boue : gerbe tout autour
     for hit in impacts.read() {
-        if !matches!(hit.kind, ImpactKind::Ground | ImpactKind::Landing) || hit.speed < MUD_SLAM_SPEED.get() {
+        if matches!(hit.kind, ImpactKind::Ground | ImpactKind::Landing) && hit.speed >= MUD_SLAM_SPEED.get() {
+            falls.push(super::mud_lab::Fall { who: hit.entity, at: hit.position, speed: hit.speed });
+        }
+    }
+    let bursts = falls.iter().map(|f| (f.who, f.at, ((f.speed - MUD_SLAM_SPEED.get()).max(0.0) + 3.0) * 2.5, 1.0));
+    // explosion : une grosse gerbe
+    let blasts: Vec<_> = booms.read().map(|BoomSound(p, k)| (Entity::PLACEHOLDER, *p, 85.0 * k * MUD_BOOM.get(), 1.2 + 0.9 * k)).collect();
+    for (who, at, count, k) in bursts.chain(blasts) {
+        let floor = ground.terrain.height(at.x, at.z);
+        if at.y > floor + 1.5 {
             continue;
         }
-        let soft = soft_at(hit.position);
-        let n = ((hit.speed - MUD_SLAM_SPEED.get() + 3.0) * 2.5 * soft) as usize;
+        let n = (count * soft_at(at)) as usize;
         for _ in 0..n.min(budget) {
             budget -= 1;
             let a = rand01(&mut seed) * TAU;
-            let vel = Vec3::new(a.cos(), 0.0, a.sin()) * (2.0 + rand01(&mut seed) * 4.0) + Vec3::Y * (2.0 + rand01(&mut seed) * 3.5);
-            spawn_blob(&mut commands, &mud, hit.position + Vec3::Y * 0.2, vel, hit.entity, &mut seed);
+            let vel = (Vec3::new(a.cos(), 0.0, a.sin()) * (2.0 + rand01(&mut seed) * 4.0) + Vec3::Y * (2.0 + rand01(&mut seed) * 3.5)) * k;
+            // (explosion : elle part de sous le feu, tout autour)
+            let from = if who == Entity::PLACEHOLDER { Vec3::new(a.cos(), 0.0, a.sin()) * 1.5 } else { Vec3::ZERO };
+            spawn_blob(&mut commands, &mud, at + from + Vec3::Y * 0.2, vel, who, &mut seed);
         }
     }
 }

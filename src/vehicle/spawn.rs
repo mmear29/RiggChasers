@@ -26,6 +26,8 @@ pub(crate) fn start_slot(index: u8) -> (Vec3, f32) {
     let spacing = (4.5_f32).min((lay.half_w * 2.0 - 3.0) / 4.0);
     let r = lay.mid_r + (lane - 1.5) * spacing + 0.75 * spacing / 4.5;
     let a = lay.start_u - (1.2 + 1.8 * (row + (lane % 2.0) * 0.5)) / lay.mid_r;
+    // (essai de boue : le PNJ de l'autre côté du joueur que le camion)
+    let r = if lay.data.lab && index > 0 { lay.mid_r - 14.0 } else { r };
     let p = lay.point(a, r);
     (Vec3::new(p.x, 0.0, p.y), track_yaw(a))
 }
@@ -40,7 +42,6 @@ pub(crate) fn car_visuals(
     models: &CarModels,
     model: u8,
     (look, slot): (CarLook, u8),
-    is_local: bool,
 ) -> Handle<StandardMaterial> {
     let body_mat = materials.add(StandardMaterial {
         base_color: look.paint(model, slot),
@@ -89,15 +90,7 @@ pub(crate) fn car_visuals(
             w.insert(WheelRot::new(Quat::IDENTITY, sz < 0.0, WHEEL_RADIUS)).with_children(|w| {
                 w.spawn((Mesh3d(hub.clone()), MeshMaterial3d(steel.clone()), Transform::from_rotation(lying)));
             });
-            // Seule la voiture du joueur local a une suspension animée par roue
-            if is_local {
-                w.insert(Wheel {
-                    local_xz: Vec2::new(sx * 0.95, sz),
-                    offset: 0.0,
-                    vel: 0.0,
-                    base_y: WHEEL_RADIUS,
-                });
-            }
+            w.insert(Wheel { local_xz: Vec2::new(sx * 0.95, sz), offset: 0.0, vel: 0.0, base_y: WHEEL_RADIUS });
         }
     } else {
         let k = model as usize;
@@ -114,19 +107,13 @@ pub(crate) fn car_visuals(
             let front = z < 0.0;
             let mut e = p.spawn((SceneRoot(wheel_scene.clone()), Transform::from_xyz(x, w.radius, z)));
             e.insert(WheelRot::new(Quat::IDENTITY, front, w.radius));
-            if is_local {
-                e.insert(Wheel {
-                    local_xz: Vec2::new(x, z),
-                    offset: 0.0,
-                    vel: 0.0,
-                    base_y: w.radius,
-                });
-            }
+            e.insert(Wheel { local_xz: Vec2::new(x, z), offset: 0.0, vel: 0.0, base_y: w.radius });
         }
     }
     spawn_car_part(p, meshes, materials, models, model, &look, PartKind::Echappement);
     spawn_car_lights(p, meshes, materials, &def);
     spawn_hat(p, meshes, materials, &def, look.hat);
+    spawn_ladder(p, meshes, materials, &def);
     body_mat
 }
 
@@ -138,7 +125,6 @@ pub(crate) fn spawn_car(
     model: u8,
     (look, slot): (CarLook, u8),
     transform: Transform,
-    is_local: bool,
 ) -> (Entity, Handle<StandardMaterial>) {
     let mut body_mat = Handle::default();
     let entity = commands
@@ -158,7 +144,7 @@ pub(crate) fn spawn_car(
             Tar::default(),
         ))
         .with_children(|p| {
-            body_mat = car_visuals(p, meshes, materials, models, model, (look, slot), is_local);
+            body_mat = car_visuals(p, meshes, materials, models, model, (look, slot));
         })
         .id();
     (entity, body_mat)

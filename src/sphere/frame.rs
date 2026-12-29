@@ -252,6 +252,17 @@ pub(crate) fn seen(p: Vec2) -> Vec2 {
     }
 }
 
+/// Pareil, avec une direction
+pub(crate) fn seen_dir(p: Vec2, dir: Vec2) -> (Vec2, Vec2) {
+    match (SEAT.get(), shared()) {
+        (Some(l), Some(f)) => {
+            let (q, yaw) = f.carry(p, &l);
+            (q, turned(dir, yaw))
+        }
+        _ => (p, dir),
+    }
+}
+
 // ───────────────────────────── En réseau ─────────────────────────────
 //
 // Chaque PC a son repère, centré sur la voiture qu'il suit. Tout ce qui voyage

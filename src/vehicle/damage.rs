@@ -748,10 +748,9 @@ pub(crate) fn apply_damage_mask(
                 }
             }
             // à neuf : on reconstruit toute l'apparence (pièces et bosses)
-            let simulated = local.is_some();
             let mut new_body = Handle::default();
             commands.entity(car).despawn_descendants().with_children(|p| {
-                new_body = car_visuals(p, &mut meshes, &mut materials, &models, model.0, (*look, index), simulated);
+                new_body = car_visuals(p, &mut meshes, &mut materials, &models, model.0, (*look, index));
             });
             if let Some(mut l) = local {
                 l.body = new_body;

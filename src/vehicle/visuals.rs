@@ -39,10 +39,8 @@ impl WheelRot {
 #[derive(Component, Default)]
 pub(crate) struct SpinSpeed(pub(crate) f32);
 
-/// Une roue de la voiture du joueur local, avec son propre petit ressort de
-/// suspension visuel (voir `update_wheel_suspension`). Les roues des autres
-/// joueurs n'ont pas ce composant : elles restent simplement fixées à la
-/// voiture, sans suspension individuelle.
+/// Une roue de voiture, avec son propre petit ressort de
+/// suspension visuel (voir `update_wheel_suspension`).
 #[derive(Component)]
 pub(crate) struct Wheel {
     /// Décalage (x = latéral, z = avant/arrière) par rapport au centre de la voiture
@@ -53,8 +51,7 @@ pub(crate) struct Wheel {
     pub(crate) base_y: f32,
 }
 
-/// Suspension visuelle indépendante par roue (voiture du joueur local
-/// uniquement — voir le commentaire sur `Wheel`).
+/// Suspension visuelle indépendante par roue.
 ///
 /// Chaque roue connaît sa position locale (`local_xz`) sur la caisse ; on en
 /// déduit sa position monde via la caisse + l'avant/droite de la voiture,
@@ -66,16 +63,26 @@ pub(crate) struct Wheel {
 pub(crate) fn update_wheel_suspension(
     time: Res<Time>,
     car_q: Query<&VehicleBody, (With<DrivenCar>, Without<Wheel>)>,
+    remote: Query<&Transform, (With<RemoteCar>, Without<Wheel>)>,
+    ground: Res<Ground>,
     mut wheel_q: Query<(&Parent, &mut Transform, &mut Wheel)>,
 ) {
     let dt = time.delta_secs().min(0.05);
     for (parent, mut tf, mut wheel) in &mut wheel_q {
-        let Ok(body) = car_q.get(parent.get()) else { continue };
         // Débattement calculé par la physique pour cette roue (ordre de
         // CAR_WHEELS : avant-gauche, avant-droite, arrière-gauche, arrière-droite),
         // suivi par un petit ressort purement visuel pour l'adoucir.
         let k = (if wheel.local_xz.y < 0.0 { 0 } else { 2 }) + (if wheel.local_xz.x < 0.0 { 0 } else { 1 });
-        let target = body.wheel_offset[k];
+        let target = if let Ok(body) = car_q.get(parent.get()) {
+            body.wheel_offset[k]
+        } else if let Ok(car) = remote.get(parent.get()) {
+            // (joueur en réseau : la roue se pose sur le sol qu'on voit)
+            let low = car.transform_point(Vec3::new(wheel.local_xz.x, 0.0, wheel.local_xz.y));
+            let floor = ground_support_at_y(&ground, low.x, low.z, low.y).0;
+            (floor - low.y).clamp(WHEEL_TRAVEL_MIN.get(), WHEEL_TRAVEL_MAX.get())
+        } else {
+            continue;
+        };
         let a = WHEEL_SPRING_K.get() * (target - wheel.offset) - WHEEL_SPRING_DAMP.get() * wheel.vel;
         wheel.vel += a * dt;
         wheel.offset = (wheel.offset + wheel.vel * dt).clamp(WHEEL_TRAVEL_MIN.get(), WHEEL_TRAVEL_MAX.get());

@@ -14,6 +14,8 @@ pub(crate) struct RemoteMotion {
     pub(crate) smoking: bool,
     /// Accélère (elle brûle de l'essence)
     pub(crate) gas: bool,
+    /// Ses roues arrière patinent (boue projetée)
+    pub(crate) spinning: bool,
 }
 
 /// Reçoit tous les paquets arrivés (salle d'attente et partie). Tourne dès
@@ -94,9 +96,11 @@ pub(crate) fn net_send(time: Res<Time<Real>>, mut net: ResMut<Net>) {
             items_msg.push(net.oil.len().min(255) as u8);
             for o in net.oil.iter().take(255) {
                 items_msg.extend_from_slice(&o.id.to_le_bytes());
-                let pos = crate::sphere::to_wire(o.pos).0;
-                items_msg.extend_from_slice(&pos.x.to_le_bytes());
-                items_msg.extend_from_slice(&pos.y.to_le_bytes());
+                let (pos, dir) = crate::sphere::to_wire_dir(o.pos, o.dir);
+                for v in [pos.x, pos.y, dir.x, dir.y] {
+                    items_msg.extend_from_slice(&v.to_le_bytes());
+                }
+                items_msg.push(o.kind as u8);
             }
             items_msg.push(net.rockets.len().min(255) as u8);
             for r in net.rockets.iter().take(255) {
@@ -106,7 +110,7 @@ pub(crate) fn net_send(time: Res<Time<Real>>, mut net: ResMut<Net>) {
                 items_msg.extend_from_slice(&pos.y.to_le_bytes());
                 items_msg.extend_from_slice(&dir.x.to_le_bytes());
                 items_msg.extend_from_slice(&dir.y.to_le_bytes());
-                items_msg.push(r.style);
+                items_msg.push(pack_rocket(r.style, r.tier));
             }
             items_msg.push(net.mines.len().min(255) as u8);
             for m in net.mines.iter().take(255) {
@@ -170,6 +174,7 @@ pub(crate) fn sync_remote_cars(
                 motion.shielded = state_shielded(s);
                 motion.smoking = state_smoking(s);
                 motion.gas = state_gas(s);
+                motion.spinning = state_spinning(s);
                 lights.set_if_neq(CarLights { wanted: Some(state_lights(s)) });
                 if model != car.model {
                     commands.entity(entity).despawn_recursive();
@@ -225,8 +230,7 @@ pub(crate) fn sync_remote_cars(
             model,
             (look, index),
             transform,
-            false,
         );
-        commands.entity(entity).insert((RemoteCar { index, model }, RemoteMotion { vel: Vec2::ZERO, boosting: false, shielded: false, smoking: false, gas: false }));
+        commands.entity(entity).insert((RemoteCar { index, model }, RemoteMotion { vel: Vec2::ZERO, boosting: false, shielded: false, smoking: false, gas: false, spinning: false }));
     }
 }
