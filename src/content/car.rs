@@ -498,3 +498,43 @@ pub(crate) fn read_json_dir(dir: &str) -> Vec<(String, String)> {
     out.sort();
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Chaque voiture du jeu : fichiers présents, gabarit dans les limites, et
+    /// aucune pièce hors de ses boîtes de collision
+    #[test]
+    fn every_car_fits_its_boxes() {
+        let (cars, errors) = load_cars();
+        assert!(errors.is_empty(), "{errors:?}");
+        for c in &cars {
+            assert_eq!(*c, c.clone().sanitized(), "{} : gabarit hors limites", c.id);
+            assert!(std::path::Path::new("assets").join(&c.icon).exists(), "{} : icône", c.id);
+            let CarModelKind::Voxel { prefix, parts } = &c.model else { continue };
+            for name in PartKind::ALL.iter().map(|k| k.file_suffix()).chain(["roue"]) {
+                assert!(std::path::Path::new(&format!("assets/{prefix}_{name}.glb")).exists(), "{} : {name}", c.id);
+            }
+            // (sans jante en métal, la roue garderait sa gomme en cubes : `fit_tyres`)
+            let wheel = std::fs::read(format!("assets/{prefix}_roue.glb")).unwrap();
+            let end = 20 + u32::from_le_bytes(wheel[12..16].try_into().unwrap()) as usize;
+            let gltf: serde_json::Value = serde_json::from_slice(&wheel[20..end]).unwrap();
+            let metal = gltf["meshes"][0]["primitives"].as_array().unwrap().iter().any(|p| {
+                gltf["materials"][p["material"].as_u64().unwrap() as usize]["pbrMetallicRoughness"]["metallicFactor"].as_f64().unwrap_or(1.0) > 0.5
+            });
+            assert!(metal, "{} : jante sans métal", c.id);
+            let (b, top) = (&c.body, c.roof.top.max(c.body.top));
+            for (name, p) in parts {
+                let over = [
+                    p.center[0].abs() + p.half[0] - b.half_width,
+                    p.center[1] + p.half[1] - top,
+                    b.front - (p.center[2] - p.half[2]),
+                    p.center[2] + p.half[2] - b.rear,
+                ];
+                // (une case de tolérance : gyrophare, pare-buffle, spoiler)
+                assert!(over.iter().all(|o| *o <= 0.16), "{} : {name} dépasse de {over:?}", c.id);
+            }
+        }
+    }
+}

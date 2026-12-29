@@ -23,10 +23,12 @@ PAL.update({
     "feu": (1.0, 0.10, 0.12), "creme": (0.86, 0.80, 0.66),
     "jante": (0.66, 0.67, 0.68), "dedans": (0.045, 0.05, 0.07),
 })
-for n in ("feu", "r1", "r2", "r3", "jaune", "orange", "creme", "jante"):
+for n in ("feu", "r1", "r2", "r3", "jaune", "orange", "creme"):
     MAT_OF[n] = "Voxel_Peinture"
 for n in ("toile1", "toile2", "dedans"):
     MAT_OF[n] = "Voxel_Mat"
+# (en métal : c'est à cela que le jeu reconnaît le pneu à refaire)
+MAT_OF["jante"] = "Voxel_Chrome"
 
 # (essieu large : avec 0,75 elle montait moins bien sur le camion)
 RAYON, ROUE_X, ROUE_Z = 0.45, 0.825, 1.05
@@ -118,7 +120,8 @@ def dessine():
     d.bloc((-5, 4), (2, 2), (-13, -13), "parechoc_av", "chrome"); d.deux((2, 2), (2, 2), (-12, -11), "parechoc_av", "chrome")
     d.bloc((-1, 0), (3, 3), (-13, -13), "parechoc_av", "jaune")
     d.bloc((-5, 4), (2, 2), (11, 11), "parechoc_ar", "chrome"); d.bloc((-1, 0), (4, 4), (11, 11), "carrosserie", "jaune")
-    return d.c
+    # une rangée de vitres en moins : elle dépassait le 4x4
+    return {(i, j - (j > 10), k): v for (i, j, k), v in d.c.items() if j != 10}
 
 
 def main():
@@ -142,13 +145,13 @@ def main():
         "wheels": {"radius": RAYON, "x": ROUE_X, "front_z": -ROUE_Z, "rear_z": ROUE_Z},
         # (au plus large, au plus long et au plus haut : rien ne dépasse)
         "body": {"half_width": 0.9, "bottom": 0.3, "top": 1.35, "front": -1.95, "rear": 1.95},
-        "roof": {"half_width": 0.6, "top": 2.1, "front": -0.6, "rear": 1.35},
+        "roof": {"half_width": 0.6, "top": 1.95, "front": -0.6, "rear": 1.35},
         "com_y": 0.64,
         "paint": [round(float(x), 3) for x in outil.lin(PAL["r1"])],
         "rocket_style": 0,
         # une sortie de chaque côté de la plaque ; chapeau sur la capote roulée
         "exhaust": {"x": 0.3, "y": 0.53, "z": 1.86, "size": 0.09},
-        "hat": [0.0, 1.95, 0.825],
+        "hat": [0.0, 1.8, 0.825],
         "lights": {
             "front": {"x": 0.45, "y": 1.2, "z": -1.65, "width": 0.3, "height": 0.3},
             "rear": {"x": 0.525, "y": 0.825, "z": 1.8, "width": 0.15, "height": 0.45},

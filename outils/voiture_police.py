@@ -110,16 +110,17 @@ def png(path, img):
     open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + bloc(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + bloc(b"IDAT", zlib.compress(raw, 9)) + bloc(b"IEND", b""))
 
 
-def icone(path, cells, size=256, sup=3, roue_z=ROUE_Z, moyeu="moyeu"):
+def icone(path, cells, size=256, sup=3, roue_z=ROUE_Z, moyeu="moyeu", colonnes=(4, 5), n=6):
     """Même vue de trois quarts que les icônes des autres voitures"""
     vox = {p: PAL[col] for p, (_, col) in cells.items()}
-    for ii, dehors in ((4, False), (5, True), (-5, False), (-6, True)):
-        for s in (-1, 1):
-            for b in range(-3, 3):
-                for e in range(-3, 3):
-                    r = math.hypot(b + 0.5, e + 0.5)
-                    if r <= 3.1:
-                        vox[ii, 3 + b, round(s * roue_z / V) + e] = PAL[moyeu if r < 1.6 and dehors else "pneu"]
+    essieux = roue_z if isinstance(roue_z, tuple) else (-roue_z, roue_z)
+    for ii, dehors in [(c, i == max(colonnes)) for i in colonnes for c in (i, -1 - i)]:
+        for z in essieux:
+            for b in range(n):
+                for e in range(n):
+                    r = math.hypot(b - (n - 1) / 2, e - (n - 1) / 2)
+                    if r <= n / 2 + 0.1:
+                        vox[ii, b, round(z / V - n / 2) + e] = PAL[moyeu if r < n * 0.27 and dehors else "pneu"]
     yaw, pitch = math.radians(38), math.radians(24)
 
     def proj(p):

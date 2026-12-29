@@ -1,0 +1,164 @@
+{
+  "format": "ring_racers_car",
+  "version": 1,
+  "id": "formule",
+  "name": "Formule",
+  "author": "Ring Racers",
+  "icon": "icons/voiture_formule.png",
+  "model": {
+    "kind": "voxel",
+    "prefix": "models/formule",
+    "parts": {
+      "capot": {
+        "center": [
+          0.0,
+          0.525,
+          -1.575
+        ],
+        "half": [
+          0.3,
+          0.225,
+          0.675
+        ]
+      },
+      "carrosserie": {
+        "center": [
+          0.0,
+          0.675,
+          0.225
+        ],
+        "half": [
+          0.75,
+          0.525,
+          1.725
+        ]
+      },
+      "parebrise": {
+        "center": [
+          0.0,
+          0.825,
+          -0.675
+        ],
+        "half": [
+          0.3,
+          0.075,
+          0.075
+        ]
+      },
+      "parechoc_ar": {
+        "center": [
+          0.0,
+          1.05,
+          1.875
+        ],
+        "half": [
+          0.9,
+          0.3,
+          0.225
+        ]
+      },
+      "parechoc_av": {
+        "center": [
+          0.0,
+          0.375,
+          -2.175
+        ],
+        "half": [
+          0.9,
+          0.225,
+          0.225
+        ]
+      },
+      "porte_d": {
+        "center": [
+          0.6,
+          0.525,
+          0.075
+        ],
+        "half": [
+          0.15,
+          0.225,
+          0.525
+        ]
+      },
+      "porte_g": {
+        "center": [
+          -0.6,
+          0.525,
+          0.075
+        ],
+        "half": [
+          0.15,
+          0.225,
+          0.525
+        ]
+      },
+      "vitres": {
+        "center": [
+          0.0,
+          0.825,
+          -0.525
+        ],
+        "half": [
+          0.6,
+          0.075,
+          0.075
+        ]
+      }
+    }
+  },
+  "wheels": {
+    "radius": 0.45,
+    "x": 0.75,
+    "front_z": -1.35,
+    "rear_z": 1.35
+  },
+  "body": {
+    "half_width": 0.9,
+    "bottom": 0.15,
+    "top": 0.9,
+    "front": -2.4,
+    "rear": 2.1
+  },
+  "roof": {
+    "half_width": 0.9,
+    "top": 1.35,
+    "front": -0.6,
+    "rear": 2.1
+  },
+  "com_y": 0.45,
+  "paint": [
+    0.002,
+    0.04,
+    0.604
+  ],
+  "rocket_style": 0,
+  "exhaust": {
+    "x": 0.0,
+    "y": 0.53,
+    "z": 2.0,
+    "size": 0.1
+  },
+  "tyre": "slick",
+  "hat": [
+    0.0,
+    1.2,
+    0.225
+  ],
+  "lights": {
+    "front": {
+      "x": 0.075,
+      "y": 0.375,
+      "z": -2.25,
+      "width": 0.15,
+      "height": 0.15
+    },
+    "rear": {
+      "x": 0.075,
+      "y": 0.675,
+      "z": 1.95,
+      "width": 0.15,
+      "height": 0.15
+    }
+  }
+}

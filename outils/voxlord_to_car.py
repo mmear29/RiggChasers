@@ -66,6 +66,23 @@ FACES = [  # normale, 4 coins (CCW vu de l'extérieur), dans [0,1]^3
 ]
 
 
+def sans_inutile(gltf):
+    """Retire du modèle les matières dont aucune face ne se sert. Le jeu les
+    charge toutes, et DirectX 12 n'a de place que pour quelques centaines : trop
+    de voitures le feraient planter au lancement."""
+    prims = [p for m in gltf["meshes"] for p in m["primitives"]]
+    sert = sorted({p["material"] for p in prims if "material" in p})
+    gltf["materials"] = [gltf["materials"][i] for i in sert]
+    for p in prims:
+        if "material" in p:
+            p["material"] = sert.index(p["material"])
+    if not any("KHR_materials_emissive_strength" in m.get("extensions", {}) for m in gltf["materials"]):
+        gltf["extensionsUsed"] = [e for e in gltf.get("extensionsUsed", []) if e != "KHR_materials_emissive_strength"]
+        if not gltf["extensionsUsed"]:
+            del gltf["extensionsUsed"]
+    return gltf
+
+
 def write_glb(path, voxels, origin_offset=(0.0, 0.0, 0.0), name="piece"):
     """voxels : liste de (cellule (i,j,k), couleur sRGB, nom de couleur). Chaque
     voxel a ses 6 faces (le jeu arrache les voxels un par un)."""
@@ -111,7 +128,7 @@ def write_glb(path, voxels, origin_offset=(0.0, 0.0, 0.0), name="piece"):
         "meshes": [{"name": name, "primitives": prims}], "materials": MATERIALS,
         "accessors": accessors, "bufferViews": views, "buffers": [{"byteLength": len(binary)}],
     }
-    js = json.dumps(gltf, separators=(",", ":")).encode()
+    js = json.dumps(sans_inutile(gltf), separators=(",", ":")).encode()
     js += b" " * ((-len(js)) % 4)
     out = struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(binary))
     out += struct.pack("<II", len(js), 0x4E4F534A) + js + struct.pack("<II", len(binary), 0x004E4942) + binary

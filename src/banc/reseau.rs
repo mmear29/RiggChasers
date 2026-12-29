@@ -44,6 +44,9 @@ pub(super) fn network_match(
         lobby.error = None;
     }
     if *screen.get() == AppState::Lobby {
+        if let Some(car) = std::env::var("BANC_VOITURE").ok().and_then(|v| cars().get(v.parse::<usize>().ok()?).cloned()) {
+            lobby.my_car = car.id;
+        }
         if !host && lobby.content_ready() {
             lobby.my_ready = true;
         }
