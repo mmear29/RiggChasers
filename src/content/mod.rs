@@ -7,6 +7,7 @@
 //! - voitures : `assets/cars/*.json`      (content/car.rs)
 //! - modes    : `assets/modes/*.json`     (content/mode.rs)
 //! - garage   : `saves/garage.json`       (content/garage.rs)
+//! - niveaux  : `saves/niveaux.json`      (content/levels.rs)
 //! - joueur   : `saves/identite.json`     (content/identity.rs)
 //!
 //! Les profils de jeu (content/profile.rs : ce qu'un joueur a le droit de
@@ -20,7 +21,9 @@ pub(crate) mod garage;
 pub(crate) mod voxels;
 pub(crate) mod hollows;
 pub(crate) mod identity;
+pub(crate) mod levels;
 pub(crate) mod mode;
+pub(crate) mod pictures;
 pub(crate) mod profile;
 
 use crate::*;
@@ -29,9 +32,18 @@ pub(crate) struct ContentPlugin;
 
 impl Plugin for ContentPlugin {
     fn build(&self, app: &mut App) {
+        // (un cadeau ajouté au jeu depuis : ceux qui ont déjà le niveau l'ont aussi)
+        let (levels, mut garage) = (levels::Levels::load(), garage::Garage::load());
+        if levels::give_gifts(levels.solo.level, &mut garage) {
+            let _ = garage.save();
+        }
         // (les listes de voitures et de modes se chargent au premier usage)
         app.insert_resource(identity::PlayerIdentity::load_or_create())
-            .insert_resource(garage::Garage::load())
+            .insert_resource(garage)
+            .insert_resource(levels)
+            .init_resource::<levels::MatchPoints>()
+            // (avant l'écran de fin, qui montre ces points)
+            .add_systems(Update, levels::count_points.after(crate::game::game_flow).before(rebuild_screen_ui))
             .init_resource::<mode::ActiveModeId>()
             .add_systems(Startup, report_content)
             .add_systems(Update, reload_mode_assets)

@@ -131,7 +131,7 @@ pub(crate) fn rebuild_screen_ui(
     (controls, pad, rebinding, controls_tab): (Res<Controls>, Res<ActivePad>, Res<Rebinding>, Res<ControlsTab>),
     (picker, sel, identity, play, mut shown_edits): (Res<Picker>, Res<crate::editor::SelectedCircuit>, Res<PlayerIdentity>, Res<LocalPlay>, Local<u32>),
     (garage, mut thumbs, mut images): (Res<Garage>, ResMut<Thumbs>, ResMut<Assets<Image>>),
-    (mut shown_error, mut shown_way, mut waited, victory): (Local<Option<String>>, Local<bool>, Local<bool>, Res<Victory>),
+    (mut shown_error, mut shown_way, mut waited, victory, points): (Local<Option<String>>, Local<bool>, Local<bool>, Res<Victory>, Res<MatchPoints>),
 ) {
     // (téléphone tourné : la page n'a plus la même forme)
     let turned = std::mem::replace(&mut *shown_way, touch_portrait()) != touch_portrait();
@@ -364,6 +364,9 @@ pub(crate) fn rebuild_screen_ui(
         AppState::GameOver => {
             menu_root(&mut commands).with_children(|p| {
                 menu_title(p, f, outcome.text.as_deref().unwrap_or(if outcome.won { "Vous avez gagné !" } else { "Vous avez perdu !" }), 56.0);
+                if let Some(gain) = &points.gain {
+                    super::level_bar::spawn_level_bar(p, f, gain);
+                }
                 match lobby.role {
                     // partie en réseau : c'est l'hôte qui ramène tout le monde au salon
                     LobbyRole::Host => {

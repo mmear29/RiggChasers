@@ -8,6 +8,7 @@ pub(crate) mod menus;
 pub(crate) mod car_select;
 pub(crate) mod hud;
 pub(crate) mod garage;
+pub(crate) mod level_bar;
 pub(crate) mod paintshop;
 pub(crate) mod couch;
 pub(crate) mod backdrop;
@@ -64,6 +65,8 @@ impl Plugin for UiPlugin {
                     .run_if(resource_exists::<bevy_egui::EguiUserTextures>),
             )
             .add_systems(PreUpdate, touch_keys::type_keys.after(bevy_egui::EguiPreUpdateSet::ProcessInput).before(bevy_egui::EguiPreUpdateSet::BeginPass).run_if(touch_on))
+            // écran de fin : la barre de points
+            .add_systems(Update, level_bar::fill_level_bar.after(rebuild_screen_ui).run_if(in_state(AppState::GameOver)))
             // Garage : personnaliser ses voitures
             .init_resource::<garage::GarageEdit>()
             .add_systems(OnEnter(AppState::Garage), (garage::open_garage, loading::open_garage_loading))
@@ -74,6 +77,7 @@ impl Plugin for UiPlugin {
                 Update,
                 ((garage::garage_actions, paintshop::use_tools, paintshop::pick_color, garage::remember).chain().run_if(loading::garage_ready), garage::garage_turn, (paintshop::spray_paint, paintshop::blow_paint).chain(), garage::garage_ui.after(rebuild_screen_ui)).chain().before(booth::update_booths).run_if(in_state(AppState::Garage)),
             )
+            .add_systems(Update, garage::garage_emote.after(booth::update_booths).after(update_wheel_rotation).before(update_car_lights).run_if(in_state(AppState::Garage)))
             // Multijoueur local : le salon
             .add_systems(OnEnter(AppState::LocalLobby), couch::open_couch_lobby)
             .add_systems(OnExit(AppState::LocalLobby), couch::close_couch_lobby)

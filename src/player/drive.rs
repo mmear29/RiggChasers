@@ -43,6 +43,7 @@ pub(crate) struct DriveItem {
     rear_spin: &'static mut RearWheelSpin,
     profile: Option<&'static PlayerProfile>,
     lights: &'static CarLights,
+    emote: &'static EmoteFx,
 }
 
 /// Fait rouler tous les véhicules simulés sur cette machine (le joueur local
@@ -1032,6 +1033,8 @@ fn drive_one(
     if rear_spin.0 != 0.0 {
         state[8] += STATE_SPIN_FLAG;
     }
+    // (emote : bulle, fumée et mottes, calculées chez chacun)
+    state[8] += STATE_EMOTE_STEP * c.emote.wire() as f32;
     if !is_local {
         publish_state(net, false, index, state, race.laps);
     }

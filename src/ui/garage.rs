@@ -27,6 +27,13 @@ pub(crate) struct GarageEdit {
     pub(super) on_picker: bool,
     /// Fenêtre des jantes ouverte : la voiture se met de côté
     rims: bool,
+    /// Fenêtre des chapeaux ouverte
+    hats: bool,
+    /// Fenêtre des emotes ouverte : la voiture joue celle qu'on regarde
+    emotes: bool,
+    /// Emote regardée (place dans `EMOTES` + 1), et depuis quand elle joue (s)
+    emote: u8,
+    emote_time: f32,
     /// « Garder » : le prochain clic sur une des quatre cases y met la couleur
     keeping: bool,
     /// Coups de pistolet à montrer, et instant où la voiture change de couleur
@@ -45,7 +52,7 @@ pub(crate) struct GarageEdit {
     /// Dernier geste sur la voiture (s) : elle reprend sa rotation après
     pub(super) touched: f32,
     /// Téléphone debout : page ouverte (0 voitures, 1 couleurs, 2 chapeaux,
-    /// 3 jantes)
+    /// 3 jantes, 4 emotes)
     page: u8,
     /// Échelle des pompiers sortie
     pub(crate) ladder: bool,
@@ -62,6 +69,10 @@ impl Default for GarageEdit {
             hsv: [0.0, 1.0, 1.0],
             picker: false,
             rims: false,
+            hats: false,
+            emotes: false,
+            emote: DANCE,
+            emote_time: 0.0,
             on_picker: false,
             keeping: false,
             sprays: Vec::new(),
@@ -161,7 +172,16 @@ pub(crate) enum GarageAction {
     Rims,
     /// Monter cette jante (place dans `RIMS`)
     Rim(u8),
+    /// Ouvrir ou fermer la fenêtre des chapeaux
+    Hats,
     Hat(u8),
+    /// Ouvrir ou fermer la fenêtre des emotes
+    Emotes,
+    /// Regarder cette emote (place dans `EMOTES` + 1)
+    Emote(u8),
+    /// En faire celle de la course, ou celle de la victoire
+    EmoteRace,
+    EmoteCheer,
     /// Sortir ou ranger l'échelle (pompiers)
     Ladder,
     Save,
@@ -271,8 +291,39 @@ pub(crate) fn garage_actions(
             edit.tool = Tool::Gun;
         }
         GarageAction::Tool(t) => edit.tool = t,
-        GarageAction::Picker => (edit.picker, edit.rims) = (!edit.picker, false),
-        GarageAction::Rims => (edit.rims, edit.picker) = (!edit.rims, false),
+        GarageAction::Picker => (edit.picker, edit.rims, edit.hats, edit.emotes) = (!edit.picker, false, false, false),
+        GarageAction::Rims => (edit.rims, edit.picker, edit.hats, edit.emotes) = (!edit.rims, false, false, false),
+        GarageAction::Hats => (edit.hats, edit.rims, edit.picker, edit.emotes) = (!edit.hats, false, false, false),
+        GarageAction::Emotes => {
+            (edit.emotes, edit.hats, edit.rims, edit.picker) = (!edit.emotes, false, false, false);
+            edit.emote_time = 0.0;
+        }
+        // (même pas encore gagnée, on peut la regarder)
+        GarageAction::Emote(n) => {
+            (edit.emote, edit.emote_time) = (n, 0.0);
+            if !garage.has_emote(n) {
+                let e = &EMOTES[n as usize - 1];
+                edit.note = to_win(e.name, gift_level(Gift::Emote(e.id)));
+            }
+        }
+        GarageAction::EmoteRace | GarageAction::EmoteCheer => {
+            let e = &EMOTES[(edit.emote as usize).clamp(1, EMOTES.len()) - 1];
+            if !garage.has_emote(edit.emote) {
+                edit.note = to_win(e.name, gift_level(Gift::Emote(e.id)));
+            } else {
+                let race = action == GarageAction::EmoteRace;
+                *(if race { &mut garage.emote } else { &mut garage.cheer }) = e.id.to_string();
+                edit.note = match garage.save() {
+                    Ok(()) if race => format!("« {} » : ton emote en course", e.name),
+                    Ok(()) => format!("« {} » : ton emote de victoire", e.name),
+                    Err(e) => format!("Pas enregistré : {e}"),
+                };
+            }
+        }
+        GarageAction::Rim(n) if !garage.owned_rims().contains(&n) => {
+            let rim = &RIMS[n as usize];
+            edit.note = to_win(rim.name, gift_level(Gift::Rim(rim.id)));
+        }
         // (la jante d'origine de la voiture reste 0 : allure « sortie d'usine »)
         GarageAction::Rim(n) => edit.look.rim = if n == rim_of(edit.model, None) { 0 } else { n + 1 },
         GarageAction::Keep if edit.tint == 0 => edit.note = "Choisis d'abord une couleur".into(),
@@ -299,9 +350,13 @@ pub(crate) fn garage_actions(
             }
         }
         GarageAction::Glass => edit.look.solid_glass = !edit.look.solid_glass,
+        GarageAction::Hat(h) if !garage.has_hat(h) => {
+            let name = HATS[h as usize - 1];
+            edit.note = to_win(name, gift_level(Gift::Hat(name)));
+        }
         GarageAction::Hat(h) => edit.look.hat = h,
         GarageAction::Ladder => edit.ladder = !edit.ladder,
-        GarageAction::Page(k) => (edit.page, edit.rims) = (k, k == 3),
+        GarageAction::Page(k) => (edit.page, edit.rims, edit.emotes, edit.emote_time) = (k, k == 3, k == 4, 0.0),
         GarageAction::Save => {
             let slot = edit.slot;
             garage.cars[slot] = Some(SavedCar::new(edit.model, edit.look));
@@ -347,15 +402,25 @@ pub(crate) fn garage_turn(
     buttons: Query<&Interaction, With<Button>>,
     mut edit: ResMut<GarageEdit>,
     mut booths: ResMut<Booths>,
-    mut dragging: Local<bool>,
+    // (en train de la tourner, sa vitesse en rad/s, et où était le doigt)
+    (mut dragging, mut spin, mut finger): (Local<bool>, Local<f32>, Local<Option<(u64, Vec2)>>),
 ) {
     let mut delta: Vec2 = motion.read().map(|m| m.delta).sum();
-    // (téléphone : le doigt fait comme la souris)
-    let fingers = touches.iter().next().is_some();
-    delta += touches.iter().next().map_or(Vec2::ZERO, |t| t.delta());
+    // (téléphone : le doigt fait comme la souris. Tant qu'il est immobile, Bevy
+    // répète son dernier déplacement : on le mesure donc ici)
+    let now_at = touches.iter().next().map(|t| (t.id(), t.position()));
+    let fingers = now_at.is_some();
+    if let (Some(now), Some(was)) = (now_at, *finger) {
+        delta += if now.0 == was.0 { now.1 - was.1 } else { Vec2::ZERO };
+    }
+    *finger = now_at;
     let zoom: f32 = wheel.read().map(|w| w.y.clamp(-1.0, 1.0)).sum();
     if mouse.just_pressed(MouseButton::Left) || mouse.just_pressed(MouseButton::Right) || touches.any_just_pressed() {
         *dragging = buttons.iter().all(|i| *i == Interaction::None);
+        // (la toucher l'arrête)
+        if *dragging {
+            *spin = 0.0;
+        }
     }
     if !fingers && !mouse.pressed(MouseButton::Left) && !mouse.pressed(MouseButton::Right) {
         *dragging = false;
@@ -378,6 +443,18 @@ pub(crate) fn garage_turn(
     let mut turn = if edit.on_picker { Vec2::ZERO } else { actions.camera * dt * Vec2::new(3.0, -1.2) };
     if *dragging {
         turn += delta * Vec2::new(0.009, 0.005);
+        // vitesse de la main, sur les tout derniers instants : c'est elle qui
+        // reste quand on lâche (rien si la main s'était arrêtée)
+        *spin += (delta.x * 0.009 / dt.max(0.001) - *spin) * (1.0 - (-dt / 0.05).exp());
+        let most = GARAGE_SPIN.get() * TAU;
+        *spin = spin.clamp(-most, most);
+    } else if *spin != 0.0 {
+        // lancée : vite d'abord, puis de moins en moins
+        turn.x += *spin * dt;
+        *spin *= (-dt / GARAGE_SPIN_TIME.get().max(0.05)).exp();
+        if spin.abs() < 0.03 || actions.camera.x != 0.0 {
+            *spin = 0.0;
+        }
     }
     if turn != Vec2::ZERO || zoom != 0.0 {
         edit.bypass_change_detection().touched = now;
@@ -393,6 +470,12 @@ pub(crate) fn garage_turn(
             let far = (RIM_YAW - view.yaw + PI).rem_euclid(TAU) - PI;
             view.yaw += far * (1.0 - (-5.0 * dt).exp());
         }
+    } else if edit.emotes {
+        // (de trois quarts : c'est elle qui bouge, pas le plateau)
+        if now - edit.touched > 1.0 {
+            let far = (EMOTE_YAW - view.yaw + PI).rem_euclid(TAU) - PI;
+            view.yaw += far * (1.0 - (-4.0 * dt).exp());
+        }
     } else if now - edit.touched > 4.0 {
         view.yaw += GARAGE_TURN.get() * dt;
     }
@@ -400,6 +483,42 @@ pub(crate) fn garage_turn(
 
 /// Angle de la voiture quand on choisit ses jantes
 const RIM_YAW: f32 = -1.25;
+/// Et quand on regarde ses emotes : de trois quarts face
+const EMOTE_YAW: f32 = 2.45;
+
+/// La voiture exposée joue l'emote regardée, encore et encore
+#[allow(clippy::type_complexity)]
+pub(crate) fn garage_emote(
+    time: Res<Time<Real>>,
+    (mut edit, booths): (ResMut<GarageEdit>, Res<Booths>),
+    mut cars: Query<(&mut Transform, &BoothCar, &mut EmoteFx, &mut CarLights, &Children), Without<Wheel>>,
+    mut wheels: Query<(&Wheel, &mut WheelRot, &mut Transform), Without<BoothCar>>,
+    mut playing: Local<bool>,
+) {
+    let on = edit.emotes;
+    // (fermée : une dernière fois, pour la reposer)
+    if !on && !std::mem::replace(&mut *playing, false) {
+        return;
+    }
+    *playing = on;
+    let dt = time.delta_secs().min(0.05);
+    let edit = edit.bypass_change_detection();
+    edit.emote_time += dt;
+    // (elle attend un peu avant de recommencer ; le dodo ne finit pas)
+    let long = VICTORY_DANCE.get().max(1.0);
+    if edit.emote_time > long + 2.0 && edit.emote != SLEEP {
+        edit.emote_time = 0.0;
+    }
+    let beat = if on { (edit.emote_time - 0.3) / long * BEATS } else { 0.0 };
+    let yaw = booths.0.first().map_or(0.0, |v| v.yaw);
+    for (mut tf, car, mut fx, mut lights, children) in &mut cars {
+        let def = car_def(car.0);
+        let pose = emote_pose(edit.emote, beat, &def, false);
+        pose_show_car((&def, &pose, booth::turntable_top(), yaw), dt, &mut tf, children, &mut wheels);
+        fx.set_if_neq(if on { emote_effects(edit.emote, beat) } else { EmoteFx::default() });
+        lights.set_if_neq(CarLights { wanted: Some(on && emote_lights(edit.emote, beat)) });
+    }
+}
 
 const PANEL: Color = Color::srgba(0.03, 0.05, 0.10, 0.72);
 /// Fond des boutons : assez sombre pour qu'on les lise devant l'anneau lumineux
@@ -461,17 +580,37 @@ pub(crate) fn garage_ui(
         ))
         .with_children(|root| {
             // ── À gauche : les six places, le nuancier ou les jantes ──
-            root.spawn(column(UiRect { left: Val::Px(16.0), top: Val::Px(16.0), right: Val::Auto, bottom: Val::Auto }, if edit.rims { 340.0 } else { 216.0 }, 5.0)).with_children(|c| {
-                if edit.rims {
+            root.spawn(column(UiRect { left: Val::Px(16.0), top: Val::Px(16.0), right: Val::Auto, bottom: Val::Auto }, if edit.rims || edit.hats || edit.emotes { 372.0 } else { 216.0 }, 5.0)).with_children(|c| {
+                if edit.rims || edit.hats || edit.emotes {
+                    let (title, close) = if edit.rims {
+                        ("Mes jantes", GarageAction::Rims)
+                    } else if edit.hats {
+                        ("Mes chapeaux", GarageAction::Hats)
+                    } else {
+                        ("Mes emotes", GarageAction::Emotes)
+                    };
                     c.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }).with_children(|r| {
-                        label(r, f, "Mes jantes", 20.0, Color::WHITE);
-                        button(r, GarageAction::Rims, 40.0, 30.0, false, JustifyContent::Center, |b| label(b, f, "×", 20.0, Color::WHITE));
+                        label(r, f, title, 20.0, Color::WHITE);
+                        button(r, close, 40.0, 30.0, false, JustifyContent::Center, |b| label(b, f, "×", 20.0, Color::WHITE));
                     });
                     c.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(6.0), row_gap: Val::Px(6.0), ..default() }).with_children(|g| {
-                        for n in garage.owned_rims() {
-                            rim_card(g, f, &pics, n, rim_of(edit.model, Some(look)) == n, (102.0, 108.0));
+                        if edit.rims {
+                            rim_cards(g, f, &pics, &garage, &edit, (84.0, 96.0));
+                        } else if edit.hats {
+                            hat_cards(g, f, &pics, &garage, look, (84.0, 96.0));
+                        } else {
+                            emote_cards(g, f, &pics, &garage, &edit, (84.0, 96.0));
                         }
                     });
+                    if edit.emotes {
+                        let (key, pad_key) = (controls.keyboard[Action::Emote.index()], controls.pad[Action::Emote.index()]);
+                        let key = if controls.device == InputDevice::Gamepad {
+                            pad_key.iter().flatten().next().map(|b| format!("{}, appui long", pad.style.button(*b)))
+                        } else {
+                            key.iter().flatten().next().map(|k| k.label())
+                        };
+                        emote_choice(c, f, &garage, &edit, key, (354.0, 44.0));
+                    }
                     return;
                 }
                 if edit.picker {
@@ -507,12 +646,12 @@ pub(crate) fn garage_ui(
             root.spawn(column(UiRect { right: Val::Px(16.0), top: Val::Px(16.0), left: Val::Auto, bottom: Val::Auto }, 236.0, 4.0)).with_children(|c| {
                 label(c, f, if edit.tool == Tool::Gun { "Peindre" } else { "Prendre la couleur" }, 20.0, Color::WHITE);
                 for k in targets(edit.model) {
-                    button(c, GarageAction::Target(k as u8), 216.0, 28.0, false, JustifyContent::SpaceBetween, |b| {
+                    button(c, GarageAction::Target(k as u8), 216.0, 26.0, false, JustifyContent::SpaceBetween, |b| {
                         label(b, f, target_name(k), 14.0, Color::WHITE);
                         swatch(b, garage_color(look.target(k)).map(|c| c.1), 34.0, 18.0);
                     });
                 }
-                button(c, GarageAction::Glass, 216.0, 28.0, false, JustifyContent::Center, |b| {
+                button(c, GarageAction::Glass, 216.0, 26.0, false, JustifyContent::Center, |b| {
                     label(b, f, if look.solid_glass { "Vitres : couleur pleine" } else { "Vitres : teintées" }, 14.0, Color::WHITE);
                 });
                 button(c, GarageAction::Rims, 216.0, 42.0, edit.rims, JustifyContent::SpaceBetween, |b| {
@@ -521,8 +660,24 @@ pub(crate) fn garage_ui(
                     small(b, f, RIMS[n].name, 12.0, 74.0);
                     b.spawn((ImageNode::new(pics.rims[n].clone()), Node { width: Val::Px(34.0), height: Val::Px(34.0), flex_shrink: 0.0, ..default() }));
                 });
+                button(c, GarageAction::Hats, 216.0, 42.0, edit.hats, JustifyContent::SpaceBetween, |b| {
+                    let hat = (look.hat as usize).checked_sub(1).filter(|h| *h < HATS.len());
+                    label(b, f, "Chapeaux", 16.0, Color::WHITE);
+                    small(b, f, hat.map_or("aucun", |h| HATS[h]), 12.0, 70.0);
+                    let picture = Node { width: Val::Px(34.0), height: Val::Px(34.0), flex_shrink: 0.0, ..default() };
+                    match hat {
+                        Some(h) => b.spawn((ImageNode::new(pics.hats[h].clone()), picture)),
+                        None => b.spawn(picture),
+                    };
+                });
+                button(c, GarageAction::Emotes, 216.0, 42.0, edit.emotes, JustifyContent::SpaceBetween, |b| {
+                    let n = garage.race_emote() as usize - 1;
+                    label(b, f, "Emotes", 16.0, Color::WHITE);
+                    small(b, f, EMOTES[n].name, 12.0, 74.0);
+                    b.spawn((ImageNode::new(pics.emotes[n].clone()), Node { width: Val::Px(34.0), height: Val::Px(34.0), flex_shrink: 0.0, ..default() }));
+                });
             });
-            // ── En bas : modèle, couleurs, chapeaux ──
+            // ── En bas : modèle et couleurs ──
             root.spawn(Node {
                 position_type: PositionType::Absolute,
                 bottom: Val::Px(14.0),
@@ -567,15 +722,6 @@ pub(crate) fn garage_ui(
                         button(r, GarageAction::Kept(n as u8), 46.0, 42.0, chosen, JustifyContent::Center, |b| swatch(b, garage_color(*tint).map(|c| c.1), 32.0, 28.0));
                     }
                     button(r, GarageAction::Keep, 74.0, 42.0, edit.keeping, JustifyContent::Center, |b| label(b, f, "Garder", 14.0, Color::WHITE));
-                });
-                row(c, |r| {
-                    let mut hat = |n: usize, name: &str| {
-                        button(r, GarageAction::Hat(n as u8), 26.0 + 8.0 * name.chars().count().max(7) as f32, 34.0, look.hat as usize == n, JustifyContent::Center, |b| label(b, f, name, 14.0, Color::WHITE));
-                    };
-                    hat(0, "Sans chapeau");
-                    for (n, name) in HATS.iter().enumerate() {
-                        hat(n + 1, name);
-                    }
                 });
                 row(c, |r| {
                     button(r, GarageAction::Save, 190.0, 42.0, false, JustifyContent::Center, |b| label(b, f, "Enregistrer", 20.0, GOLD));
@@ -701,21 +847,18 @@ fn tall_garage(commands: &mut Commands, f: &HudFonts, garage: &Garage, edit: &Ga
                         });
                     }
                     3 => grid(c, &mut |g| {
-                        for n in garage.owned_rims() {
-                            rim_card(g, f, pics, n, rim_of(edit.model, Some(look)) == n, (106.0, 124.0));
-                        }
+                        rim_cards(g, f, pics, garage, edit, (106.0, 108.0));
                     }),
-                    _ => grid(c, &mut |g| {
-                        for (n, name) in std::iter::once("Sans chapeau").chain(HATS).enumerate() {
-                            let on = look.hat as usize == n;
-                            button(g, GarageAction::Hat(n as u8), 220.0, 58.0, on, mid, |b| label(b, f, name, 17.0, if on { GOLD } else { Color::WHITE }));
-                        }
-                    }),
+                    4 => {
+                        grid(c, &mut |g| emote_cards(g, f, pics, garage, edit, (106.0, 108.0)));
+                        emote_choice(c, f, garage, edit, None, (WIDE, 56.0));
+                    }
+                    _ => grid(c, &mut |g| hat_cards(g, f, pics, garage, look, (106.0, 108.0))),
                 }
                 // (sous la page : ils ne bougent pas quand elle change de hauteur)
                 row(c, |r| {
-                    for (k, name) in ["Voitures", "Couleurs", "Chapeaux", "Jantes"].iter().enumerate() {
-                        button(r, GarageAction::Page(k as u8), 107.0, 54.0, edit.page == k as u8, mid, |b| label(b, f, name, 17.0, if edit.page == k as u8 { GOLD } else { Color::WHITE }));
+                    for (k, name) in ["Voitures", "Couleurs", "Chapeaux", "Jantes", "Emotes"].iter().enumerate() {
+                        button(r, GarageAction::Page(k as u8), 84.8, 54.0, edit.page == k as u8, mid, |b| label(b, f, name, 14.0, if edit.page == k as u8 { GOLD } else { Color::WHITE }));
                     }
                 });
                 row(c, |r| {
@@ -727,13 +870,78 @@ fn tall_garage(commands: &mut Commands, f: &HudFonts, garage: &Garage, edit: &Ga
         });
 }
 
-/// Une jante à choisir : son image, puis son nom
-fn rim_card(p: &mut ChildBuilder, f: &HudFonts, pics: &PaintImages, n: u8, chosen: bool, (width, height): (f32, f32)) {
-    button(p, GarageAction::Rim(n), width, height, chosen, JustifyContent::Center, |b| {
-        b.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(4.0), ..default() }).with_children(|c| {
-            c.spawn((ImageNode::new(pics.rims[n as usize].clone()), Node { width: Val::Px(height - 32.0), height: Val::Px(height - 32.0), ..default() }));
-            label(c, f, RIMS[n as usize].name, 11.0, if chosen { GOLD } else { Color::WHITE });
+/// « Scie » n'est pas encore à nous
+fn to_win(name: &str, level: Option<u32>) -> String {
+    format!("« {name} » se gagne au niveau {}", level.unwrap_or(0))
+}
+
+/// Une jante ou un chapeau à choisir : son image, puis son nom ; pas encore
+/// gagné : pâle, avec le niveau qui le donne
+fn card(p: &mut ChildBuilder, f: &HudFonts, image: Option<&Handle<Image>>, (name, locked): (&str, Option<u32>), action: GarageAction, chosen: bool, (width, height): (f32, f32)) {
+    button(p, action, width, height, chosen, JustifyContent::Center, |b| {
+        b.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(3.0), ..default() }).with_children(|c| {
+            if let Some(image) = image {
+                let tone = if locked.is_some() { Color::srgba(0.45, 0.5, 0.6, 0.55) } else { Color::WHITE };
+                c.spawn((ImageNode::new(image.clone()).with_color(tone), Node { width: Val::Px(height - 40.0), height: Val::Px(height - 40.0), ..default() }));
+            }
+            let (text, color) = match locked {
+                Some(level) => (format!("Niveau {level}"), Color::srgba(1.0, 1.0, 1.0, 0.65)),
+                None => (name.to_string(), if chosen { GOLD } else { Color::WHITE }),
+            };
+            c.spawn((
+                Text::new(text),
+                TextFont { font: f.bold.clone(), font_size: 11.0, ..default() },
+                TextColor(color),
+                TextLayout::new_with_justify(JustifyText::Center),
+                Node { max_width: Val::Px(width - 8.0), ..default() },
+            ));
         });
+    });
+}
+
+fn rim_cards(p: &mut ChildBuilder, f: &HudFonts, pics: &PaintImages, garage: &Garage, edit: &GarageEdit, size: (f32, f32)) {
+    let (owned, on) = (garage.owned_rims(), rim_of(edit.model, Some(&edit.look)));
+    for (n, rim) in RIMS.iter().enumerate() {
+        let locked = gift_level(Gift::Rim(rim.id)).filter(|_| !owned.contains(&(n as u8)));
+        card(p, f, Some(&pics.rims[n]), (rim.name, locked), GarageAction::Rim(n as u8), on as usize == n, size);
+    }
+}
+
+fn hat_cards(p: &mut ChildBuilder, f: &HudFonts, pics: &PaintImages, garage: &Garage, look: &CarLook, size: (f32, f32)) {
+    card(p, f, None, ("Sans chapeau", None), GarageAction::Hat(0), look.hat == 0, size);
+    // (la couronne : seulement pendant la fête de la victoire)
+    for (n, name) in HATS.iter().enumerate().filter(|h| h.0 as u8 + 1 != CROWN) {
+        let hat = n as u8 + 1;
+        let locked = gift_level(Gift::Hat(name)).filter(|_| !garage.has_hat(hat));
+        card(p, f, Some(&pics.hats[n]), (name, locked), GarageAction::Hat(hat), look.hat == hat, size);
+    }
+}
+
+fn emote_cards(p: &mut ChildBuilder, f: &HudFonts, pics: &PaintImages, garage: &Garage, edit: &GarageEdit, size: (f32, f32)) {
+    for (n, e) in EMOTES.iter().enumerate() {
+        let k = n as u8 + 1;
+        let locked = gift_level(Gift::Emote(e.id)).filter(|_| !garage.has_emote(k));
+        card(p, f, Some(&pics.emotes[n]), (e.name, locked), GarageAction::Emote(k), edit.emote == k, size);
+    }
+}
+
+/// Ce que fait l'emote regardée, et deux boutons : en course, à la victoire
+fn emote_choice(p: &mut ChildBuilder, f: &HudFonts, garage: &Garage, edit: &GarageEdit, key: Option<String>, (width, height): (f32, f32)) {
+    let k = edit.emote.clamp(1, EMOTES.len() as u8);
+    let e = &EMOTES[k as usize - 1];
+    p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(8.0), width: Val::Px(width), margin: UiRect::top(Val::Px(6.0)), ..default() }).with_children(|c| {
+        small(c, f, e.about, 14.0, width);
+        if let Some(level) = gift_level(Gift::Emote(e.id)).filter(|_| !garage.has_emote(k)) {
+            label(c, f, &format!("À gagner au niveau {level}"), 16.0, GOLD);
+            return;
+        }
+        let race = key.map_or("En course".to_string(), |key| format!("En course ({key})"));
+        for (action, name, on) in [(GarageAction::EmoteRace, race.as_str(), garage.race_emote() == k), (GarageAction::EmoteCheer, "Quand je gagne", garage.cheer() == k)] {
+            button(c, action, width, height, on, JustifyContent::SpaceBetween, |b| {
+                label(b, f, name, 16.0, if on { GOLD } else { Color::WHITE });
+                label(b, f, if on { "choisie" } else { "choisir" }, 14.0, if on { GOLD } else { Color::srgba(1.0, 1.0, 1.0, 0.65) });
+            });
+        }
     });
 }
 

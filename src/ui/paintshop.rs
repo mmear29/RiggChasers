@@ -450,8 +450,10 @@ pub(crate) struct PaintImages {
     pub(super) dropper: Handle<Image>,
     pub(super) undo: Handle<Image>,
     pub(super) redo: Handle<Image>,
-    /// Une image par jante
+    /// Une image par jante, une par chapeau
     pub(super) rims: Vec<Handle<Image>>,
+    pub(super) hats: Vec<Handle<Image>>,
+    pub(super) emotes: Vec<Handle<Image>>,
     /// Teinte pour laquelle le carré est dessiné
     drawn: f32,
 }
@@ -469,7 +471,9 @@ fn square_picture(hue: f32) -> Vec<u8> {
 
 impl PaintImages {
     pub(super) fn new(images: &mut Assets<Image>, assets: &AssetServer) -> Self {
-        let rims = rim_pictures(images);
+        let rims = (0..RIMS.len()).map(|n| rim_picture(images, n)).collect();
+        let hats = (0..HATS.len()).map(|n| hat_picture(images, n)).collect();
+        let emotes = (0..EMOTES.len()).map(|n| emote_picture(images, n)).collect();
         let mut add = |(w, h): (usize, usize), data: Vec<u8>| {
             let size = Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 };
             images.add(Image::new(size, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default()))
@@ -483,6 +487,8 @@ impl PaintImages {
             undo: icon("annuler"),
             redo: icon("retablir"),
             rims,
+            hats,
+            emotes,
             drawn: 0.0,
         }
     }

@@ -305,12 +305,13 @@ impl<'a> TouchHud<'a> {
                 Small::Wheels => self.state.held[3],
                 Small::View => self.state.held[4],
                 Small::Pause => self.state.held[5],
-                Small::Chat => false,
+                Small::Chat | Small::Emote => false,
             };
             let name = match what {
                 Small::Wheels => "ROUES",
                 Small::View => "VUE",
                 Small::Chat => "CHAT",
+                Small::Emote => "EMOTE",
                 Small::Pause => "",
             };
             if what == Small::Pause {

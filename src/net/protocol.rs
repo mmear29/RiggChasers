@@ -333,6 +333,11 @@ pub(crate) fn state_spinning(s: &CarState) -> bool {
     state_flag(s, STATE_SPIN_FLAG)
 }
 
+/// L'emote qu'elle joue (0 : aucune)
+pub(crate) fn state_emote(s: &CarState) -> u8 {
+    (s[8].max(0.0) as u32 / STATE_EMOTE_STEP as u32 & 7) as u8
+}
+
 /// Ses phares sont-ils allumés ?
 pub(crate) fn state_lights(s: &CarState) -> bool {
     state_flag(s, STATE_LIGHTS_FLAG)

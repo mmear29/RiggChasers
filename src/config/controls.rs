@@ -48,9 +48,11 @@ pub(crate) enum Action {
     Lights,
     /// Lâcher la boule du fléau
     Detach,
+    /// Jouer son emote (vehicle/emotes.rs) ; à la manette, un appui long
+    Emote,
 }
 
-pub(crate) const ACTIONS: [Action; 13] = [
+pub(crate) const ACTIONS: [Action; 14] = [
     Action::Accelerate,
     Action::Brake,
     Action::SteerLeft,
@@ -64,6 +66,7 @@ pub(crate) const ACTIONS: [Action; 13] = [
     Action::Scores,
     Action::Lights,
     Action::Detach,
+    Action::Emote,
 ];
 
 impl Action {
@@ -86,6 +89,7 @@ impl Action {
             Action::Scores => "Scores (maintenir)",
             Action::Lights => "Phares",
             Action::Detach => "Lâcher le fléau",
+            Action::Emote => "Emote (manette : long)",
         }
     }
 }
@@ -319,6 +323,7 @@ pub(crate) fn default_keyboard() -> Slots<KbInput> {
     set(Action::Scores, Some(Key(K::Tab)), None);
     set(Action::Lights, Some(Key(K::KeyL)), None);
     set(Action::Detach, Some(Mouse(MouseButton::Right)), None);
+    set(Action::Emote, Some(Key(K::KeyE)), None);
     s
 }
 
@@ -339,6 +344,7 @@ pub(crate) fn default_pad() -> Slots<GamepadButton> {
     set(Action::Scores, Some(B::Select), None);
     set(Action::Lights, Some(B::DPadUp), None);
     set(Action::Detach, Some(B::LeftThumb), None);
+    set(Action::Emote, Some(B::DPadLeft), None);
     s
 }
 
@@ -395,6 +401,7 @@ impl Controls {
                 c.pad[i] = [pad_load(&pair[0]), pad_load(&pair[1])];
             }
         }
+        c.free_new_actions(f.clavier.len(), f.manette.len());
         let d = Controls::default();
         c.deadzone = f.zone_morte.unwrap_or(d.deadzone).clamp(0.0, 0.5);
         c.steer_curve = f.courbe_direction.unwrap_or(d.steer_curve).clamp(1.0, 3.0);
@@ -404,6 +411,34 @@ impl Controls {
         c.camera_speed = f.vitesse_camera.unwrap_or(d.camera_speed).clamp(0.2, 3.0);
         c.invert_camera_y = f.inverser_camera.unwrap_or(d.invert_camera_y);
         c
+    }
+
+    /// Fichier d'avant une nouvelle action (il n'en connaît que `keys` au
+    /// clavier et `pads` à la manette) : sa touche d'office ne vole pas celle
+    /// que le joueur a déjà donnée à une autre
+    fn free_new_actions(&mut self, keys: usize, pads: usize) {
+        for new in keys.max(1)..ACTIONS.len() {
+            for slot in 0..2 {
+                let taken = |x: &Option<KbInput>| x.is_some() && *x == self.keyboard[new][slot];
+                if (0..keys).any(|old| self.keyboard[old].iter().any(taken) && !shared_ok(ACTIONS[old], ACTIONS[new])) {
+                    self.keyboard[new][slot] = None;
+                }
+            }
+        }
+        for new in pads.max(1)..ACTIONS.len() {
+            for slot in 0..2 {
+                let taken = |x: &Option<GamepadButton>| x.is_some() && *x == self.pad[new][slot];
+                if (0..pads).any(|old| self.pad[old].iter().any(taken) && !shared_on_pad(ACTIONS[old], ACTIONS[new])) {
+                    self.pad[new][slot] = None;
+                }
+            }
+        }
+    }
+
+    /// À la manette, l'emote est-elle sur un bouton qui sert aussi à tourner ?
+    fn emote_shared(&self) -> bool {
+        let steer = [Action::SteerLeft, Action::SteerRight].map(|a| self.pad[a.index()]).concat();
+        self.pad[Action::Emote.index()].iter().flatten().any(|b| steer.contains(&Some(*b)))
     }
 
     pub(crate) fn save(&self) {
@@ -446,7 +481,7 @@ impl Controls {
     pub(crate) fn bind_pad(&mut self, action: Action, slot: usize, input: Option<GamepadButton>) {
         if let Some(x) = input {
             for (i, a) in ACTIONS.iter().enumerate() {
-                if *a != action && !shared_ok(*a, action) {
+                if *a != action && !shared_on_pad(*a, action) {
                     for s in self.pad[i].iter_mut() {
                         if *s == Some(x) {
                             *s = None;
@@ -463,6 +498,13 @@ impl Controls {
 /// à main se tient, la remise sur roues ne sert que voiture retournée
 fn shared_ok(a: Action, b: Action) -> bool {
     matches!((a, b), (Action::Handbrake, Action::Flip) | (Action::Flip, Action::Handbrake))
+}
+
+/// À la manette, l'emote (appui long) peut aussi partager la croix avec la
+/// direction : elle ne part alors que voiture presque arrêtée
+fn shared_on_pad(a: Action, b: Action) -> bool {
+    let steers = |a: Action| matches!(a, Action::SteerLeft | Action::SteerRight);
+    shared_ok(a, b) || a == Action::Emote && steers(b) || b == Action::Emote && steers(a)
 }
 
 // ───────────── Manette branchée ─────────────
@@ -555,7 +597,14 @@ pub(crate) struct Actions {
     pub(crate) pad_nav: IVec2,
     /// Répétition de cette direction : laquelle, et prochaine fois (s)
     repeat: (IVec2, f32),
+    /// Bouton d'emote d'une manette : tenu depuis cet instant (s ; infini : déjà
+    /// compté), et partagé avec la direction
+    long_press: Option<f32>,
+    pub(crate) emote_shared: bool,
 }
+
+/// Appui long de la manette (s)
+const LONG_PRESS: f32 = 0.5;
 
 impl Actions {
     pub(crate) fn held(&self, a: Action) -> bool {
@@ -577,7 +626,7 @@ fn shape(v: f32, dead: f32, curve: f32) -> f32 {
 
 impl Actions {
     fn clear(&mut self) {
-        *self = Actions { held: self.held, repeat: self.repeat, ..default() };
+        *self = Actions { held: self.held, repeat: self.repeat, long_press: self.long_press, ..default() };
     }
 
     /// Clavier et souris (`scroll` : molette de cette image)
@@ -600,10 +649,21 @@ impl Actions {
     }
 
     /// Une manette (absente : tout est relâché)
+    /// L'emote à la manette : un appui long, qui ne compte qu'une fois
+    fn hold_emote(&mut self, now: f32) {
+        let e = Action::Emote.index();
+        let since = self.held[e].then(|| self.long_press.unwrap_or(now));
+        self.just[e] = since.is_some_and(|s| now - s >= LONG_PRESS);
+        self.long_press = if self.just[e] { Some(f32::INFINITY) } else { since };
+    }
+
     pub(crate) fn read_pad(&mut self, pad: Option<&Gamepad>, controls: &Controls, now: f32) {
         self.clear();
         let prev = std::mem::replace(&mut self.held, [false; ACTIONS.len()]);
-        let Some(pad) = pad else { return };
+        let Some(pad) = pad else {
+            self.long_press = None;
+            return;
+        };
         let thr = controls.trigger_threshold;
         let down = |b: GamepadButton| pad.pressed(b) || pad.get(b).unwrap_or(0.0) >= thr;
         for (i, slots) in controls.pad.iter().enumerate() {
@@ -615,6 +675,8 @@ impl Actions {
             }
             self.just[i] = (self.held[i] && !prev[i]) || tapped;
         }
+        self.hold_emote(now);
+        self.emote_shared = controls.emote_shared();
         let stick = shape(pad.get(GamepadAxis::LeftStickX).unwrap_or(0.0), controls.deadzone, controls.steer_curve);
         let digital = self.held(Action::SteerLeft) as i32 as f32 - self.held(Action::SteerRight) as i32 as f32;
         // (stick vers la droite = x positif = direction négative)
@@ -859,5 +921,46 @@ impl Plugin for ControlsPlugin {
                     .after(crate::ui::debug_menu::debug_menu_input_guard),
             )
             .add_systems(Update, rumble_on_damage);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// À la manette, l'emote part une seule fois, au bout d'une demi-seconde
+    #[test]
+    fn the_emote_wants_a_long_press() {
+        let (mut a, e) = (Actions::default(), Action::Emote.index());
+        let mut fired = Vec::new();
+        for k in 0..200 {
+            // (tenu 0,3 s, lâché, puis tenu 1,5 s)
+            a.held[e] = (10..28).contains(&k) || (60..150).contains(&k);
+            a.hold_emote(k as f32 / 60.0);
+            if a.just[e] {
+                fired.push(k);
+            }
+            a.clear();
+        }
+        assert_eq!(fired, [90]);
+    }
+
+    /// La croix gauche garde la direction ; ailleurs, une touche n'a qu'un rôle
+    #[test]
+    fn the_emote_shares_only_the_steering_cross() {
+        let mut c = Controls::default();
+        assert!(c.emote_shared());
+        assert!(c.pad[Action::SteerLeft.index()].contains(&Some(GamepadButton::DPadLeft)));
+        // (un ancien fichier où E et la croix gauche servent déjà à autre chose)
+        let (old, e) = (ACTIONS.len() - 1, Action::Emote.index());
+        c.keyboard[Action::Handbrake.index()][1] = Some(KbInput::Key(KeyCode::KeyE));
+        c.pad[Action::Handbrake.index()][1] = Some(GamepadButton::DPadLeft);
+        c.free_new_actions(old, old);
+        assert_eq!((c.keyboard[e][0], c.pad[e][0]), (None, None));
+        assert_eq!(c.keyboard[Action::Handbrake.index()][1], Some(KbInput::Key(KeyCode::KeyE)));
+        // (un fichier d'avant, sans rien de spécial : E sert à l'emote)
+        let mut d = Controls::default();
+        d.free_new_actions(old, old);
+        assert!(d.keyboard[e][0].is_some() && d.pad[e][0].is_some());
     }
 }

@@ -3,6 +3,7 @@
 pub(crate) mod visuals;
 pub(crate) mod controls;
 pub(crate) mod damage;
+pub(crate) mod emotes;
 pub(crate) mod exhaust;
 pub(crate) mod hats;
 pub(crate) mod ladder;
@@ -26,6 +27,7 @@ impl Plugin for VehiclePlugin {
         app.init_resource::<CarChoice>()
             .init_resource::<look::PaintedMeshes>()
             .init_resource::<tyres::TyreMeshes>()
+            .add_plugins(emotes::EmotePlugin)
             .add_plugins(MaterialPlugin::<tyres::TyreMaterial> { prepass_enabled: false, ..default() })
             .init_resource::<VoxelChipMaterials>().add_systems(
             Update,

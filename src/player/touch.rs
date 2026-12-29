@@ -88,6 +88,7 @@ pub(crate) enum Small {
     /// Remettre la caméra derrière la voiture
     View,
     Chat,
+    Emote,
 }
 
 /// Le croissant DÉRAPE, autour du compteur : rayon (milieu), épaisseur, angles
@@ -118,7 +119,7 @@ pub(crate) struct TouchLayout {
     pub(crate) brake: (Vec2, f32),
     pub(crate) wheel: Rect,
     /// Petits boutons : milieu, taille
-    pub(crate) small: [(Small, Vec2, Vec2); 4],
+    pub(crate) small: [(Small, Vec2, Vec2); 5],
 }
 
 /// Écran debout : l'image du jeu dans la console (maquette)
@@ -148,6 +149,8 @@ impl TouchLayout {
                     (Small::View, v(38.0, 846.0), v(40.0, 15.0)),
                     (Small::Wheels, v(93.0, 846.0), v(40.0, 15.0)),
                     (Small::Chat, v(148.0, 846.0), v(40.0, 15.0)),
+                    // (de l'autre côté de la bande de la coque, où son nom se lit)
+                    (Small::Emote, v(264.0, 848.0), v(40.0, 15.0)),
                 ],
             };
         }
@@ -173,6 +176,7 @@ impl TouchLayout {
                 (Small::Wheels, left(92.0, 326.0), v(118.0, 42.0)),
                 (Small::View, left(222.0, 326.0), v(104.0, 42.0)),
                 (Small::Chat, v(66.0, 306.0), v(92.0, 42.0)),
+                (Small::Emote, left(350.0, 326.0), v(116.0, 42.0)),
             ],
         }
     }
@@ -240,6 +244,8 @@ pub(crate) struct TouchState {
     pub(crate) orbit: Vec2,
     /// Le bouton du chat vient d'être touché
     pub(crate) chat: bool,
+    /// Celui de l'emote aussi
+    pub(crate) emote: bool,
 }
 
 pub(crate) struct TouchPlugin;
@@ -310,6 +316,7 @@ fn read_fingers(
             let small = lay.small.iter().filter(|(_, c, size)| near(*c, *size, if lay.portrait { 18.0 } else { 8.0 })).min_by(|a, b| a.1.distance(*p).total_cmp(&b.1.distance(*p)));
             if let Some((what, ..)) = small {
                 state.chat |= *what == Small::Chat;
+                state.emote |= *what == Small::Emote;
                 Grip::Small(*what)
             } else if near(lay.wheel.center(), lay.wheel.size(), 6.0) {
                 Grip::Wheel(state.wheel + (p.y - lay.wheel.center().y) / row, false)
@@ -344,7 +351,7 @@ fn read_fingers(
                 Small::Wheels => held[3] = true,
                 Small::View => held[4] = true,
                 Small::Pause => held[5] = true,
-                Small::Chat => {}
+                Small::Chat | Small::Emote => {}
             },
             Grip::View(from) => {
                 // (écran debout : seulement sur l'image)

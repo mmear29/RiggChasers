@@ -11,6 +11,8 @@ pub(crate) struct UiSounds {
     pub(crate) toggle: Handle<AudioSource>,
     pub(crate) spray: Handle<AudioSource>,
     pub(crate) dropper: Handle<AudioSource>,
+    /// Un niveau de plus (écran de fin)
+    pub(crate) level: Handle<AudioSource>,
 }
 
 #[derive(Component)]
@@ -51,6 +53,7 @@ pub(crate) fn setup_ambience_sounds(commands: &mut Commands, asset_server: &Asse
         toggle: asset_server.load("sounds/ui_case.ogg"),
         spray: asset_server.load("sounds/pistolet.ogg"),
         dropper: asset_server.load("sounds/pipette.ogg"),
+        level: asset_server.load("sounds/niveau.ogg"),
     });
 }
 

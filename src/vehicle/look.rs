@@ -112,7 +112,8 @@ impl CarLook {
         self.parts = self.parts.map(known);
         self.tyre = known(self.tyre);
         self.trunk = known(self.trunk);
-        self.hat = if self.hat as usize <= HATS.len() { self.hat } else { 0 };
+        // (la couronne ne se choisit plus)
+        self.hat = if self.hat as usize <= HATS.len() && self.hat != CROWN { self.hat } else { 0 };
         self.rim = if self.rim as usize <= RIMS.len() { self.rim } else { 0 };
         self
     }

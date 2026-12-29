@@ -4,11 +4,10 @@
 //! Seulement pour l'œil : la jante tient dans la largeur de la roue d'origine
 //! (12 mm de plus au plus), la conduite et les collisions n'en savent rien.
 //! Nouvelle jante : une ligne à la FIN de `RIMS` (les voitures enregistrées
-//! gardent son numéro) et sa fonction de dessin.
+//! gardent son numéro) et sa fonction de dessin. Celles qui ne sont d'aucune
+//! voiture se gagnent (`GIFTS`, content/levels.rs).
 
 use crate::*;
-use bevy::render::mesh::VertexAttributeValues;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 pub(crate) struct Rim {
     /// Nom dans les fichiers (voitures, jantes gagnées)
@@ -23,7 +22,7 @@ const fn rim(id: &'static str, name: &'static str, size: f32, draw: fn(&mut Sket
     Rim { id, name, size, draw }
 }
 
-pub(crate) const RIMS: [Rim; 10] = [
+pub(crate) const RIMS: [Rim; 14] = [
     rim("cinq_branches", "Cinq branches", 0.70, five_spokes),
     rim("turbine", "Turbine", 0.78, turbine),
     rim("tout_terrain", "Tout-terrain", 0.62, off_road),
@@ -34,6 +33,10 @@ pub(crate) const RIMS: [Rim; 10] = [
     rim("fourches", "Fourches", 0.84, forks),
     rim("tole_noire", "Tôle noire", 0.68, black_steel),
     rim("poids_lourd", "Poids lourd", 0.72, lorry),
+    rim("marguerite", "Marguerite", 0.76, daisy),
+    rim("scie", "Scie", 0.80, saw),
+    rim("flocon", "Flocon", 0.80, snowflake),
+    rim("beignet", "Beignet", 0.78, doughnut),
 ];
 
 /// Place dans `RIMS` d'un nom de fichier
@@ -190,7 +193,7 @@ impl Sketch {
     }
 }
 
-// ───────────────────────── Les dix jantes ─────────────────────────
+// ───────────────────────── Les jantes ─────────────────────────
 
 /// Origine : l'alliage le plus classique, cinq grosses branches en étoile
 fn five_spokes(s: &mut Sketch) {
@@ -359,6 +362,103 @@ fn lorry(s: &mut Sketch) {
     s.plug((0.0, 0.0), 0.17, (0.012, 0.0), 8, [0.72, 0.06, 0.05]);
 }
 
+/// À gagner : dix pétales blancs et un cœur jaune, sur fond d'herbe
+fn daisy(s: &mut Sketch) {
+    let (white, green, yellow) = ([0.93, 0.93, 0.90], [0.10, 0.38, 0.13], [0.98, 0.76, 0.08]);
+    s.base(0.07, 0.030, green, dim(green, 0.55));
+    for k in 0..10 {
+        let a = k as f32 / 10.0;
+        // (un pétale : deux morceaux, et son bout rond)
+        s.bar((a, 0.20), (a, 0.70), (0.09, 0.27), (-0.002, -0.004), -0.026, 0.0, white);
+        s.plug((a, 0.74), 0.135, (-0.004, -0.026), 14, white);
+        s.bar((a, 0.32), (a, 0.70), (0.012, 0.03), (0.0, -0.002), -0.004, 0.0, dim(white, 0.72));
+    }
+    s.ring((0.31, -0.003), (0.22, 0.007), yellow);
+    s.ring((0.22, 0.007), (0.0, 0.010), yellow);
+    s.nuts(8, 0.20, 0.022, (0.011, 0.004), [0.80, 0.46, 0.04]);
+}
+
+/// À gagner : lame de scie circulaire, dents tout autour
+fn saw(s: &mut Sketch) {
+    const TEETH: usize = 20;
+    s.base(0.05, 0.045, DARK, BLACK);
+    s.ring((0.76, -0.010), (0.40, -0.010), SILVER);
+    for k in 0..TEETH {
+        let a = |t: f32| (k as f32 + t) / TEETH as f32;
+        // (dos en pente, puis à pic)
+        let q = [s.at(a(0.0), 0.75, -0.010), s.at(a(0.62), 0.92, -0.010), s.at(a(0.86), 0.93, -0.010), s.at(a(1.0), 0.75, -0.010)];
+        s.quad(q, Vec3::X, SILVER);
+        let tip = [s.at(a(0.56), 0.90, -0.006), s.at(a(0.62), 0.93, -0.006), s.at(a(0.86), 0.94, -0.006), s.at(a(0.90), 0.88, -0.006)];
+        s.quad(tip, Vec3::X, [0.95, 0.62, 0.14]);
+        let deep = |p: Vec3| Vec3::new(-0.03, p.y, p.z);
+        for (u, v, turn) in [(q[0], q[1], -0.2), (q[2], q[3], 0.25)] {
+            let out = s.at(a(0.5) + turn, 1.0, 0.0);
+            s.quad([u, v, deep(v), deep(u)], out, dim(SILVER, 0.45));
+        }
+    }
+    // (traces de meulage, et quatre fentes)
+    s.ring((0.70, -0.009), (0.66, -0.009), STEEL);
+    s.ring((0.58, -0.009), (0.55, -0.009), STEEL);
+    for k in 0..4 {
+        let a = k as f32 / 4.0 + 0.06;
+        s.bar((a, 0.48), (a + 0.05, 0.70), (0.028, 0.028), (-0.008, -0.008), -0.012, 0.0, BLACK);
+    }
+    s.plug((0.0, 0.0), 0.42, (-0.002, -0.012), 24, [0.74, 0.08, 0.06]);
+    s.nuts(3, 0.29, 0.045, (0.004, -0.002), CHROME);
+    s.plug((0.0, 0.0), 0.15, (0.010, -0.002), 6, CHROME);
+}
+
+/// À gagner : cristal de neige à six bras, bleu glacé
+fn snowflake(s: &mut Sketch) {
+    let (ice, deep) = ([0.72, 0.90, 1.0], [0.05, 0.16, 0.36]);
+    s.base(0.07, 0.05, ice, deep);
+    for k in 0..6 {
+        let a = k as f32 / 6.0;
+        s.bar((a, 0.10), (a, 0.94), (0.10, 0.075), (0.002, -0.006), -0.044, 0.0, ice);
+        for (d, reach) in [(0.38, 0.20), (0.62, 0.24)] {
+            for side in [-1.0, 1.0] {
+                // (un piquant, à 60 degrés du bras)
+                let tip = Vec2::from_angle(side * PI / 3.0) * reach + Vec2::new(d, 0.0);
+                s.bar((a, d), (a + tip.to_angle() / TAU, tip.length()), (0.07, 0.045), (-0.001, -0.005), -0.044, 0.0, ice);
+            }
+        }
+        s.plug((a, 0.90), 0.055, (-0.002, -0.044), 6, [0.93, 0.98, 1.0]);
+    }
+    s.plug((0.0, 0.0), 0.22, (0.005, -0.044), 6, ice);
+    s.plug((0.0, 0.0), 0.12, (0.011, 0.0), 6, [0.24, 0.55, 0.92]);
+}
+
+/// À gagner : beignet au glaçage rose, avec ses vermicelles
+fn doughnut(s: &mut Sketch) {
+    let (dough, icing) = ([0.84, 0.54, 0.25], [0.98, 0.38, 0.62]);
+    s.base(0.03, 0.040, dim(dough, 0.8), BLACK);
+    // la pâte, bombée
+    let bulge = [(0.95, -0.030), (0.92, -0.014), (0.84, -0.002), (0.60, 0.004), (0.40, -0.002), (0.32, -0.014), (0.29, -0.034)];
+    for w in bulge.windows(2) {
+        s.ring(w[0], w[1], dough);
+    }
+    // le glaçage, au bord qui coule
+    const N: usize = 72;
+    let drip = |a: f32| 0.045 * (a * TAU * 5.0).sin() + 0.028 * (a * TAU * 11.0 + 1.0).sin();
+    for k in 0..N {
+        let (a, b) = (k as f32 / N as f32, (k + 1) as f32 / N as f32);
+        let edge = |a: f32| [(0.41 - drip(a) * 0.5, 0.001), (0.46, 0.0055), (0.74, 0.0055), (0.83 + drip(a), 0.001)];
+        let (p, q) = (edge(a), edge(b));
+        for n in 0..3 {
+            let f = [s.at(a, p[n].0, p[n].1), s.at(a, p[n + 1].0, p[n + 1].1), s.at(b, q[n + 1].0, q[n + 1].1), s.at(b, q[n].0, q[n].1)];
+            s.quad(f, Vec3::X, icing);
+        }
+    }
+    let colors = [[1.0, 0.95, 0.85], [0.98, 0.80, 0.10], [0.20, 0.62, 0.95], [0.30, 0.78, 0.32], [0.62, 0.28, 0.86]];
+    for k in 0..30 {
+        // (semés en tournesol : jamais deux au même endroit)
+        let (a, d) = ((k as f32 * 0.381_966).fract(), 0.48 + 0.26 * ((k as f32 * 0.618).fract()));
+        let tilt = (k as f32 * 2.4).sin();
+        s.bar((a - 0.012 * tilt, d - 0.030 * (1.0 - tilt.abs())), (a + 0.012 * tilt, d + 0.032 * (1.0 - tilt.abs()) + 0.004), (0.026, 0.026), (0.010, 0.010), 0.004, 0.0, colors[k % 5]);
+    }
+    s.plug((0.0, 0.0), 0.15, (-0.012, -0.04), 6, STEEL);
+}
+
 // ───────────────────────── Maillages et images ─────────────────────────
 
 fn sketch(n: u8, r: f32) -> Sketch {
@@ -412,82 +512,16 @@ pub(crate) fn rim_metal() -> StandardMaterial {
     StandardMaterial { base_color: Color::WHITE, metallic: 0.85, perceptual_roughness: 0.24, ..default() }
 }
 
-/// Côté des images de la fenêtre des jantes (pixels)
-const PICTURE: usize = 128;
-
-/// L'image d'une jante dans son pneu, vue de face : dessinée ici, sans la
-/// carte graphique, d'après les mêmes maillages qu'en jeu
-fn picture(n: u8) -> Vec<u8> {
-    const FINE: usize = 3;
-    let size = PICTURE * FINE;
+/// L'image d'une jante dans son pneu, vue de face, d'après les mêmes maillages
+/// qu'en jeu
+pub(crate) fn rim_photo(n: u8) -> Vec<u8> {
     let (r, half) = (0.45, 0.15);
-    let mut seen = vec![([0.0_f32; 4], f32::MIN); size * size];
     let light = Vec3::new(0.62, 0.62, -0.48).normalize();
     let tyre = super::tyres::tyre_around(super::tyres::TyreStyle::Route, r, half, r * RIMS[n as usize].size);
-    for (mesh, rubber) in [(tyre, true), (rim_mesh(n, r, half, false), false)] {
-        let (Some(VertexAttributeValues::Float32x3(pos)), Some(VertexAttributeValues::Float32x3(nrm)), Some(VertexAttributeValues::Float32x4(col)), Some(idx)) =
-            (mesh.attribute(Mesh::ATTRIBUTE_POSITION), mesh.attribute(Mesh::ATTRIBUTE_NORMAL), mesh.attribute(Mesh::ATTRIBUTE_COLOR), mesh.indices())
-        else {
-            continue;
-        };
-        let idx: Vec<usize> = idx.iter().collect();
-        for t in idx.chunks_exact(3) {
-            let normal = Vec3::from(nrm[t[0]]);
-            if normal.x < 0.05 {
-                continue;
-            }
-            // (à l'écran : l'avant de la roue, -z, à droite)
-            let scale = size as f32 * 0.49 / r;
-            let p = [0, 1, 2].map(|k| Vec2::new(-pos[t[k]][2], -pos[t[k]][1]) * scale + size as f32 * 0.5);
-            let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
-            if area.abs() < 1e-6 {
-                continue;
-            }
-            // reflet : la pente d'une face change beaucoup sa clarté, comme sur du métal poli
-            let shine = if rubber { 0.9 } else { 0.62 + 0.62 * normal.dot(light).max(0.0) };
-            let c = col[t[0]];
-            let c = if rubber { [0.028 * c[0], 0.029 * c[0], 0.033 * c[0]] } else { [c[0], c[1], c[2]] }.map(|v| v * shine);
-            let (lo, hi) = (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]));
-            for y in lo.y.max(0.0) as usize..=(hi.y.max(0.0) as usize).min(size - 1) {
-                for x in lo.x.max(0.0) as usize..=(hi.x.max(0.0) as usize).min(size - 1) {
-                    let at = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-                    let w = [(p[2] - p[1]).perp_dot(at - p[1]) / area, (p[0] - p[2]).perp_dot(at - p[2]) / area, (p[1] - p[0]).perp_dot(at - p[0]) / area];
-                    if w.iter().any(|v| *v < -1e-4) {
-                        continue;
-                    }
-                    let high = (0..3).map(|k| w[k] * pos[t[k]][0]).sum::<f32>();
-                    let cell = &mut seen[y * size + x];
-                    if high > cell.1 {
-                        *cell = ([c[0], c[1], c[2], 1.0], high);
-                    }
-                }
-            }
-        }
-    }
-    let mut out = Vec::with_capacity(PICTURE * PICTURE * 4);
-    for y in 0..PICTURE {
-        for x in 0..PICTURE {
-            let mut sum = [0.0; 4];
-            for k in 0..FINE * FINE {
-                let c = seen[(y * FINE + k / FINE) * size + x * FINE + k % FINE].0;
-                (0..4).for_each(|i| sum[i] += c[i]);
-            }
-            let a = sum[3].max(1e-6);
-            let c = Color::linear_rgb(sum[0] / a, sum[1] / a, sum[2] / a).to_srgba().to_u8_array_no_alpha();
-            out.extend([c[0], c[1], c[2], (sum[3] / (FINE * FINE) as f32 * 255.0) as u8]);
-        }
-    }
-    out
-}
-
-/// Les images de toutes les jantes (calculées une seule fois)
-pub(crate) fn rim_pictures(images: &mut Assets<Image>) -> Vec<Handle<Image>> {
-    static MADE: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
-    let made = MADE.get_or_init(|| (0..RIMS.len() as u8).map(picture).collect());
-    let size = Extent3d { width: PICTURE as u32, height: PICTURE as u32, depth_or_array_layers: 1 };
-    made.iter()
-        .map(|data| images.add(Image::new(size, TextureDimension::D2, data.clone(), TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD)))
-        .collect()
+    let rubber = |c: [f32; 4], _: Vec3| [0.028, 0.029, 0.033].map(|v| v * c[0] * 0.9);
+    // reflet : la pente d'une face change beaucoup sa clarté, comme sur du métal poli
+    let metal = |c: [f32; 4], n: Vec3| [c[0], c[1], c[2]].map(|v| v * (0.62 + 0.62 * n.dot(light).max(0.0)));
+    photo(&[(tyre, &rubber), (rim_mesh(n, r, half, false), &metal)], Quat::IDENTITY)
 }
 
 #[cfg(test)]

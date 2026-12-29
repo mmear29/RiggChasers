@@ -112,4 +112,5 @@ pub(crate) struct CarChoice(pub(crate) Option<u8>);
 
 /// Modèle affiché par une voiture (pour la changer si le joueur en choisit un autre)
 #[derive(Component)]
+#[require(EmoteFx)]
 pub(crate) struct CarModel(pub(crate) u8);

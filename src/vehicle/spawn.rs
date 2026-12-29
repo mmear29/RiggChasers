@@ -55,7 +55,7 @@ pub(crate) fn car_visuals(
         // la cabine est placée par rapport à elle.
         let body_y = CAR_CLEARANCE.get() + 0.3;
         // Carrosserie découpée en petits carreaux : elle peut se cabosser
-        let body_mesh = subdivided_box(PLAIN_BODY, 8);
+        let body_mesh = plain_body();
         let original = match body_mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
             Some(bevy::render::mesh::VertexAttributeValues::Float32x3(p)) => p.clone(),
             _ => Vec::new(),
@@ -145,6 +145,120 @@ pub(crate) fn spawn_car(
 
 /// Caisse de la voiture d'origine
 const PLAIN_BODY: Vec3 = Vec3::new(1.8, 0.6, 3.6);
+/// Son passage de roue : rayon et épaisseur de l'aile (m)
+const PLAIN_ARCH: f32 = WHEEL_RADIUS + 0.045;
+const PLAIN_LIP: f32 = 0.045;
+/// Demi-largeur de la caisse entre les roues : plus étroite devant, où elles braquent
+const PLAIN_NARROW: f32 = 0.52;
+const PLAIN_WIDE: f32 = 0.73;
+
+/// Caisse de la voiture d'origine : une boîte creusée autour des roues, avec
+/// une aile arrondie sur chacune. En petits carreaux, pour bien se cabosser.
+fn plain_body() -> Mesh {
+    const WHEEL_Z: f32 = 1.2;
+    /// Fond du passage de roue
+    const DARK: f32 = 0.05;
+    let (h, r) = (PLAIN_BODY / 2.0, PLAIN_ARCH);
+    // (hauteur de l'essieu, dans le repère de la caisse)
+    let axle = WHEEL_RADIUS - CAR_CLEARANCE.get() - h.y;
+    // chaque face : ses quatre coins dans l'ordre, sa normale, sa clarté
+    let mut quads: Vec<([Vec3; 4], Vec3, [f32; 4])> = Vec::new();
+    let mut face = |q: [Vec3; 4], n: Vec3, light: &dyn Fn(Vec3) -> f32| {
+        let cut = |a: Vec3, b: Vec3| (a.distance(b) / 0.16).ceil().max(1.0) as u32;
+        let (nu, nv) = (cut(q[0], q[1]).max(cut(q[3], q[2])), cut(q[1], q[2]).max(cut(q[0], q[3])));
+        let p = |i: u32, j: u32| {
+            let (u, v) = (i as f32 / nu as f32, j as f32 / nv as f32);
+            q[0].lerp(q[1], u).lerp(q[3].lerp(q[2], u), v)
+        };
+        for (i, j) in (0..nu).flat_map(|i| (0..nv).map(move |j| (i, j))) {
+            let c = [p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1)];
+            quads.push((c, n, c.map(light)));
+        }
+    };
+    let (paint, dark) = (|_: Vec3| 1.0, |_: Vec3| DARK);
+    // ── Le milieu, d'un bout à l'autre ──
+    for (end, w) in [(-1.0_f32, PLAIN_NARROW), (1.0, PLAIN_WIDE)] {
+        let z = end * h.z;
+        for s in [-1.0_f32, 1.0] {
+            // (sombre là où une roue passe devant)
+            let well = |p: Vec3| if Vec2::new(p.z.abs() - WHEEL_Z, p.y - axle).length() < r + 0.16 { DARK } else { 1.0 };
+            face([Vec3::new(s * w, -h.y, 0.0), Vec3::new(s * w, -h.y, z), Vec3::new(s * w, h.y, z), Vec3::new(s * w, h.y, 0.0)], Vec3::X * s, &well);
+            face([Vec3::new(-w, s * h.y, 0.0), Vec3::new(w, s * h.y, 0.0), Vec3::new(w, s * h.y, z), Vec3::new(-w, s * h.y, z)], Vec3::Y * s, &paint);
+        }
+        face([Vec3::new(-w, -h.y, z), Vec3::new(w, -h.y, z), Vec3::new(w, h.y, z), Vec3::new(-w, h.y, z)], Vec3::Z * end, &paint);
+    }
+    // ── Les flancs : au-dessus d'une roue, ils s'arrêtent à l'arrondi ──
+    let up = |a: f32| Vec2::new(a.cos(), a.sin()) * r;
+    // (angle où l'arrondi atteint le dessus de la caisse : plus rien au-dessus)
+    let top = ((h.y - axle) / r).clamp(-1.0, 1.0).asin();
+    for (s, end) in [(-1.0_f32, -1.0_f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let w = if end < 0.0 { PLAIN_NARROW } else { PLAIN_WIDE };
+        let at = |x: f32, y: f32, z: f32| Vec3::new(s * x, y, end * z);
+        // un morceau de flanc entre deux distances du milieu, avec ses deux hauteurs de départ
+        let mut slab = |(za, ya): (f32, f32), (zb, yb): (f32, f32), under: Option<Vec3>| {
+            face([at(h.x, ya, za), at(h.x, yb, zb), at(h.x, h.y, zb), at(h.x, h.y, za)], Vec3::X * s, &paint);
+            face([at(w, h.y, za), at(h.x, h.y, za), at(h.x, h.y, zb), at(w, h.y, zb)], Vec3::Y, &paint);
+            let q = [at(w, ya, za), at(h.x, ya, za), at(h.x, yb, zb), at(w, yb, zb)];
+            match under {
+                Some(n) => face(q, n, &dark),
+                None => face(q, Vec3::NEG_Y, &paint),
+            }
+        };
+        slab((0.0, -h.y), (WHEEL_Z - r, -h.y), None);
+        slab((WHEEL_Z + r, -h.y), (h.z, -h.y), None);
+        for k in 0..6 {
+            let (a, b) = (up(top * k as f32 / 6.0), up(top * (k + 1) as f32 / 6.0));
+            for side in [-1.0_f32, 1.0] {
+                let n = -Vec3::new(0.0, a.y + b.y, end * side * (a.x + b.x)).normalize();
+                slab((WHEEL_Z + side * a.x, axle + a.y), (WHEEL_Z + side * b.x, axle + b.y), Some(n));
+            }
+        }
+        for side in [-1.0_f32, 1.0] {
+            let z = WHEEL_Z + side * r;
+            face([at(w, -h.y, z), at(h.x, -h.y, z), at(h.x, axle, z), at(w, axle, z)], Vec3::Z * -side * end, &dark);
+        }
+        face([at(w, -h.y, h.z), at(h.x, -h.y, h.z), at(h.x, h.y, h.z), at(w, h.y, h.z)], Vec3::Z * end, &paint);
+        // ── L'aile, un arceau au-dessus de la roue ──
+        let (near, far) = (w, h.x + 0.02);
+        let (from, to, parts) = (25.0_f32.to_radians(), 155.0_f32.to_radians(), 14);
+        let on = |x: f32, a: f32, r: f32| at(x, axle + a.sin() * r, WHEEL_Z + a.cos() * r);
+        let out = r + PLAIN_LIP;
+        for k in 0..parts {
+            let (a, b) = (from + (to - from) * k as f32 / parts as f32, from + (to - from) * (k + 1) as f32 / parts as f32);
+            let m = (a + b) * 0.5;
+            let n = Vec3::new(0.0, m.sin(), end * m.cos());
+            face([on(near, a, out), on(far, a, out), on(far, b, out), on(near, b, out)], n, &paint);
+            face([on(near, a, r), on(far, a, r), on(far, b, r), on(near, b, r)], -n, &dark);
+            face([on(far, a, r), on(far, a, out), on(far, b, out), on(far, b, r)], Vec3::X * s, &paint);
+            // (côté capot : fermée de la caisse jusqu'à l'arceau)
+            let (pa, pb) = (on(near, a, out), on(near, b, out));
+            if pa.y.max(pb.y) > h.y {
+                face([pa.with_y(h.y), pb.with_y(h.y), pb.with_y(pb.y.max(h.y)), pa.with_y(pa.y.max(h.y))], Vec3::X * -s, &paint);
+            }
+        }
+        for (a, sign) in [(from, 1.0), (to, -1.0)] {
+            face([on(near, a, r), on(far, a, r), on(far, a, out), on(near, a, out)], Vec3::new(0.0, -a.cos() * sign, end * a.sin() * sign), &paint);
+        }
+    }
+    let (mut positions, mut normals, mut colors, mut indices) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (q, n, light) in quads {
+        let base = positions.len() as u32;
+        let front = (q[1] - q[0]).cross(q[2] - q[0]).dot(n) >= 0.0;
+        indices.extend(if front { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] }.map(|i| base + i));
+        for (p, l) in q.iter().zip(light) {
+            positions.push(p.to_array());
+            normals.push(n.to_array());
+            colors.push([l, l, l, 1.0]);
+        }
+    }
+    let uvs = vec![[0.0_f32, 0.0]; positions.len()];
+    Mesh::new(PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_indices(bevy::render::mesh::Indices::U32(indices))
+}
 
 /// Voiture d'origine : tracés des portes, du capot et du coffre, sur la caisse
 /// (repère de la carrosserie). Coupés en petits bouts : ils suivent ses bosses.
@@ -155,14 +269,14 @@ fn plain_lines() -> Mesh {
     let (x, y, z) = (PLAIN_BODY.x / 2.0 + 0.004, PLAIN_BODY.y / 2.0 + 0.004, PLAIN_BODY.z / 2.0);
     for s in [-1.0_f32, 1.0] {
         let p = |h: f32, l: f32| Vec3::new(s * x, h, l);
-        frame(p(-0.2, -0.55), p(0.27, -0.55), p(0.27, 0.65), p(-0.2, 0.65), Vec3::X * s);
+        frame(p(-0.2, -0.54), p(0.27, -0.54), p(0.27, 0.54), p(-0.2, 0.54), Vec3::X * s);
         // poignée
-        frame(p(0.17, 0.38), p(0.2, 0.38), p(0.2, 0.56), p(0.17, 0.56), Vec3::X * s);
+        frame(p(0.17, 0.27), p(0.2, 0.27), p(0.2, 0.44), p(0.17, 0.44), Vec3::X * s);
     }
-    // capot devant, coffre derrière
-    for (from, to) in [(-z + 0.06, -0.72), (1.12, z - 0.06)] {
+    // capot devant, coffre derrière : entre les passages de roue
+    for (from, to, w) in [(-z + 0.06, -0.72, PLAIN_NARROW - 0.05), (1.12, z - 0.06, PLAIN_WIDE - 0.05)] {
         let p = |a: f32, l: f32| Vec3::new(a, y, l);
-        frame(p(-0.72, from), p(0.72, from), p(0.72, to), p(-0.72, to), Vec3::Y);
+        frame(p(-w, from), p(w, from), p(w, to), p(-w, to), Vec3::Y);
     }
     let (mut positions, mut normals, mut indices) = (Vec::new(), Vec::new(), Vec::new());
     for (a, b, n) in lines {
@@ -282,4 +396,25 @@ pub(crate) fn part_center(model: u8, kind: PartKind) -> Vec3 {
         };
     }
     def.part(kind).0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::render::mesh::VertexAttributeValues;
+
+    /// Règle 4 : la caisse de la voiture d'origine laisse la place des roues
+    #[test]
+    fn plain_body_leaves_room_for_the_wheels() {
+        let mesh = plain_body();
+        let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
+        let axle = WHEEL_RADIUS - CAR_CLEARANCE.get() - PLAIN_BODY.y / 2.0;
+        for p in pos {
+            let [x, y, z] = p.map(f32::abs);
+            assert!(x <= 0.93 && z <= PLAIN_BODY.z / 2.0 + 1e-4, "{p:?}");
+            // (entre les roues, le milieu est à côté d'elles)
+            let away = Vec2::new(z - 1.2, p[1] - axle).length();
+            assert!(x <= PLAIN_WIDE + 1e-4 || away > WHEEL_RADIUS + 0.04, "{p:?} : à {away} m de l'essieu, hauteur {y}");
+        }
+    }
 }

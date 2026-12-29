@@ -1004,7 +1004,9 @@ mod tests {
     /// La croûte colle au bas de la caisse, sans en faire le tour jusqu'au toit
     #[test]
     fn crust_stays_low() {
-        let mesh = subdivided_box(Vec3::new(1.8, 1.8, 3.6), 12);
+        // (une caisse de 1,8 sur 1,8 sur 3,6 m, en voxels)
+        let cells = (0..12 * 12 * 24).map(|n| (IVec3::new(n % 12 - 6, n / 12 % 12 - 6, n / 144 - 12), [1.0; 3])).collect();
+        let mesh = crate::content::voxels::voxels_mesh(&cells, 0.15).translated_by(Vec3::splat(0.075));
         let at = Affine3A::from_translation(Vec3::Y * 1.2);
         let s = crust(OilKind::Tar, &mesh, None, at, 1, &|_| false);
         assert!(!s.idx.is_empty());

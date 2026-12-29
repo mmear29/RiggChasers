@@ -107,52 +107,6 @@ pub(crate) struct CarDamage {
 #[derive(Component)]
 pub(crate) struct DentOriginal(pub(crate) Vec<[f32; 3]>);
 
-/// Pavé découpé en petits carreaux (n × n par face) : il peut se cabosser
-/// joliment, contrairement à un pavé simple qui n'a que ses 8 coins
-pub(crate) fn subdivided_box(size: Vec3, n: u32) -> Mesh {
-    let h = size / 2.0;
-    let mut positions = Vec::new();
-    let mut normals = Vec::new();
-    let mut uvs = Vec::new();
-    let mut indices = Vec::new();
-    // (normale, axe u, axe v) de chaque face
-    let faces = [
-        (Vec3::X, Vec3::NEG_Z, Vec3::Y),
-        (Vec3::NEG_X, Vec3::Z, Vec3::Y),
-        (Vec3::Y, Vec3::X, Vec3::NEG_Z),
-        (Vec3::NEG_Y, Vec3::X, Vec3::Z),
-        (Vec3::Z, Vec3::X, Vec3::Y),
-        (Vec3::NEG_Z, Vec3::NEG_X, Vec3::Y),
-    ];
-    for (nrm, u, v) in faces {
-        let base = positions.len() as u32;
-        for j in 0..=n {
-            for i in 0..=n {
-                let fu = i as f32 / n as f32 * 2.0 - 1.0;
-                let fv = j as f32 / n as f32 * 2.0 - 1.0;
-                let p = nrm * h + u * h * fu + v * h * fv;
-                positions.push([p.x, p.y, p.z]);
-                normals.push([nrm.x, nrm.y, nrm.z]);
-                uvs.push([i as f32 / n as f32, j as f32 / n as f32]);
-            }
-        }
-        for j in 0..n {
-            for i in 0..n {
-                let a = base + j * (n + 1) + i;
-                let b = a + 1;
-                let c = a + n + 1;
-                let d = c + 1;
-                indices.extend_from_slice(&[a, b, d, a, d, c]);
-            }
-        }
-    }
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-        .with_inserted_indices(Indices::U32(indices))
-}
-
 /// Cabosse un maillage autour du point `p` (repère du maillage), en poussant
 /// les sommets proches dans la direction `dir`, et noircit un peu la peinture
 /// autour (rayures)

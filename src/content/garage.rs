@@ -37,6 +37,13 @@ pub(crate) struct Garage {
     pub(crate) inks: [Tint; 4],
     /// Jantes gagnées, par leur nom dans `RIMS`, en plus de celles des voitures
     pub(crate) rims: Vec<String>,
+    /// Chapeaux gagnés, par leur nom dans `HATS`, en plus des libres
+    pub(crate) hats: Vec<String>,
+    /// Emotes gagnées, par leur nom dans `EMOTES`, en plus des libres
+    pub(crate) emotes: Vec<String>,
+    /// Emote de la touche « Emote », et celle jouée quand on gagne (vide : la danse)
+    pub(crate) emote: String,
+    pub(crate) cheer: String,
 }
 
 impl Garage {
@@ -72,6 +79,27 @@ impl Garage {
         (0..RIMS.len() as u8).filter(|n| cars.contains(n) || self.rims.iter().any(|id| rim_index(id) == Some(*n))).collect()
     }
 
+    /// A-t-on ce chapeau (0 : aucun, sinon sa place dans `HATS` + 1) ?
+    pub(crate) fn has_hat(&self, hat: u8) -> bool {
+        let Some(name) = (hat as usize).checked_sub(1).and_then(|h| HATS.get(h)) else { return hat == 0 };
+        hat != CROWN && (gift_level(Gift::Hat(name)).is_none() || self.hats.iter().any(|h| h == name))
+    }
+
+    /// A-t-on cette emote (sa place dans `EMOTES` + 1) ?
+    pub(crate) fn has_emote(&self, n: u8) -> bool {
+        let Some(e) = (n as usize).checked_sub(1).and_then(|n| EMOTES.get(n)) else { return false };
+        gift_level(Gift::Emote(e.id)).is_none() || self.emotes.iter().any(|id| id == e.id)
+    }
+
+    /// Celle qu'on joue en course, et celle de la victoire
+    pub(crate) fn race_emote(&self) -> u8 {
+        emote_index(&self.emote).filter(|n| self.has_emote(*n)).unwrap_or(DANCE)
+    }
+
+    pub(crate) fn cheer(&self) -> u8 {
+        emote_index(&self.cheer).filter(|n| self.has_emote(*n)).unwrap_or(DANCE)
+    }
+
     /// Toutes les voitures qu'on peut choisir : celles du jeu, puis celles du
     /// garage (dont le modèle existe)
     pub(crate) fn choices(&self) -> Vec<(u8, CarLook)> {
@@ -103,6 +131,12 @@ mod tests {
         assert_eq!(g.inks, [0; 4]);
         // (une jante gagnée qui n'existe plus est ignorée)
         assert_eq!(Garage { rims: vec!["disparue".into()], ..default() }.owned_rims(), g.owned_rims());
+        // (sans choix, ou une emote inconnue ou pas gagnée : la danse)
+        assert_eq!((g.race_emote(), g.cheer()), (DANCE, DANCE));
+        let e = Garage { emote: "dodo".into(), cheer: "donut".into(), emotes: vec!["donut".into()], ..default() };
+        assert_eq!((e.race_emote(), e.cheer()), (DANCE, DONUT));
+        // (la couronne d'une ancienne voiture : sans chapeau)
+        assert_eq!(CarLook { hat: CROWN, ..default() }.sanitized().hat, 0);
         assert_eq!(g.choices().len(), car_count() as usize + 1);
         let taxi = car_index("taxi").unwrap();
         assert_eq!(look_name(taxi, &CarLook { body: 1, hat: 2, ..default() }), "Taxi · rouge · cowboy");

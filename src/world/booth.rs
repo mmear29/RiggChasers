@@ -21,6 +21,10 @@ pub(crate) struct PlayerView(pub(crate) u8);
 fn booth_at(n: usize) -> Vec3 {
     Vec3::new(n as f32 * 80.0, 400.0, 0.0)
 }
+/// Place d'une voiture sur le plateau du Garage (sans sa rotation)
+pub(crate) fn turntable_top() -> Transform {
+    Transform::from_translation(booth_at(0) + Vec3::Y * 0.12)
+}
 /// Là où l'on prend les vignettes
 const THUMB_AT: Vec3 = Vec3::new(0.0, 400.0, 600.0);
 

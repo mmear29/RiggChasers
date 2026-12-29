@@ -175,6 +175,21 @@ fn windowed() {
     if std::env::var("BANC_MINE").is_ok() || std::env::var("BANC_HUILE").is_ok() {
         app.add_systems(Update, lay_mine);
     }
+    // BANC_NIVEAU="niveau,points[,gain]"
+    if std::env::var("BANC_NIVEAU").is_ok() {
+        app.add_systems(PostStartup, force_level);
+    }
+    // BANC_EMOTE="course,victoire" : nos emotes, gagnées (place dans EMOTES + 1)
+    if std::env::var("BANC_EMOTE").is_ok() {
+        app.add_systems(Update, |mut garage: ResMut<Garage>| {
+            let wanted: Vec<usize> = env_or("BANC_EMOTE", String::new()).split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            let id = |k: usize| wanted.get(k).or(wanted.first()).and_then(|n| EMOTES.get(n.max(&1) - 1)).map_or("", |e| e.id);
+            if garage.emote != id(0) || garage.cheer != id(1) {
+                garage.emotes = EMOTES.iter().map(|e| e.id.to_string()).collect();
+                (garage.emote, garage.cheer) = (id(0).into(), id(1).into());
+            }
+        });
+    }
     // BANC_VICTOIRE="place,s" : cette voiture gagne, s secondes après le départ
     if std::env::var("BANC_VICTOIRE").is_ok() {
         app.add_systems(Update, force_winner);
@@ -363,13 +378,13 @@ fn garage_screen(
     (mut keys, mut typed): (ResMut<ButtonInput<KeyCode>>, EventWriter<bevy::input::keyboard::KeyboardInput>),
 ) {
     *frame += 1;
-    // BANC_GARAGE_CLIC=1 : peint en turquoise, met la couronne, enregistre, puis relit le fichier
+    // BANC_GARAGE_CLIC=1 : peint en turquoise, met un chapeau, enregistre, puis relit le fichier
     if env_or("BANC_GARAGE_CLIC", 0u8) == 1 {
         use crate::ui::garage::GarageAction as A;
         let wanted = match *frame {
             200 => Some(A::Color(5)),
             210 => Some(A::Target(0)),
-            220 => Some(A::Hat(6)),
+            220 => Some(A::Hat(2)),
             240 => Some(A::Save),
             _ => None,
         };
@@ -418,6 +433,8 @@ fn garage_screen(
         return;
     }
     *garage = Garage::load();
+    // (cadeaux de BANC_NIVEAU)
+    give_gifts(env_or("BANC_NIVEAU", String::new()).split(',').next().and_then(|l| l.parse().ok()).unwrap_or(0), &mut garage);
     for (slot, text) in env_or("BANC_GARAGE", String::new()).split(';').enumerate().take(GARAGE_SLOTS) {
         let Some((model, look)) = text.split_once(',').and_then(|(m, rest)| Some((m.trim().parse().ok()?, look_from(rest)?))) else { continue };
         garage.cars[slot] = Some(SavedCar::new(model, look));
@@ -765,6 +782,7 @@ fn keys(
     mut event: ResMut<TruckEvent>,
     mut rockets: Local<f32>,
     mut game: ResMut<TeamGame>,
+    mut touch: ResMut<TouchState>,
 ) {
     if *state.get() != AppState::Playing {
         return;
@@ -832,6 +850,8 @@ fn keys(
                         c.use_item = true;
                     }
                     "lache" => c.detach = true,
+                    // (le bouton du téléphone : une fois au début du créneau)
+                    "emote" if before < a => touch.emote = true,
                     "choisirballe" => c.select = Some(ItemKind::Ball),
                     "tirballe" => c.use_item = true,
                     "boost" if fx.boost.is_none() => {
@@ -977,6 +997,19 @@ fn force_tier(inv: &mut Inventory) {
     }
 }
 
+/// BANC_NIVEAU="niveau,points[,gain]" : niveau solo du joueur pour cet essai (avec
+/// ses cadeaux) ; avec un gain, l'écran de fin (BANC_ECRAN=fin) montre la barre
+fn force_level(mut levels: ResMut<Levels>, mut garage: ResMut<Garage>, mut points: ResMut<MatchPoints>) {
+    let v: Vec<u32> = env_or("BANC_NIVEAU", String::new()).split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    let [level, now, ..] = v[..] else { return };
+    levels.solo = Track { level, points: now, ..default() };
+    (garage.rims.clear(), garage.hats.clear());
+    give_gifts(level, &mut garage);
+    if let Some(gain) = v.get(2) {
+        points.show(levels.solo, *gain, "Victoire contre 3 PNJ".into());
+    }
+}
+
 /// BANC_VICTOIRE="place,s" : fin de partie, cette voiture (ou équipe) a gagné (en
 /// réseau : chez l'hôte seulement, les autres l'apprennent de lui)
 fn force_winner(mut playing: Local<f32>, time: Res<Time<Real>>, state: Res<State<AppState>>, mut next: ResMut<NextState<AppState>>, setup: Res<MatchSetup>, (board, mut game): (Res<Scoreboard>, ResMut<TeamGame>), mut victory: ResMut<Victory>, mut was: Local<bool>, mut outcome: ResMut<crate::game::MatchOutcome>) {
@@ -1008,6 +1041,7 @@ fn force_winner(mut playing: Local<f32>, time: Res<Time<Real>>, state: Res<State
             } else {
                 victory.celebrate(setup.epoch, slot as u8, board.name(slot as u8));
             }
+            outcome.won = slot as u8 == 0;
             outcome.text = Some(format!("{} a gagné !", board.name(slot as u8)));
             next.set(AppState::GameOver);
         }

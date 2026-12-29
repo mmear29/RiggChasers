@@ -36,10 +36,11 @@ pub(super) fn run() {
         .add_systems(Update, smoke_script.after(GameSet::NetReceive).before(GameSet::Items))
         .add_systems(Update, sim_reset.after(GameSet::Hud))
         .add_systems(Startup, sim_circuit)
-        .add_systems(Update, sim_watch_end)
+        .add_systems(Update, sim_watch_end.after(crate::content::levels::count_points))
         .add_systems(Update, sim_player.in_set(GameSet::Input).after(keyboard_controls))
         .add_systems(Update, super::conduite::sim_conduite.in_set(GameSet::Input).after(sim_player))
         .add_systems(Update, sim_climb.in_set(GameSet::Input).after(sim_player))
+        .add_systems(Update, sim_emotes.in_set(GameSet::Input).after(sim_player))
         .add_systems(Update, sim_god)
         .add_systems(Update, sim_killbot.after(GameSet::Physics))
         .add_systems(Update, sim_bot_idle.after(crate::ai::bot_think).before(GameSet::Physics))
@@ -859,6 +860,39 @@ fn sim_truck_specials(
     }
 }
 
+/// Emotes en course (`SIM_SCENARIO=emotes`, `SIM_PMODEL`) : notre voiture roule,
+/// puis joue les quatre à la suite, une toutes les 8 s. Écrit combien elle s'est
+/// déplacée depuis qu'elle est arrêtée, combien elle a tourné et ses PV perdus.
+fn sim_emotes(
+    (mut f, time): (Local<u32>, Res<Time>),
+    (mut garage, mut touch): (ResMut<Garage>, ResMut<TouchState>),
+    mut me: Query<(&mut VehicleControls, &VehicleBody, &CarModel, &Health, &EmoteFx, Option<&Emoting>), With<LocalCar>>,
+    mut seen: Local<(Vec2, f32, f32, i32, u32)>,
+) {
+    if env_or("SIM_SCENARIO", "race".to_string()) != "emotes" { return; }
+    let Ok((mut c, body, model, health, fx, playing)) = me.get_single_mut() else { return };
+    *f += 1;
+    let (turn, at) = (*f / 480, *f % 480);
+    if turn == 0 { return; }
+    let kind = (turn - 1) % EMOTES.len() as u32;
+    *c = VehicleControls { throttle: at < 90, ..default() };
+    if at == 100 {
+        garage.emotes = EMOTES.iter().map(|e| e.id.to_string()).collect();
+        garage.emote = EMOTES[kind as usize].id.into();
+        touch.emote = true;
+        *seen = (Vec2::ZERO, 0.0, 0.0, health.hp, 0);
+    }
+    if playing.is_some_and(|p| p.set) {
+        seen.0 += body.vel.xz() * time.delta_secs();
+        seen.1 = seen.1.max(seen.0.length());
+        seen.2 += body.ang_vel.y * time.delta_secs();
+        seen.4 += (fx.wire() > 0) as u32;
+    }
+    if at == 479 {
+        println!("EMOTES {} {} : au plus {:.2} m, tour {:.0} degrés, {} PV perdus, vue des autres {} images, encore en cours {}", car_def(model.0).id, EMOTES[kind as usize].id, seen.1, seen.2.to_degrees(), seen.3 - health.hp, seen.4, playing.is_some());
+    }
+}
+
 /// Montée sur le camion en marche (`SIM_SCENARIO=montee`, `SIM_PMODEL`) : la
 /// voiture arrive derrière lui, plus ou moins bien alignée sur les planches et
 /// plus ou moins vite, et garde sa ligne. Une ligne par vitesse, puis le total.
@@ -1186,7 +1220,7 @@ pub(super) fn sim_circuit(mut active: ResMut<ActiveCircuit>, mut mode: ResMut<Ac
 
 fn sim_watch_end(
     state: Res<State<AppState>>,
-    outcome: Res<crate::game::MatchOutcome>,
+    (outcome, points): (Res<crate::game::MatchOutcome>, Res<MatchPoints>),
     me: Query<(&Lives, &RaceProgress), With<LocalCar>>,
     bots: Query<(&Lives, &RaceProgress), With<crate::ai::Bot>>,
     mut f: Local<u32>,
@@ -1200,7 +1234,7 @@ fn sim_watch_end(
     }
     if *state.get() == AppState::GameOver && !*done {
         *done = true;
-        println!("f{} FIN {} {:?}", *f, if outcome.won { "gagné" } else { "perdu" }, outcome.text);
+        println!("f{} FIN {} {:?} points={:?}", *f, if outcome.won { "gagné" } else { "perdu" }, outcome.text, points.gain.as_ref().map(|g| (g.points, g.why.clone())));
     }
 }
 

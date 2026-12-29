@@ -27,7 +27,7 @@ use std::sync::Arc;
 pub(crate) const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// À augmenter à chaque changement des messages réseau ou des règles de jeu
 /// partagées : deux versions différentes ne jouent pas ensemble.
-pub(crate) const NET_PROTOCOL: u32 = 30;
+pub(crate) const NET_PROTOCOL: u32 = 31;
 /// Joueurs au plus dans une partie (hôte compris)
 pub(crate) const MAX_PLAYERS: usize = 8;
 /// PNJ au plus dans une partie en réseau (pour l'instant)
@@ -62,6 +62,9 @@ pub(crate) struct LobbyPlayer {
     /// Son allure (Garage), serrée : voir `CarLook::pack`
     #[serde(default)]
     pub(crate) look: PackedLook,
+    /// Son emote de victoire (sa place dans `EMOTES` + 1)
+    #[serde(default)]
+    pub(crate) cheer: u8,
     /// Équipe voulue (0 : au choix du jeu, 1 : bleue, 2 : rouge)
     #[serde(default)]
     pub(crate) team: u8,
@@ -114,6 +117,8 @@ struct MeUpdate {
     car: String,
     #[serde(default)]
     look: PackedLook,
+    #[serde(default)]
+    cheer: u8,
     #[serde(default)]
     team: u8,
     ready: bool,
@@ -175,6 +180,7 @@ struct ClientInfo {
     pseudo: String,
     car: String,
     look: PackedLook,
+    cheer: u8,
     team: u8,
     ready: bool,
     content: bool,
@@ -200,6 +206,7 @@ pub(crate) struct Lobby {
     /// Notre voiture (identifiant) et si l'on est prêt
     pub(crate) my_car: String,
     pub(crate) my_look: CarLook,
+    pub(crate) my_cheer: u8,
     pub(crate) my_team: u8,
     pub(crate) my_ready: bool,
     /// Dernier problème à afficher (refus, hôte parti...)
@@ -501,7 +508,7 @@ pub(crate) fn handle_lobby_packet(net: &mut Net, lobby: &mut Lobby, (chat, board
             lobby.notice(&pseudo, true);
             lobby.clients.insert(
                 from,
-                ClientInfo { index, pseudo, car: String::new(), look: default(), team: 0, ready: false, content: false, epoch: None, loaded: None, racing: false, lives: 0, hp: 0, laps: 0, last_death: 0, new_deaths: Vec::new(), last_say: 0 },
+                ClientInfo { index, pseudo, car: String::new(), look: default(), cheer: 0, team: 0, ready: false, content: false, epoch: None, loaded: None, racing: false, lives: 0, hp: 0, laps: 0, last_death: 0, new_deaths: Vec::new(), last_say: 0 },
             );
             net.peers.insert(from, Peer { index, last_seen: Instant::now() });
             net.send(&[TAG_JOIN_OK, index], from);
@@ -513,6 +520,7 @@ pub(crate) fn handle_lobby_packet(net: &mut Net, lobby: &mut Lobby, (chat, board
                 c.pseudo = clean_pseudo(&me.pseudo);
                 c.car = me.car.chars().take(40).collect();
                 c.look = CarLook::unpack(me.look).pack();
+                c.cheer = me.cheer.min(EMOTES.len() as u8);
                 c.team = me.team.min(2);
                 c.content = me.content;
                 c.ready = me.ready && me.content;
@@ -681,11 +689,11 @@ pub(crate) fn lobby_tick(
                     lobby.notice(&c.pseudo, false);
                 }
             }
-            let mut players = vec![LobbyPlayer { index: 0, pseudo: identity.pseudo.clone(), car: lobby.my_car.clone(), look: lobby.my_look.pack(), team: lobby.my_team, ready: true, content: true, loading: lobby.info.playing && lobby.loaded != Some(lobby.info.epoch) }];
+            let mut players = vec![LobbyPlayer { index: 0, pseudo: identity.pseudo.clone(), car: lobby.my_car.clone(), look: lobby.my_look.pack(), cheer: lobby.my_cheer, team: lobby.my_team, ready: true, content: true, loading: lobby.info.playing && lobby.loaded != Some(lobby.info.epoch) }];
             let mut others: Vec<LobbyPlayer> = lobby
                 .clients
                 .values()
-                .map(|c| LobbyPlayer { index: c.index, pseudo: c.pseudo.clone(), car: c.car.clone(), look: c.look, team: c.team, ready: c.ready, content: c.content, loading: lobby.waits_for(c) })
+                .map(|c| LobbyPlayer { index: c.index, pseudo: c.pseudo.clone(), car: c.car.clone(), look: c.look, cheer: c.cheer, team: c.team, ready: c.ready, content: c.content, loading: lobby.waits_for(c) })
                 .collect();
             others.sort_by_key(|p| p.index);
             players.extend(others);
@@ -734,6 +742,7 @@ pub(crate) fn lobby_tick(
                 pseudo: identity.pseudo.clone(),
                 car: lobby.my_car.clone(),
                 look: lobby.my_look.pack(),
+                cheer: lobby.my_cheer,
                 team: lobby.my_team,
                 ready: lobby.my_ready,
                 content,

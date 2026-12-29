@@ -1,4 +1,4 @@
-//! Les chapeaux du Garage : dix modèles en voxels fabriqués par le code,
+//! Les chapeaux du Garage : des modèles en voxels fabriqués par le code,
 //! posés sur le toit. Ils ne comptent pas dans les collisions (choix de
 //! l'auteur) : un chapeau peut donc traverser un mur ou le camion. Il
 //! ballotte un peu avec les accélérations.
@@ -7,9 +7,12 @@ use crate::content::voxels::{voxels_mesh, VoxelShape};
 use crate::*;
 
 /// Noms des chapeaux, numérotés à partir de 1 (0 : aucun). Tout nouveau
-/// chapeau s'ajoute à la fin.
-pub(crate) const HATS: [&str; 10] = ["Sorcière", "Cowboy", "Noël", "Haut-de-forme", "Chapeau de paille", "Couronne", "Viking", "Casquette à hélice", "Policier", "Pompier"];
+/// chapeau s'ajoute à la fin. Certains se gagnent (`GIFTS`, content/levels.rs)
+pub(crate) const HATS: [&str; 14] = ["Sorcière", "Cowboy", "Noël", "Haut-de-forme", "Chapeau de paille", "Couronne", "Viking", "Casquette à hélice", "Policier", "Pompier", "Cône de chantier", "Toque de chef", "Sombrero", "Canard de bain"];
 const PROPELLER_HAT: u8 = 8;
+/// La couronne : seulement pour les gagnants, pendant la fête (victory.rs). Elle
+/// garde sa place dans la liste, sinon les chapeaux enregistrés se décaleraient
+pub(crate) const CROWN: u8 = 6;
 
 /// Un chapeau sur sa voiture, et son balancement
 #[derive(Component, Default)]
@@ -61,6 +64,17 @@ pub(crate) fn spin_propellers(time: Res<Time>, cars: Query<&SpinSpeed>, hats: Qu
         let speed = hats.get(parent.get()).ok().and_then(|car| cars.get(car.get()).ok()).map_or(0.0, |s| s.0);
         tf.rotate_local_y((1.5 + speed * HAT_PROPELLER_SPIN.get()) * time.delta_secs());
     }
+}
+
+/// Image d'un chapeau pour le Garage : de trois quarts, un peu d'en haut
+pub(crate) fn hat_photo(hat: u8) -> Vec<u8> {
+    let light = Vec3::new(0.55, 0.75, -0.36).normalize();
+    let paint = |c: [f32; 4], n: Vec3| [c[0], c[1], c[2]].map(|v| v * (0.45 + 0.75 * n.dot(light).max(0.0)));
+    let mut subjects: Vec<crate::content::pictures::Subject> = vec![(voxels_mesh(&hat_cells(hat), 1.0), &paint)];
+    if hat == PROPELLER_HAT {
+        subjects.push((voxels_mesh(&propeller_cells(), 1.0).translated_by(Vec3::Y * 9.0), &paint));
+    }
+    photo(&subjects, Quat::from_rotation_z(-0.42) * Quat::from_rotation_y(-1.0))
 }
 
 /// Les cases d'un chapeau : son dessous est à y = 0, l'avant vers -z
@@ -351,6 +365,103 @@ fn hat_cells(hat: u8) -> VoxelShape {
                         cells.insert(IVec3::new(x, y, z), if edge { gold } else if flame { if y <= 4 && x == 0 { gold } else { red } } else { white });
                     }
                 }
+            }
+        }
+        11 => {
+            // cône de chantier : socle carré, deux bandes blanches qui brillent
+            let (orange, dark, white) = (c(244, 92, 16), c(206, 66, 8), c(244, 244, 240));
+            for x in -9i32..=9 {
+                for z in -9i32..=9 {
+                    if x.abs() + z.abs() <= 16 {
+                        cells.insert(IVec3::new(x, 0, z), dark);
+                        cells.insert(IVec3::new(x, 1, z), if x.abs().max(z.abs()) == 9 { dark } else { orange });
+                    }
+                }
+            }
+            for y in 2..=21 {
+                let r = 6.6 - (y - 2) as f32 * 0.285;
+                layer(&mut cells, y, (0.0, 0.0), (r, r), &|_, _| Some(if matches!(y, 6..=9 | 13..=15) { white } else { orange }));
+            }
+        }
+        12 => {
+            // toque de chef : bandeau droit, grosse bouffette plissée
+            let (white, fold, band) = (c(246, 246, 244), c(206, 210, 220), c(232, 234, 238));
+            for y in 0..=6 {
+                layer(&mut cells, y, (0.0, 0.0), (6.8, 6.8), &|_, _| Some(if y == 0 || y == 6 { fold } else { band }));
+            }
+            for y in 7..=16 {
+                let t = (y as f32 - 11.0) / 6.0;
+                let r = 7.2 + 3.2 * (1.0 - t * t).max(0.0).sqrt();
+                layer(&mut cells, y, (0.0, 0.0), (r, r), &|dx, dz| {
+                    // neuf plis, creusés sur le tour
+                    let (d, a) = (Vec2::new(dx, dz).length(), (dz.atan2(dx) / TAU * 9.0).rem_euclid(1.0));
+                    let groove = (a - 0.5).abs() < 0.13;
+                    if groove && d > r - 1.2 {
+                        return None;
+                    }
+                    Some(if groove && d > r - 2.6 { fold } else { white })
+                });
+            }
+        }
+        13 => {
+            // sombrero : bord immense qui remonte, frises de couleur
+            let (straw, edge) = (c(226, 178, 84), c(170, 34, 40));
+            let (red, green, gold) = (c(204, 34, 40), c(28, 134, 72), c(250, 206, 70));
+            for x in -15i32..=15 {
+                for z in -15i32..=15 {
+                    let r = Vec2::new(x as f32, z as f32).length();
+                    if r <= 15.0 {
+                        let y = 1 + ((r - 9.0).max(0.0) * 0.62) as i32;
+                        let a = ((z as f32).atan2(x as f32) / TAU * 20.0).rem_euclid(1.0);
+                        let col = if r > 13.8 { edge } else if (10.4..12.2).contains(&r) { if a < 0.5 { green } else { red } } else { straw };
+                        cells.insert(IVec3::new(x, y, z), col);
+                        cells.insert(IVec3::new(x, y - 1, z), if r > 13.8 { edge } else { straw });
+                    }
+                }
+            }
+            for y in 2..=15 {
+                let r = 6.4 - 3.6 * ((y as f32 - 2.0) / 13.0).powf(1.5);
+                layer(&mut cells, y, (0.0, 0.0), (r, r), &|dx, dz| {
+                    let a = (dz.atan2(dx) / TAU * 10.0).rem_euclid(1.0);
+                    let zig = ((a - 0.5).abs() * 5.0) as i32;
+                    Some(match y {
+                        2 | 7 => red,
+                        3..=6 => if y - 3 <= zig { green } else { gold },
+                        _ => straw,
+                    })
+                });
+            }
+        }
+        14 => {
+            // canard de bain : corps, queue relevée, tête ronde et bec orange
+            let (yellow, wing, beak, black, white) = (c(252, 208, 20), c(240, 180, 10), c(244, 108, 14), c(18, 18, 22), c(250, 250, 250));
+            for y in 0..=10 {
+                let k = (1.0 - ((y as f32 - 4.0) / 6.6).powi(2)).max(0.0).sqrt();
+                layer(&mut cells, y, (0.0, 2.0), (8.2 * k, 10.2 * k), &|dx, dz| {
+                    // (les ailes : une tache plus foncée sur les côtés)
+                    let side = dx.abs() > 5.4 && ((dz - 1.0) / 5.0).powi(2) + ((y as f32 - 5.5) / 2.6).powi(2) < 1.0;
+                    Some(if side { wing } else { yellow })
+                });
+            }
+            for k in 0..=5 {
+                ball(&mut cells, Vec3::new(0.0, 7.0 + k as f32 * 0.9, 9.6 + k as f32 * 0.7), 3.0 - k as f32 * 0.4, yellow);
+            }
+            ball(&mut cells, Vec3::new(0.0, 14.0, -4.0), 5.9, yellow);
+            for x in -3i32..=3 {
+                for z in -13i32..=-8 {
+                    if (x as f32 / 3.6).powi(2) + ((z as f32 + 8.0) / 5.4).powi(2) <= 1.0 {
+                        cells.insert(IVec3::new(x, 12, z), beak);
+                        cells.insert(IVec3::new(x, if z < -11 { 14 } else { 13 }, z), beak);
+                    }
+                }
+            }
+            for side in [-1i32, 1] {
+                for (y, z) in [(15, -9), (16, -9), (15, -8), (16, -8)] {
+                    for out in 3..=4 {
+                        cells.insert(IVec3::new(side * out, y, z), black);
+                    }
+                }
+                cells.insert(IVec3::new(side * 3, 16, -10), white);
             }
         }
         _ => {

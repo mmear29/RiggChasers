@@ -47,8 +47,10 @@ pub(super) struct Rank {
     pub(super) across: f32,
 }
 
-/// Range la file ; donne aussi sa longueur et la demi-largeur du tapis
-pub(super) fn line_up(cars: &[CarDef]) -> (Vec<Rank>, f32, f32) {
+/// Range la file ; donne aussi sa longueur et la demi-largeur du tapis.
+/// `round` : une voiture y fera un donut, il faut un tapis large (à deux
+/// colonnes, il l'est déjà, et elle remue seulement l'arrière)
+pub(super) fn line_up(cars: &[CarDef], round: bool) -> (Vec<Rank>, f32, f32) {
     let columns = if cars.len() > 4 { 2 } else { 1 };
     let mut ranks = Vec::new();
     let mut at = 0.0;
@@ -61,7 +63,7 @@ pub(super) fn line_up(cars: &[CarDef]) -> (Vec<Rank>, f32, f32) {
         }
         at += nose + tail + GAP;
     }
-    (ranks, (at - GAP).max(0.0), if columns == 1 { 1.5 } else { 2.75 })
+    (ranks, (at - GAP).max(0.0), if columns == 1 && !round { 1.5 } else { 2.75 })
 }
 
 /// Une voiture de la haie d'honneur : sa place, et où elle est le long du tapis
@@ -545,9 +547,9 @@ mod tests {
         for data in circuits {
             let lay = TrackLayout::build(&data);
             let bumps = |p: Vec2| if lay.open { 0.0 } else { let (u, r) = lay.uv(p); lay.base_height(u, r) };
-            for count in [1, 4, 10] {
+            for (count, round) in [(1, false), (4, false), (10, false), (1, true), (4, true), (10, true)] {
                 let file: Vec<CarDef> = (0..count).map(|k| cars[(k * 5 + 4) % cars.len()].clone()).collect();
-                let (ranks, long, half) = line_up(&file);
+                let (ranks, long, half) = line_up(&file, round);
                 let route = pick_route(&lay, &[], bumps, lay.point(1.0, lay.mid_r), (long, half));
                 let last = route.last();
                 for i in 0..=last {
@@ -571,6 +573,31 @@ mod tests {
                         for x in [-d.wheels.x, d.wheels.x] {
                             let p = g.at.transform_point(Vec3::new(x, 0.0, z));
                             assert!(p.y > bumps(p.xz()) - 0.05, "{} : roue de la haie sous terre", data.name);
+                        }
+                    }
+                }
+                // au bout du tapis, toutes les emotes ensemble : personne ne
+                // touche ni sa voisine ni la haie
+                if round {
+                    let parked: Vec<Transform> = file.iter().zip(&ranks).map(|(c, r)| route.car(c, *r, 1.0).0).collect();
+                    for t in 0..=80 {
+                        let at: Vec<Transform> = file.iter().zip(&parked).enumerate().map(|(k, (c, p))| {
+                            let kind = if t % 2 == 0 { DONUT } else { [DONUT, FIGHT][k % 2] };
+                            *p * place(c, &emote_pose(kind, t as f32 * 0.1, c, count > 4), 0.0).0
+                        }).collect();
+                        for (k, (c, tf)) in file.iter().zip(&at).enumerate() {
+                            let (w, a, b) = bounds(c);
+                            for i in 0..=8 {
+                                let (x, z) = (w * (i as f32 / 4.0 - 1.0), a + (b - a) * i as f32 / 8.0);
+                                for p in [(x, a), (x, b), (-w, z), (w, z)].map(|(x, z)| tf.transform_point(Vec3::new(x, 0.0, z))) {
+                                    assert!(file.iter().zip(&at).enumerate().all(|(j, (d, o))| j == k || {
+                                        let q = o.compute_affine().inverse().transform_point3(p);
+                                        let (w, a, b) = bounds(d);
+                                        q.x.abs() > w || q.z < a || q.z > b
+                                    }), "{} à {count} : emote de {k} touche une voisine à {t}", data.name);
+                                    assert!(guards.iter().flatten().zip(&losers).all(|(g, d)| !g.covers(d, p.xz())), "{} à {count} : emote de {k} touche la haie à {t}", data.name);
+                                }
+                            }
                         }
                     }
                 }

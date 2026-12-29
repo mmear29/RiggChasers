@@ -119,6 +119,8 @@ pub(crate) const STATE_SMOKE_FLAG: f32 = 128.0;
 pub(crate) const STATE_GAS_FLAG: f32 = 256.0;
 /// ... et quand ses roues arrière patinent (boue projetée)
 pub(crate) const STATE_SPIN_FLAG: f32 = 512.0;
+/// ... et l'emote qu'elle joue (0 à 7), au-dessus de tous les autres
+pub(crate) const STATE_EMOTE_STEP: f32 = 1024.0;
 
 // ───────────────────────── Réglages modifiables ─────────────────────────
 
@@ -1055,6 +1057,17 @@ crate::knobs! {
     START_SIZE: KF = KF::new(1.0), [0.3, 2.0], Live,
         "Taille du compte à rebours",
         "Taille des chiffres et de « GO !! ».";
+
+    [Gameplay, "Emotes"]
+    EMOTE_TIME: KF = KF::new(4.0), [1.0, 15.0], Live,
+        "Durée d'une emote (s)",
+        "Temps que dure une emote en course (la voiture freine d'abord). Le dodo, lui, dure tant qu'on ne touche à rien. Toucher une commande arrête toute emote.";
+    EMOTE_SMOKE: KF = KF::new(0.5), [0.0, 2.0], Live,
+        "Donut : fumée",
+        "Fumée des pneus pendant l'emote « Donut » (en plus de celle de la vraie conduite). 0 : aucune.";
+    EMOTE_CLODS: KF = KF::new(26.0), [0.0, 100.0], Live,
+        "Donut : mottes de boue",
+        "Petites mottes de boue lancées chaque seconde par l'emote « Donut ». 0 : aucune.";
 
     [Gameplay, "Danse du vainqueur"]
     VICTORY_TITLE: KF = KF::new(2.0), [0.0, 10.0], Live,
@@ -2700,6 +2713,12 @@ crate::knobs! {
     GARAGE_TURN: KF = KF::new(0.35), [-3.0, 3.0], Live,
         "Garage : vitesse du plateau",
         "Vitesse (rad/s) à laquelle la voiture tourne toute seule tant qu'on n'y touche pas.";
+    GARAGE_SPIN: KF = KF::new(2.0), [0.0, 6.0], Live,
+        "Garage : élan maximum",
+        "Lâcher la souris (ou le doigt) en plein mouvement lance la voiture sur son plateau : au plus tant de tours par seconde. 0 : pas d'élan.";
+    GARAGE_SPIN_TIME: KF = KF::new(1.4), [0.2, 6.0], Live,
+        "Garage : durée de l'élan",
+        "La voiture lancée ralentit petit à petit : elle perd les deux tiers de sa vitesse en tant de secondes.";
     SPRAY_TIME: KF = KF::new(1.1), [0.0, 4.0], Live,
         "Garage : durée de la fumée de peinture",
         "Temps (s) du nuage de couleur quand on peint une pièce ; la nouvelle couleur apparaît dedans. 0 : tout de suite, sans fumée.";
@@ -2753,6 +2772,35 @@ crate::knobs! {
     ROCKET_SMOKE_LIFE: KF = KF::new(0.9), [0.05, 10.0], Live,
         "Fumée du propulseur : durée",
         "Durée de vie (s) d'une bouffée.";
+
+    [Gameplay, "Niveaux du joueur (solo)"]
+    LEVEL_WIN: KF = KF::new(30.0), [0.0, 500.0], Live,
+        "Points d'une victoire",
+        "Contre trois PNJ ou plus. Contre deux : les trois quarts. Contre un seul : la moitié.";
+    LEVEL_LOSS: KF = KF::new(10.0), [0.0, 500.0], Live,
+        "Points d'une défaite",
+        "Pour avoir joué jusqu'à la fin. Une partie quittée avant ne rapporte rien.";
+    LEVEL_TEAM: KF = KF::new(0.5), [0.0, 2.0], Live,
+        "Part gagnée en équipe",
+        "Dans un mode en équipes, les points sont multipliés par ce nombre.";
+    LEVEL_ROUND: KF = KF::new(0.5), [0.0, 2.0], Live,
+        "Bonus par manche en plus",
+        "Une partie en plusieurs manches est plus longue : chaque manche jouée après la première ajoute cette part de points.";
+    LEVEL_MIN_TIME: KF = KF::new(45.0), [0.0, 600.0], Live,
+        "Durée minimum d'une partie",
+        "Une partie plus courte (s) ne donne pas de points.";
+    LEVEL_FIRST: KF = KF::new(100.0), [1.0, 2000.0], Live,
+        "Points du premier niveau",
+        "Points à gagner pour atteindre le niveau 1.";
+    LEVEL_STEP: KF = KF::new(20.0), [0.0, 1000.0], Live,
+        "Points en plus à chaque niveau",
+        "Chaque niveau demande tant de points de plus que celui d'avant.";
+    LEVEL_BAR_TIME: KF = KF::new(1.8), [0.1, 10.0], Live,
+        "Durée de la barre de points",
+        "Temps (s) que met la barre de l'écran de fin à se remplir.";
+    LEVEL_VOLUME: KF = KF::new(0.6), [0.0, 1.5], Live,
+        "Son d'un niveau gagné",
+        "Volume du petit air joué quand on passe un niveau. 0 : muet.";
 
     [Gameplay, "Sphère (ébauche)"]
     SPHERE_RADIUS: KF = KF::new(250.0), [100.0, 2000.0], Live,

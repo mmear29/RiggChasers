@@ -198,7 +198,13 @@ pub(crate) fn couch_lobby(
                 let now = Some(seat.look.body as usize).filter(|n| *n <= COLOR_COUNT).unwrap_or(0);
                 seat.look.paint_target(0, cycle(now, step, COLOR_COUNT + 1) as Tint);
             }
-            2 => seat.look.hat = cycle(seat.look.hat as usize, step, HATS.len() + 1) as u8,
+            // (les chapeaux pas encore gagnés sont sautés)
+            2 => loop {
+                seat.look.hat = cycle(seat.look.hat as usize, step, HATS.len() + 1) as u8;
+                if garage.has_hat(seat.look.hat) {
+                    break;
+                }
+            },
             // (chacun peut choisir ; sans effet dans un mode sans équipes)
             3 => seat.team = 3 - seat.team.clamp(1, 2),
             4 => {

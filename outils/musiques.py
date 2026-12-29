@@ -1420,7 +1420,20 @@ def pipette():
     save("pipette", fade(x / np.abs(x).max(), 0.01) * 0.6)
 
 
-ALL = {f.__name__: f for f in (nuit, volcan, lune, grenier, colisee, lagon, vagues, guerre, front, helico, canon, dca, foule_boucle, foule_ola, foule_clameur, foule_oh, cornu, fleau_choc, fleau_sol, fleau_roule, fleau_lache, plein, special, borne, pompe, huile_roule, huile_colle, patate_tic, patate_passe, manche, victoire, defile, pouet, pistolet, pipette)}
+def niveau():
+    """Un niveau de plus : quatre notes de carillon qui montent"""
+    x = np.zeros(int(1.5 * SR))
+    for at, n in ((0, "C6"), (0.09, "E6"), (0.18, "G6"), (0.27, "C7")):
+        t = tt(1.1)
+        f = hz(midi(n))
+        c = sum(g * np.sin(2 * np.pi * f * k * t) * np.exp(-t * w) for k, g, w in ((1, 1, 4.5), (2.76, 0.35, 9), (5.4, 0.12, 18)))
+        c *= np.minimum(1, t / 0.003)
+        i = int(at * SR)
+        x[i:i + len(c)] += c[: len(x) - i]
+    save("niveau", fade(x / np.abs(x).max(), 0.2) * 0.6)
+
+
+ALL = {f.__name__: f for f in (nuit, volcan, lune, grenier, colisee, lagon, vagues, guerre, front, helico, canon, dca, foule_boucle, foule_ola, foule_clameur, foule_oh, cornu, fleau_choc, fleau_sol, fleau_roule, fleau_lache, plein, special, borne, pompe, huile_roule, huile_colle, patate_tic, patate_passe, manche, victoire, defile, pouet, pistolet, pipette, niveau)}
 wanted = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else list(ALL)
 for name in wanted:
     ALL[name]()

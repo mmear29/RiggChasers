@@ -16,6 +16,8 @@ pub(crate) struct RemoteMotion {
     pub(crate) gas: bool,
     /// Ses roues arrière patinent (boue projetée)
     pub(crate) spinning: bool,
+    /// Emote en cours (0 : aucune)
+    pub(crate) emote: u8,
 }
 
 /// Reçoit tous les paquets arrivés (salle d'attente et partie). Tourne dès
@@ -175,6 +177,7 @@ pub(crate) fn sync_remote_cars(
                 motion.smoking = state_smoking(s);
                 motion.gas = state_gas(s);
                 motion.spinning = state_spinning(s);
+                motion.emote = state_emote(s);
                 lights.set_if_neq(CarLights { wanted: Some(state_lights(s)) });
                 if model != car.model {
                     commands.entity(entity).despawn_recursive();
@@ -231,6 +234,6 @@ pub(crate) fn sync_remote_cars(
             (look, index),
             transform,
         );
-        commands.entity(entity).insert((RemoteCar { index, model }, RemoteMotion { vel: Vec2::ZERO, boosting: false, shielded: false, smoking: false, gas: false, spinning: false }));
+        commands.entity(entity).insert((RemoteCar { index, model }, RemoteMotion { vel: Vec2::ZERO, boosting: false, shielded: false, smoking: false, gas: false, spinning: false, emote: 0 }));
     }
 }

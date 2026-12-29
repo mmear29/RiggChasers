@@ -2,7 +2,11 @@
 //! l'annonce « WINNER » et son pseudo, puis sa voiture danse sur un podium,
 //! sous les confettis ; ensuite seulement vient l'écran de fin. En équipes,
 //! toutes les voitures de l'équipe gagnante défilent entre deux rangs de
-//! perdants (victory/parade.rs).
+//! perdants (victory/parade.rs), puis jouent leur emote sur le tapis.
+//!
+//! Chaque gagnant porte la couronne, à la place de son chapeau. Un joueur
+//! danse, ou joue l'emote de victoire choisie au Garage (vehicle/emotes.rs) ;
+//! en réseau, elle vient du salon (`LobbyPlayer::cheer`).
 //!
 //! `game_flow` (game.rs) désigne le vainqueur ; en réseau, c'est l'hôte, et les
 //! autres l'apprennent par `TAG_NEWS`. Tout le reste est calculé chez chacun.
@@ -22,8 +26,6 @@ use parade::{line_up, march, pick_route, salute, Guard, Rank, Route, PARADE_BEAT
 const PODIUM: f32 = 3.15;
 /// Hauteur de son dessus au-dessus du point le plus haut du sol dessous
 const PODIUM_STEP: f32 = 0.3;
-/// La danse compte huit temps, comme sa musique (`victoire.ogg`, 4 s)
-const BEATS: f32 = 8.0;
 
 #[derive(Resource, Default)]
 pub(crate) struct Victory {
@@ -40,6 +42,9 @@ pub(crate) struct Victory {
     stage: Option<Stage>,
     /// Passée par le joueur, ou rien à montrer
     skipped: bool,
+    /// En équipes : temps ajouté après le défilé pour les emotes (s ; 0 : tous
+    /// les gagnants ont la danse, que le défilé remplace)
+    encore: f32,
 }
 
 /// Où l'on fête, d'où on le regarde, et les voitures montrées
@@ -50,7 +55,8 @@ struct Stage {
 
 /// Ce que fait une voiture montrée
 enum Part {
-    Winner(Rank),
+    /// Sa place dans la file, et son emote de victoire
+    Winner(Rank, u8),
     /// Dans la haie d'honneur
     Guard(Guard),
 }
@@ -64,7 +70,7 @@ enum Scene {
 impl Victory {
     /// L'annonce ou la danse est en cours : ni menu, ni HUD
     pub(crate) fn running(&self) -> bool {
-        self.winner.is_some() && !self.skipped && self.age < VICTORY_TITLE.get() + self.long()
+        self.winner.is_some() && !self.skipped && self.age < VICTORY_TITLE.get() + self.long() + self.encore
     }
 
     /// Durée de la danse, ou du défilé (s)
@@ -75,6 +81,11 @@ impl Victory {
     /// Part de la danse ou du défilé déjà passée (sous 0 : pendant l'annonce)
     fn share(&self) -> f32 {
         (self.age - VICTORY_TITLE.get()) / self.long().max(0.5)
+    }
+
+    /// En équipes : où en sont les emotes, après le défilé (temps, 0 à `BEATS`)
+    fn encore_beat(&self) -> f32 {
+        if self.encore > 0.0 { (self.age - VICTORY_TITLE.get() - self.long() - 0.3) / (self.encore - 0.3).max(0.5) * BEATS } else { 0.0 }
     }
 
     /// Le podium est en place (la danse finie, il reste derrière le menu)
@@ -131,6 +142,19 @@ pub(crate) fn celebrating(victory: Res<Victory>, setup: Res<MatchSetup>) -> bool
     victory.winner.is_some() && victory.epoch == Some(setup.epoch) && !(victory.skipped && victory.stage.is_none())
 }
 
+/// Emote de victoire de cette voiture. Un PNJ danse.
+fn cheer_of(slot: u8, here: bool, garage: &Garage, lobby: &Lobby) -> u8 {
+    #[cfg(feature = "banc")]
+    if let Some(n) = std::env::var("BANC_FETES").ok().and_then(|v| v.split(',').nth(slot as usize)?.trim().parse().ok()) {
+        return n;
+    }
+    if here {
+        return garage.cheer();
+    }
+    let known = lobby.active().then(|| lobby.info.players.iter().find(|p| p.index == slot)).flatten();
+    known.map_or(DANCE, |p| p.cheer.clamp(DANCE, EMOTES.len() as u8))
+}
+
 /// La caméra va et vient lentement autour du podium (rad)
 const SWING: f32 = 0.9;
 fn swing(age: f32) -> f32 {
@@ -185,7 +209,8 @@ pub(crate) fn run_victory(
     (keys, mouse, pads, touches): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>, Query<&Gamepad>, Res<Touches>),
     (ground, models): (Res<Ground>, Res<CarModels>),
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
-    cars: RealCar,
+    (cars, seats): (RealCar, Query<&Seat>),
+    (garage, lobby): (Res<Garage>, Res<Lobby>),
     cams: Query<(&PlayerView, &Transform), With<Camera3d>>,
     props: Query<Entity, With<VictoryProp>>,
     (sounds, settings, graphics): (Res<TruckSounds>, Res<Settings>, Res<Graphics>),
@@ -230,9 +255,14 @@ pub(crate) fn run_victory(
         let mut papers = kit.colors.clone();
         let mut confetti = Vec::new();
         let defs: Vec<CarDef> = winners.iter().map(|(_, c)| car_def(c.2 .0)).collect();
+        let cheers: Vec<u8> = winners.iter().map(|(slot, c)| cheer_of(*slot, seats.contains(c.0), &garage, &lobby)).collect();
+        let mut encore = 0.0;
         let mut shown: Vec<_> = Vec::new();
         let scene = if victory.crew.is_some() {
-            let (ranks, file, half) = line_up(&defs);
+            if cheers.iter().any(|c| *c != DANCE) {
+                encore = VICTORY_DANCE.get();
+            }
+            let (ranks, file, half) = line_up(&defs, encore > 0.0 && cheers.contains(&DONUT));
             let floor = |p: Vec2| ground.fixed_height(p.x, p.y);
             let route = pick_route(&layout(), &ground.obstacles, floor, around, (file, half));
             // les perdants, dans l'ordre de leurs numéros
@@ -241,7 +271,7 @@ pub(crate) fn run_victory(
             hidden.extend(losers.iter().map(|l| l.0));
             let theirs: Vec<CarDef> = losers.iter().map(|(_, c)| car_def(c.2 .0)).collect();
             let guards = route.guards(&layout(), &ground.obstacles, floor, &theirs);
-            shown.extend(winners.iter().zip(defs).zip(ranks).map(|((w, def), rank)| (*w, def, Part::Winner(rank))));
+            shown.extend(winners.iter().zip(defs).zip(ranks).zip(&cheers).map(|(((w, def), rank), cheer)| (*w, def, Part::Winner(rank, *cheer))));
             shown.extend(losers.into_iter().zip(theirs).zip(guards).filter_map(|((l, def), g)| Some((l, def, Part::Guard(g?)))));
             let color = team_color(victory.winner.as_ref().map_or(0, |w| w.0));
             for (at, mesh) in route.cloth(color) {
@@ -260,13 +290,15 @@ pub(crate) fn run_victory(
             let angle = pick_angle(&ground, top, &others, (from.x - top.x).atan2(from.z - top.z));
             commands.spawn((Mesh3d(kit.podium.clone()), MeshMaterial3d(kit.paint.clone()), Transform::from_translation(top - Vec3::Y * 3.0), Podium(top), VictoryProp));
             confetti.extend((0..count).map(|n| Confetto::new(n, count, top, angle)));
-            shown.extend(winners.iter().zip(defs).map(|(w, def)| (*w, def, Part::Winner(Rank::default()))));
+            shown.extend(winners.iter().zip(defs).zip(&cheers).map(|((w, def), cheer)| (*w, def, Part::Winner(Rank::default(), *cheer))));
             Scene::Podium { top, angle }
         };
         let mut dancers = Vec::new();
         for ((slot, c), def, part) in shown {
             let tf = Transform::from_translation(c.1.translation.with_y(-50.0));
-            let car = spawn_show_car(&mut commands, &mut meshes, &mut materials, &models, c.2 .0, *c.3, slot, tf);
+            // (la couronne remplace le chapeau des gagnants)
+            let hat = if matches!(part, Part::Winner(..)) { CROWN } else { c.3.hat };
+            let car = spawn_show_car(&mut commands, &mut meshes, &mut materials, &models, c.2 .0, CarLook { hat, ..*c.3 }, slot, tf);
             commands.entity(car).insert((Dancer, VictoryProp, LadderOut(0.0), CarStatus(STATUS_OK), CarLights { wanted: Some(true) }));
             dancers.push((car, def, part));
         }
@@ -282,6 +314,7 @@ pub(crate) fn run_victory(
         }
         play_at(&mut commands, &sounds.special, VICTORY_VOLUME.get() * settings.sfx_gain(), 1.0);
         victory.hidden = hidden;
+        victory.encore = encore;
         victory.stage = Some(Stage { scene, cars: dancers });
         return;
     }
@@ -293,11 +326,15 @@ pub(crate) fn run_victory(
         let (music, beats) = if victory.crew.is_some() { (&sounds.parade, 6.0) } else { (&sounds.victory, 4.0) };
         play_at(&mut commands, music, loud, beats / victory.long().max(0.5));
     }
+    let second = title + victory.long() + 0.3;
+    if victory.encore > 0.0 && victory.running() && before < second && victory.age >= second {
+        play_at(&mut commands, &sounds.victory, loud, 4.0 / (victory.encore - 0.3).max(0.5));
+    }
     // défilé : les voitures klaxonnent chacune leur tour, puis toutes ensemble
     if let (Some(_), Some(stage), true) = (&victory.crew, &victory.stage, victory.running()) {
         let beat = |share: f32| (share * PARADE_BEATS).floor() as i32;
-        let (now, count) = (beat(victory.share()), stage.cars.iter().filter(|c| matches!(c.2, Part::Winner(_))).count());
-        if now != beat(was) && now >= 0 {
+        let (now, count) = (beat(victory.share()), stage.cars.iter().filter(|c| matches!(c.2, Part::Winner(..))).count());
+        if now != beat(was) && now >= 0 && (now as f32) < PARADE_BEATS {
             for n in 0..count.min(5) {
                 if now as f32 >= PARADE_BEATS - 1.0 || now % 2 == 1 && (now / 2) as usize % count == n {
                     play_at(&mut commands, &sounds.beep, loud * 0.6 / if now as f32 >= PARADE_BEATS - 1.0 { count.min(5) as f32 } else { 1.0 }, [1.0, 1.26, 0.84, 1.5, 1.12][n]);
@@ -311,7 +348,7 @@ pub(crate) fn run_victory(
         || touches.any_just_pressed()
         || pads.iter().any(|p| p.any_just_pressed([GamepadButton::South, GamepadButton::East, GamepadButton::Start]));
     if press && victory.running() && victory.age > title.max(1.0) {
-        victory.age = victory.age.max(title + victory.long());
+        victory.age = victory.age.max(title + victory.long() + victory.encore);
     }
 }
 
@@ -418,127 +455,12 @@ pub(crate) fn still_world(
 
 // ───────────── La danse ─────────────
 
-/// Une position de la danse. Les roues restent posées dans le repère du
-/// véhicule (`turn`, `hop`, `rear`) ; la caisse, elle, bouge sur ses ressorts.
-#[derive(Clone, Copy, Default, Debug)]
-struct Pose {
-    /// Tour sur place (rad), et cabrage sur les roues arrière
-    turn: f32,
-    rear: f32,
-    /// Hauteur du saut (m), et vrille pendant le saut
-    hop: f32,
-    roll: f32,
-    /// Caisse sur ses ressorts : montée (m), roulis, tangage
-    lift: f32,
-    lean: f32,
-    dive: f32,
-    /// Braquage (rad), vitesse des roues arrière et avant (rad/s)
-    steer: f32,
-    spin: [f32; 2],
-    /// Échelle des pompiers
-    ladder: f32,
-}
-
-fn smooth(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-/// 0 hors de [a, b], 1 au milieu, fondu de `f` temps aux deux bouts
-fn window(t: f32, a: f32, b: f32, f: f32) -> f32 {
-    smooth((t - a) / f) * smooth((b - t) / f)
-}
-
-/// Où elle en est après `t` temps de musique (0 à `BEATS` ; ensuite, elle se
-/// balance doucement derrière le menu)
-fn dance(t: f32, ladder: bool) -> Pose {
-    let mut p = Pose::default();
-    // elle rebondit sur chaque temps
-    let bounce = (t * PI).sin().abs();
-    let still = window(t, -0.2, 7.8, 0.4);
-    p.lift = 0.05 * (bounce - 0.4) * still;
-    // temps 1 et 2 : elle se dandine, roues de gauche à droite
-    let wiggle = window(t, 0.0, 2.1, 0.25);
-    p.lean = 0.085 * (t * PI).sin() * wiggle;
-    p.steer = 0.5 * (t * PI).sin() * wiggle;
-    // temps 3 et 4 : un tour et demi sur place, roues arrière en feu
-    let round = window(t, 2.0, 4.2, 0.35);
-    p.turn = smooth((t - 2.0) / 2.1) * TAU * 1.5;
-    p.lean += 0.07 * round;
-    p.steer -= 0.55 * round;
-    p.spin = [34.0 * round, 0.0];
-    // temps 5 : elle s'accroupit, puis saute avec un tonneau ; échelle
-    // sortie, une toupie à la place : elle toucherait le podium
-    p.lift -= 0.09 * window(t, 4.05, 4.65, 0.22);
-    let air = ((t - 4.6) / 1.25).clamp(0.0, 1.0);
-    p.hop = VICTORY_JUMP.get() * 4.0 * air * (1.0 - air);
-    let flip = smooth(air) * TAU * (VICTORY_JUMP.get() > 1.2) as u8 as f32;
-    if ladder {
-        p.turn += flip;
-    } else {
-        p.roll = flip;
-    }
-    // (réception : les ressorts s'écrasent)
-    let land = t - 5.85;
-    if land > 0.0 {
-        p.lift -= 0.11 * (-land * 5.0).exp() * (land * 9.0).cos();
-    }
-    // temps 7 et 8 : elle se cabre et salue
-    let up = window(t, 6.15, 7.75, 0.45);
-    p.rear = up * (0.42 + 0.09 * ((t - 6.2) * TAU).sin());
-    p.spin = [p.spin[0] + 20.0 * up, p.spin[1] + 26.0 * up];
-    // elle termine de trois quarts, face à la caméra, et respire
-    p.turn += smooth((t - 6.0) / 1.5) * PI;
-    let after = smooth((t - BEATS) / 1.5);
-    p.lift += 0.025 * (t * PI * 0.5).sin() * after;
-    p.lean += 0.02 * (t * PI * 0.25).sin() * after;
-    p.dive = -0.03 * (t * PI).sin() * wiggle + 0.06 * window(t, 7.6, 8.4, 0.3);
-    p.ladder = smooth(t / 2.6);
-    p
-}
-
-/// Place du véhicule (roues comprises), puis de la caisse dans son repère :
-/// aucun coin ne descend sous le podium
-fn place(def: &CarDef, pose: &Pose, yaw: f32) -> (Transform, Transform) {
-    let axle = Vec3::new(0.0, def.wheels.radius, def.wheels.rear_z);
-    let middle = Vec3::Y * (def.body.bottom + def.roof.top) * 0.5;
-    // cabrée autour de l'essieu arrière, puis vrille autour de son milieu
-    let rear = Quat::from_rotation_x(pose.rear);
-    let about = |c: Vec3, q: Quat| Transform::from_translation(c - q * c).with_rotation(q);
-    let mut car = about(middle, Quat::from_rotation_z(pose.roll)) * about(axle, rear);
-    let (b, r) = (&def.body, &def.roof);
-    let mut low = f32::MAX;
-    for x in [-1.0, 1.0] {
-        for c in [
-            Vec3::new(x * b.half_width, b.bottom, b.front),
-            Vec3::new(x * b.half_width, b.bottom, b.rear),
-            Vec3::new(x * b.half_width, b.top, b.front),
-            Vec3::new(x * b.half_width, b.top, b.rear),
-            Vec3::new(x * r.half_width, r.top, r.front),
-            Vec3::new(x * r.half_width, r.top, r.rear),
-        ] {
-            low = low.min(car.transform_point(c).y - 0.02);
-        }
-        for z in [def.wheels.front_z, def.wheels.rear_z] {
-            // (bas de la roue, quelle que soit la pente)
-            let c = car.transform_point(Vec3::new(x * def.wheels.x, def.wheels.radius, z));
-            low = low.min(c.y - def.wheels.radius);
-        }
-    }
-    car.translation.y += pose.hop + (-low - pose.hop).max(0.0);
-    let turn = Transform::from_rotation(Quat::from_rotation_y(yaw + pose.turn));
-    let sprung = Quat::from_rotation_z(pose.lean) * Quat::from_rotation_x(pose.dive);
-    let hip = Vec3::Y * def.wheels.radius;
-    let body = Transform::from_translation(Vec3::Y * pose.lift + hip - sprung * hip).with_rotation(sprung);
-    (turn * car, body)
-}
-
 /// Pose les voitures, leurs roues, leur échelle, et le podium ou le tapis
 #[allow(clippy::type_complexity)]
 pub(crate) fn dance_car(
     time: Res<Time<Real>>,
     victory: Res<Victory>,
-    mut cars: Query<(&mut Transform, &mut LadderOut, &mut CarLights, &Children), With<Dancer>>,
+    mut cars: Query<(&mut Transform, &mut LadderOut, &mut CarLights, &mut EmoteFx, &Children), With<Dancer>>,
     mut wheels: Query<(&Wheel, &mut WheelRot, &mut Transform), Without<Dancer>>,
     mut podiums: Query<(&Podium, &mut Transform), (Without<Dancer>, Without<Wheel>)>,
 ) {
@@ -549,15 +471,18 @@ pub(crate) fn dance_car(
     for (place, mut p) in &mut podiums {
         p.translation = place.0 - sunk;
     }
-    let share = victory.share();
+    let (share, late) = (victory.share(), victory.encore_beat());
+    let pairs = stage.cars.iter().any(|c| matches!(c.2, Part::Winner(r, _) if r.across != 0.0));
     for (n, (e, def, part)) in stage.cars.iter().enumerate() {
-        let Ok((mut tf, mut ladder, mut lights, children)) = cars.get_mut(*e) else { continue };
+        let Ok((mut tf, mut ladder, mut lights, mut fx, children)) = cars.get_mut(*e) else { continue };
         // (passée d'un bouton, ou finie : elle continue à se balancer)
+        let mut around = EmoteFx::default();
         let (at, pose, yaw, blink) = match (&stage.scene, part) {
-            (Scene::Podium { top, angle }, _) => {
+            (Scene::Podium { top, angle }, part) => {
                 let beat = share * BEATS;
-                let pose = if beat > 0.0 { dance(beat, def.ladder.is_some()) } else { Pose::default() };
-                let blink = beat <= 0.0 || beat > BEATS || (beat * 2.0).fract() < 0.6;
+                let kind = if let Part::Winner(_, kind) = part { *kind } else { DANCE };
+                let (pose, blink) = (emote_pose(kind, beat, def, false), emote_lights(kind, beat));
+                around = emote_effects(kind, beat);
                 // (au repos, elle regarde un peu à côté de la caméra)
                 (Transform::from_translation(*top), pose, angle + PI + SWING * 0.5 + 0.55, blink)
             }
@@ -566,31 +491,35 @@ pub(crate) fn dance_car(
                 let bow = route.passing(g.s, share);
                 (Transform::from_translation(sunk) * g.at, salute(def, bow), 0.0, bow < 0.1 || (share * PARADE_BEATS * 2.0 + n as f32 * 0.37).fract() < 0.5)
             }
-            (Scene::Parade(route), Part::Winner(rank)) => {
+            (Scene::Parade(route), Part::Winner(rank, kind)) => {
                 let (at, speed, bend) = route.car(def, *rank, share);
                 let beat = share * PARADE_BEATS;
                 let mut pose = if beat > 0.0 { march(beat, n) } else { Pose::default() };
                 pose.steer = (-bend * (def.wheels.rear_z - def.wheels.front_z)).clamp(-0.5, 0.5);
                 pose.spin = [speed / victory.long().max(0.5) / def.wheels.radius; 2];
-                (at, pose, 0.0, beat <= 0.0 || beat > PARADE_BEATS || (beat + n as f32 * 0.5).fract() < 0.6)
+                let mut blink = beat <= 0.0 || beat > PARADE_BEATS || (beat + n as f32 * 0.5).fract() < 0.6;
+                // arrêtées au bout du tapis, chacune joue son emote (la danse,
+                // elle, a déjà eu lieu : elle encourage les autres)
+                if late > 0.0 && *kind == DANCE {
+                    let on = window(late, 0.0, BEATS, 0.6);
+                    pose.lift += 0.05 * ((late * PI).sin().abs() - 0.4) * on;
+                    pose.lean += 0.075 * (late * PI).sin() * on;
+                } else if late > 0.0 {
+                    let (k, march) = (smooth(late / 0.6), pose);
+                    pose = emote_pose(*kind, late, def, pairs);
+                    pose.lift += march.lift * (1.0 - k);
+                    pose.lean += march.lean * (1.0 - k);
+                    pose.ladder = march.ladder;
+                    around = emote_effects(*kind, late);
+                    blink = emote_lights(*kind, late);
+                }
+                (at, pose, 0.0, blink)
             }
         };
-        let (car, body) = place(def, &pose, yaw);
-        *tf = Transform::from_translation(-sunk) * at * car * body;
+        pose_show_car((def, &pose, Transform::from_translation(-sunk) * at, yaw), time.delta_secs().min(0.05), &mut tf, children, &mut wheels);
         ladder.0 = pose.ladder;
-        if lights.wanted != Some(blink) {
-            lights.wanted = Some(blink);
-        }
-        let dt = time.delta_secs().min(0.05);
-        let back = Transform::from_matrix(body.compute_matrix().inverse());
-        for c in children {
-            let Ok((wheel, mut rot, mut tf)) = wheels.get_mut(*c) else { continue };
-            let front = wheel.local_xz.y < 0.0;
-            rot.spin = (rot.spin - pose.spin[front as usize] * dt).rem_euclid(TAU);
-            let steer = if front { pose.steer } else { 0.0 };
-            let planted = Transform::from_xyz(wheel.local_xz.x, wheel.base_y, wheel.local_xz.y).with_rotation(Quat::from_rotation_y(steer) * Quat::from_rotation_x(rot.spin) * rot.lying);
-            *tf = back * planted;
-        }
+        lights.set_if_neq(CarLights { wanted: Some(blink) });
+        fx.set_if_neq(around);
     }
 }
 
@@ -721,44 +650,5 @@ impl Plugin for VictoryPlugin {
             .add_systems(Update, (dance_car, fly_confetti).after(update_wheel_rotation).after(run_victory).before(GameSet::Camera).before(move_ladders))
             .add_systems(Update, clear_items.after(GameSet::ItemVisuals).run_if(celebrating))
             .add_systems(PostUpdate, still_world.before(bevy::render::view::VisibilitySystems::VisibilityPropagate));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Toutes les voitures dansent sans passer à travers le podium, sans
-    /// saut brusque, et finissent sur leurs roues
-    #[test]
-    fn every_car_dances_on_the_podium() {
-        for def in load_cars().0 {
-            let mut last: Option<Transform> = None;
-            for k in 0..=1000 {
-                let t = k as f32 * 0.01;
-                let pose = dance(t, def.ladder.is_some());
-                let (car, body) = place(&def, &pose, 0.3);
-                let all = car * body;
-                for x in [-1.0, 1.0] {
-                    for z in [def.body.front, def.body.rear] {
-                        for y in [def.body.bottom, def.body.top] {
-                            let p = all.transform_point(Vec3::new(x * def.body.half_width, y, z));
-                            assert!(p.y > -0.01, "{} : {p} à {t}", def.id);
-                            assert!(p.y > 0.3 || p.xz().length() < PODIUM, "{} : {p} à {t}", def.id);
-                        }
-                    }
-                    for z in [def.wheels.front_z, def.wheels.rear_z] {
-                        let p = car.transform_point(Vec3::new(x * def.wheels.x, def.wheels.radius, z));
-                        assert!(p.y > def.wheels.radius - 0.01, "{} : roue {p} à {t}", def.id);
-                    }
-                }
-                if let Some(l) = last {
-                    assert!(l.translation.distance(all.translation) < 0.2 && l.rotation.angle_between(all.rotation) < 0.2, "{} : saut à {t}", def.id);
-                }
-                last = Some(all);
-            }
-            let end = place(&def, &dance(BEATS + 0.6, def.ladder.is_some()), 0.0).0;
-            assert!((end.rotation * Vec3::Y).y > 0.99 && end.translation.y.abs() < 0.03, "{}", def.id);
-        }
     }
 }
