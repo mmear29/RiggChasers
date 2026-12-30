@@ -70,7 +70,7 @@ pub(crate) fn load_car_sounds(asset_server: &AssetServer) -> CarSounds {
 /// Les voitures des joueurs assis devant cet écran (une seule, sauf en
 /// multijoueur local) : les sons baissent avec la distance à la plus proche
 #[derive(Resource, Default)]
-pub(crate) struct Listener(Vec<(Entity, Vec3)>);
+pub(crate) struct Listener(Vec<(Entity, Vec3)>, /** bac à sable : tout est plus bas */ Option<f32>);
 
 impl Listener {
     /// Les sons des soins (réparation, voxels ramassés ou rapportés) ne
@@ -87,15 +87,17 @@ impl Listener {
     /// Gain d'un son joué en `pos` (1 tout près du joueur, moitié à
     /// `VOICE_HALF_DIST` mètres, de plus en plus faible au-delà)
     pub(crate) fn gain_at(&self, pos: Vec3) -> f32 {
-        self.distance(pos).map_or(1.0, |d| {
+        let near = self.distance(pos).map_or(1.0, |d| {
             let d = (d - 2.0).max(0.0) / VOICE_HALF_DIST;
             1.0 / (1.0 + d * d)
-        })
+        });
+        near * self.1.unwrap_or(1.0)
     }
 }
 
 pub(crate) fn update_listener(mut listener: ResMut<Listener>, cars: Query<(Entity, &Transform, &DrivenCar), With<Seat>>) {
     listener.0.clear();
+    listener.1 = in_sandbox().then(|| SANDBOX_VOLUME.get());
     listener.0.extend(cars.iter().filter(|(.., c)| !c.out).map(|(e, t, _)| (e, t.translation)));
 }
 
@@ -155,13 +157,13 @@ pub(crate) fn car_audio(
     sounds: Res<CarSounds>,
     settings: Res<Settings>,
     listener: Res<Listener>,
-    screen: Res<State<AppState>>,
+    (screen, ret): (Res<State<AppState>>, Res<SettingsReturn>),
     items: Res<ItemSounds>,
     mut cars: Query<(&mut CarVoice, &mut CarAudioState, Option<&Health>, &SpinSpeed, &Transform, Option<&DrivenCar>, Option<&CarStatus>)>,
     sinks: Query<&AudioSink>,
 ) {
     let dt = time.delta_secs().min(0.05);
-    let playing = *screen.get() == AppState::Playing;
+    let playing = cars_live(screen.get(), &ret);
     for (mut voice, mut snd, health, spin, tf, driven, status) in &mut cars {
         // (les autres voitures : moins fort avec la distance)
         let sfx = settings.sfx_gain() * listener.gain_at(tf.translation);

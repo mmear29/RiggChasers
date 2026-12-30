@@ -19,6 +19,7 @@ pub(super) fn network_match(
     screen: Res<State<AppState>>,
     mut next: ResMut<NextState<AppState>>,
     (mut net, mut lobby): (ResMut<Net>, ResMut<Lobby>),
+    (mut garage, mut choice): (ResMut<Garage>, ResMut<LobbyChoice>),
     (game, ev, flails): (Res<TeamGame>, Res<TruckEvent>, Res<crate::items::flail::Flails>),
     mut news: Local<String>,
     (trucks, remotes): (Query<(&Truck, &Transform)>, Query<(&Transform, &RemoteCar)>),
@@ -44,17 +45,23 @@ pub(super) fn network_match(
         lobby.error = None;
     }
     if *screen.get() == AppState::Lobby {
-        if let Some(car) = std::env::var("BANC_VOITURE").ok().and_then(|v| cars().get(v.parse::<usize>().ok()?).cloned()) {
-            lobby.my_car = car.id;
-        }
         // BANC_ALLURE="#ff8800,0,..." : couleurs de notre voiture (voir `look_from`)
-        if let Some(look) = std::env::var("BANC_ALLURE").ok().and_then(|t| super::look_from(&t)) {
-            lobby.my_look = look;
+        let model = env_or("BANC_VOITURE", 0u8);
+        let mut look = std::env::var("BANC_ALLURE").ok().and_then(|t| super::look_from(&t)).unwrap_or_default();
+        // BANC_REPEINT=s : à cet instant, notre voiture change de couleur
+        if time.elapsed_secs() > env_or("BANC_REPEINT", f32::MAX) {
+            look.paint_target(0, 8);
+        }
+        let car = SavedCar::new(model.min(car_count() - 1), look);
+        if garage.cars.last() != Some(&Some(car.clone())) {
+            let slot = garage.cars.len() - 1;
+            choice.borrow(Some(slot), &car.car);
+            garage.cars[slot] = Some(car);
         }
         if !host && lobby.content_ready() {
             lobby.my_ready = true;
         }
-        if host && lobby.info.players.len() > 1 && all_ready(&lobby) && !lobby.info.playing && time.elapsed_secs() > 9.0 {
+        if host && lobby.info.players.len() > 1 && all_ready(&lobby) && !lobby.info.playing && time.elapsed_secs() > env_or("BANC_ATTENTE", 9.0) {
             println!("RESEAU départ");
             host_start(&mut lobby);
         }

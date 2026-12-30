@@ -8,6 +8,7 @@ pub(crate) mod menus;
 pub(crate) mod car_select;
 pub(crate) mod hud;
 pub(crate) mod garage;
+pub(crate) mod home;
 pub(crate) mod level_bar;
 pub(crate) mod paintshop;
 pub(crate) mod couch;
@@ -35,6 +36,7 @@ impl Plugin for UiPlugin {
             .init_resource::<menus::SettingsTab>()
             // pages qui défilent, et pages de choix (circuit, mode, pseudo...)
             .init_resource::<scroll::ScrollMemory>()
+            .add_systems(Update, scroll::move_thumbs.after(garage::garage_ui))
             .add_systems(PreUpdate, (scroll::forget_scroll, scroll::scroll_menus).chain().after(bevy::ui::UiSystem::Focus).before(pad_nav::pad_menu_navigation))
             .init_resource::<picker::Picker>()
             .add_systems(Update, picker::pick_actions.after(menu_actions).before(rebuild_screen_ui).after(escape_menu))
@@ -44,10 +46,12 @@ impl Plugin for UiPlugin {
             .init_resource::<pad_nav::PadFocus>()
             .add_systems(PreUpdate, pad_nav::pad_menu_navigation.after(bevy::ui::UiSystem::Focus).after(crate::config::controls::read_actions))
             .add_systems(PostUpdate, pad_nav::pad_focus_highlight)
+            .add_systems(Update, widgets::darken_veil.after(rebuild_screen_ui))
             .add_systems(Update, (apply_graphics, apply_lighting, apply_sky))
             .init_resource::<lobby::JoinAddress>()
             .add_systems(Update, lobby::join_ui.run_if(in_state(AppState::Join)))
-            .add_systems(Update, lobby::lobby_ui.run_if(in_state(AppState::Lobby)))
+            // l'accueil : menu principal et salon en ligne
+            .add_plugins(home::HomePlugin)
             .add_systems(Update, race_hud::race_hud.after(GameSet::Hud).run_if(resource_exists::<bevy_egui::EguiUserTextures>))
             // écran de chargement (absent des simulations sans fenêtre)
             .init_resource::<loading::Loading>()
@@ -56,11 +60,12 @@ impl Plugin for UiPlugin {
                 Update,
                 (loading::watch_loading, loading::draw_loading).chain().after(race_hud::race_hud).run_if(resource_exists::<bevy_egui::EguiUserTextures>).run_if(resource_exists::<booth::Preparing>),
             )
+            .add_systems(Update, loading::draw_home_loading.after(home::draw::home_ui).after(crate::sandbox::lift_veil).run_if(resource_exists::<bevy_egui::EguiUserTextures>))
             // téléphone : images par seconde et clavier
             .init_resource::<touch_keys::TouchKeyboard>()
             .add_systems(
                 Update,
-                (touch_hud::draw_fps.after(race_hud::race_hud), touch_keys::draw_keys.after(race_hud::race_hud).after(lobby::lobby_ui).after(lobby::join_ui))
+                (touch_hud::draw_fps.after(race_hud::race_hud), touch_keys::draw_keys.after(race_hud::race_hud).after(home::home_actions).after(lobby::join_ui))
                     .run_if(touch_on)
                     .run_if(resource_exists::<bevy_egui::EguiUserTextures>),
             )
@@ -104,7 +109,7 @@ impl Plugin for UiPlugin {
             .add_systems(OnEnter(AppState::Settings), pause_on_settings)
             .add_systems(OnExit(AppState::Settings), resume_after_settings)
             .add_systems(Update, update_hud.in_set(GameSet::Hud))
-            .add_systems(Update, (car_menu_buttons, toggle_hud_key))
+            .add_systems(Update, toggle_hud_key)
             .add_systems(Update, (menu_actions, rebuild_screen_ui).chain());
     }
 }

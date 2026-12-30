@@ -22,28 +22,28 @@ pub(crate) fn place_car(
 #[derive(bevy::ecs::query::QueryData)]
 #[query_data(mutable)]
 pub(crate) struct DriveItem {
-    entity: Entity,
-    tf: &'static mut Transform,
-    car: &'static mut DrivenCar,
-    local: Option<&'static LocalCar>,
-    model: &'static CarModel,
-    look: &'static CarLook,
-    body: &'static mut VehicleBody,
-    controls: &'static VehicleControls,
-    car_steer: &'static mut CarSteer,
-    car_status: &'static mut CarStatus,
-    spin_speed: &'static mut SpinSpeed,
-    health: &'static mut Health,
-    lives: &'static mut Lives,
-    inv: &'static mut Inventory,
-    effects: &'static mut ActiveEffects,
-    race: &'static mut RaceProgress,
-    trail: &'static mut SkidTrail,
-    snd: &'static mut CarAudioState,
-    rear_spin: &'static mut RearWheelSpin,
-    profile: Option<&'static PlayerProfile>,
-    lights: &'static CarLights,
-    emote: &'static EmoteFx,
+    pub(crate) entity: Entity,
+    pub(crate) tf: &'static mut Transform,
+    pub(crate) car: &'static mut DrivenCar,
+    pub(crate) local: Option<&'static LocalCar>,
+    pub(crate) model: &'static CarModel,
+    pub(crate) look: &'static CarLook,
+    pub(crate) body: &'static mut VehicleBody,
+    pub(crate) controls: &'static VehicleControls,
+    pub(crate) car_steer: &'static mut CarSteer,
+    pub(crate) car_status: &'static mut CarStatus,
+    pub(crate) spin_speed: &'static mut SpinSpeed,
+    pub(crate) health: &'static mut Health,
+    pub(crate) lives: &'static mut Lives,
+    pub(crate) inv: &'static mut Inventory,
+    pub(crate) effects: &'static mut ActiveEffects,
+    pub(crate) race: &'static mut RaceProgress,
+    pub(crate) trail: &'static mut SkidTrail,
+    pub(crate) snd: &'static mut CarAudioState,
+    pub(crate) rear_spin: &'static mut RearWheelSpin,
+    pub(crate) profile: Option<&'static PlayerProfile>,
+    pub(crate) lights: &'static CarLights,
+    pub(crate) emote: &'static EmoteFx,
 }
 
 /// Fait rouler tous les véhicules simulés sur cette machine (le joueur local
@@ -62,13 +62,16 @@ pub(crate) fn drive(
     mut q: Query<DriveItem>,
     remote: Query<(&Transform, &CarStatus, &RemoteMotion, &RemoteCar), Without<DrivenCar>>,
     (settings_return, settings, mut rams): (Res<SettingsReturn>, Res<Settings>, Local<Vec<Ram>>),
+    // (bac à sable : depuis quand chaque PNJ garé ne bouge plus)
+    mut still: Local<bevy::utils::HashMap<Entity, f32>>,
     mut impact_events: EventWriter<VehicleImpact>,
     mut scrape_events: EventWriter<VehicleScrape>,
 ) {
     // Rien ne bouge en dehors d'une partie (menus, écran de fin) ; avec les
     // paramètres ouverts en pleine partie, les voitures continuent (en
     // multijoueur) ou tout est en pause (en solo : le temps ne s'écoule plus)
-    if *screen.get() != AppState::Playing && !settings_return.in_game(&screen) {
+    // (le bac à sable vit derrière tous les menus)
+    if !cars_live(screen.get(), &settings_return) && !settings_return.in_game(&screen) {
         return;
     }
     let dt = time.delta_secs().min(0.05);
@@ -116,12 +119,22 @@ pub(crate) fn drive(
         }
         let mut others: Vec<OtherCar> = all.iter().filter(|(e, _)| *e != Some(c.entity)).map(|(_, o)| *o).collect();
         // Option de test « figer les PNJ » : les voitures des PNJ restent sur place
-        let frozen = c.local.is_none() && (settings.freeze_npcs && testing() || layout().data.lab);
+        let frozen = c.local.is_none() && (settings.freeze_npcs && testing() || layout().data.lab || in_sandbox());
+        if in_sandbox() && frozen {
+            // (en ligne, les autres doivent d'abord savoir où il est)
+            let known = !net.enabled || net.bot_states.contains_key(&c.car.slot);
+            if crate::sandbox::at_rest(&c, still.entry(c.entity).or_default(), dt, &others) && known {
+                continue;
+            }
+        }
         // Planète : chaque voiture roule dans un repère centré sur elle, où tout
         // est exact (celui du jeu l'est pour la voiture suivie)
         let view = crate::sphere::around(c.tf.translation.xz());
         if view.same() {
             drive_one(&mut c, dt, &mut net, &mut materials, &mut commands, &skid, &ground, &others, &mut out_of_lives, &mut impact_events, &mut scrape_events, &mut heal_slot, frozen, &mut rams);
+            if in_sandbox() {
+                crate::sandbox::look_after(&mut c, dt, &ground, &others);
+            }
             continue;
         }
         for o in &mut others {
@@ -140,6 +153,9 @@ pub(crate) fn drive(
                 Vec3::new(q.x, p.y, q.y)
             });
         }
+    }
+    if !still.is_empty() {
+        still.retain(|e, _| q.contains(*e) && in_sandbox());
     }
     // (chocs au boost visant une voiture qui n'existe plus : oubliés)
     rams.retain(|r| q.get(r.victim).is_ok());
@@ -214,7 +230,13 @@ fn drive_one(
 
     // (Re)placement sur la grille quand on connait notre numéro de joueur
     if car.placed_as != Some(index) {
-        let (pos, yaw) = start_slot(index);
+        let (pos, yaw) = if in_sandbox() {
+            let taken: Vec<Vec2> = others.iter().map(|o| o.pos.xz()).collect();
+            let (p, yaw) = crate::sandbox::free_place(&layout(), index, &taken);
+            (Vec3::new(p.x, 0.0, p.y), yaw)
+        } else {
+            start_slot(index)
+        };
         let h = ground_height_at(ground, pos.x, pos.z);
         place_car(tf, body, trail, race, Vec3::new(pos.x, h, pos.z), yaw);
         race.progress = 0.0;
@@ -293,7 +315,7 @@ fn drive_one(
     // ── Voiture retournée : Espace la remet sur ses roues au centre de la
     // piste (ou, si le camion est à cet endroit, une dizaine de mètres
     // derrière lui) ──
-    if body.flipped && controls.action {
+    if body.flipped && controls.action && !in_sandbox() {
         // (sphère : sur place)
         let (p, yaw) = if layout().open {
             crate::sphere::frame().upright(ground, tf.translation.xz(), body.yaw)

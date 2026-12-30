@@ -615,8 +615,9 @@ pub(crate) fn update_scenery(
     asset_server: Res<AssetServer>,
     g: Res<Graphics>,
     chunks: Query<Ref<TerrainChunk>>,
-    old: Query<Entity, With<SceneryEntity>>,
-    props: Query<Entity, With<PropEntity>>,
+    // (ce qui est posé sur autre chose part avec lui)
+    old: Query<Entity, (With<SceneryEntity>, Without<Parent>)>,
+    props: Query<Entity, (With<PropEntity>, Without<SceneryEntity>)>,
     mut shown: Local<Option<(Theme, bool)>>,
     mut mats: Local<Option<SceneryMats>>,
 ) {

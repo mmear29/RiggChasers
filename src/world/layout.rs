@@ -83,6 +83,13 @@ pub(crate) struct CircuitData {
     /// Terrain d'essai de la boue (`fx/mud_lab.rs`) : jamais dans un fichier
     #[serde(skip)]
     pub(crate) lab: bool,
+    /// Bac à sable du menu (`src/sandbox`) : absent de la liste des circuits
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) sandbox: bool,
+    /// Bac de saison : il remplace l'autre entre ces deux dates (jour, mois),
+    /// comprises ; peut passer par le nouvel an
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) season: Option<[[u8; 2]; 2]>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -284,6 +291,8 @@ impl CircuitData {
             sky: None,
             planet: false,
             lab: false,
+            sandbox: false,
+            season: None,
         }
     }
 
@@ -463,11 +472,12 @@ pub(crate) fn list_circuits() -> Vec<(String, String)> {
                 continue;
             }
             let Some(id) = path.file_stem().and_then(|s| s.to_str()).map(|s| s.to_string()) else { continue };
-            let name = std::fs::read_to_string(&path)
-                .ok()
-                .and_then(|t| CircuitData::from_json(&t).ok())
-                .map(|c| c.name)
-                .unwrap_or_else(|| format!("{id} (illisible)"));
+            let data = std::fs::read_to_string(&path).ok().and_then(|t| CircuitData::from_json(&t).ok());
+            // (les bacs à sable du menu ne se jouent pas : `src/sandbox`)
+            if data.as_ref().is_some_and(|c| c.sandbox) {
+                continue;
+            }
+            let name = data.map_or_else(|| format!("{id} (illisible)"), |c| c.name);
             found.push((id, name));
         }
     }
@@ -1281,7 +1291,8 @@ impl TrackLayout {
         for z in &self.zones {
             let x = (u - z.start).rem_euclid(TAU);
             // distance au bord le plus proche (m) : positive dedans, négative dehors
-            let d = if x <= z.len { x.min(z.len - x) } else { -(x - z.len).min(TAU - x) };
+            // (une seule zone sur tout le tour : pas de bord)
+            let d = if z.len > TAU - 1e-3 { f32::MAX } else if x <= z.len { x.min(z.len - x) } else { -(x - z.len).min(TAU - x) };
             let t = (0.5 + d * self.mid_r / ZONE_BLEND.get()).clamp(0.0, 1.0);
             let s = t * t * (3.0 - 2.0 * t);
             w[z.soil.index()] += s;
@@ -1318,6 +1329,10 @@ impl TrackLayout {
     /// Problèmes de forme : virages trop serrés pour la largeur, morceaux de
     /// piste qui se touchent ou se croisent
     pub(crate) fn problems(&self) -> Vec<String> {
+        // (bac à sable : une place, pas une piste ; elle se replie exprès)
+        if self.data.sandbox {
+            return Vec::new();
+        }
         let mut out = Vec::new();
         if self.length < 60.0 {
             out.push(format!("Piste très courte ({:.0} m)", self.length));

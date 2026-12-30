@@ -1,7 +1,13 @@
-//! Menus : principal, paramètres, choix du mode, game over.
+//! Menus faits de boutons : paramètres, éditeur, fin de partie. (Le menu
+//! principal et le salon : `ui/home`.)
 
 use super::picker::{spawn_picker, Choices, Pick, Picker};
 use crate::*;
+
+/// L'onglet « Test » des paramètres : seulement dans le jeu lancé sur le PC de
+/// développement. `outils/exporter.py` (version à donner) et l'app Android
+/// s'en passent
+const TEST_TAB: bool = option_env!("RING_RACERS_EXPORT").is_none() && !cfg!(target_os = "android");
 
 /// Racine de l'interface de l'écran en cours (retirée à chaque changement d'écran)
 #[derive(Component)]
@@ -9,23 +15,13 @@ pub(crate) struct ScreenUi;
 
 #[derive(Component, Clone, Copy)]
 pub(crate) enum MenuAction {
-    Play,
-    /// Multijoueur local : au salon ; et y revenir après une partie
-    LocalGame,
+    /// Multijoueur local : revenir au salon après une partie
     BackToCouch,
-    OpenGarage,
-    OpenSettings,
-    Quit,
     CloseSettings,
     ToggleHud,
-    Solo,
-    /// Créer une partie en réseau (on héberge) / en rejoindre une
-    HostGame,
-    JoinGame,
     /// Hôte, fin de partie : tout le monde revient au salon
     BackToLobby,
     BackToMain,
-    BackToModes,
     Replay,
     MusicDown,
     MusicUp,
@@ -33,21 +29,17 @@ pub(crate) enum MenuAction {
     SfxUp,
     ToggleMute,
     ToggleFreezeNpcs,
-    OpenLeaderboard,
     ToggleTestRockets,
     ToggleFastTruckEvents,
     /// Ouvrir une page de choix, y choisir la ligne n, ou en sortir (picker.rs)
     OpenPick(Pick),
     Picked(u16),
     ClosePick,
-    /// En équipes, ou chacun pour soi
-    ToggleTeams,
-    /// Choix de la voiture : niveau du PNJ
+    /// Niveau des PNJ
     CycleDifficulty,
-    /// Menu principal -> menu de l'éditeur
-    OpenEditorMenu,
     /// Menu de l'éditeur -> éditeur de circuit
     OpenCircuitEditor,
+    OpenSandboxEditor,
     /// Menu de l'éditeur -> ébauche du circuit en sphère
     OpenSphere,
     OpenMudLab,
@@ -66,6 +58,7 @@ pub(crate) enum MenuAction {
     CycleShadows,
     ToggleSimpleTrees,
     ToggleScenery,
+    ToggleSandbox,
     ToggleFullscreen,
     /// Téléphone : console grise, ou à la couleur de la voiture
     ToggleShell,
@@ -124,14 +117,13 @@ pub(crate) fn rebuild_screen_ui(
     net: Res<Net>,
     setup: Res<MatchSetup>,
     fonts: Res<HudFonts>,
-    asset_server: Res<AssetServer>,
     outcome: Res<MatchOutcome>,
     old: Query<Entity, With<ScreenUi>>,
     (graphics, tab, lobby): (Res<Graphics>, Res<SettingsTab>, Res<Lobby>),
     (controls, pad, rebinding, controls_tab): (Res<Controls>, Res<ActivePad>, Res<Rebinding>, Res<ControlsTab>),
-    (picker, sel, identity, play, mut shown_edits): (Res<Picker>, Res<crate::editor::SelectedCircuit>, Res<PlayerIdentity>, Res<LocalPlay>, Local<u32>),
-    (garage, mut thumbs, mut images): (Res<Garage>, ResMut<Thumbs>, ResMut<Assets<Image>>),
-    (mut shown_error, mut shown_way, mut waited, victory, points): (Local<Option<String>>, Local<bool>, Local<bool>, Res<Victory>, Res<MatchPoints>),
+    (picker, sel, choice, play, mut shown_edits): (Res<Picker>, Res<crate::editor::SelectedCircuit>, Res<crate::sandbox::LobbyChoice>, Res<LocalPlay>, Local<u32>),
+    garage: Res<Garage>,
+    (mut shown_way, mut waited, victory, points): (Local<bool>, Local<bool>, Res<Victory>, Res<MatchPoints>),
 ) {
     // (téléphone tourné : la page n'a plus la même forme)
     let turned = std::mem::replace(&mut *shown_way, touch_portrait()) != touch_portrait();
@@ -142,20 +134,15 @@ pub(crate) fn rebuild_screen_ui(
         && !waited
         && !turned
         && !picker.is_changed()
-        && !(*screen.get() == AppState::CarSelect && (sel.is_changed() || identity.is_changed()))
         && !settings.is_changed()
         && !setup.is_changed()
         && !graphics.is_changed()
         && !tab.is_changed()
         && !(*screen.get() == AppState::Settings && (controls.is_changed() || pad.is_changed() || rebinding.is_changed() || controls_tab.is_changed()))
         && *shown_edits == play.edits
-        && !(*screen.get() == AppState::ModeSelect && *shown_error != lobby.error)
     {
         return;
     }
-    // (du salon, l'écran « Mode de jeu » ne montre que l'erreur : le refaire à
-    // chaque changement relancerait sans fin le son de survol)
-    shown_error.clone_from(&lobby.error);
     *shown_edits = play.edits;
     // (multijoueur local : les touches du joueur qui a ouvert le menu)
     let seat = play.editing().filter(|_| *screen.get() == AppState::Settings);
@@ -163,26 +150,12 @@ pub(crate) fn rebuild_screen_ui(
         commands.entity(e).despawn_recursive();
     }
     let f = &*fonts;
-    let choices = Choices { sel: &sel, setup: &setup, lobby: &lobby, garage: &garage };
+    let choices = Choices { sel: &sel, setup: &setup, lobby: &lobby, garage: &garage, choice: &choice };
     if let Some(pick) = picker.open {
         spawn_picker(&mut commands, f, pick, &choices);
         return;
     }
     match screen.get() {
-        AppState::MainMenu => {
-            menu_root(&mut commands).with_children(|p| {
-                menu_title(p, f, "Ring Racers", 64.0);
-                menu_button(p, f, "Jouer", MenuAction::Play);
-                menu_button(p, f, "Garage", MenuAction::OpenGarage);
-                menu_button(p, f, "Paramètres", MenuAction::OpenSettings);
-                menu_button(p, f, "Classement", MenuAction::OpenLeaderboard);
-                if editor_on() {
-                    menu_button(p, f, "Éditeur", MenuAction::OpenEditorMenu);
-                }
-                menu_button(p, f, "Quitter", MenuAction::Quit);
-                menu_note(p, f, &format!("Version {}", crate::build_stamp()));
-            });
-        }
         AppState::Settings => {
             let name = match *tab {
                 SettingsTab::General => "général",
@@ -195,7 +168,7 @@ pub(crate) fn rebuild_screen_ui(
                 menu_title(p, f, &seat.map_or("Paramètres".to_string(), |_| format!("Pause · {}", seat_name(play.menu as u8))), 48.0);
                 let mark = |on: bool| if on { "☑" } else { "☐" };
                 // (les options de test n'ont pas d'effet dans une vraie partie)
-                let tests = settings_return.0 != AppState::Playing || testing();
+                let tests = TEST_TAB && (settings_return.0 != AppState::Playing || testing());
                 let tab = if *tab == SettingsTab::Test && !tests { SettingsTab::General } else { *tab };
                 let tabs =
                     [
@@ -244,9 +217,9 @@ pub(crate) fn rebuild_screen_ui(
                         menu_column(row, f, "Décor", |c| {
                             menu_button(c, f, &format!("Fumées : {}", g.smoke.label()), MenuAction::CycleSmoke);
                             menu_button(c, f, &format!("{}  Décor 3D", mark(g.scenery)), MenuAction::ToggleScenery);
+                            menu_button(c, f, &format!("{}  Bac à sable", mark(g.sandbox)), MenuAction::ToggleSandbox);
                             menu_button(c, f, &format!("{}  Arbres simplifiés", mark(g.simple_trees)), MenuAction::ToggleSimpleTrees);
                             menu_button(c, f, &format!("{}  Affichage limité", mark(g.view_distance)), MenuAction::ToggleViewDistance);
-                            menu_note(c, f, &format!("Arbres jusqu'à {:.0} m, herbe jusqu'à {:.0} m", VIEW_DIST_TREE.get(), VIEW_DIST_GRASS.get()));
                             menu_button(c, f, &format!("{}  Mémoire vidéo", mark(g.gpu_only_meshes)), MenuAction::ToggleGpuMeshes);
                             menu_note(c, f, "Décor allégé ; à la prochaine partie");
                             menu_note(c, f, if touch_on() { "Fumées : images, belles ; boules, minimum" } else { "Fumées : volumes, belles ; images, légères" });
@@ -335,31 +308,6 @@ pub(crate) fn rebuild_screen_ui(
                 }
             });
         }
-        AppState::ModeSelect => {
-            menu_root(&mut commands).with_children(|p| {
-                menu_title(p, f, "Mode de jeu", 48.0);
-                menu_button(p, f, "Solo", MenuAction::Solo);
-                menu_note(p, f, "Toi et le camion");
-                // (téléphone : les manettes ne sont pas lues, il n'y aurait
-                // personne pour y jouer)
-                if !touch_on() {
-                    menu_button(p, f, "Multijoueur local", MenuAction::LocalGame);
-                    menu_note(p, f, "De 2 à 4 sur cet écran, une manette chacun");
-                }
-                menu_button(p, f, "Créer une partie", MenuAction::HostGame);
-                menu_note(p, f, "En ligne : tu choisis le circuit et le mode, tes amis te rejoignent");
-                menu_button(p, f, "Rejoindre", MenuAction::JoinGame);
-                menu_note(p, f, "Une partie en ligne, avec l'adresse de l'hôte");
-                if let Some(e) = &lobby.error {
-                    menu_note(p, f, e);
-                }
-                menu_button(p, f, "Retour", MenuAction::BackToMain);
-            });
-        }
-        AppState::CarSelect => {
-            let mine: Vec<_> = garage.choices().into_iter().skip(car_count() as usize).map(|(m, l)| (m, l, thumbs.get(&mut images, m, l))).collect();
-            spawn_car_menu(&mut commands, &asset_server, f, &choices, &identity.pseudo, &mine);
-        }
         AppState::GameOver if wait => {}
         AppState::GameOver => {
             menu_root(&mut commands).with_children(|p| {
@@ -382,16 +330,9 @@ pub(crate) fn rebuild_screen_ui(
                         if play.on() {
                             menu_button(p, f, "Changer les réglages", MenuAction::BackToCouch);
                         }
-                        menu_button(p, f, "Menu principal", MenuAction::BackToMain);
+                        menu_button(p, f, "Retour à l'accueil", MenuAction::BackToMain);
                     }
                 }
-            });
-        }
-        AppState::Leaderboard => {
-            menu_root(&mut commands).with_children(|p| {
-                menu_title(p, f, "Classement", 48.0);
-                menu_note(p, f, "Aucun score pour l'instant");
-                menu_button(p, f, "Retour", MenuAction::BackToMain);
             });
         }
         AppState::EditorMenu => {
@@ -399,6 +340,8 @@ pub(crate) fn rebuild_screen_ui(
                 menu_title(p, f, "Éditeur", 48.0);
                 menu_button(p, f, "Circuit", MenuAction::OpenCircuitEditor);
                 menu_note(p, f, "Formes, zones, bosses, décor... enregistrés dans assets/circuits");
+                menu_button(p, f, "Bac à sable", MenuAction::OpenSandboxEditor);
+                menu_note(p, f, "Le terrain derrière le menu et le salon : forme, bosses, tremplins, décor, et bacs de saison");
                 // (se conduit au clavier ou à la manette : pas sur téléphone)
                 if !touch_on() {
                     menu_button(p, f, "Sphère (ébauche)", MenuAction::OpenSphere);
@@ -412,7 +355,7 @@ pub(crate) fn rebuild_screen_ui(
             });
         }
         // (écrans faits ailleurs)
-        AppState::Playing | AppState::Editor | AppState::Join | AppState::Lobby | AppState::Garage | AppState::LocalLobby => {}
+        AppState::MainMenu | AppState::Playing | AppState::Editor | AppState::Join | AppState::Lobby | AppState::Garage | AppState::LocalLobby => {}
     }
 }
 
@@ -497,11 +440,11 @@ pub(crate) fn menu_actions(
     mut net: ResMut<Net>,
     mut choice: ResMut<CarChoice>,
     mut setup: ResMut<MatchSetup>,
-    mut exit: EventWriter<AppExit>,
     mut buttons: Query<(&Interaction, &MenuAction, &mut BackgroundColor, &mut BorderColor), Changed<Interaction>>,
     mut local: Query<&mut DrivenCar, With<LocalCar>>,
-    mut editor_test: ResMut<crate::editor::EditorTest>,
-    (mut graphics, mut tab, mut lobby, sel): (ResMut<Graphics>, ResMut<SettingsTab>, ResMut<Lobby>, Res<crate::editor::SelectedCircuit>),
+    // (pas d'éditeur dans les simulations sans fenêtre)
+    (mut editor_test, mut editor): (ResMut<crate::editor::EditorTest>, Option<ResMut<crate::editor::EditorState>>),
+    (mut graphics, mut tab, mut lobby): (ResMut<Graphics>, ResMut<SettingsTab>, ResMut<Lobby>),
     (mut controls, mut rebinding, mut controls_tab, real): (ResMut<Controls>, ResMut<Rebinding>, ResMut<ControlsTab>, Res<Time<Real>>),
     (mut play, mut try_planet, active): (ResMut<LocalPlay>, EventWriter<crate::sphere::TryPlanet>, Res<ActiveCircuit>),
 ) {
@@ -533,6 +476,7 @@ pub(crate) fn menu_actions(
                         | MenuAction::CycleShadows
                         | MenuAction::ToggleSimpleTrees
                         | MenuAction::ToggleScenery
+                        | MenuAction::ToggleSandbox
                         | MenuAction::ToggleFullscreen
                         | MenuAction::ToggleViewDistance
                         | MenuAction::ToggleParallax
@@ -555,20 +499,17 @@ pub(crate) fn menu_actions(
                 // (le son du clic se joue avec le réglage d'avant le clic)
                 play_ui(&mut commands, &settings, snd, 0.6);
                 match *action {
-                MenuAction::Play => next_screen.set(AppState::ModeSelect),
-                MenuAction::OpenGarage => next_screen.set(AppState::Garage),
-                MenuAction::OpenEditorMenu => next_screen.set(AppState::EditorMenu),
-                MenuAction::OpenCircuitEditor => next_screen.set(AppState::Editor),
+                MenuAction::OpenCircuitEditor | MenuAction::OpenSandboxEditor => {
+                    if let Some(editor) = &mut editor {
+                        editor.wants_sandbox = matches!(action, MenuAction::OpenSandboxEditor);
+                    }
+                    next_screen.set(AppState::Editor);
+                }
                 MenuAction::OpenSphere => {
                     try_planet.send(crate::sphere::TryPlanet { bots: 3, mud: false });
                 }
                 MenuAction::OpenMudLab => {
                     try_planet.send(crate::sphere::TryPlanet { bots: 1, mud: true });
-                }
-                MenuAction::OpenLeaderboard => next_screen.set(AppState::Leaderboard),
-                MenuAction::OpenSettings => {
-                    settings_return.0 = AppState::MainMenu;
-                    next_screen.set(AppState::Settings);
                 }
                 MenuAction::CloseSettings => next_screen.set(settings_return.0),
                 MenuAction::MusicDown => settings.music_volume = step_volume(settings.music_volume, -0.1),
@@ -581,16 +522,13 @@ pub(crate) fn menu_actions(
                 MenuAction::ToggleTestRockets => settings.test_rockets = !settings.test_rockets,
                 MenuAction::ToggleFastTruckEvents => settings.fast_truck_events = !settings.fast_truck_events,
                 // (voir `pick_actions`, picker.rs)
-                MenuAction::OpenPick(_) | MenuAction::Picked(_) | MenuAction::ClosePick | MenuAction::ToggleTeams => {}
+                MenuAction::OpenPick(_) | MenuAction::Picked(_) | MenuAction::ClosePick => {}
                 MenuAction::CycleDifficulty => {
                     setup.difficulty = match setup.difficulty {
                         Difficulty::Easy => Difficulty::Average,
                         Difficulty::Average => Difficulty::Hard,
                         Difficulty::Hard => Difficulty::Easy,
                     }
-                }
-                MenuAction::Quit => {
-                    exit.send(AppExit::Success);
                 }
                 MenuAction::TabGeneral => *tab = SettingsTab::General,
                 MenuAction::TabGraphics => *tab = SettingsTab::Graphics,
@@ -651,6 +589,7 @@ pub(crate) fn menu_actions(
                 MenuAction::ToggleFullscreen => graphics.fullscreen = !graphics.fullscreen,
                 MenuAction::ToggleShell => graphics.grey_shell = !graphics.grey_shell,
                 MenuAction::ToggleScenery => graphics.scenery = !graphics.scenery,
+                MenuAction::ToggleSandbox => graphics.sandbox = !graphics.sandbox,
                 MenuAction::ToggleViewDistance => graphics.view_distance = !graphics.view_distance,
                 MenuAction::CycleSmoke => graphics.smoke = graphics.smoke.next(),
                 MenuAction::CycleMud => graphics.mud = graphics.mud.next(),
@@ -664,31 +603,10 @@ pub(crate) fn menu_actions(
                 MenuAction::ToggleAutoRes => graphics.auto_res = !graphics.auto_res,
                 MenuAction::ToggleGpuMeshes => graphics.gpu_only_meshes = !graphics.gpu_only_meshes,
                 MenuAction::ToggleAntialiasing => graphics.antialiasing = !graphics.antialiasing,
-                MenuAction::Solo => {
-                    // Partie locale : pas de réseau, on est "l'hôte" de sa propre partie
-                    // (c'est lui qui fait vivre roquettes et flaques d'huile)
-                    net.enabled = false;
-                    net.role = Role::Host;
-                    net.my_index = Some(0);
-                    net.remote.clear();
-                    next_screen.set(AppState::CarSelect);
-                }
-                MenuAction::LocalGame => {
-                    play.seats.clear();
-                    next_screen.set(AppState::LocalLobby);
-                }
                 MenuAction::BackToCouch => {
                     setup.end_match();
                     settings_return.0 = AppState::MainMenu;
                     next_screen.set(AppState::LocalLobby);
-                }
-                MenuAction::HostGame => match host_create(&mut net, &mut lobby, &sel.id, &sel.mode) {
-                    Ok(()) => next_screen.set(AppState::Lobby),
-                    Err(e) => lobby.error = Some(e),
-                },
-                MenuAction::JoinGame => {
-                    lobby.error = None;
-                    next_screen.set(AppState::Join);
                 }
                 MenuAction::BackToLobby => {
                     host_back_to_lobby(&mut lobby);
@@ -700,7 +618,6 @@ pub(crate) fn menu_actions(
                     settings_return.0 = AppState::MainMenu;
                     next_screen.set(AppState::Lobby);
                 }
-                MenuAction::BackToModes => next_screen.set(AppState::ModeSelect),
                 MenuAction::BackToMain => {
                     // On quitte la partie : réseau coupé (les autres joueurs sont
                     // prévenus), plus d'autres joueurs ni d'objets
@@ -756,14 +673,18 @@ pub(crate) fn escape_menu(
     mut next_screen: ResMut<NextState<AppState>>,
     mut settings_return: ResMut<SettingsReturn>,
     chat: Res<Chat>,
-    (mut play, mut tab, loading, picker, victory): (ResMut<LocalPlay>, ResMut<SettingsTab>, Res<super::loading::Loading>, Res<Picker>, Res<Victory>),
+    (mut play, mut tab, loading, picker, victory, home): (ResMut<LocalPlay>, ResMut<SettingsTab>, Res<super::loading::Loading>, Res<Picker>, Res<Victory>, Res<super::home::Home>),
 ) {
     // Échap, ou Start à la manette (et le bouton « retour » pour refermer les
     // paramètres). Éditeur et écrans du réseau : Échap n'ouvre pas les
     // paramètres ; en train d'écrire dans le chat, Échap annule le message ;
     // pendant une réassignation, Échap l'annule.
     let pressed = keys.just_pressed(KeyCode::Escape) || actions.pad_menu || (actions.pad_back && *screen.get() == AppState::Settings);
-    if !pressed || picker.open.is_some() || victory.running() || loading.on() || chat.typing || rebinding.busy() || matches!(*screen.get(), AppState::Editor | AppState::Join | AppState::Lobby | AppState::LocalLobby | AppState::Garage) {
+    if !pressed || picker.open.is_some() || victory.running() || loading.on() || chat.typing || rebinding.busy() || matches!(*screen.get(), AppState::Editor | AppState::Join | AppState::LocalLobby | AppState::Garage) {
+        return;
+    }
+    // (à l'accueil, Échap ferme d'abord la fenêtre ouverte)
+    if matches!(*screen.get(), AppState::MainMenu | AppState::Lobby) && (home.typing || home.page != super::home::Page::None) {
         return;
     }
     if *screen.get() == AppState::Settings {

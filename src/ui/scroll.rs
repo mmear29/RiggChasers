@@ -11,7 +11,43 @@ pub(crate) struct Scroller(pub(crate) &'static str);
 
 /// Où en est chaque page de l'écran ouvert
 #[derive(Resource, Default)]
-pub(crate) struct ScrollMemory(HashMap<&'static str, f32>);
+pub(crate) struct ScrollMemory {
+    at: HashMap<&'static str, f32>,
+    /// Un doigt (ou la souris) tient la page
+    held: bool,
+}
+
+impl ScrollMemory {
+    pub(crate) fn at(&self, page: &str) -> f32 {
+        self.at.get(page).copied().unwrap_or(0.0)
+    }
+
+    pub(crate) fn held(&self) -> bool {
+        self.held
+    }
+}
+
+/// Le curseur d'une barre de défilement : sa page, la hauteur qu'on en voit et
+/// sa hauteur entière
+#[derive(Component)]
+pub(crate) struct ScrollThumb(&'static str, f32, f32);
+
+/// Barre de défilement à côté d'une page haute de `whole`, dont on voit `view`
+pub(crate) fn scroll_bar(p: &mut ChildBuilder, page: &'static str, view: f32, whole: f32) {
+    p.spawn((Node { width: Val::Px(8.0), height: Val::Px(view), ..default() }, BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.14)), BorderRadius::all(Val::Px(4.0)))).with_children(|b| {
+        let high = Val::Percent((view / whole).min(1.0) * 100.0);
+        b.spawn((Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: high, ..default() }, BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.75)), BorderRadius::all(Val::Px(4.0)), ScrollThumb(page, view, whole)));
+    });
+}
+
+pub(crate) fn move_thumbs(memory: Res<ScrollMemory>, mut thumbs: Query<(&ScrollThumb, &mut Node)>) {
+    for (t, mut node) in &mut thumbs {
+        let top = Val::Percent(memory.at(t.0).clamp(0.0, (t.2 - t.1).max(0.0)) / t.2 * 100.0);
+        if node.top != top {
+            node.top = top;
+        }
+    }
+}
 
 /// Glissé (en points) à partir duquel ce n'est plus un clic
 const SLIP: f32 = 12.0;
@@ -33,7 +69,7 @@ pub(crate) struct Finger {
 
 pub(crate) fn forget_scroll(screen: Res<State<AppState>>, mut memory: ResMut<ScrollMemory>) {
     if screen.is_changed() {
-        memory.0.clear();
+        memory.at.clear();
     }
 }
 
@@ -66,10 +102,11 @@ pub(crate) fn scroll_menus(
     // (une seule page qui défile à la fois)
     let Some((page, name, mut at, node, place)) = pages.iter_mut().next() else {
         *f = Finger::default();
+        memory.held = false;
         return;
     };
     if name.is_added() {
-        at.offset_y = memory.0.get(name.0).copied().unwrap_or(0.0);
+        at.offset_y = memory.at(name.0);
         // (menu refait : ses boutons sont neufs)
         f.held = None;
         f.focus = None;
@@ -77,9 +114,12 @@ pub(crate) fn scroll_menus(
     }
     let dt = time.delta_secs().clamp(0.001, 0.1);
     let pos = touches.first_pressed_position().or_else(|| window.cursor_position());
-    let pressed = mouse.just_pressed(MouseButton::Left) || touches.any_just_pressed();
+    // (une liste qui n'occupe qu'un bout de l'écran ne défile que si on la touche)
+    let area = Rect::from_center_size(place.translation().xy(), node.size());
+    let inside = pos.is_some_and(|p| area.contains(p * window.scale_factor()));
+    let pressed = inside && (mouse.just_pressed(MouseButton::Left) || touches.any_just_pressed());
     let released = mouse.just_released(MouseButton::Left) || touches.any_just_released();
-    let mut shift = -turn;
+    let mut shift = if inside { -turn } else { 0.0 };
     if let (true, Some(p)) = (pressed, pos) {
         *f = Finger { start: p, last: p, on: true, focus: f.focus, ..default() };
         for (e, mut i, ..) in &mut buttons {
@@ -124,5 +164,6 @@ pub(crate) fn scroll_menus(
         at.offset_y = (at.offset_y + shift).max(0.0);
     }
     // (la mise en page a remis à sa place un défilement trop grand)
-    memory.0.insert(name.0, at.offset_y);
+    memory.at.insert(name.0, at.offset_y);
+    memory.held = f.on;
 }

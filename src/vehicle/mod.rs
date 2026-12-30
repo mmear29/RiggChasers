@@ -42,13 +42,14 @@ impl Plugin for VehiclePlugin {
         .add_systems(Update, (hats::sway_hats, hats::spin_propellers).after(GameSet::NetSend))
         .add_systems(Update, ladder::move_ladders.after(booth::update_booths))
         // Capot et portes sur charnières (voir `panels.rs`)
-        .add_systems(Update, animate_panels.after(GameSet::Physics).before(apply_damage_mask))
+        .add_systems(Update, animate_panels.after(GameSet::Physics).before(apply_damage_mask).run_if(crate::sandbox::real_circuit))
         .add_systems(Update, crumple_panels.after(apply_dents).before(apply_damage_mask))
         // Dégâts visibles : bosses, vitres, pare-chocs (voir `damage.rs`)
         .add_systems(
             Update,
             (
-                (local_damage_rules.after(emit_vehicle_events), apply_dents, impact_chips),
+                // (bac à sable : rien ne s'abîme)
+                (local_damage_rules.after(emit_vehicle_events), apply_dents, impact_chips).run_if(crate::sandbox::real_circuit),
                 full_restore,
                 encode_damage_status,
                 sync_remote_damage.after(GameSet::NetReceive),

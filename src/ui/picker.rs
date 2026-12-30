@@ -14,8 +14,8 @@ pub(crate) enum Pick {
     Rounds,
     Bots,
     Config,
-    /// Salon en ligne : notre voiture, notre équipe
     Car,
+    /// Salon en ligne : notre équipe
     Team,
     Name,
 }
@@ -33,12 +33,13 @@ pub(crate) struct Picker {
 /// Une ligne de la liste : nom, explication, choisi ou non
 type Line = (String, String, bool);
 
-/// Ce qu'on choisit, d'où que l'on vienne : écran « Nouvelle partie » ou salon
+/// Ce qu'on choisit, d'où que l'on vienne : accueil, salon en ligne ou paramètres
 pub(crate) struct Choices<'a> {
     pub(crate) sel: &'a crate::editor::SelectedCircuit,
     pub(crate) setup: &'a MatchSetup,
     pub(crate) lobby: &'a Lobby,
     pub(crate) garage: &'a Garage,
+    pub(crate) choice: &'a crate::sandbox::LobbyChoice,
 }
 
 impl Choices<'_> {
@@ -74,8 +75,9 @@ impl Choices<'_> {
                 config_ids().into_iter().map(|id| (config_label(&id), String::new(), id == now)).collect()
             }
             Pick::Car => {
-                let mine = |m: u8, l: &CarLook| car_index(&self.lobby.my_car) == Some(m) && self.lobby.my_look == *l;
-                self.garage.choices().into_iter().map(|(m, l)| (look_name(m, &l), String::new(), mine(m, &l))).collect()
+                let now = self.choice.at(self.garage);
+                let note = |slot: Option<usize>| slot.map_or(String::new(), |s| format!("Garage, place {}", s + 1));
+                crate::sandbox::LobbyChoice::cars(self.garage).into_iter().enumerate().map(|(n, (slot, m, l))| (look_name(m, &l), note(slot), n == now)).collect()
             }
             Pick::Team => (0..=2).map(|t| (format!("Équipe {}", team_wish_name(t)), String::new(), t == self.lobby.my_team)).collect(),
             Pick::Name => Vec::new(),
@@ -113,7 +115,7 @@ pub(crate) fn spawn_picker(commands: &mut Commands, f: &HudFonts, pick: Pick, ch
                 padding: UiRect::axes(Val::Px(8.0), Val::Px(if tall { 36.0 } else { 22.0 })),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.03, 0.04, 0.08, 0.82)),
+            (BackgroundColor(veil()), PageVeil),
             GlobalZIndex(10),
             ScreenUi,
         ))
@@ -139,6 +141,14 @@ pub(crate) fn spawn_picker(commands: &mut Commands, f: &HudFonts, pick: Pick, ch
                     }
                 });
             });
+            if pick == Pick::Bots && !choices.online() && choices.setup.npc {
+                let level = match choices.setup.difficulty {
+                    Difficulty::Easy => "facile",
+                    Difficulty::Average => "moyen",
+                    Difficulty::Hard => "expert",
+                };
+                menu_setting(p, f, "Niveau des PNJ", level, MenuAction::CycleDifficulty);
+            }
             menu_button(p, f, "Retour", MenuAction::ClosePick);
         });
 }
@@ -155,7 +165,7 @@ pub(crate) fn pick_actions(
     mut sel: ResMut<crate::editor::SelectedCircuit>,
     mut setup: ResMut<MatchSetup>,
     mut lobby: ResMut<Lobby>,
-    garage: Res<Garage>,
+    (garage, mut choice): (Res<Garage>, ResMut<crate::sandbox::LobbyChoice>),
     mut profile: ResMut<PlayerIdentity>,
 ) {
     if screen.is_changed() && picker.open.is_some() {
@@ -165,7 +175,7 @@ pub(crate) fn pick_actions(
         picker.open = None;
         return;
     }
-    let clicked = buttons.iter().find(|(i, a)| **i == Interaction::Pressed && matches!(a, MenuAction::OpenPick(_) | MenuAction::Picked(_) | MenuAction::ClosePick | MenuAction::ToggleTeams));
+    let clicked = buttons.iter().find(|(i, a)| **i == Interaction::Pressed && matches!(a, MenuAction::OpenPick(_) | MenuAction::Picked(_) | MenuAction::ClosePick));
     let action = match clicked {
         Some((_, a)) => *a,
         None if std::mem::take(&mut picker.bypass_change_detection().enter) => MenuAction::Picked(0),
@@ -175,10 +185,6 @@ pub(crate) fn pick_actions(
     match action {
         MenuAction::OpenPick(p) => open(&mut picker, p, &profile),
         MenuAction::ClosePick => picker.open = None,
-        MenuAction::ToggleTeams => {
-            toggle_teams(if online { &lobby.host_mode } else { &sel.mode });
-            setup.set_changed();
-        }
         MenuAction::Picked(k) => {
             let k = k as usize;
             let Some(pick) = picker.open.take() else { return };
@@ -215,11 +221,7 @@ pub(crate) fn pick_actions(
                         setup.bots = (k as u8).min(MAX_SOLO_BOTS);
                     }
                 }
-                Pick::Car => {
-                    if let Some((m, look)) = garage.choices().get(k).copied() {
-                        (lobby.my_car, lobby.my_look) = (car_def(m).id.clone(), look);
-                    }
-                }
+                Pick::Car => choice.take(&garage, k as i32),
                 Pick::Team => lobby.my_team = k as u8,
                 Pick::Name => {
                     let name = clean_pseudo(&picker.draft);

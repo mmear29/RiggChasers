@@ -41,7 +41,8 @@ impl Plugin for FxPlugin {
                 (
                     // (les vraies voitures sont cachées pendant qu'on fête le vainqueur)
                     (smoke::car_smokes, smoke::dust).run_if(not(crate::victory::celebrating)),
-                    (smoke::truck_smokes, smoke::horn_smokes, smoke::rocket_smokes, smoke::boom_clouds, smoke::ram_clouds),
+                    (smoke::truck_smokes, smoke::horn_smokes).run_if(crate::sandbox::real_circuit),
+                    (smoke::rocket_smokes, smoke::boom_clouds, smoke::ram_clouds),
                 )
                     .after(GameSet::ItemVisuals)
                     .after(GameSet::Physics)

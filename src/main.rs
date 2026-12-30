@@ -47,6 +47,8 @@ mod editor;
 mod content;
 mod social;
 mod teams;
+/// Le petit terrain vivant derrière le menu
+mod sandbox;
 /// La danse du vainqueur, à la fin de la partie
 mod victory;
 /// Ébauche du circuit en forme de sphère, à part du reste du jeu
@@ -57,6 +59,7 @@ mod sphere;
 mod banc;
 
 // Tout le code du jeu voit tous les types et fonctions des modules.
+pub(crate) use sandbox::{at_wheel, cars_live, in_sandbox, LobbyChoice, WORLD_SANDBOX};
 pub(crate) use content::car::*;
 pub(crate) use content::mode::*;
 pub(crate) use content::identity::*;

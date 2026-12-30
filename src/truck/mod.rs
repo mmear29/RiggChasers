@@ -24,19 +24,21 @@ impl Plugin for TruckPlugin {
                     update_truck_ramps,
                     update_truck_wheels,
                     truck_event_emitters,
-                    splash::hide_truck,
                     plough::pose_plough,
                     plough::plough_cars,
                 )
                     .chain()
-                    .in_set(GameSet::Truck),
+                    .in_set(GameSet::Truck)
+                    .run_if(crate::sandbox::real_circuit),
             )
+            .add_systems(Update, splash::hide_truck.in_set(GameSet::Truck).after(truck_event_emitters))
             .add_systems(Startup, splash::setup_splash)
             .add_systems(
                 Update,
                 (splash::ramp_splashes, splash::update_mud_bits, splash::ramp_scrapes)
                     .chain()
-                    .after(GameSet::Truck),
+                    .after(GameSet::Truck)
+                    .run_if(crate::sandbox::real_circuit),
             )
             .add_systems(Update, update_tow_crate.after(GameSet::Physics).before(GameSet::VehicleVisuals));
     }

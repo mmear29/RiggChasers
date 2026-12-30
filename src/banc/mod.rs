@@ -104,6 +104,12 @@ fn windowed() {
         app.add_systems(Update, open_screen);
         sphere::plug(&mut app);
     }
+    if std::env::var("BANC_APPUIS").is_ok() {
+        app.add_systems(PreUpdate, press_keys.after(bevy::input::InputSystem));
+    }
+    if std::env::var("BANC_DECORS").is_ok() {
+        app.add_systems(Update, pick_skies);
+    }
     // BANC_DEBUG="4:ouvre 6:detache 12:rattache 14:ferme" : menu de debug (F1)
     if std::env::var("BANC_DEBUG").is_ok() {
         app.add_systems(Update, debug_steps.before(crate::ui::debug_menu::debug_menu_key));
@@ -298,6 +304,8 @@ fn bench(
     }
     if *frame == 5 && std::env::var("BANC_EDITEUR").is_ok() {
         next.set(AppState::Editor);
+        // (BANC_EDITEUR=bac : le bac à sable du menu)
+        editor.wants_sandbox = env_or("BANC_EDITEUR", String::new()) == "bac";
         // (SIM_CIRCUIT : ce circuit, ouvert dans l'éditeur)
         let file = std::env::var("SIM_CIRCUIT").ok().and_then(|f| std::fs::read_to_string(f).ok());
         if let Some(data) = file.and_then(|t| serde_json::from_str::<CircuitData>(&t).ok()) {
@@ -373,7 +381,7 @@ fn garage_screen(
     mut frame: Local<u32>,
     mut garage: ResMut<Garage>,
     mut next: ResMut<NextState<AppState>>,
-    (time, mut edit): (Res<Time<Real>>, ResMut<crate::ui::garage::GarageEdit>),
+    (time, mut edit, mut choice): (Res<Time<Real>>, ResMut<crate::ui::garage::GarageEdit>, ResMut<LobbyChoice>),
     mut buttons: Query<(&crate::ui::garage::GarageAction, &mut Interaction)>,
     (mut keys, mut typed): (ResMut<ButtonInput<KeyCode>>, EventWriter<bevy::input::keyboard::KeyboardInput>),
 ) {
@@ -381,25 +389,21 @@ fn garage_screen(
     // BANC_GARAGE_CLIC=1 : peint en turquoise, met un chapeau, enregistre, puis relit le fichier
     if env_or("BANC_GARAGE_CLIC", 0u8) == 1 {
         use crate::ui::garage::GarageAction as A;
-        let wanted = match *frame {
-            200 => Some(A::Color(5)),
-            210 => Some(A::Target(0)),
-            220 => Some(A::Hat(2)),
-            240 => Some(A::Save),
-            _ => None,
-        };
+        let (was, now) = (time.elapsed_secs() - time.delta_secs(), time.elapsed_secs());
+        let past = |t: f32| was < t && now >= t;
+        let wanted = [(5.0, A::Color(5)), (5.2, A::Target(0)), (5.4, A::Hat(2))].into_iter().find(|w| past(w.0)).map(|w| w.1);
         for (action, mut state) in &mut buttons {
             if wanted == Some(*action) {
                 *state = Interaction::Pressed;
             }
         }
-        if *frame == 260 {
+        if past(5.8) {
             println!("GARAGE enregistré : {:?}", Garage::load().cars[0]);
         }
     }
     // BANC_CTRL="6:z 7:Z" : Ctrl+Z (ou Ctrl+Maj+Z) à ces instants
     let past = time.elapsed_secs() - time.delta_secs();
-    for (at, key) in env_or("BANC_CTRL", String::new()).split(' ').filter_map(|s| s.split_once(':')) {
+    for (at, key) in env_or("BANC_CTRL", String::new()).split([' ', '_']).filter_map(|s| s.split_once(':')) {
         let at: f32 = at.parse().unwrap_or(0.0);
         let held = [(KeyCode::ControlLeft, true), (KeyCode::ShiftLeft, key.chars().all(char::is_uppercase))];
         if past < at - 0.2 && time.elapsed_secs() >= at - 0.2 {
@@ -439,8 +443,8 @@ fn garage_screen(
         let Some((model, look)) = text.split_once(',').and_then(|(m, rest)| Some((m.trim().parse().ok()?, look_from(rest)?))) else { continue };
         garage.cars[slot] = Some(SavedCar::new(model, look));
     }
-    // (BANC_ECRAN=voitures : l'écran de choix à la place)
-    next.set(if env_or("BANC_ECRAN", String::new()) == "voitures" { AppState::CarSelect } else { AppState::Garage });
+    choice.borrow(Some(0), "");
+    next.set(AppState::Garage);
 }
 
 /// Une allure écrite en nombres : caisse, 8 pièces, vitres pleines, chapeau
@@ -457,15 +461,59 @@ pub(super) fn look_from(text: &str) -> Option<CarLook> {
     Some(CarLook::unpack(look))
 }
 
-/// BANC_ECRAN=menu, modes, voitures, garage, classement, rejoindre, salon, fin,
+/// BANC_DECORS="5:3 7:9" : coche ces décors du bac à sable (place dans `SKIES`,
+/// dès 0) à ces instants ; écrit quand chacun se voit, et la plus longue image
+fn pick_skies(time: Res<Time<Real>>, mut choice: ResMut<LobbyChoice>, mut run: Local<Option<(usize, f32, Option<f32>, f32)>>) {
+    let (was, now) = (time.elapsed_secs() - time.delta_secs(), time.elapsed_secs());
+    if let Some((n, start, seen, worst)) = run.as_mut() {
+        *worst = worst.max(time.delta_secs() * 1000.0);
+        if seen.is_none() && current_sky().is_some_and(|s| s.id == SKIES[*n].id) {
+            *seen = Some(now - *start);
+        }
+        if now - *start > 1.8 {
+            println!("DECOR {} vu après {:.2} s, plus longue image {:.0} ms", SKIES[*n].id, seen.unwrap_or(-1.0), worst);
+            *run = None;
+        }
+    }
+    for (at, n) in env_or("BANC_DECORS", String::new()).split([' ', '_']).filter_map(|s| s.split_once(':')) {
+        let (at, n): (f32, usize) = (at.parse().unwrap_or(0.0), n.parse().unwrap_or(0));
+        if was < at && now >= at && n < SKIES.len() {
+            choice.sky = SKIES[n].id.into();
+            *run = Some((n, now, None, 0.0));
+        }
+    }
+}
+
+/// BANC_APPUIS="5:g 9:echap 10:entree 11:e" : touches frappées à ces instants
+fn press_keys(time: Res<Time<Real>>, mut keys: ResMut<ButtonInput<KeyCode>>) {
+    let (was, now) = (time.elapsed_secs() - time.delta_secs(), time.elapsed_secs());
+    for (at, key) in env_or("BANC_APPUIS", String::new()).split([' ', '_']).filter_map(|s| s.split_once(':')) {
+        let at: f32 = at.parse().unwrap_or(0.0);
+        let code = match key {
+            "g" => KeyCode::KeyG,
+            "e" => KeyCode::KeyE,
+            "entree" => KeyCode::Enter,
+            _ => KeyCode::Escape,
+        };
+        if was < at && now >= at {
+            keys.press(code);
+        } else if was < at + 0.1 && now >= at + 0.1 {
+            keys.release(code);
+        }
+    }
+}
+
+/// BANC_ECRAN=menu, decors, progression, garage, rejoindre, salon, inviter, fin,
 /// editeur, ou un onglet des paramètres (general, graphismes, audio, controles,
-/// manette, test) ; puis, après « + », une page de choix : « voitures+Mode »
+/// manette, test) ; puis, après « + », une page de choix : « menu+Mode ».
+/// BANC_PNJ : PNJ choisis à l'accueil
 fn open_screen(
     mut frame: Local<u32>,
     mut next: ResMut<NextState<AppState>>,
     (mut tab, mut pads): (ResMut<SettingsTab>, ResMut<ControlsTab>),
     mut picker: ResMut<crate::ui::picker::Picker>,
     (mut net, mut lobby, sel, me): (ResMut<Net>, ResMut<Lobby>, Res<crate::editor::SelectedCircuit>, Res<PlayerIdentity>),
+    (mut home, mut setup): (ResMut<crate::ui::home::Home>, ResMut<MatchSetup>),
 ) {
     use crate::ui::picker::{open, Pick};
     *frame += 1;
@@ -477,9 +525,18 @@ fn open_screen(
             open(&mut picker, p, &me);
         }
     }
-    // (d'abord le choix du mode : il prépare la liste des circuits)
     if *frame == 5 {
-        next.set(AppState::ModeSelect);
+        setup.bots = env_or("BANC_PNJ", 0u8).min(crate::ui::menus::MAX_SOLO_BOTS);
+        setup.npc = setup.bots > 0;
+    }
+    if *frame == 30 {
+        use crate::ui::home::Page;
+        home.page = match screen {
+            "decors" => Page::Skies,
+            "progression" => Page::Progress,
+            "inviter" => Page::Invite,
+            _ => home.page,
+        };
     }
     if *frame != 12 {
         return;
@@ -493,17 +550,14 @@ fn open_screen(
         _ => SettingsTab::General,
     };
     next.set(match screen {
-        "menu" => AppState::MainMenu,
-        "modes" => return,
-        "voitures" => AppState::CarSelect,
+        "menu" | "decors" | "progression" => return,
         "garage" => AppState::Garage,
         // (l'essai du menu Éditeur : voir `sphere::plug`)
         "sphere" | "boue" => return,
-        "classement" => AppState::Leaderboard,
         "rejoindre" => AppState::Join,
         "editeur" => AppState::EditorMenu,
         "fin" => AppState::GameOver,
-        "salon" => {
+        "salon" | "inviter" => {
             if let Err(e) = host_create(&mut net, &mut lobby, &sel.id, &sel.mode) {
                 println!("salon : {e}");
             }
@@ -784,7 +838,7 @@ fn keys(
     mut game: ResMut<TeamGame>,
     mut touch: ResMut<TouchState>,
 ) {
-    if *state.get() != AppState::Playing {
+    if !at_wheel(state.get()) {
         return;
     }
     let before = *playing;

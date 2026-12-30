@@ -1,21 +1,8 @@
-//! Tableau des scores (tant que Tab est enfoncé), et lignes de chat du salon.
+//! Tableau des scores (tant que Tab est enfoncé).
 //! Le reste de l'affichage en course est dans `race_hud.rs`.
 
 use crate::*;
 use bevy_egui::egui;
-
-/// Une ligne du chat : annonce du jeu (en jaune) ou message d'un joueur
-pub(crate) fn chat_line(ui: &mut egui::Ui, l: &ChatLine, size: f32) {
-    if l.from.is_empty() {
-        ui.label(egui::RichText::new(&l.text).size(size).italics().color(egui::Color32::from_rgb(255, 215, 110)));
-    } else {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            ui.label(egui::RichText::new(format!("{} :", l.from)).size(size).strong().color(egui::Color32::from_rgb(150, 210, 255)));
-            ui.label(egui::RichText::new(&l.text).size(size).color(egui::Color32::WHITE));
-        });
-    }
-}
 
 /// Le tableau des scores. Ses colonnes suivent le mode : les vies seulement
 /// si elles sont comptées, les tours seulement dans un mode aux tours.

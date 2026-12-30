@@ -4,6 +4,8 @@ use super::strokes::{StrokeAct, StrokeTool};
 use super::*;
 
 pub(crate) enum Action {
+    /// Bac à sable : retour au menu, avec celui-ci derrière
+    TrySandbox,
     None,
     Quit,
     /// Essayer le circuit, avec ce nombre de PNJ
@@ -27,11 +29,31 @@ pub(crate) fn zone_color(k: ZoneKind) -> egui::Color32 {
 pub(crate) fn top_bar(ui: &mut egui::Ui, st: &mut EditorState) -> Action {
     let mut action = Action::None;
     ui.horizontal_wrapped(|ui| {
-        ui.heading("Éditeur de circuit");
+        ui.heading(if st.data.sandbox { "Bac à sable du menu" } else { "Éditeur de circuit" });
         ui.separator();
         ui.label("Nom :");
         ui.add(egui::TextEdit::singleline(&mut st.data.name).desired_width(120.0));
         ui.separator();
+        if st.data.sandbox {
+            ui.menu_button("📄 Nouveau", |ui| {
+                if ui.button("Bac de saison, d'après celui-ci").on_hover_text("Un autre fichier : le bac d'aujourd'hui ne change pas").clicked() {
+                    let mut data = st.data.clone();
+                    data.name = "Bac de saison".into();
+                    data.season = Some([[15, 12], [5, 1]]);
+                    st.load("", data);
+                    st.saved.name.clear(); // (jamais enregistré)
+                    st.message = "Nouveau bac de saison : choisis ses dates à gauche".into();
+                    ui.close_menu();
+                }
+                if ui.button("Revenir au bac d'origine").on_hover_text("Celui livré avec le jeu ; Ctrl+Z pour annuler").clicked() {
+                    if let Some(original) = crate::sandbox::original_sandbox() {
+                        st.data = CircuitData { name: st.data.name.clone(), season: st.data.season, ..original };
+                        st.reset_shape_base();
+                    }
+                    ui.close_menu();
+                }
+            });
+        } else {
         ui.menu_button("📄 Nouveau", |ui| {
             ui.label("Partir d'une forme de base :");
             for p in ShapePreset::ALL {
@@ -45,6 +67,7 @@ pub(crate) fn top_bar(ui: &mut egui::Ui, st: &mut EditorState) -> Action {
                 }
             }
         });
+        }
         ui.menu_button("📂 Ouvrir", |ui| {
             // (la planète ne se dessine pas ici : ses réglages sont dans F1)
             for (id, name) in st.circuits.clone().into_iter().filter(|c| c.0 != PLANET_CIRCUIT_ID) {
@@ -73,7 +96,7 @@ pub(crate) fn top_bar(ui: &mut egui::Ui, st: &mut EditorState) -> Action {
         if ui.button("Enregistrer sous").on_hover_text("Nouveau fichier, d'après le nom du circuit").clicked() {
             save(st, true);
         }
-        let can_delete = !st.id.is_empty() && st.id != BASE_CIRCUIT_ID;
+        let can_delete = !st.id.is_empty() && st.id != BASE_CIRCUIT_ID && st.id != crate::sandbox::SANDBOX_ID;
         if ui.add_enabled(can_delete, egui::Button::new("🗑 Supprimer")).clicked() {
             st.confirm_delete = true;
         }
@@ -87,6 +110,22 @@ pub(crate) fn top_bar(ui: &mut egui::Ui, st: &mut EditorState) -> Action {
         ui.separator();
         if ui.button("🎯 Recentrer").clicked() {
             st.view.fit_pending = true;
+        }
+        if st.data.sandbox {
+            if ui.button(egui::RichText::new("▶ Enregistrer et essayer").strong()).on_hover_text("Retour au menu, avec ce bac derrière (même hors saison)").clicked() {
+                save(st, false);
+                if !st.unsaved() {
+                    action = Action::TrySandbox;
+                }
+            }
+            if ui.button("Quitter").clicked() {
+                if st.unsaved() {
+                    st.confirm_quit = true;
+                } else {
+                    action = Action::Quit;
+                }
+            }
+            return;
         }
         if ui.button(egui::RichText::new("▶ Jouer seul").strong()).on_hover_text("Essayer ce circuit sans aucun PNJ").clicked() {
             action = Action::Test(0);
@@ -138,7 +177,7 @@ fn save(st: &mut EditorState, as_new: bool) {
         }
     }
     // (circuit sans auteur, ou copie du circuit de base : il devient à nous)
-    if st.data.author.is_empty() || st.data.author == "Ring Racers" {
+    if !st.data.sandbox && (st.data.author.is_empty() || st.data.author == "Ring Racers") {
         st.data.author = st.author_tag.clone();
     }
     match save_circuit(&id, &st.data) {
@@ -172,6 +211,10 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, st: &EditorState) {
 pub(crate) fn tool_panel(ui: &mut egui::Ui, st: &mut EditorState) {
     ui.horizontal_wrapped(|ui| {
         for (t, label) in [(Tool::Shape, "Forme"), (Tool::Brush, "Pinceau"), (Tool::Start, "Départ"), (Tool::Truck, "Camion"), (Tool::Zones, "Zones"), (Tool::Bumps, "Déployables"), (Tool::Props, "Décor"), (Tool::Sky, "Ciel")] {
+            // (bac à sable : ni course, ni camion ; chacun choisit son décor)
+            if st.data.sandbox && !matches!(t, Tool::Shape | Tool::Brush | Tool::Bumps | Tool::Props) {
+                continue;
+            }
             if ui.selectable_label(st.tool == t, egui::RichText::new(label).size(16.0)).clicked() {
                 st.tool = t;
                 st.drawing.clear();
@@ -180,6 +223,10 @@ pub(crate) fn tool_panel(ui: &mut egui::Ui, st: &mut EditorState) {
         }
     });
     ui.separator();
+    if st.data.sandbox {
+        season_panel(ui, st);
+        ui.separator();
+    }
     match st.tool {
         Tool::Shape => shape_panel(ui, st),
         Tool::Brush => brush_panel(ui, st),
@@ -193,6 +240,35 @@ pub(crate) fn tool_panel(ui: &mut egui::Ui, st: &mut EditorState) {
     ui.add_space(12.0);
     ui.separator();
     ui.small("Vue : molette = zoom, clic droit (ou molette) glissé = déplacer");
+}
+
+const MONTHS: [&str; 12] = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+
+/// Bac à sable : toute l'année, ou seulement entre deux dates
+fn season_panel(ui: &mut egui::Ui, st: &mut EditorState) {
+    if st.id == crate::sandbox::SANDBOX_ID {
+        ui.small("Le bac de toute l'année. Pour un événement : « Nouveau », puis « Bac de saison ».");
+        return;
+    }
+    let mut seasonal = st.data.season.is_some();
+    if ui.checkbox(&mut seasonal, "Seulement à certaines dates").on_hover_text("Il remplace alors le bac de toute l'année, chaque année entre ces deux dates").changed() {
+        st.data.season = seasonal.then_some([[15, 12], [5, 1]]);
+    }
+    let Some(season) = st.data.season.as_mut() else {
+        ui.small("Sans dates, il ne se montre jamais tout seul : seulement avec « Essayer ».");
+        return;
+    };
+    for (n, (day, name)) in season.iter_mut().zip(["Du", "au"]).enumerate() {
+        ui.horizontal(|ui| {
+            ui.label(name);
+            ui.add(egui::DragValue::new(&mut day[0]).range(1..=31));
+            egui::ComboBox::from_id_salt(("mois", n)).selected_text(MONTHS[(day[1] as usize).clamp(1, 12) - 1]).show_ui(ui, |ui| {
+                for (m, name) in MONTHS.iter().enumerate() {
+                    ui.selectable_value(&mut day[1], m as u8 + 1, *name);
+                }
+            });
+        });
+    }
 }
 
 /// Ciel du circuit : une vignette par panorama. La lumière suit le ciel.

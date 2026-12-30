@@ -1113,8 +1113,8 @@ fn draw(st: &mut EditorState, painter: &egui::Painter, xf: &Xf, hover: Option<Po
         }
     }
 
-    // ligne de départ (damier) et départ du camion
-    {
+    // ligne de départ (damier) et départ du camion ; ni l'une ni l'autre au bac à sable
+    if !lay.data.sandbox {
         let a = lay.start_u;
         let p0 = lay.point(a, lay.inner_r());
         let p1 = lay.point(a, lay.outer_r());

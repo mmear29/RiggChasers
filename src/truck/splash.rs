@@ -267,8 +267,9 @@ pub(crate) fn update_mud_bits(time: Res<Time>, mut commands: Commands, ground: R
 /// Événement « invisible » : le modèle du camion n'est plus dessiné (ni son
 /// ombre). Ses bruits, ses fumées, la boue et les étincelles restent, et on
 /// peut toujours lui rentrer dedans ou monter dessus.
+// (bac à sable : pas de camion)
 pub(crate) fn hide_truck(ev: Res<TruckEvent>, mut trucks: Query<&mut Visibility, With<Truck>>) {
     for mut vis in &mut trucks {
-        vis.set_if_neq(if ev.ghost() { Visibility::Hidden } else { Visibility::Inherited });
+        vis.set_if_neq(if ev.ghost() || in_sandbox() { Visibility::Hidden } else { Visibility::Inherited });
     }
 }

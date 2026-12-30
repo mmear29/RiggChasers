@@ -216,7 +216,7 @@ pub(crate) fn run_victory(
     (sounds, settings, graphics): (Res<TruckSounds>, Res<Settings>, Res<Graphics>),
     mut kept: Local<Option<PartyKit>>,
 ) {
-    let on = in_match(screen.get(), &ret) || (*screen.get() == AppState::Settings && ret.0 == AppState::GameOver);
+    let on = racing(screen.get(), &ret) || (*screen.get() == AppState::Settings && ret.0 == AppState::GameOver);
     if victory.winner.is_some() && (victory.epoch != Some(setup.epoch) || !on) {
         *victory = Victory::default();
     }

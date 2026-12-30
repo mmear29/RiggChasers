@@ -38,7 +38,7 @@ pub(super) fn trials(
     (stations, lamps, glows): (Query<Entity, With<StationEntity>>, Query<Entity, With<StationLamp>>, Query<Entity, With<MeshMaterial3d<GlowMaterial>>>),
     (pads, jumps, scenery, parents): (Query<Entity, With<BoostPadEntity>>, Query<Entity, With<TremplinEntity>>, Query<Entity, With<crate::world::scenery::SceneryEntity>>, Query<&Parent>),
 ) {
-    if *screen.get() != AppState::Playing {
+    if *screen.get() != AppState::Playing && !in_sandbox() {
         return;
     }
     let all = std::env::var("BANC_ESSAIS").unwrap_or_default();

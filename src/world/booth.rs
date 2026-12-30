@@ -364,6 +364,7 @@ pub(crate) fn take_thumbs(
         ));
         return;
     };
+    // (le bac à sable a l'éclairage de son décor : pas de photo non plus)
     let match_on = in_match(screen.get(), &ret);
     let first = thumbs.taken < 2;
     // (PC lent : on attend que tout soit prêt, sinon la photo reste vide ;

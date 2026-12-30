@@ -9,11 +9,15 @@ use std::sync::Arc;
 #[derive(Resource, Default)]
 pub(crate) struct SessionContent {
     pub(crate) active: bool,
+    /// Son circuit (posé au départ seulement : d'ici là, on est au bac), et
+    /// son bac à sable
+    circuit: Option<CircuitData>,
+    pub(crate) sandbox: Option<Arc<CircuitData>>,
 }
 
 /// Lit et vérifie le contenu reçu de l'hôte, avec les mêmes contrôles que
 /// nos propres fichiers
-type HostContent = (CircuitData, ModeDef, Vec<CarDef>, ConfigFile);
+type HostContent = (CircuitData, ModeDef, Vec<CarDef>, ConfigFile, CircuitData);
 
 fn parse_host_content(blobs: &[Arc<Vec<u8>>; BLOB_KINDS]) -> Result<HostContent, String> {
     let text = |k: usize| std::str::from_utf8(&blobs[k]).map_err(|_| format!("{} illisible", BLOB_NAMES[k]));
@@ -28,7 +32,11 @@ fn parse_host_content(blobs: &[Arc<Vec<u8>>; BLOB_KINDS]) -> Result<HostContent,
     }
     // (config : chaque valeur est ramenée dans sa plage en l'appliquant)
     let config = ConfigFile::from_json(text(3)?).map_err(|e| format!("config : {e}"))?;
-    Ok((circuit, mode.sanitized(), list.into_iter().map(|c| c.sanitized().playable_here()).collect(), config))
+    let sandbox = CircuitData::from_json(text(4)?).map_err(|e| format!("bac à sable : {e}"))?;
+    if !sandbox.sandbox {
+        return Err("bac à sable : c'est un circuit".into());
+    }
+    Ok((circuit, mode.sanitized(), list.into_iter().map(|c| c.sanitized().playable_here()).collect(), config, sandbox))
 }
 
 /// Joueur : applique le contenu de l'hôte dès qu'il est arrivé (et à chaque
@@ -39,7 +47,6 @@ pub(crate) fn apply_session_content(
     mut lobby: ResMut<Lobby>,
     mut net: ResMut<Net>,
     mut session: ResMut<SessionContent>,
-    mut active: ResMut<ActiveCircuit>,
     mut mode: ResMut<ActiveModeId>,
     mut cars_version: ResMut<CarsVersion>,
     sel: Res<crate::editor::SelectedCircuit>,
@@ -51,14 +58,13 @@ pub(crate) fn apply_session_content(
                 return;
             }
             match parse_host_content(&blobs) {
-                Ok((circuit, m, list, config)) => {
+                Ok((circuit, m, list, config, sandbox)) => {
                     info!("Contenu de l'hôte appliqué : circuit {}, mode {}, {} voiture(s), config {}", circuit.name, m.name, list.len(), config.name);
                     set_host_config(Some((config.name, config.values)));
                     set_cars(list);
                     cars_version.0 += 1;
                     mode.apply(m);
-                    active.set("reseau", circuit);
-                    session.active = true;
+                    *session = SessionContent { active: true, circuit: Some(circuit), sandbox: Some(Arc::new(sandbox)) };
                     lobby.applied = Some(lobby.info.hashes);
                     if !cars().iter().any(|c| c.id == lobby.my_car) {
                         lobby.my_car = cars().first().map(|c| c.id.clone()).unwrap_or_default();
@@ -76,7 +82,7 @@ pub(crate) fn apply_session_content(
             set_cars(load_cars().0);
             cars_version.0 += 1;
             mode.set(&sel.mode);
-            session.active = false;
+            *session = SessionContent::default();
         }
         _ => {}
     }
@@ -92,12 +98,13 @@ pub(crate) fn lobby_transitions(
     ret: Res<SettingsReturn>,
     mut next: ResMut<NextState<AppState>>,
     mut was_active: Local<bool>,
+    session: Res<SessionContent>,
     (mut choice, mut setup, mut active, mut mode): (ResMut<CarChoice>, ResMut<MatchSetup>, ResMut<ActiveCircuit>, ResMut<ActiveModeId>),
     (models, mut meshes, mut materials): (Res<CarModels>, ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     mut local: Query<(Entity, &mut DrivenCar, &mut CarModel, &mut CarDamage, &mut PlayerProfile), With<LocalCar>>,
 ) {
     let state = *screen.get();
-    let playing = in_match(&state, &ret);
+    let playing = racing(&state, &ret);
     // Partie en réseau terminée (on est parti, refusé, l'hôte a fermé...) :
     // si un message l'explique, on l'affiche sur l'écran « Rejoindre »
     if !lobby.active() {
@@ -106,12 +113,14 @@ pub(crate) fn lobby_transitions(
             if lobby.error.is_some() && (playing || state == AppState::Lobby) {
                 next.set(AppState::Join);
             } else if state == AppState::Lobby {
-                next.set(AppState::ModeSelect);
+                next.set(AppState::MainMenu);
             }
         }
         return;
     }
     *was_active = true;
+    // Écrans d'où l'on peut partir : le salon, et ceux qu'on ouvre depuis lui
+    let waiting = matches!(state, AppState::Lobby | AppState::Garage) || state == AppState::Settings && !playing;
     // On vient d'entrer dans le salon d'un hôte
     if lobby.role == LobbyRole::Client && state == AppState::Join {
         next.set(AppState::Lobby);
@@ -124,7 +133,7 @@ pub(crate) fn lobby_transitions(
     // L'hôte lance la partie : tous les joueurs prêts partent ensemble
     // (et, partie déjà en cours, la manche suivante)
     let another_round = playing && state != AppState::GameOver && lobby.started_epoch.is_some();
-    if lobby.info.playing && (state == AppState::Lobby || another_round) && lobby.started_epoch != Some(epoch) {
+    if lobby.info.playing && (waiting || another_round) && lobby.started_epoch != Some(epoch) {
         let can = match lobby.role {
             LobbyRole::Host => true,
             _ => lobby.content_ready() && lobby.my_ready && lobby.skip_epoch != Some(epoch),
@@ -133,12 +142,17 @@ pub(crate) fn lobby_transitions(
             return;
         }
         if lobby.role == LobbyRole::Host {
-            // (chez les joueurs, circuit et mode viennent déjà de l'hôte)
             match load_circuit(&lobby.host_circuit) {
                 Ok(data) => active.set(&lobby.host_circuit, data),
-                Err(e) => warn!("Circuit {} : {e}", lobby.host_circuit),
+                Err(e) => {
+                    warn!("Circuit {} : {e} (circuit de base à la place)", lobby.host_circuit);
+                    active.set(BASE_CIRCUIT_ID, CircuitData::base());
+                }
             }
             mode.set(&lobby.host_mode);
+        } else if let Some(circuit) = &session.circuit {
+            // (son mode est déjà appliqué)
+            active.set("reseau", circuit.clone());
         }
         let model = car_index(&lobby.my_car).unwrap_or(0);
         choice.0 = Some(model);
@@ -153,6 +167,7 @@ pub(crate) fn lobby_transitions(
         }
         net.enabled = true;
         net.remote.clear();
+        net.bot_states.clear();
         net.oil.clear();
         net.rockets.clear();
         lobby.started_epoch = Some(epoch);

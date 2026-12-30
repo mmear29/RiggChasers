@@ -115,7 +115,7 @@ pub(crate) fn couch_lobby(
                 (picked, first) = (true, Some((p.device, p.style)));
             }
             if p.back {
-                next.set(AppState::ModeSelect);
+                next.set(AppState::MainMenu);
             }
         }
         if let Some(ctx) = contexts.try_ctx_mut().cloned().filter(hud_fonts_ready) {

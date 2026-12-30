@@ -78,7 +78,7 @@ impl Health {
     }
 
     pub(crate) fn can_take_damage(&self) -> bool {
-        !self.dead && self.immune <= 0.0 && self.shield <= 0.0
+        !self.dead && self.immune <= 0.0 && self.shield <= 0.0 && !in_sandbox()
     }
 
     /// Retire des points de vie. Renvoie vrai si ce coup met le véhicule

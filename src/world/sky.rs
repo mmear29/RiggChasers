@@ -77,7 +77,8 @@ pub(crate) fn current_sky() -> Option<&'static SkyDef> {
     match SKY_CHOICE.get() as usize {
         0 => None,
         i if i <= SKIES.len() => SKIES.get(i - 1),
-        _ => circuit_sky(&layout().data),
+        // (bac à sable : celui que le joueur a coché)
+        _ => crate::sandbox::choice::picked_sky().or_else(|| circuit_sky(&layout().data)),
     }
 }
 

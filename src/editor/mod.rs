@@ -28,9 +28,7 @@ impl Plugin for EditorPlugin {
             .init_resource::<SelectedCircuit>()
             .add_systems(OnEnter(AppState::Editor), enter_editor)
             .add_systems(Update, editor_ui.run_if(in_state(AppState::Editor)))
-            .add_systems(OnEnter(AppState::CarSelect), refresh_circuit_list)
-            .add_systems(OnEnter(AppState::LocalLobby), refresh_circuit_list)
-            .add_systems(OnEnter(AppState::ModeSelect), refresh_circuit_list);
+            .add_systems(OnEnter(AppState::LocalLobby), refresh_circuit_list);
     }
 }
 
@@ -40,7 +38,7 @@ impl Plugin for EditorPlugin {
 #[derive(Resource, Default)]
 pub(crate) struct EditorTest(pub(crate) bool, pub(crate) (bool, u8));
 
-/// Circuit choisi dans la liste de l'écran de choix de la voiture
+/// Circuit et mode choisis à l'accueil
 #[derive(Resource)]
 pub(crate) struct SelectedCircuit {
     pub(crate) id: String,
@@ -174,6 +172,8 @@ pub(crate) struct View {
 #[derive(Resource)]
 pub(crate) struct EditorState {
     pub(crate) data: CircuitData,
+    /// Ce qu'on vient modifier : le bac à sable du menu, ou un circuit
+    pub(crate) wants_sandbox: bool,
     /// Fichier du circuit ("" : pas encore enregistré ; "base" : circuit de base)
     pub(crate) id: String,
     /// Dernier état enregistré (pour prévenir avant de quitter)
@@ -264,6 +264,7 @@ impl Default for EditorState {
             fill_cache: None,
             layout,
             data,
+            wants_sandbox: false,
             id: String::new(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -415,7 +416,7 @@ impl EditorState {
     }
 
     pub(crate) fn refresh_files(&mut self) {
-        self.circuits = list_circuits();
+        self.circuits = if self.data.sandbox { crate::sandbox::list_sandboxes().into_iter().map(|(id, d)| (id, d.name)).collect() } else { list_circuits() };
         self.models = list_prop_models();
     }
 }
@@ -689,6 +690,17 @@ fn typing(ctx: &egui::Context) -> bool {
 
 fn enter_editor(mut st: ResMut<EditorState>, profile: Res<PlayerIdentity>) {
     st.author_tag = profile.author_tag();
+    crate::sandbox::try_sandbox(None);
+    // (l'éditeur garde ce qu'on y faisait, sauf en passant des circuits au bac)
+    if st.wants_sandbox && !st.data.sandbox {
+        let (id, data) = crate::sandbox::sandbox_of_the_day();
+        st.load(&id, data);
+        (st.tool, st.message) = (Tool::Bumps, String::new());
+    } else if !st.wants_sandbox && st.data.sandbox {
+        let fresh = EditorState::default();
+        st.load("", fresh.data);
+        (st.tool, st.message) = (Tool::Shape, String::new());
+    }
     st.refresh_files();
     st.drag = Drag::None;
 }
@@ -768,6 +780,11 @@ fn editor_ui(
             st.confirm_quit = false;
             next_screen.set(AppState::MainMenu);
         }
+        // (le menu le montre à son retour, même si ce n'est pas la saison)
+        panels::Action::TrySandbox => {
+            crate::sandbox::try_sandbox(Some(st.id.clone()));
+            next_screen.set(AppState::MainMenu);
+        }
         panels::Action::Test(bots) => {
             // partie sur ce circuit, tel qu'il est dans l'éditeur
             let id = if st.id.is_empty() { "__editeur".to_string() } else { st.id.clone() };
@@ -796,14 +813,6 @@ fn editor_ui(
     }
 }
 
-fn refresh_circuit_list(mut sel: ResMut<SelectedCircuit>, active: Res<ActiveCircuit>, mode: Res<ActiveModeId>) {
-    sel.list = list_circuits();
-    sel.mode = mode.id.clone();
-    // le circuit sur lequel on vient de jouer reste choisi
-    if sel.list.iter().any(|(id, _)| *id == active.id) {
-        sel.id = active.id.clone();
-    }
-    if !sel.list.iter().any(|(id, _)| *id == sel.id) {
-        sel.id = BASE_CIRCUIT_ID.into();
-    }
+fn refresh_circuit_list(mut sel: ResMut<SelectedCircuit>, active: Res<ActiveCircuit>) {
+    crate::ui::home::refresh_circuits(&mut sel, &active);
 }

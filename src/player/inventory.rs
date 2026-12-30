@@ -4,7 +4,7 @@ use crate::*;
 
 /// Un emplacement par type d'objet (0 ou 1, pas d'empilement ; booster de
 /// tier 2 : ses charges)
-#[derive(Component)]
+#[derive(Component, PartialEq)]
 pub(crate) struct Inventory {
     pub(crate) booster: u8,
     /// Tier du booster et de la roquette, tirés au sort (`items/tiers.rs`)

@@ -28,11 +28,13 @@ pub(crate) struct DrivenCar {
     pub(crate) body: Handle<StandardMaterial>,
     /// Éliminé : plus aucune vie (PNJ ; pour le joueur, c'est la fin de partie)
     pub(crate) out: bool,
+    /// Bac à sable : retournée depuis (s)
+    pub(crate) upside_down: f32,
 }
 
 impl DrivenCar {
     pub(crate) fn new(slot: u8, body: Handle<StandardMaterial>) -> Self {
-        DrivenCar { slot, placed_as: None, body, out: false }
+        DrivenCar { slot, placed_as: None, body, out: false, upside_down: 0.0 }
     }
 }
 

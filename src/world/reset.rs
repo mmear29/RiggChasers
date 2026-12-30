@@ -81,6 +81,9 @@ pub(crate) fn reset_world_on_new_match(
         let base = layout().truck_height(start_u);
         let (anchor, yaw, _, _) = truck_pose(start_u);
         *tf = Transform::from_translation(Vec3::new(anchor.x, base, anchor.y)).with_rotation(Quat::from_rotation_y(yaw));
+        if in_sandbox() {
+            tf.translation += Vec3::new(9000.0, -400.0, 9000.0);
+        }
         truck.angle = start_u;
         truck.ramp_angles = [RAMP_REST_ANGLE.get(); 2];
         truck.base_y = base;

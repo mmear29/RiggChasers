@@ -62,7 +62,7 @@ pub(crate) fn track_my_laps(mut net: ResMut<Net>, local: Query<&RaceProgress, Wi
 /// doivent déjà arriver)
 pub(crate) fn net_send(time: Res<Time<Real>>, mut net: ResMut<Net>) {
     let net = &mut *net;
-    if !net.enabled {
+    if !net.enabled || net.world == 0 {
         return;
     }
     if !net.send_timer.tick(time.delta()).just_finished() {
@@ -75,7 +75,7 @@ pub(crate) fn net_send(time: Res<Time<Real>>, mut net: ResMut<Net>) {
     match role {
         Role::Client(server) => {
             if net.my_index.is_some() {
-                let mut m = vec![TAG_STATE];
+                let mut m = vec![TAG_STATE, net.world];
                 write_state(&mut m, &my_state);
                 net.send(&m, server);
             }
@@ -83,7 +83,7 @@ pub(crate) fn net_send(time: Res<Time<Real>>, mut net: ResMut<Net>) {
         Role::Host => {
             // (les joueurs silencieux sont retirés par la salle d'attente)
 
-            let mut msg = vec![TAG_SNAPSHOT, 0]; // joueur 0 = l'hôte
+            let mut msg = vec![TAG_SNAPSHOT, net.world, 0]; // joueur 0 = l'hôte
             write_state(&mut msg, &my_state);
             for (&index, (state, _)) in net.remote.iter() {
                 msg.push(index);
@@ -154,6 +154,7 @@ pub(crate) fn sync_remote_cars(
         &mut RemoteMotion,
         &mut SpinSpeed,
         &mut CarLights,
+        &CarLook,
     )>,
 ) {
     // Joueurs sans nouvelles depuis trop longtemps : on les oublie
@@ -164,8 +165,10 @@ pub(crate) fn sync_remote_cars(
     let smooth = 1.0 - (-15.0 * time.delta_secs()).exp();
     let mut present: HashSet<u8> = HashSet::new();
 
+    // (l'allure choisie au Garage, telle que le salon la connaît)
+    let look_of = |index: u8| lobby.info.players.iter().find(|p| p.index == index).map_or(CarLook::default(), |p| CarLook::unpack(p.look));
     let dt = time.delta_secs().max(0.0001);
-    for (entity, car, mut tf, mut car_steer, mut status, mut motion, mut spin_speed, mut lights) in &mut cars {
+    for (entity, car, mut tf, mut car_steer, mut status, mut motion, mut spin_speed, mut lights, worn) in &mut cars {
         match net.remote.get(&car.index) {
             None => commands.entity(entity).despawn_recursive(),
             Some((s, _)) if gone(car.index, s) => commands.entity(entity).despawn_recursive(),
@@ -179,7 +182,8 @@ pub(crate) fn sync_remote_cars(
                 motion.spinning = state_spinning(s);
                 motion.emote = state_emote(s);
                 lights.set_if_neq(CarLights { wanted: Some(state_lights(s)) });
-                if model != car.model {
+                // (dans le bac : ou l'a repeinte, à l'instant)
+                if model != car.model || net.world == WORLD_SANDBOX && *worn != look_of(car.index) {
                     commands.entity(entity).despawn_recursive();
                     continue;
                 }
@@ -224,7 +228,7 @@ pub(crate) fn sync_remote_cars(
         }
         let transform = state_place(s);
         let (model, _) = model_and_boost(s);
-        let look = lobby.info.players.iter().find(|p| p.index == index).map_or(CarLook::default(), |p| CarLook::unpack(p.look));
+        let look = look_of(index);
         let (entity, _) = spawn_car(
             &mut commands,
             &mut meshes,

@@ -89,7 +89,7 @@ impl Plugin for GamePlugin {
                 crate::audio::SoundPlugin,
                 crate::ai::AiPlugin,
                 crate::teams::TeamPlugin,
-                crate::sphere::SpherePlugin,
+                (crate::sphere::SpherePlugin, crate::sandbox::SandboxPlugin),
             ))
             .add_plugins(crate::content::ContentPlugin)
             .add_plugins(crate::social::SocialPlugin)
@@ -129,7 +129,7 @@ pub(crate) struct MatchOutcome {
 pub(crate) fn game_flow(
     mut out_of_lives: EventReader<OutOfLives>,
     mut next_screen: ResMut<NextState<AppState>>,
-    screen: Res<State<AppState>>,
+    (screen, ret): (Res<State<AppState>>, Res<SettingsReturn>),
     setup: Res<MatchSetup>,
     net: Res<Net>,
     mut outcome: ResMut<MatchOutcome>,
@@ -143,7 +143,7 @@ pub(crate) fn game_flow(
     }
     let eliminated = out_of_lives.read().count() > 0;
     // (essai de boue : on y roule autant qu'on veut)
-    if layout().data.lab {
+    if layout().data.lab || !racing(screen.get(), &ret) {
         return;
     }
     let mode = active_mode();

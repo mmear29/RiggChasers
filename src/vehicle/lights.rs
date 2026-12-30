@@ -44,6 +44,47 @@ pub(crate) struct CarBeam {
     front: bool,
 }
 
+/// Bac à sable sur téléphone : la tache au sol qui remplace cette lumière
+/// (une vraie lampe se calcule pour chaque point de l'image : 24 images/s au
+/// lieu de 44). `Some` : la couleur affichée
+#[derive(Component)]
+pub(crate) struct FlatBeam {
+    front: bool,
+    shown: Option<LinearRgba>,
+}
+
+/// Ces taches remplacent-elles les lampes ? (pas au Garage)
+fn flat_beams(screen: &AppState) -> bool {
+    touch_on() && in_sandbox() && !in_studio(screen)
+}
+
+/// Tache de lumière à plat : elle part de `from` (m), s'ouvre et s'éteint en
+/// `long` m vers -Z (ou +Z). Sa force est dans la couleur des sommets
+fn flat_beam_mesh(from: f32, long: f32, (near, far): (f32, f32), out: f32) -> Mesh {
+    const ROWS: usize = 10;
+    const COLS: usize = 8;
+    let (mut at, mut colors, mut list) = (vec![], vec![], vec![]);
+    for r in 0..=ROWS {
+        let t = r as f32 / ROWS as f32;
+        for c in 0..=COLS {
+            let s = c as f32 / COLS as f32 * 2.0 - 1.0;
+            at.push([s * near.lerp(far, t), 0.0, (from + long * t) * out]);
+            let light = (1.0 - s * s).powi(2) * (1.0 - t).powf(1.6) * (t * 9.0).min(1.0);
+            colors.push([light, light, light, 1.0]);
+            if r < ROWS && c < COLS {
+                let n = (r * (COLS + 1) + c) as u32;
+                let up = n + COLS as u32 + 1;
+                list.extend([n, n + 1, up, up, n + 1, up + 1]);
+            }
+        }
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; at.len()])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+        .with_inserted_indices(Indices::U32(list))
+}
+
 /// Un feu de gyrophare, ou sa lueur : son rang, sa couleur, et s'il brille
 #[derive(Component)]
 pub(crate) struct Beacon {
@@ -73,6 +114,20 @@ pub(crate) fn spawn_car_lights(p: &mut ChildBuilder, meshes: &mut Assets<Mesh>, 
         ));
     }
     let l = def.lights();
+    if touch_on() {
+        for (lamp, front) in [(l.front, true), (l.rear, false)] {
+            let mesh = if front { flat_beam_mesh(lamp.z.abs() + 0.1, 15.0, (1.0, 5.0), -1.0) } else { flat_beam_mesh(lamp.z.abs() + 0.05, 2.6, (1.1, 1.7), 1.0) };
+            p.spawn((
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(materials.add(StandardMaterial { unlit: true, alpha_mode: AlphaMode::Add, cull_mode: None, base_color: Color::BLACK, ..default() })),
+                // (au-dessus des sillons)
+                Transform::from_xyz(0.0, 0.3, 0.0),
+                Visibility::Hidden,
+                bevy::pbr::NotShadowCaster,
+                FlatBeam { front, shown: None },
+            ));
+        }
+    }
     for (lamp, front) in [(l.front, true), (l.rear, false)] {
         let out = if front { -1.0 } else { 1.0 };
         let depth = VOXEL_SIZE + 0.02;
@@ -114,7 +169,7 @@ pub(crate) fn spawn_car_lights(p: &mut ChildBuilder, meshes: &mut Assets<Mesh>, 
 
 /// Touche « Phares » : allume ou éteint ceux du joueur local
 pub(crate) fn toggle_lights((usual, play): (Res<Actions>, Res<LocalPlay>), screen: Res<State<AppState>>, chat: Res<Chat>, mut q: Query<(&Seat, &mut CarLights)>) {
-    if *screen.get() != AppState::Playing || chat.typing {
+    if !at_wheel(screen.get()) || chat.typing {
         return;
     }
     for (seat, mut l) in &mut q {
@@ -127,7 +182,8 @@ pub(crate) fn toggle_lights((usual, play): (Res<Actions>, Res<LocalPlay>), scree
 /// Allume ou éteint verres et faisceaux, avec leurs couleurs et réglages
 #[allow(clippy::type_complexity)]
 pub(crate) fn update_car_lights(
-    graphics: Res<Graphics>,
+    (graphics, screen): (Res<Graphics>, Res<State<AppState>>),
+    mut flats: Query<(&mut FlatBeam, &Parent, &mut Visibility, &MeshMaterial3d<StandardMaterial>), (Without<CarBeam>, Without<CarLens>)>,
     cars: Query<(&CarLights, &HeadlightColors, &CarModel, Has<Seat>)>,
     mut lenses: Query<(&mut CarLens, &Parent, &mut MeshMaterial3d<StandardMaterial>)>,
     mut spots: Query<(&CarBeam, &mut SpotLight, &Parent, &mut Transform, &mut Visibility)>,
@@ -136,6 +192,7 @@ pub(crate) fn update_car_lights(
     mut glass: Local<HashMap<[u32; 6], Handle<StandardMaterial>>>,
 ) {
     let Some(mut materials) = materials else { return };
+    let flat = flat_beams(screen.get());
     // couleurs de chaque voiture, une fois par image
     let mut looks: HashMap<Entity, (bool, Color, Color, bool)> = HashMap::new();
     let mut look = |car: Entity| -> Option<(bool, Color, Color, bool)> {
@@ -148,7 +205,7 @@ pub(crate) fn update_car_lights(
         let front = own.front.or(file(def.front_color)).unwrap_or(HEADLIGHT_COLOR.col());
         let rear = own.rear.or(file(def.rear_color)).unwrap_or(TAILLIGHT_COLOR.col());
         // qualité basse : seuls les phares du joueur éclairent vraiment
-        let beams = local || !graphics.low();
+        let beams = (local || !graphics.low()) && !flat;
         let l = (lights.on(), front, rear, beams);
         looks.insert(car, l);
         Some(l)
@@ -182,6 +239,24 @@ pub(crate) fn update_car_lights(
             glass.clear();
         }
         mat.0 = glass.entry(key).or_insert_with(|| materials.add(StandardMaterial { base_color: base, emissive, perceptual_roughness: 0.25, ..default() })).clone();
+    }
+    for (mut beam, parent, mut vis, mat) in &mut flats {
+        let Some((on, front, rear, _)) = look(parent.get()) else { continue };
+        let on = on && flat && SANDBOX_BEAM.get() > 0.0;
+        set(&mut vis, on);
+        if !on {
+            continue;
+        }
+        // (la couleur de la terre éclairée, et non celle de la lampe : ajoutée
+        // telle quelle, elle ferait un voile gris)
+        let (light, soil) = (if beam.front { front } else { rear }.to_linear(), Vec3::new(1.0, 0.72, 0.48));
+        let c = LinearRgba::from_vec3(light.to_vec3() * soil * SANDBOX_BEAM.get());
+        if beam.shown != Some(c) {
+            beam.shown = Some(c);
+            if let Some(m) = materials.get_mut(&mat.0) {
+                m.base_color = c.into();
+            }
+        }
     }
     for (beam, mut light, parent, mut tf, mut vis) in &mut spots {
         let Some((on, front, rear, beams)) = look(parent.get()) else { continue };

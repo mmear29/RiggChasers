@@ -2821,6 +2821,35 @@ crate::knobs! {
     SPHERE_RED: KC = KC::color(0.62, 0.17, 0.13), [0.0, 1.0], Live,
         "Couleur rouge",
         "Couleur de la zone du pôle sud et de la route rouge.";
+
+    [Graphics, "Bac à sable du menu"]
+    SANDBOX_PITCH: KF = KF::new(69.0), [30.0, 90.0], Live,
+        "Hauteur de vue",
+        "Angle (degrés) de la caméra au-dessus du bac à sable : 90, tout droit vers le bas ; plus petit, on voit mieux le côté des voitures.";
+    SANDBOX_FADE: KF = KF::new(0.6), [0.0, 5.0], Live,
+        "Durée du fondu",
+        "Temps (s) que met l'image de fond du menu à s'effacer devant le bac à sable.";
+    SANDBOX_VOLUME: KF = KF::new(0.35), [0.0, 1.0], Live,
+        "Volume des voitures",
+        "Force des bruits de voiture dans le bac à sable, derrière la musique du menu. 1 : comme en course.";
+    SANDBOX_MUD: KC = KC::color(0.36, 0.24, 0.15), [0.0, 1.0], Live,
+        "Couleur de la terre",
+        "Couleur de la terre du bac à sable, la même dans tous les décors.";
+    SANDBOX_UPRIGHT: KF = KF::new(2.5), [0.5, 20.0], Live,
+        "Voiture retournée : attente",
+        "Temps (s) sur le toit avant que le bac à sable remette la voiture sur ses roues. La touche habituelle le fait tout de suite.";
+    SANDBOX_TOUCH_SPEED: KF = KF::new(11.0), [2.0, 40.0], Live,
+        "Au doigt : vitesse",
+        "Sur téléphone, dans le bac à sable, la voiture roule vers le doigt posé : au plus à cette vitesse (m/s).";
+    SANDBOX_3D: KF = KF::new(0.67), [0.3, 1.0], Live,
+        "Téléphone : finesse de la 3D",
+        "Part de la finesse de l'écran avec laquelle le bac à sable est dessiné, sur téléphone seulement. Plus petit : plus rapide mais plus flou. 1 : aussi fin que l'écran. Boutons et textes restent nets.";
+    SANDBOX_3D_HEAVY: KF = KF::new(0.5), [0.3, 1.0], Live,
+        "Téléphone : finesse, lune et lagon",
+        "Pareil pour ces deux décors, plus lourds : le sol de la lune et l'eau du lagon remplissent tout l'écran.";
+    SANDBOX_BEAM: KF = KF::new(0.55), [0.0, 2.0], Live,
+        "Téléphone : phares au sol",
+        "Force de la tache de lumière qui remplace les phares dans le bac à sable, sur téléphone seulement (de vrais phares y coûtent trop cher). 0 : aucune.";
 }
 
 // Valeurs fixes montrées dans le menu de debug (grisées, avec la raison)

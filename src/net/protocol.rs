@@ -45,9 +45,10 @@ pub(crate) struct Net {
     pub(crate) flails: Vec<crate::items::flail::FlailNews>,
     /// Joueur : dernières nouvelles de l'hôte (camion, équipes ; voir `teams/sync.rs`)
     pub(crate) news: Option<(Vec<f32>, Instant)>,
-    /// Réseau actif : seulement en partie multijoueur (rien n'est envoyé ni
-    /// reçu dans les menus ou en solo)
+    /// Réseau actif : en partie multijoueur, et dans le bac à sable d'un salon
     pub(crate) enabled: bool,
+    /// Où l'on est : bac à sable, ou telle partie (voir `sandbox/online.rs`)
+    pub(crate) world: u8,
     /// Adresse donnée au lancement avec `join <ip>` (préremplie dans l'écran
     /// « Rejoindre une partie »)
     pub(crate) launch_join: Option<String>,
@@ -83,6 +84,7 @@ impl Net {
             knocks: Vec::new(),
             news: None,
             enabled: false,
+            world: 0,
             launch_join,
             my_laps: 0,
             bot_states: HashMap::new(),
@@ -116,7 +118,7 @@ impl Net {
     /// Ferme le port et oublie tout ce qui concerne la partie en réseau
     pub(crate) fn close(&mut self) {
         self.socket = None;
-        self.enabled = false;
+        (self.enabled, self.world) = (false, 0);
         self.role = Role::Host;
         self.my_index = Some(0);
         self.peers.clear();
@@ -157,19 +159,31 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
     let Some(&tag) = data.first() else { return };
     let body = &data[1..];
     let is_host = matches!(net.role, Role::Host);
+    // (dans le bac à sable, il n'y a que des voitures)
+    if net.world == WORLD_SANDBOX && !matches!(tag, TAG_STATE | TAG_SNAPSHOT) {
+        return;
+    }
 
     match (is_host, tag) {
         // (les joueurs arrivent par la salle d'attente : voir net/lobby.rs)
         // ── Hôte : un client envoie sa position ──
-        (true, TAG_STATE) if body.len() >= STATE_BYTES => {
+        (true, TAG_STATE) if body.len() > STATE_BYTES => {
             if let Some(peer) = net.peers.get_mut(&from) {
                 peer.last_seen = Instant::now();
                 let index = peer.index;
-                net.remote.insert(index, (read_state(body), Instant::now()));
+                // (lui au bac, nous en course : on ne se voit pas)
+                if body[0] == net.world {
+                    net.remote.insert(index, (read_state(&body[1..]), Instant::now()));
+                }
             }
         }
         // ── Client : positions de tous les joueurs ──
-        (false, TAG_SNAPSHOT) => {
+        (false, TAG_SNAPSHOT) if body.first() == Some(&net.world) => {
+            let body = &body[1..];
+            // (bac : un PNJ retiré par l'hôte disparaît aussitôt)
+            if net.world == WORLD_SANDBOX {
+                net.remote.retain(|n, _| body.chunks_exact(STATE_BYTES + 1).any(|c| c[0] == *n));
+            }
             for chunk in body.chunks_exact(STATE_BYTES + 1) {
                 let index = chunk[0];
                 if Some(index) != net.my_index {

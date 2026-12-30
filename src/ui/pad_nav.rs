@@ -15,10 +15,10 @@ pub(crate) struct PadFocus {
     pressed: Option<Entity>,
 }
 
-/// Écrans faits de boutons (les autres : la partie, l'éditeur, les écrans
-/// egui du réseau)
+/// Écrans faits de boutons (les autres : la partie, l'éditeur, « Rejoindre » ;
+/// l'accueil a sa propre navigation, mais ses pages de choix sont des boutons)
 fn menu_screen(s: AppState) -> bool {
-    !matches!(s, AppState::Playing | AppState::Editor | AppState::Join | AppState::Lobby | AppState::LocalLobby)
+    !matches!(s, AppState::Playing | AppState::Editor | AppState::Join | AppState::LocalLobby)
 }
 
 #[allow(clippy::too_many_arguments)]

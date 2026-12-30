@@ -83,10 +83,10 @@ pub(crate) fn photo(subjects: &[Subject], turn: Quat) -> Vec<u8> {
     out
 }
 
-/// L'image prête à afficher
+/// L'image prête à afficher (gardée aussi en mémoire : sinon egui l'oublie)
 fn add(images: &mut Assets<Image>, data: &[u8]) -> Handle<Image> {
     let size = Extent3d { width: PICTURE as u32, height: PICTURE as u32, depth_or_array_layers: 1 };
-    images.add(Image::new(size, TextureDimension::D2, data.to_vec(), TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD))
+    images.add(Image::new(size, TextureDimension::D2, data.to_vec(), TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default()))
 }
 
 /// Image d'une jante (place dans `RIMS`), calculée une seule fois

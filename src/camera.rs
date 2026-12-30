@@ -128,10 +128,18 @@ pub(crate) fn camera_follow(
     cars: Query<&Transform, (Or<(With<DrivenCar>, With<RemoteCar>)>, Without<Camera3d>)>,
     truck: Query<&Transform, (With<Truck>, Without<Camera3d>)>,
     mut cams: Query<(&PlayerView, &mut Transform, &Camera, &Projection), With<Camera3d>>,
-    (loading, victory): (Res<crate::ui::loading::Loading>, Res<Victory>),
+    (loading, victory, sandbox): (Res<crate::ui::loading::Loading>, Res<Victory>, Res<crate::sandbox::Sandbox>),
 ) {
     let descent = loading.descent();
+    let whole = in_sandbox();
     for (view, mut cam, lens, projection) in &mut cams {
+        // bac à sable : vu du ciel, immobile
+        if whole {
+            if let (Projection::Perspective(p), Some(s)) = (projection, lens.logical_viewport_size()) {
+                *cam = crate::sandbox::from_above(&layout(), sandbox.room, p.fov, s.x / s.y.max(1.0));
+            }
+            continue;
+        }
         // danse du vainqueur : elle passe d'un coup au podium (en glissant, elle
         // traverserait des voitures) et tourne lentement autour
         let aspect = lens.logical_viewport_size().map_or(1.0, |s| s.x / s.y.max(1.0));
@@ -250,6 +258,10 @@ pub(crate) fn boost_fx(
             let limit = 2.0 * ((LOCAL_FOV_MAX.get().to_radians() * 0.5).tan() / wide).atan();
             let fov = if touch_landscape() { TOUCH_CAM_FOV.get() } else { CAM_FOV.get() };
             let target = fov.to_radians().min(limit) + extra;
+            if in_sandbox() {
+                p.fov = crate::sandbox::SKY_FOV;
+                continue;
+            }
             let k = 1.0 - (-CAM_FOV_SMOOTH.get() * real.delta_secs()).exp();
             p.fov += (target - p.fov) * k;
         }

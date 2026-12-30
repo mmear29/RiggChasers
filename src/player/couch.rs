@@ -263,7 +263,7 @@ pub(crate) fn manage_views(
 ) {
     let on = in_match(screen.get(), &ret) || *screen.get() == AppState::LocalLobby;
     // (danse du vainqueur : la même image pour tous, en grand)
-    let views = if on && !victory.staged() { play.views() } else { 1 };
+    let views = if on && !victory.staged() && !in_sandbox() { play.views() } else { 1 };
     let size = window.get_single().map_or(UVec2::ZERO, |w| w.physical_size());
     // (téléphone debout : l'image du jeu est dans l'écran de la console)
     let factor = window.get_single().map_or(1.0, |w| w.scale_factor());

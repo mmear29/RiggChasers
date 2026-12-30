@@ -51,6 +51,17 @@ impl Gift {
     }
 }
 
+impl Gift {
+    /// Pareil en court, avec une majuscule (page Progression)
+    pub(crate) fn short_label(self) -> String {
+        match self {
+            Gift::Rim(id) => format!("Jantes {}", rim_index(id).map_or(id, |n| RIMS[n as usize].name).to_lowercase()),
+            Gift::Hat(name) => name.into(),
+            Gift::Emote(id) => format!("Emote {}", emote_index(id).map_or(id, |n| EMOTES[n as usize - 1].name).to_lowercase()),
+        }
+    }
+}
+
 /// Niveau qui donne ce cadeau (None : libre depuis le début)
 pub(crate) fn gift_level(gift: Gift) -> Option<u32> {
     GIFTS.iter().find(|g| g.1 == gift).map(|g| g.0)

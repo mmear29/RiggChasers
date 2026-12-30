@@ -6,19 +6,15 @@
 
 use crate::*;
 
-// Menu principal -> (Paramètres) -> Mode de jeu -> Choix de la voiture ->
-// Partie -> (Fin de partie : rejouer ou revenir au menu principal).
+// Accueil (`ui/home` ; en ligne : Lobby, le même écran) -> Partie -> (Fin de
+// partie : rejouer ou revenir à l'accueil).
 #[derive(States, Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum AppState {
     #[default]
     MainMenu,
     Settings,
-    ModeSelect,
-    CarSelect,
     Playing,
     GameOver,
-    /// Classement (vide pour l'instant)
-    Leaderboard,
     /// Menu de l'éditeur (Circuit / Retour)
     EditorMenu,
     /// Éditeur de circuit

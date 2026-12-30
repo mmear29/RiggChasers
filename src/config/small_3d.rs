@@ -6,7 +6,9 @@
 //! dessine déjà la 3D dans une image à part, qu'il étire ensuite sur l'écran :
 //! il suffit de réduire cette image (réglage `PHONE_3D_HEIGHT`), sans étape de
 //! plus. Le HUD, dessiné après par egui, garde toute sa finesse. Seulement en
-//! course : les menus, eux, sont dessinés avec la 3D et deviendraient flous.
+//! course, et sur téléphone à l'accueil devant le bac à sable (`SANDBOX_3D`),
+//! fait avec egui lui aussi : les autres menus sont dessinés avec la 3D et
+//! deviendraient flous.
 
 use crate::config::auto_res::{update_auto_res, AutoRes};
 use crate::*;
@@ -28,10 +30,15 @@ pub(crate) fn plug(app: &mut App) {
     let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
     render
         .init_resource::<Height>()
-        .add_systems(ExtractSchedule, |screen: Extract<Res<State<AppState>>>, auto: Extract<Res<AutoRes>>, mut height: ResMut<Height>| {
+        .add_systems(ExtractSchedule, |screen: Extract<Res<State<AppState>>>, auto: Extract<Res<AutoRes>>, picker: Extract<Option<Res<crate::ui::picker::Picker>>>, mut height: ResMut<Height>| {
             let playing = *screen.get() == AppState::Playing;
             height.0 = if touch_landscape() && playing { PHONE_3D_HEIGHT.get() as u32 } else { 0 };
-            height.1 = if playing { auto.scale } else { 1.0 };
+            // (une page de choix ouverte est dessinée avec la 3D)
+            let page = picker.as_ref().is_some_and(|p| p.open.is_some());
+            let home = touch_on() && crate::sandbox::behind_home(screen.get()) && !page;
+            let heavy = matches!(theme(), Theme::Moon | Theme::Lagoon);
+            let share = if heavy { SANDBOX_3D_HEAVY.get().min(SANDBOX_3D.get()) } else { SANDBOX_3D.get() };
+            height.1 = if playing { auto.scale } else if home { share } else { 1.0 };
         })
         .add_systems(Render, shrink.after(RenderSet::ExtractCommands).before(RenderSet::ManageViews));
 }

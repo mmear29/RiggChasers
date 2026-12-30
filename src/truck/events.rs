@@ -228,7 +228,7 @@ pub(crate) fn run_truck_events(
     }
     let dt = time.delta_secs();
     // (en réseau, la partie continue pendant qu'on est dans les paramètres)
-    let on = in_match(screen.get(), &ret);
+    let on = racing(screen.get(), &ret);
     if *screen.get() == AppState::GameOver || !on || dt <= 0.0 {
         return;
     }

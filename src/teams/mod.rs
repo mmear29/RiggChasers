@@ -203,13 +203,13 @@ impl Plugin for TeamPlugin {
         app.init_resource::<TeamGame>()
             .init_resource::<sync::HostNews>()
             .add_systems(Update, sync::read_news.after(net_receive).in_set(GameSet::NetReceive).before(GameSet::Truck))
-            .add_systems(Update, run_team_game.in_set(GameSet::Items).after(detect_mine_triggers).before(apply_booms))
+            .add_systems(Update, run_team_game.in_set(GameSet::Items).after(detect_mine_triggers).before(apply_booms).run_if(match_running))
             .add_systems(Update, next_round.after(GameSet::Hud).run_if(match_running))
             .add_systems(Startup, show::load_team_sounds)
             .add_systems(Update, (show::potato_ticks, show::fill_ups).in_set(GameSet::ItemVisuals))
             .add_systems(Update, retire.in_set(GameSet::Items).after(run_team_game).before(give_ball))
             .add_systems(Update, (give_ball, flash_news).in_set(GameSet::Items).after(run_team_game))
-            .add_systems(Update, sync::send_news.in_set(GameSet::NetSend).after(net_send))
+            .add_systems(Update, sync::send_news.in_set(GameSet::NetSend).after(net_send).run_if(match_running))
             .add_systems(Update, (marks::team_marks, marks::show_ball).in_set(GameSet::ItemVisuals).run_if(not(crate::victory::celebrating)))
             .add_systems(Update, marks::hide_marks.run_if(not(match_running).or(crate::victory::celebrating)));
     }

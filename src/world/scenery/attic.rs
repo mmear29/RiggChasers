@@ -521,7 +521,8 @@ pub(crate) fn spawn(w: &mut Maker) {
     }
 
     // ampoules nues au bout de leur fil : éteintes, sauf si on le demande (F1)
-    let bulbs = ATTIC_BULBS.get();
+    // (bac à sable, vu d'au-dessus : elles cacheraient les voitures)
+    let bulbs = if lay.data.sandbox { 0 } else { ATTIC_BULBS.get() };
     let shine = ATTIC_BULB_LIGHT.get();
     let mut m = Shape::default();
     m.cube(Vec3::new(-0.12, 2.0, -0.12), Vec3::new(0.12, 60.0, 0.12), DARK);

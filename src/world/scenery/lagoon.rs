@@ -111,6 +111,10 @@ pub(crate) fn beach(lay: &TrackLayout, p: Vec2, usual: f32) -> f32 {
     let e = shore(lay, p);
     let sand = -0.28 + 0.34 * noise(p, 5.0, 5);
     let sand = usual.lerp(sand, smooth((from_track(lay, p) - 0.5) / 1.6));
+    if lay.data.sandbox {
+        // (bac à sable : plage étroite, qui descend vite : on voit l'eau autour)
+        return sand.lerp(FLOOR, smooth((e - 1.6 - 0.9 * noise(p, 9.0, 6)) / 6.0));
+    }
     let wide = LAGOON_BEACH.get() * (0.72 + 0.56 * noise(p, 17.0, 6));
     // (jamais noyée au ras du muret : pas d'eau à cet endroit)
     sand.lerp(FLOOR, smooth((e - wide.max(3.2) + 2.0) / SLOPE))

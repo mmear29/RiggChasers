@@ -223,7 +223,7 @@ impl Terrain {
         // Terre rouge, plus boueuse
         let red = pal[3] * (0.9 + 0.07 * n1 + 0.06 * n2);
         let mut c = green * w[0] + grey * w[1] + red * w[2];
-        if (signed_a * lay.mid_r).abs() < 0.5 {
+        if (signed_a * lay.mid_r).abs() < 0.5 && !lay.data.sandbox {
             c = pal[4];
         }
         // labouré : couleur boue (plus sombre et plus mouillée dans la zone rouge)
@@ -389,10 +389,10 @@ fn road_line_mix(off: f32, arc: f32, half_w: f32, asphalt: Vec3, line: Vec3) -> 
 /// (menu de debug) ; recalculées seulement quand un réglage change.
 pub(crate) fn ground_palette() -> [Vec3; 7] {
     thread_local! {
-        static CACHE: std::cell::Cell<((u64, Theme), [Vec3; 7])> = const { std::cell::Cell::new(((u64::MAX, Theme::None), [Vec3::ZERO; 7])) };
+        static CACHE: std::cell::Cell<((u64, Theme, bool), [Vec3; 7])> = const { std::cell::Cell::new(((u64::MAX, Theme::None, false), [Vec3::ZERO; 7])) };
     }
     // (les réglages, et le décor : pas de sol vert sur la lune)
-    let generation = (knobs_generation(), theme());
+    let generation = (knobs_generation(), theme(), in_sandbox());
     CACHE.with(|c| {
         let (g, pal) = c.get();
         if g == generation {
@@ -402,7 +402,13 @@ pub(crate) fn ground_palette() -> [Vec3; 7] {
             let l = k.col().to_linear();
             Vec3::new(l.red, l.green, l.blue)
         });
-        let pal = theme_palette(pal);
+        let mut pal = if generation.2 { pal } else { theme_palette(pal) };
+        if generation.2 {
+            // (bac à sable : la même terre dans tous les décors, donc rien à
+            // refaire quand on en change ; ni zone rouge ni ligne de départ)
+            let l = SANDBOX_MUD.col().to_linear();
+            (pal[3], pal[4]) = (Vec3::new(l.red, l.green, l.blue), Vec3::new(l.red, l.green, l.blue));
+        }
         c.set((generation, pal));
         pal
     })

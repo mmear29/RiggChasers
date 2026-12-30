@@ -272,6 +272,11 @@ impl Pen {
         self.layout(text, ink, TITLE_FONT, true).size().x / self.s
     }
 
+    /// Pareil, pour les petites lettres droites
+    pub(crate) fn letters_width(&self, text: &str, ink: Ink) -> f32 {
+        self.layout(text, ink, TEXT_FONT, false).size().x / self.s
+    }
+
     /// Écrit avec un contour ; `y` est la ligne sur laquelle posent les
     /// lettres. Renvoie la largeur.
     pub(crate) fn text(&self, x: f32, y: f32, text: &str, ink: Ink) -> f32 {

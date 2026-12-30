@@ -22,7 +22,7 @@ impl Plugin for ItemsPlugin {
             .add_systems(Startup, (setup_rocket_models, flail::load_flail))
             .add_systems(Update, flail::run_flails.after(GameSet::Physics).before(GameSet::VehicleVisuals).run_if(match_running).run_if(not(crate::victory::celebrating)))
             .add_systems(Update, flail::drop_flails.run_if(not(match_running).or(crate::victory::celebrating)))
-            .add_systems(Update, (test_rocket_launcher, host_simulate_items, detect_mine_triggers, apply_booms).chain().in_set(GameSet::Items))
+            .add_systems(Update, (test_rocket_launcher, host_simulate_items, detect_mine_triggers, apply_booms).chain().in_set(GameSet::Items).run_if(crate::sandbox::real_circuit))
             .add_systems(
                 Update,
                 (sync_item_visuals, tar::show_tar, sync_mine_visuals, rocket_bursts).chain().in_set(GameSet::ItemVisuals),

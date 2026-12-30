@@ -27,7 +27,7 @@ use std::sync::Arc;
 pub(crate) const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// À augmenter à chaque changement des messages réseau ou des règles de jeu
 /// partagées : deux versions différentes ne jouent pas ensemble.
-pub(crate) const NET_PROTOCOL: u32 = 31;
+pub(crate) const NET_PROTOCOL: u32 = 33;
 /// Joueurs au plus dans une partie (hôte compris)
 pub(crate) const MAX_PLAYERS: usize = 8;
 /// PNJ au plus dans une partie en réseau (pour l'instant)
@@ -36,11 +36,11 @@ pub(crate) const MAX_NET_BOTS: u8 = 2;
 const LOBBY_HZ: f32 = 4.0;
 /// Taille d'un morceau de contenu (octets)
 const CHUNK: usize = 1000;
-/// Contenus partagés par l'hôte, et leur taille maximale
-/// Contenus envoyés par l'hôte : circuit, mode, voitures, config de jeu
-pub(crate) const BLOB_KINDS: usize = 4;
-pub(crate) const BLOB_NAMES: [&str; BLOB_KINDS] = ["circuit", "mode", "voitures", "config"];
-const BLOB_LIMITS: [usize; BLOB_KINDS] = [1 << 20, 64 << 10, 256 << 10, CONFIG_MAX_BYTES];
+/// Contenus envoyés par l'hôte, et leur taille maximale : circuit, mode,
+/// voitures, config de jeu, bac à sable
+pub(crate) const BLOB_KINDS: usize = 5;
+pub(crate) const BLOB_NAMES: [&str; BLOB_KINDS] = ["circuit", "mode", "voitures", "config", "bac à sable"];
+const BLOB_LIMITS: [usize; BLOB_KINDS] = [1 << 20, 64 << 10, 256 << 10, CONFIG_MAX_BYTES, 1 << 20];
 /// Sans réponse de l'hôte après ce délai : on abandonne
 const JOIN_TIMEOUT: Duration = Duration::from_secs(6);
 // (longs : un PC lent peut rester muet plusieurs secondes en chargeant le circuit)
@@ -88,6 +88,9 @@ pub(crate) struct LobbyInfo {
     pub(crate) players: Vec<LobbyPlayer>,
     /// PNJ ajoutés par l'hôte (0 : aucun)
     pub(crate) bots: u8,
+    /// Leurs noms (bac à sable : au-dessus de leur voiture)
+    #[serde(default)]
+    pub(crate) bot_names: Vec<String>,
     /// Le mode se joue en équipes
     #[serde(default)]
     pub(crate) teams: bool,
@@ -402,6 +405,7 @@ pub(crate) fn host_set_content(lobby: &mut Lobby, circuit: &str, mode: &str) {
         m.to_json().into_bytes(),
         serde_json::to_string(&car_list).unwrap_or_default().into_bytes(),
         serde_json::to_string(&config).unwrap_or_default().into_bytes(),
+        crate::sandbox::sandbox_of_the_day().1.to_json().into_bytes(),
     ];
     for (k, b) in blobs.into_iter().enumerate() {
         lobby.info.hashes[k] = content_hash(&b);
@@ -784,7 +788,7 @@ pub(crate) fn lobby_tick(
 /// (circuit, mode, voitures). None si quelque chose manque encore.
 pub(crate) fn received_content(lobby: &Lobby) -> Option<[Arc<Vec<u8>>; BLOB_KINDS]> {
     let get = |k: usize| lobby.have[k].as_ref().filter(|(h, _)| *h == lobby.info.hashes[k]).map(|(_, d)| d.clone());
-    Some([get(0)?, get(1)?, get(2)?, get(3)?])
+    Some([get(0)?, get(1)?, get(2)?, get(3)?, get(4)?])
 }
 
 #[cfg(test)]

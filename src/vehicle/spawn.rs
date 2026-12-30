@@ -21,6 +21,10 @@ pub(crate) fn color_for(index: u8) -> Color {
 /// avant la ligne de départ, voiture tournée dans le sens de la course
 pub(crate) fn start_slot(index: u8) -> (Vec3, f32) {
     let lay = layout();
+    if lay.data.sandbox {
+        let (p, yaw) = crate::sandbox::waiting_place(&lay, index);
+        return (Vec3::new(p.x, 0.0, p.y), yaw);
+    }
     let lane = (index % 4) as f32;
     let row = (index / 4) as f32;
     let spacing = (4.5_f32).min((lay.half_w * 2.0 - 3.0) / 4.0);

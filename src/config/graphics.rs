@@ -77,6 +77,8 @@ pub(crate) struct Graphics {
     pub(crate) neon: bool,
     /// K : téléphone debout, console grise (sinon à la couleur de la voiture)
     pub(crate) grey_shell: bool,
+    /// T : bac à sable vivant derrière les menus (`src/sandbox`)
+    pub(crate) sandbox: bool,
     /// Version des réglages d'office (voir `load`) ; 0 : fichier plus ancien
     #[serde(default)]
     version: u8,
@@ -129,6 +131,7 @@ impl Quality {
                 grading: false,
                 speed_blur: false,
                 auto_res: !cfg!(target_os = "android"),
+                sandbox: true,
                 neon: false,
                 grey_shell: false,
                 version: VERSION,
@@ -152,6 +155,7 @@ impl Quality {
                 grading: !cfg!(target_os = "android"),
                 speed_blur: !cfg!(target_os = "android"),
                 auto_res: !cfg!(target_os = "android"),
+                sandbox: true,
                 neon: false,
                 grey_shell: false,
                 version: VERSION,
@@ -175,6 +179,7 @@ impl Quality {
                 grading: !cfg!(target_os = "android"),
                 speed_blur: !cfg!(target_os = "android"),
                 auto_res: !cfg!(target_os = "android"),
+                sandbox: true,
                 neon: false,
                 grey_shell: false,
                 version: VERSION,
@@ -204,7 +209,7 @@ impl Graphics {
     /// Ces options, avec le plein écran, la synchro et la console choisis
     fn keep(&self, p: Graphics) -> Graphics {
         let mud = if p.mud != MudStyle::Old && self.mud != MudStyle::Old { self.mud } else { p.mud };
-        Graphics { mud, fullscreen: self.fullscreen, vsync: self.vsync, auto_res: self.auto_res, neon: self.neon, grey_shell: self.grey_shell, version: self.version, ..p }
+        Graphics { mud, fullscreen: self.fullscreen, vsync: self.vsync, auto_res: self.auto_res, sandbox: self.sandbox, neon: self.neon, grey_shell: self.grey_shell, version: self.version, ..p }
     }
 
     /// Qualité basse : ni reflet de la vitrine, ni faisceaux des autres

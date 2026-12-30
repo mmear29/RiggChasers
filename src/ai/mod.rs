@@ -54,13 +54,16 @@ pub(crate) struct MatchSetup {
     pub(crate) round: u8,
     /// Graine tirée au début de la partie : mêmes PNJ à toutes les manches
     bot_seed: u32,
+    /// Celle de la prochaine partie, tirée d'avance : le bac à sable du menu
+    /// montre déjà ces PNJ (0 : pas encore tirée)
+    planned: u32,
     /// PNJ éliminés pendant cette partie (plus aucune vie)
     pub(crate) eliminated: u8,
 }
 
 impl Default for MatchSetup {
     fn default() -> Self {
-        MatchSetup { npc: false, bots: 1, difficulty: Difficulty::Average, in_match: false, epoch: 0, seed: None, series: 0, round: 1, bot_seed: 1, eliminated: 0 }
+        MatchSetup { npc: false, bots: 1, difficulty: Difficulty::Average, in_match: false, epoch: 0, seed: None, series: 0, round: 1, bot_seed: 1, planned: 0, eliminated: 0 }
     }
 }
 
@@ -74,7 +77,23 @@ impl MatchSetup {
         self.epoch = self.epoch.wrapping_add(1);
         self.series = self.series.wrapping_add(1);
         self.round = 1;
-        self.bot_seed = self.seed.unwrap_or_else(seed_from_clock);
+        self.bot_seed = self.next_seed();
+        self.planned = 0;
+    }
+
+    /// Graine de la prochaine partie
+    pub(crate) fn next_seed(&mut self) -> u32 {
+        if self.planned == 0 {
+            self.planned = seed_from_clock();
+        }
+        self.seed.unwrap_or(self.planned)
+    }
+
+    /// Le bac à sable du menu s'ouvre : tout est remis à neuf, comme pour une
+    /// partie, mais il n'y a pas de partie
+    pub(crate) fn open_sandbox(&mut self) {
+        on_match_start();
+        self.end_match();
     }
 
     /// Manche suivante de la même partie : tout le monde repart de la grille
@@ -110,19 +129,18 @@ pub(crate) fn seed_from_clock() -> u32 {
     n | 1
 }
 
-/// Une voiture simulée ici (PNJ, joueur local 2 à 4), à sa place sur la grille
+/// Une voiture simulée ici (PNJ, joueur local 2 à 4), à cette place
 #[allow(clippy::too_many_arguments)]
-fn spawn_racer(
+pub(crate) fn spawn_racer(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     models: &CarModels,
     sounds: &CarSounds,
-    model: u8,
-    look: CarLook,
+    (model, look): (u8, CarLook),
     slot: u8,
+    (pos, yaw): (Vec3, f32),
 ) -> Entity {
-    let (pos, yaw) = start_slot(slot);
     let at = Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(yaw));
     let (entity, body) = spawn_car(commands, meshes, materials, models, model, (look, slot), at);
     let voice = CarVoice::spawn(commands, sounds);
@@ -183,7 +201,7 @@ pub(crate) fn manage_bots(
     // les invités du multijoueur local, à côté du joueur 1
     if setup.in_match {
         for (k, seat) in play.seats.iter().enumerate().skip(1) {
-            let e = spawn_racer(&mut commands, &mut meshes, &mut materials, &models, &sounds, seat.model, seat.look, k as u8);
+            let e = spawn_racer(&mut commands, &mut meshes, &mut materials, &models, &sounds, (seat.model, seat.look), k as u8, start_slot(k as u8));
             commands.entity(e).insert((Guest, Seat(k as u8)));
         }
     }
@@ -192,24 +210,43 @@ pub(crate) fn manage_bots(
     if !(setup.in_match && setup.npc) || (net.enabled && !matches!(net.role, Role::Host)) {
         return;
     }
-    // (graine brassée : de petites graines donneraient toujours la même voiture)
-    let mut seed = (setup.bot_seed | 1).wrapping_mul(2_654_435_761) | 1;
-    bot_rand(&mut seed);
     // (en réseau, après les places des joueurs)
     let first_slot = if net.enabled { MAX_PLAYERS as u8 } else if play.on() { play.seats.len() as u8 } else { net.my_index.unwrap_or(0) + 1 };
-    // prénoms tirés au sort, tous différents
-    let mut names: Vec<&str> = BOT_NAMES.to_vec();
-    for k in 0..setup.bots {
-        let slot = first_slot + k;
-        // voiture tirée au sort
-        let model = (bot_rand(&mut seed) * car_count() as f32) as u8 % car_count().max(1);
-        let entity = spawn_racer(&mut commands, &mut meshes, &mut materials, &models, &sounds, model, CarLook::default(), slot);
+    for (k, r) in recruits(setup.bot_seed, setup.bots).into_iter().enumerate() {
+        let slot = first_slot + k as u8;
+        let entity = spawn_racer(&mut commands, &mut meshes, &mut materials, &models, &sounds, (r.model, CarLook::default()), slot, start_slot(slot));
         commands.entity(entity).insert(Bot {
             profile: BotProfile::new(setup.difficulty),
-            brain: BotBrain::new(seed.wrapping_add(k as u32 * 7919 + setup.round as u32 * 104_729)),
-            name: format!("Bot {}", names.swap_remove((bot_rand(&mut seed) * names.len() as f32) as usize % names.len().max(1))),
+            brain: BotBrain::new(r.seed.wrapping_add(k as u32 * 7919 + setup.round as u32 * 104_729)),
+            name: r.name,
         });
     }
+}
+
+/// Un PNJ tiré au sort : sa voiture, son nom, la graine de son cerveau
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Recruit {
+    pub(crate) model: u8,
+    pub(crate) name: String,
+    pub(crate) seed: u32,
+}
+
+/// Les PNJ d'une partie : toujours les mêmes pour une même graine, et un de
+/// plus n'en change aucun autre
+pub(crate) fn recruits(seed: u32, count: u8) -> Vec<Recruit> {
+    // (graine brassée : de petites graines donneraient toujours la même voiture)
+    let mut seed = (seed | 1).wrapping_mul(2_654_435_761) | 1;
+    bot_rand(&mut seed);
+    // prénoms tous différents
+    let mut names: Vec<&str> = BOT_NAMES.to_vec();
+    (0..count)
+        .map(|_| {
+            let model = (bot_rand(&mut seed) * car_count() as f32) as u8 % car_count().max(1);
+            let brain = seed;
+            let name = format!("Bot {}", names.swap_remove((bot_rand(&mut seed) * names.len() as f32) as usize % names.len().max(1)));
+            Recruit { model, name, seed: brain }
+        })
+        .collect()
 }
 
 /// Chaque image : on prend une photo du monde, et chaque PNJ en tire ses

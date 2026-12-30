@@ -119,7 +119,7 @@ pub(crate) fn hold_start(mut loading: ResMut<Loading>, mut next: ResMut<NextStat
         NextState::Unchanged => None,
     };
     match (loading.step, wanted) {
-        (Step::Off | Step::Go(_), Some(AppState::Playing)) if !in_match(screen.get(), &ret) => {
+        (Step::Off | Step::Go(_), Some(AppState::Playing)) if !racing(screen.get(), &ret) => {
             *loading = Loading { step: Step::Before(0), epoch: loading.epoch, ..default() };
             *next = NextState::Unchanged;
         }
@@ -156,7 +156,7 @@ impl Needs<'_, '_> {
     }
 
     /// Part prête (1 : tout). `most` : le plus de programmes vus en attente
-    fn share(&self, most: &mut usize) -> f32 {
+    pub(crate) fn share(&self, most: &mut usize) -> f32 {
         // la piste, et toutes les voitures d'ici à leur place (celles de tous
         // les joueurs sur le même écran, chacun avec sa vue)
         let seats = self.cars.iter().filter(|c| c.2).count();
@@ -195,7 +195,7 @@ pub(crate) fn watch_loading(
 ) {
     let online = net.enabled && lobby.active();
     // une manche ou une partie a commencé sur le même circuit : même départ
-    let playing = in_match(screen.get(), &ret) && setup.in_match;
+    let playing = racing(screen.get(), &ret) && setup.in_match;
     #[cfg(feature = "banc")]
     let playing = playing && std::env::var("BANC_CHARGEMENT").is_ok();
     if playing && loading.epoch != Some(setup.epoch) && !matches!(loading.step, Step::Before(_)) {
@@ -204,7 +204,7 @@ pub(crate) fn watch_loading(
         *loading = Loading { step, epoch: Some(setup.epoch), quick, time: loading.time * !quick as u8 as f32, share: loading.share, most: loading.most, ready: false, settled: 0 };
     }
     if let Step::Count(t) = loading.step {
-        if !in_match(screen.get(), &ret) {
+        if !racing(screen.get(), &ret) {
             // (renvoyé aux menus)
             loading.step = Step::Off;
             time.unpause();
@@ -235,13 +235,13 @@ pub(crate) fn watch_loading(
     let Step::Behind(calm) = loading.step else {
         // (partie en réseau sans écran de chargement, comme une manche
         // suivante : personne ne doit nous attendre)
-        if online && !loading.on() && in_match(screen.get(), &ret) && !lobby.is_loaded() {
+        if online && !loading.on() && racing(screen.get(), &ret) && !lobby.is_loaded() {
             lobby.set_loaded();
         }
         return;
     };
     loading.time += real.delta_secs();
-    if !in_match(screen.get(), &ret) {
+    if !racing(screen.get(), &ret) {
         // (pas encore entré dans la partie, ou renvoyé aux menus)
         if loading.time > 2.0 {
             loading.step = Step::Off;
@@ -386,6 +386,33 @@ fn draw_bar(pen: &Pen, title: &str, name: &str, share: f32) {
     pen.rect(-W * 0.5, 60.0, W, 18.0, 9.0, Color32::from_rgb(0x0C, 0x18, 0x30));
     let share = 0.04 + 0.96 * share;
     pen.rect(-W * 0.5, 60.0, W * share, 18.0, 9.0, blend(&[PINK, ORANGE, GOLD], share));
+}
+
+/// Le nom du jeu, en haut des écrans de chargement de l'accueil. Le logo (du
+/// jeu ou de l'entreprise) viendra ici, à cette place
+fn draw_logo(pen: &Pen) {
+    pen.text(0.0, -150.0, "RING RACERS", Ink { spacing: 3.0, ..ink(96.0, WHITE) }.mid());
+}
+
+/// Au lancement, et au retour d'une partie : l'accueil se cache le temps que
+/// son bac à sable soit prêt, puis apparaît en fondu
+pub(crate) fn draw_home_loading(mut contexts: bevy_egui::EguiContexts, sandbox: Res<crate::sandbox::Sandbox>, screen: Res<State<AppState>>) {
+    let cover = sandbox.cover(screen.get());
+    if cover <= 0.0 {
+        return;
+    }
+    let Some(ctx) = contexts.try_ctx_mut().cloned() else { return };
+    let area = ctx.screen_rect();
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::new("chargement_accueil")));
+    painter.rect_filled(area, 0.0, NAVY.gamma_multiply(cover));
+    if !hud_fonts_ready(&ctx) {
+        return;
+    }
+    let mut pen = Pen::canvas(&ctx, Vec2::new(area.center().x, area.center().y), area.width().min(area.height()) / 720.0);
+    pen.painter = painter;
+    pen.fade = cover;
+    draw_logo(&pen);
+    draw_bar(&pen, "Chargement...", "", sandbox.share);
 }
 
 // ───────────────────────────── Garage ─────────────────────────────

@@ -53,21 +53,6 @@ pub(crate) fn field<'a>(text: &'a mut String, hint: &str, width: f32) -> egui::T
         .desired_width(width - 28.0)
 }
 
-/// Un réglage en un gros bouton : son nom à gauche, sa valeur à droite
-pub(crate) fn setting(ui: &mut egui::Ui, name: &str, value: &str, width: f32, on: bool) -> bool {
-    let r = ui.add_enabled(on, egui::Button::new("").min_size(vec2(width, 54.0)));
-    let color = if on { Color32::WHITE } else { SOFT };
-    let font = |size| FontId::new(size, menu_font());
-    let p = ui.painter();
-    let left = p.text(r.rect.left_center() + vec2(16.0, 0.0), egui::Align2::LEFT_CENTER, name, font(18.0), SOFT);
-    // (une valeur trop longue rapetisse)
-    let room = r.rect.width() - left.width() - 48.0;
-    let size = |s: f32| p.layout_no_wrap(value.to_string(), font(s), color).size().x;
-    let fit = 23.0 * (room / size(23.0).max(1.0)).min(1.0);
-    p.text(r.rect.right_center() - vec2(16.0, 0.0), egui::Align2::RIGHT_CENTER, value, font(fit), color);
-    r.clicked()
-}
-
 /// La page au milieu de l'écran ; elle défile si elle est trop haute
 pub(crate) fn page(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut egui::Ui, f32)) {
     let screen = ctx.screen_rect();

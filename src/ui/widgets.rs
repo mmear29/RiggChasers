@@ -14,6 +14,24 @@ pub(crate) fn menu_root<'a>(commands: &'a mut Commands) -> EntityCommands<'a> {
     menu_page(commands, "page")
 }
 
+/// Fond d'une page de menu
+#[derive(Component)]
+pub(crate) struct PageVeil;
+
+pub(crate) fn veil() -> Color {
+    Color::srgba(0.03, 0.04, 0.08, 0.82)
+}
+
+/// Plus foncé sur le bac à sable, très coloré, sinon on lit mal
+pub(crate) fn darken_veil(mut pages: Query<&mut BackgroundColor, With<PageVeil>>) {
+    let alpha = if in_sandbox() { 0.94 } else { 0.82 };
+    for mut c in &mut pages {
+        if c.0.alpha() != alpha {
+            c.0.set_alpha(alpha);
+        }
+    }
+}
+
 /// `name` : voir `Scroller`
 pub(crate) fn menu_page<'a>(commands: &'a mut Commands, name: &'static str) -> EntityCommands<'a> {
     let page = commands
@@ -41,7 +59,7 @@ pub(crate) fn menu_page<'a>(commands: &'a mut Commands, name: &'static str) -> E
                 overflow: Overflow::scroll_y(),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.03, 0.04, 0.08, 0.82)),
+            (BackgroundColor(veil()), PageVeil),
             GlobalZIndex(10),
             ScreenUi,
             Scroller(name),

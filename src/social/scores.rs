@@ -195,7 +195,7 @@ pub(crate) fn update_scoreboard(
     while board.feed.front().is_some_and(|(_, age)| *age > FEED_TIME) {
         board.feed.pop_front();
     }
-    let playing = in_match(screen.get(), &ret);
+    let playing = racing(screen.get(), &ret);
     let client = lobby.role == LobbyRole::Client;
     if client {
         // nos morts partent chez l'hôte, qui fait le compte

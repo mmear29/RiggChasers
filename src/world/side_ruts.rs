@@ -510,6 +510,9 @@ mod cover {
                 for far in [0.003, 0.03, 0.1, 0.2, 0.3, 0.45] {
                     let p = lay.point(u, lay.mid_r + side * (lay.half_w + far));
                     if !mask.touched(p) || mask.sd(p) > -0.3 { continue; }
+                    // (piste repliée sur elle-même, comme au bac à sable : ce
+                    // point est déjà sur son autre bout)
+                    if (lay.uv(p).1 - lay.mid_r).abs() < lay.half_w - 0.02 { continue; }
                     total += 1;
                     let inside = |t: &[Vec2; 3]| {
                         let c = [0, 1, 2].map(|i| (t[(i + 1) % 3] - t[i]).perp_dot(p - t[i]));
@@ -521,7 +524,7 @@ mod cover {
                 }
             }
         }
-        for h in holes.iter().take(12) { println!("{h:?}"); }
+        for h in holes.iter().step_by(holes.len() / 16 + 1) { println!("{h:?}"); }
         let dug = t.side.tiles.values().flatten().filter(|t| t.dug).count();
         println!("{name} : {} trous sur {total}, {dug} tuiles creusées", holes.len());
         assert!(holes.is_empty(), "{name} : {} trous sur {total}", holes.len());

@@ -34,7 +34,8 @@ Les réglages du joueur sont dans le dossier « saves », créé par le jeu.
 
 subprocess.run(
     ["cargo", "rustc", "--release", "--target-dir", BUILD, "--bin", "ring_racers", "--", "-C", "link-args=/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup"],
-    cwd=ROOT, check=True)
+    # (RING_RACERS_EXPORT : sans l'onglet « Test » des paramètres)
+    cwd=ROOT, env=dict(os.environ, RING_RACERS_EXPORT="1"), check=True)
 assets = os.path.join(OUT, "assets")
 if os.path.isdir(assets):
     shutil.rmtree(assets)

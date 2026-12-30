@@ -333,7 +333,10 @@ impl PaintMask {
     /// Pareil, mais juste aussi loin de la grille
     pub(crate) fn far_sd(&self, p: Vec2) -> f32 {
         let end = self.origin + Vec2::new(self.w as f32, self.h as f32) * PAINT_CELL;
-        self.sd(p) + (self.origin - p).max(p - end).max(Vec2::ZERO).length()
+        let gap = (self.origin - p).max(p - end).max(Vec2::ZERO).length();
+        // (grille posée tout entière sur la piste : elle n'en voit pas le bord,
+        // mais ce qu'elle contient est au moins aussi loin qu'elle)
+        if gap > 0.0 { (self.sd(p) + gap).max(gap) } else { self.sd(p) }
     }
 
     /// Direction (à plat) dans laquelle on sort de la piste

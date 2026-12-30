@@ -366,7 +366,7 @@ pub(crate) fn run_emotes(
     mut tried: Local<u8>,
 ) {
     let dt = time.delta_secs();
-    let playing = *screen.get() == AppState::Playing && !chat.typing && !loading.on();
+    let playing = at_wheel(screen.get()) && !chat.typing && !loading.on();
     let tapped = std::mem::take(&mut touch.emote);
     for (e, seat, mut c, body, rolling, health, car, mut lights, mut fx, emoting) in &mut cars {
         let actions = play.actions(&usual, seat.0);

@@ -56,6 +56,10 @@ pub(crate) fn apply_circuit(
 ) {
     // Le monde n'existe que pendant une partie : construit au lancement
     // (partie, essai depuis l'éditeur), retiré en revenant aux menus
+    // Le bac à sable, lui, reste en place le temps du Garage
+    if crate::sandbox::sandbox_kept(screen.get()) {
+        return;
+    }
     if !in_match(screen.get(), &ret) {
         if *applied != 0 {
             *applied = 0;
@@ -67,7 +71,9 @@ pub(crate) fn apply_circuit(
         }
         return;
     }
-    if *applied == active.version {
+    // (départ d'une course demandé dans le menu : son circuit attend l'écran
+    // de chargement)
+    if *applied == active.version || !racing(screen.get(), &ret) && !active.data.sandbox {
         return;
     }
     *applied = active.version;
@@ -86,6 +92,9 @@ pub(crate) fn apply_circuit(
     if let Some(obs) = ground.obstacles.get_mut(0) {
         *obs = build_truck_obstacle(lay.truck_u, lay.truck_height(lay.truck_u), 0.0, [RAMP_REST_ANGLE.get(); 2]);
     }
+    if active.data.sandbox {
+        park_truck_away(&mut ground);
+    }
     // le camion reste le premier obstacle ; les stations et les
     // tremplins viennent après
     ground.obstacles.truncate(1);
@@ -100,6 +109,19 @@ pub(crate) fn apply_circuit(
     // Boosters (collés au sol : après tout ce sur quoi on roule)
     spawn_boost_pads(&mut commands, &ground, &mut meshes, &mut pad_materials, &graphics);
     info!("Circuit « {} » : {:.0} m, {:.0} m de large", active.data.name, lay.length, lay.half_w * 2.0);
+}
+
+/// Bac à sable : le camion garde sa place dans la liste, mais loin de tout
+pub(crate) fn park_truck_away(ground: &mut Ground) {
+    if let Some(obs) = ground.obstacles.get_mut(0) {
+        let away = Vec2::splat(9000.0);
+        obs.anchor += away;
+        obs.pivot += away;
+        obs.base_y = -400.0;
+        obs.lin_vel = Vec2::ZERO;
+        obs.angular_velocity = 0.0;
+        obs.segments.clear();
+    }
 }
 
 /// Hauteur de l'herbe autour de la piste : au pied des murs elle suit le
