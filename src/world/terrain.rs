@@ -615,13 +615,24 @@ pub(crate) fn update_terrain_meshes(
         return;
     }
     *since_last = 0.0;
+    // (beaucoup de voitures creusent partout à la fois : les morceaux sont
+    // refaits ensemble, un par cœur du processeur)
+    let mut todo: Vec<(usize, &Handle<Mesh>, Mesh)> = Vec::new();
     for (chunk, mesh3d) in &q {
         if ground.terrain.dirty.get(chunk.0).is_some_and(|d| *d != 0) {
             if let Some(mesh) = meshes.get_mut(&mesh3d.0) {
-                refresh_chunk_mesh(&ground.terrain, chunk.0, mesh);
+                let empty = Mesh::new(mesh.primitive_topology(), mesh.asset_usage);
+                todo.push((chunk.0, &mesh3d.0, std::mem::replace(mesh, empty)));
             }
-            close_seam(&ground.terrain, chunk.0, &mut meshes);
         }
+    }
+    let terrain = &ground.terrain;
+    crate::fx::smoke_field::share_out(&mut todo, 1, |_, (chunk, _, mesh)| refresh_chunk_mesh(terrain, *chunk, mesh));
+    for (chunk, place, done) in todo {
+        if let Some(mesh) = meshes.get_mut(place) {
+            *mesh = done;
+        }
+        close_seam(terrain, chunk, &mut meshes);
     }
     for d in ground.terrain.dirty.iter_mut() {
         *d = 0;

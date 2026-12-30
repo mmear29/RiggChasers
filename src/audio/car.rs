@@ -164,6 +164,20 @@ pub(crate) fn car_audio(
 ) {
     let dt = time.delta_secs().min(0.05);
     let playing = cars_live(screen.get(), &ret);
+    // Une boucle qu'on n'entend pas (voiture au loin, pneus qui ne crissent
+    // pas...) est mise en pause : sinon elle est décodée pour rien, et avec des
+    // dizaines de voitures cela fait des centaines de sons
+    let tune = |loop_: Entity, volume: f32, speed: f32| {
+        let Ok(sink) = sinks.get(loop_) else { return };
+        let heard = volume > 0.004 * settings.sfx_gain();
+        if heard != !sink.is_paused() {
+            if heard { sink.play() } else { sink.pause() }
+        }
+        sink.set_volume(if heard { volume } else { 0.0 });
+        if heard {
+            sink.set_speed(speed);
+        }
+    };
     for (mut voice, mut snd, health, spin, tf, driven, status) in &mut cars {
         // (les autres voitures : moins fort avec la distance)
         let sfx = settings.sfx_gain() * listener.gain_at(tf.translation);
@@ -199,26 +213,11 @@ pub(crate) fn car_audio(
         let mud_target = if alive { snd.mud * 0.5 } else { 0.0 };
         smooth[5] += (mud_target - smooth[5]) * (1.0 - (-10.0 * dt).exp());
 
-        if let Ok(sink) = sinks.get(voice.engine) {
-            sink.set_volume(smooth[0] * sfx);
-            sink.set_speed(smooth[1].max(0.3));
-        }
-        if let Ok(sink) = sinks.get(voice.skid) {
-            sink.set_volume(smooth[2] * sfx);
-            sink.set_speed(0.9 + 0.25 * snd.skid);
-        }
-        if let Ok(sink) = sinks.get(voice.deck) {
-            sink.set_volume(smooth[4] * sfx);
-            sink.set_speed(0.8 + 0.4 * snd.deck);
-        }
-        if let Ok(sink) = sinks.get(voice.scrape) {
-            sink.set_volume(smooth[3] * sfx);
-            sink.set_speed(0.75 + 0.5 * snd.scrape);
-        }
-        if let Ok(sink) = sinks.get(voice.mud) {
-            sink.set_volume(smooth[5] * sfx);
-            sink.set_speed(0.8 + 0.5 * snd.mud);
-        }
+        tune(voice.engine, smooth[0] * sfx, smooth[1].max(0.3));
+        tune(voice.skid, smooth[2] * sfx, 0.9 + 0.25 * snd.skid);
+        tune(voice.deck, smooth[4] * sfx, 0.8 + 0.4 * snd.deck);
+        tune(voice.scrape, smooth[3] * sfx, 0.75 + 0.5 * snd.scrape);
+        tune(voice.mud, smooth[5] * sfx, 0.8 + 0.5 * snd.mud);
 
         // Sons joués une fois : chocs (petit / gros, comme les dégâts) et atterrissage
         if playing && voice.cooldown <= 0.0 && sfx > 0.001 {

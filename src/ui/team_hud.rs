@@ -65,7 +65,13 @@ struct Rank {
     wins: u8,
     /// C'est une équipe : ligne plus voyante
     team: bool,
+    /// Sans barre (essence cachée)
+    bare: bool,
+    place: usize,
 }
+
+/// Voitures affichées dans le classement, au plus (la nôtre en plus)
+const RANKS_SHOWN: usize = 12;
 
 /// Classement en direct : une barre par joueur (et par équipe), le meilleur
 /// en haut. Le crayon est accroché en haut à droite ; rend sa hauteur.
@@ -74,6 +80,10 @@ pub(crate) fn draw_ranking(pen: &mut Pen, game: &TeamGame, cars: &[RankCar], me:
     let rules = &mode.rules;
     let teams = rules.teams();
     let wins = |side: u8| game.series.wins.get(&side).copied().unwrap_or(0);
+    // Baril : l'essence des adversaires est un secret, et la nôtre est déjà
+    // sur la jauge du HUD ; celle des équipiers reste visible, et tout l'est
+    // pour qui ne joue plus
+    let secret = |slot: u8| rules.win == WinRule::Barrel && !BARREL_RIVALS.get() && me.is_none_or(|m| !game.out.contains(&m) && (m == slot || !game.mates(m, slot)));
     let mut rows: Vec<Rank> = cars
         .iter()
         .map(|c| {
@@ -87,7 +97,14 @@ pub(crate) fn draw_ranking(pen: &mut Pen, game: &TeamGame, cars: &[RankCar], me:
                 }
                 WinRule::Barrel => {
                     let f = gauge.unwrap_or(1.0);
-                    (f, if out { "panne".into() } else { format!("{:.0} %", (f * 100.0).ceil()) })
+                    if out {
+                        (0.0, "panne".into())
+                    } else if secret(c.slot) {
+                        // (tous pareils : l'ordre ne doit rien dire non plus)
+                        (1.0, if holds { "a le baril" } else { "en course" }.into())
+                    } else {
+                        (f, format!("{:.0} %", (f * 100.0).ceil()))
+                    }
                 }
                 WinRule::Potato => (if out { 0.0 } else { 1.0 }, if out { "éliminé" } else if holds { "patate !" } else { "en course" }.into()),
                 WinRule::Laps => (c.laps as f32 / rules.laps.max(1) as f32, format!("{} / {}", c.laps.min(rules.laps), rules.laps)),
@@ -95,11 +112,16 @@ pub(crate) fn draw_ranking(pen: &mut Pen, game: &TeamGame, cars: &[RankCar], me:
             };
             let order = if out { -1.0 } else { share + if rules.win == WinRule::LastStanding { c.lives as f32 } else { 0.0 } };
             let color = game.team(c.slot).filter(|_| teams).map_or_else(|| readable(c.color), team_ink);
-            Rank { name: c.name.clone(), color, share, text, order, mine: me == Some(c.slot), out, wins: if teams { 0 } else { wins(c.slot) }, team: false }
+            Rank { name: c.name.clone(), color, share, text, order, mine: me == Some(c.slot), out, wins: if teams { 0 } else { wins(c.slot) }, team: false, bare: secret(c.slot), place: 0 }
         })
         .collect();
     // (à égalité, l'ordre des voitures : les lignes ne sautent pas)
     rows.sort_by(|a, b| b.order.total_cmp(&a.order));
+    rows.iter_mut().enumerate().for_each(|(k, r)| r.place = k + 1);
+    // (foule de PNJ : les premiers et nous, puis combien d'autres)
+    let hidden = rows.len();
+    rows.retain(|r| r.place <= RANKS_SHOWN || r.mine);
+    let hidden = hidden - rows.len();
     if teams {
         let mut sides: Vec<Rank> = (0..TEAM_COUNT as u8)
             .map(|t| {
@@ -112,7 +134,7 @@ pub(crate) fn draw_ranking(pen: &mut Pen, game: &TeamGame, cars: &[RankCar], me:
                 } else {
                     (left as f32 / all as f32, format!("{left} en course"))
                 };
-                Rank { name: TEAM_NAMES[t as usize].to_uppercase(), color: team_ink(t), share, text, order: share, mine: me.and_then(|m| game.team(m)) == Some(t), out: false, wins: wins(t), team: true }
+                Rank { name: TEAM_NAMES[t as usize].to_uppercase(), color: team_ink(t), share, text, order: share, mine: me.and_then(|m| game.team(m)) == Some(t), out: false, wins: wins(t), team: true, bare: false, place: 0 }
             })
             .collect();
         sides.sort_by(|a, b| b.order.total_cmp(&a.order));
@@ -121,7 +143,7 @@ pub(crate) fn draw_ranking(pen: &mut Pen, game: &TeamGame, cars: &[RankCar], me:
     }
     let (x, w) = (1450.0, 420.0);
     let (head, line) = (76.0, 31.0);
-    let height = head + rows.len() as f32 * line + 8.0;
+    let height = head + (rows.len() + (hidden > 0) as usize) as f32 * line + 8.0;
     pen.rect(x, 26.0, w, height, 18.0, PLATE);
     pen.text(x + 16.0, 54.0, &mode.name, ink(23.0, GOLD));
     let right = if rules.rounds > 1 { round_text(game, rules.rounds) } else if rules.win == WinRule::TruckTime { format!("{:.0} s", rules.hold_time) } else { String::new() };
@@ -131,7 +153,9 @@ pub(crate) fn draw_ranking(pen: &mut Pen, game: &TeamGame, cars: &[RankCar], me:
     pen.text(x + w * 0.5, 84.0, &text, ink(size, color).mid());
     let need = if rules.rounds > 1 { rules.rounds_to_win() } else { 0 };
     let dots = need as f32 * 19.0;
-    let mut place = 0;
+    if hidden > 0 {
+        pen.text(x + 42.0, 26.0 + head + rows.len() as f32 * line + 21.0, &format!("et {hidden} autres"), ink(17.0, Color32::WHITE));
+    }
     for (k, r) in rows.iter().enumerate() {
         let y = 26.0 + head + k as f32 * line;
         if r.mine {
@@ -139,8 +163,7 @@ pub(crate) fn draw_ranking(pen: &mut Pen, game: &TeamGame, cars: &[RankCar], me:
         }
         pen.fade = if r.out { 0.45 } else { 1.0 };
         if !r.team {
-            place += 1;
-            pen.text(x + 33.0, y + 21.0, &place.to_string(), ink(17.0, Color32::WHITE).end());
+            pen.text(x + 33.0, y + 21.0, &r.place.to_string(), ink(17.0, Color32::WHITE).end());
         }
         let name_ink = ink(18.0, if r.team { r.color } else { Color32::WHITE });
         let mut name = r.name.clone();
@@ -152,8 +175,14 @@ pub(crate) fn draw_ranking(pen: &mut Pen, game: &TeamGame, cars: &[RankCar], me:
         let bar_x = x + 152.0;
         // (la barre laisse la place de ce qui est écrit au bout)
         let bar_w = (end - pen.width(&r.text, ink(17.0, Color32::WHITE)) - 12.0 - bar_x).min(end - 72.0 - bar_x);
-        pen.rect(bar_x, y + 4.0, bar_w, 20.0, 6.0, NAVY);
-        pen.rect(bar_x + 3.0, y + 7.0, (bar_w - 6.0) * r.share.clamp(0.0, 1.0), 14.0, 4.0, r.color);
+        if r.bare {
+            // (sa couleur seulement)
+            pen.rect(bar_x, y + 4.0, 20.0, 20.0, 6.0, NAVY);
+            pen.rect(bar_x + 3.0, y + 7.0, 14.0, 14.0, 4.0, r.color);
+        } else {
+            pen.rect(bar_x, y + 4.0, bar_w, 20.0, 6.0, NAVY);
+            pen.rect(bar_x + 3.0, y + 7.0, (bar_w - 6.0) * r.share.clamp(0.0, 1.0), 14.0, 4.0, r.color);
+        }
         pen.text(end, y + 21.0, &r.text, ink(17.0, Color32::WHITE).end());
         if need > 0 && (r.team || !teams) {
             draw_wins(pen, x + w - 18.0, y + 14.0, r.wins, need);

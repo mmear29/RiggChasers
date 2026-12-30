@@ -426,17 +426,23 @@ impl<'a> TouchHud<'a> {
         hearts(pen, x + w * 0.5, 43.5, 0.24, 11.0, true, lives, 4);
     }
 
-    /// Le petit écran bleu : essence, voxels, or, tour, zone
-    pub(crate) fn lcd(&self, gauges: [f32; 2], blink: bool, gold: &str, lap: &str, zone: (&str, Color32)) {
+    /// Le petit écran bleu : essence (si le mode s'en sert), voxels, or, tour, zone
+    pub(crate) fn lcd(&self, fuel: Option<FuelGauge>, voxels: f32, gold: &str, lap: &str, zone: (&str, Color32)) {
         let pen = &self.pen;
-        if blink {
-            pen.rect(134.0, 496.0, 126.0, 25.0, 6.0, PINK.gamma_multiply(0.6));
+        if let Some(color) = fuel.and_then(|f| f.plate()) {
+            pen.rect(134.0, 496.0, 126.0, 25.0, 6.0, color);
         }
         let percent = |v: f32| format!("{:.0} %", v * 100.0);
-        for (i, (name, color, value)) in [("Gas", ORANGE, percent(gauges[0])), ("Voxels", MINT, percent(gauges[1])), ("Gold", GOLD, gold.to_string())].iter().enumerate() {
-            let y = 515.0 + 26.0 * i as f32;
+        let mut rows = vec![("Voxels", MINT, percent(voxels), WHITE), ("Gold", GOLD, gold.to_string(), WHITE)];
+        if let Some(f) = fuel {
+            rows.insert(0, (if f.alarmed() { "Réserve" } else { "Gas" }, f.ink(ORANGE), format!("{:.0} %", (f.share * 100.0).ceil()), f.ink(WHITE)));
+        }
+        // (deux lignes : au milieu de l'écran)
+        let top = if rows.len() == 2 { 528.0 } else { 515.0 };
+        for (i, (name, color, value, light)) in rows.iter().enumerate() {
+            let y = top + 26.0 * i as f32;
             pen.text(140.0, y, name, ink(17.0, *color).edge(0.0));
-            pen.text(255.0, y, value, ink(18.0, WHITE).end().edge(0.0));
+            pen.text(255.0, y, value, ink(18.0, *light).end().edge(0.0));
         }
         pen.text(380.0, 520.0, &format!("Tour {lap}"), ink(25.0, WHITE).end().edge(0.0));
         for (i, word) in zone.0.split(' ').enumerate() {

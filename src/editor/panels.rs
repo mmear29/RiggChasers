@@ -139,6 +139,20 @@ pub(crate) fn top_bar(ui: &mut egui::Ui, st: &mut EditorState) -> Action {
                     ui.close_menu();
                 }
             }
+            ui.separator();
+            // un autre nombre, tapé au clavier (Entrée lance l'essai)
+            ui.horizontal(|ui| {
+                let most = crate::ai::MAX_TEST_BOTS;
+                let typed = ui.add(egui::TextEdit::singleline(&mut st.test_bots).desired_width(44.0).char_limit(3).hint_text("20"));
+                st.test_bots.retain(|c| c.is_ascii_digit());
+                let count = st.test_bots.parse::<u16>().ok().filter(|n| *n > 0).map(|n| n.min(most as u16) as u8);
+                let enter = typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let go = ui.add_enabled(count.is_some(), egui::Button::new("PNJ ▶")).on_hover_text(format!("Essayer avec ce nombre de PNJ ({most} au plus)")).clicked();
+                if let Some(n) = count.filter(|_| go || enter) {
+                    action = Action::Test(n);
+                    ui.close_menu();
+                }
+            });
         });
         if ui.button("Quitter").clicked() {
             if st.unsaved() {

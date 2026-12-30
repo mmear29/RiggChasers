@@ -339,6 +339,7 @@ pub(crate) fn car_smokes(
         Option<(&VehicleBody, &ActiveEffects, &DrivenCar)>,
         Option<&RemoteMotion>,
     )>,
+    eyes: Query<&GlobalTransform, (With<Camera3d>, With<PlayerView>)>,
     // (temps depuis la dernière bouffée : moteur, pneus, échappement, objet)
     mut clocks: Local<HashMap<Entity, [f32; 4]>>,
 ) {
@@ -347,6 +348,10 @@ pub(crate) fn car_smokes(
         return;
     }
     clocks.retain(|e, _| cars.contains(*e));
+    // Une foule : seules les voitures les plus proches fument
+    let far = |p: Vec3| eyes.iter().map(|e| e.translation().distance(p)).reduce(f32::min).unwrap_or(0.0);
+    let all: Vec<f32> = cars.iter().map(|c| far(c.1.translation)).collect();
+    let [near, around] = [1, 2].map(|k| crate::fx::mud_lab::crowd_reach(all.clone(), CROWD_FX.get() as usize * k));
     for (e, tf, model, status, own, remote) in &cars {
         let (vel, tires) = match (own, remote) {
             (Some((_, _, car)), _) if car.out || car.placed_as.is_none() => continue,
@@ -362,11 +367,12 @@ pub(crate) fn car_smokes(
         let def = car_def(model.0);
         let clock = clocks.entry(e).or_insert([0.0; 4]);
         let dead = status.0 == STATUS_DEAD || status.0 == STATUS_OUT;
+        let far = far(tf.translation);
 
         // ── Moteur, à l'avant sous le capot ──
         let engine = if dead { Some(SmokeKind::Wreck) } else { smoking_tier(status.0).map(SmokeKind::Engine) };
         clock[0] += dt;
-        if let Some(kind) = engine.filter(|_| clock[0] >= ENGINE_SMOKE_EVERY.get()) {
+        if let Some(kind) = engine.filter(|_| far <= around && clock[0] >= ENGINE_SMOKE_EVERY.get()) {
             clock[0] = 0.0;
             let w = Vec3::new(smoke.rnd() - 0.5, 0.0, smoke.rnd() - 0.5);
             let pos = tf.transform_point(Vec3::new(w.x * 0.8, def.body.top + 0.25, def.body.front * 0.68));
@@ -384,7 +390,7 @@ pub(crate) fn car_smokes(
 
         // ── Pneus arrière ──
         clock[1] += dt;
-        if tires > 0.0 && clock[1] >= TIRE_SMOKE_INTERVAL.get() {
+        if tires > 0.0 && far <= near && clock[1] >= TIRE_SMOKE_INTERVAL.get() {
             clock[1] = 0.0;
             // (zone verte : c'est de la terre qui vole, voir `dust`)
             let tires = tires * (1.0 - 0.9 * crate::fx::mud_lab::soils(tf.translation.xz()).1);
@@ -399,7 +405,7 @@ pub(crate) fn car_smokes(
         clock[2] += dt * (ECHAP_IDLE.get() + ECHAP_RATE.get() * vel.length() / 20.0);
         if clock[2] >= 1.0 {
             clock[2] = (clock[2] - 1.0).min(1.0);
-            if !dead {
+            if !dead && far <= near {
                 let back = tf.rotation * Vec3::new(0.0, 0.3, 1.6);
                 for tip in def.exhaust().tips() {
                     smoke.puff(SmokeKind::Exhaust, tf.transform_point(tip + Vec3::Z * 0.15), vel * 0.15 + back, 0.5);
@@ -427,7 +433,7 @@ pub(crate) fn dust(time: Res<Time>, ground: Res<Ground>, mut rollers: crate::fx:
     }
     let share = (*owed / DUST_EVERY).min(2.0);
     (*clock, *owed) = (0.0, 0.0);
-    for r in rolling.iter().filter(|r| r.power > 0.1) {
+    for r in rolling.iter().filter(|r| r.power > 0.1 && r.far.is_finite()) {
         for (at, low) in r.wheels {
             let (_, green, _) = crate::fx::mud_lab::soils(at.xz());
             if !low || green < 0.05 {

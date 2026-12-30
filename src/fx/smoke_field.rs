@@ -805,17 +805,22 @@ fn beside(brick: &Brick, i: usize, c: usize, k: usize) -> Option<(usize, usize)>
 
 /// Le même travail sur chaque paquet, réparti sur les cœurs du processeur
 pub(crate) fn in_parallel<T: Send>(list: &mut [T], f: impl Fn(usize, &mut T) + Sync) {
-    const SHARE: usize = 24;
-    if list.len() <= SHARE {
+    share_out(list, 24, f);
+}
+
+/// Pareil, par lots de `share`. Le résultat ne doit pas dépendre de l'ordre :
+/// chaque élément ne lit que ce qui ne change pas, et n'écrit que chez lui
+pub(crate) fn share_out<T: Send>(list: &mut [T], share: usize, f: impl Fn(usize, &mut T) + Sync) {
+    if list.len() <= share {
         list.iter_mut().enumerate().for_each(|(i, x)| f(i, x));
         return;
     }
     let f = &f;
     ComputeTaskPool::get_or_init(Default::default).scope(|s| {
-        for (n, part) in list.chunks_mut(SHARE).enumerate() {
+        for (n, part) in list.chunks_mut(share).enumerate() {
             s.spawn(async move {
                 for (i, x) in part.iter_mut().enumerate() {
-                    f(n * SHARE + i, x);
+                    f(n * share + i, x);
                 }
             });
         }

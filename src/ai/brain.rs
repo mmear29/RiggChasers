@@ -32,6 +32,8 @@ pub(crate) enum Goal {
     Fuel,
     /// Patate chaude : rester loin de celui qui l'a
     Flee(Entity),
+    /// Baril : garé au bord de la piste, moteur au repos
+    Save,
 }
 
 /// Ce que le PNJ sait de lui-même
@@ -43,6 +45,8 @@ pub(crate) struct SelfView<'a> {
     pub(crate) inv: &'a Inventory,
     pub(crate) race: &'a RaceProgress,
     pub(crate) boosting: bool,
+    /// Baril : part du réservoir qui reste
+    pub(crate) fuel: f32,
     /// Tire la boule du fléau
     pub(crate) towing: bool,
     /// Aucune roue au sol (saut)
@@ -115,6 +119,15 @@ pub(crate) struct BotBrain {
     /// Détour pour flâner : où, et temps restant ; puis délai avant un autre
     stroll: Option<(Vec2, f32)>,
     stroll_in: f32,
+    /// Baril : la place de station choisie (on n'en change pas en route)
+    bay: Option<Vec2>,
+    /// Baril : depuis combien de temps il veut s'arrêter d'attaquer le camion (s)
+    calm: f32,
+    /// Baril : temps passé à chercher ses voxels (s)
+    search: f32,
+    /// Station : depuis combien de temps il recule sans bouger (s) ; négatif,
+    /// il avance pour se dégager
+    jam: f32,
     /// Dernière raison de décision (pour le débogage)
     pub(crate) note: &'static str,
     /// Valeurs internes de la dernière image (pour le débogage) :
@@ -165,6 +178,10 @@ impl BotBrain {
             half: layout().half_w,
             stroll: None,
             stroll_in: 4.0 + (seed % 7) as f32,
+            bay: None,
+            calm: 0.0,
+            search: 0.0,
+            jam: 0.0,
             note: "",
             debug: [0.0; 3],
         }
@@ -176,6 +193,7 @@ impl BotBrain {
         if let Some((p, _)) = &mut self.stroll {
             *p = to(*p);
         }
+        self.bay = self.bay.map(&to);
     }
 
     fn rand(&mut self) -> f32 {
@@ -270,6 +288,7 @@ impl BotBrain {
             Goal::Chase(target) => self.drive_chase(p, me, world, target, dt),
             Goal::Fuel => self.drive_fuel(p, me, world, dt),
             Goal::Flee(target) => self.drive_flee(p, me, world, target, dt),
+            Goal::Save => self.drive_save(me, dt),
         };
         out.steer = steer;
         out.throttle = throttle;
@@ -306,6 +325,12 @@ impl BotBrain {
         // En plein saut : volant droit, pour retomber dans l'axe
         if me.airborne {
             out.steer = 0.0;
+        }
+        // Baril : le booster pousse tout seul, inutile d'accélérer en plus ;
+        // et garé, c'est le frein à main qui tient la voiture
+        if world.win == Some(WinRule::Barrel) {
+            out.throttle &= !me.boosting;
+            out.handbrake = self.goal == Goal::Save && !out.throttle && !out.brake && me.speed.abs() < 3.0;
         }
         self.last_steer = out.steer;
         out
@@ -483,19 +508,15 @@ impl BotBrain {
                 }
             }
             Some(WinRule::Barrel) => {
-                if me.car.has_ball {
-                    self.note = "je vais faire le plein";
-                    if world.bays.is_empty() { Goal::Score } else { Goal::Fuel }
-                } else if let Some(c) = world.cars.iter().find(|c| c.has_ball && c.foe_of(me.car) && !c.dead) {
-                    self.note = "il a le baril !";
-                    Goal::Chase(c.entity)
-                } else if world.ball.is_some() {
-                    self.note = "à moi le baril";
-                    Goal::Ball
-                } else {
-                    self.forget_team_goal();
-                    return false;
+                let goal = self.think_barrel(p, me, world, squatter, my_turn());
+                // (sur le camion, il faut d'abord redescendre, en marche arrière)
+                let stays = matches!(goal, Goal::Push | Goal::Evict(_) | Goal::Score) || matches!(goal, Goal::Chase(e) if world.car(e).is_some_and(|c| c.on_truck));
+                if me.car.on_truck && !stays {
+                    self.goal = Goal::Heal;
+                    self.leaving = true;
+                    return true;
                 }
+                goal
             }
             Some(WinRule::Convoy | WinRule::TruckTime) => {
                 if let Some(foe) = squatter.filter(|_| my_turn()) {
@@ -520,8 +541,73 @@ impl BotBrain {
         true
     }
 
+    /// Baril d'essence : le réservoir d'abord. Rouler coûte, attendre et se
+    /// faire porter par le camion ne coûtent rien : pas de tours pour rien.
+    fn think_barrel(&mut self, p: &BotProfile, me: &SelfView, world: &Perception, squatter: Option<Entity>, my_turn: bool) -> Goal {
+        let pos = me.car.pos2;
+        let hp = me.health.hp;
+        let low = me.fuel <= BOT_FUEL_LOW.get();
+        let full = me.fuel >= BOT_FUEL_FULL.get();
+        // Le camion vaut-il le trajet ? On compte l'essence qu'il faut pour le
+        // rattraper (environ 75 m par seconde de gaz) : plus le réservoir
+        // baisse, moins on y met. Trop loin, on l'attend garé, il repassera ;
+        // en réserve, on n'y va que s'il est tout près devant
+        let lap = layout().truck_r * TAU;
+        let climbing = matches!(self.goal, Goal::Push | Goal::Evict(_));
+        let truck = world.truck.map_or(0.0, |t| t.speed().abs());
+        let pace = p.cruise * MAX_SPEED.get() * 0.65;
+        let spend = (me.fuel - BOT_FUEL_LOW.get()).max(0.0) * 0.35 * active_mode().rules.tank;
+        let reach = (spend * 75.0 * (1.0 - truck / pace).max(0.1)).clamp(60.0, (lap - 100.0).max(lap * 0.6)) + if climbing { 40.0 } else { 0.0 };
+        let gap = world.truck.map_or(f32::MAX, |t| way_to_truck(pos, t.world(t.u_tip, 0.0)));
+        let near = me.car.on_truck || gap < reach || climbing && gap > lap - 12.0 && gap <= lap;
+        // très abîmé, avec le camion à portée : les soins d'abord
+        let urgent = hp < p.heal_below / 2 && near && squatter.is_none() && Self::heal_potential(me) >= 8.0;
+
+        if me.car.has_ball {
+            self.note = "je vais faire le plein";
+            return if world.bays.is_empty() { Goal::Score } else { Goal::Fuel };
+        }
+        self.bay = None;
+        if let Some(c) = world.cars.iter().find(|c| c.has_ball && c.foe_of(me.car) && !c.dead).filter(|_| !full && !urgent) {
+            self.note = "il a le baril !";
+            return Goal::Chase(c.entity);
+        }
+        if world.ball.is_some_and(|b| !full && !urgent || pos.distance(b) < 25.0 && way_ahead(pos, b) < 40.0) {
+            self.note = "à moi le baril";
+            return Goal::Ball;
+        }
+        // Ses voxels perdus tout près : sans eux, le camion ne le soigne pas
+        // (hors d'atteinte : on ne tourne pas autour pendant des heures)
+        let loose = Self::nearest_loose(p, me).is_some_and(|(_, d)| d < if low { 15.0 } else { 60.0 });
+        let searching = self.goal == Goal::Collect;
+        self.search = if searching { self.search + p.think_interval } else { (self.search - p.think_interval * 0.5).max(0.0) };
+        if me.health.voxels_lost > 0 && loose && !me.car.on_truck && self.search < if searching { 7.0 } else { 2.0 } {
+            self.note = "je ramasse mes voxels";
+            return Goal::Collect;
+        }
+        if let Some(foe) = squatter {
+            let brave = p.aggression > 0.2 && (hp > 25 || me.inv.rocket > 0);
+            if near && brave && (!low || me.car.on_truck) {
+                self.calm = 0.0;
+                self.note = "un squatteur sur le camion !";
+                return Goal::Evict(foe);
+            }
+        } else if near && my_turn {
+            self.calm = 0.0;
+            self.note = if hp < p.heal_until { "je vais me soigner" } else { "je garde le camion" };
+            return Goal::Push;
+        }
+        // (pas de volte-face : freiner et repartir sans arrêt gâche tout)
+        self.calm += p.think_interval;
+        if climbing && !low && self.calm < 2.0 {
+            return Goal::Push;
+        }
+        self.note = if low { "réserve : j'économise" } else { "j'attends, moteur au repos" };
+        Goal::Save
+    }
+
     fn forget_team_goal(&mut self) {
-        if matches!(self.goal, Goal::Ball | Goal::Score | Goal::Chase(_) | Goal::Push | Goal::Fuel | Goal::Flee(_)) {
+        if matches!(self.goal, Goal::Ball | Goal::Score | Goal::Chase(_) | Goal::Push | Goal::Fuel | Goal::Flee(_) | Goal::Save) {
             self.goal = Goal::Race;
         }
     }
@@ -566,8 +652,8 @@ impl BotBrain {
                 Goal::Ball => goal = world.ball,
                 Goal::Chase(e) => goal = world.car(e).map(|c| c.pos2 + c.vel2 * (c.pos2.distance(pos) / 25.0).min(1.5)),
                 Goal::Fuel => {
-                    if let Some((bay, axis)) = nearest_bay(pos, world) {
-                        (goal, heading) = (Some(bay - axis * 8.0), Some(axis));
+                    if let Some((bay, axis)) = self.pick_bay(pos, world) {
+                        (goal, heading) = (Some(bay_gate(bay, axis)), Some(axis));
                     }
                 }
                 // course en tours : la ligne d'arrivée (ou plus loin, si on y est)
@@ -667,9 +753,11 @@ impl BotBrain {
     /// Vitesse à laquelle prendre les virages de l'itinéraire qui arrivent
     fn corner_speed(&self, fwd: Vec2) -> f32 {
         let Some(r) = &self.route else { return f32::MAX };
-        let s = self.along(self.here).0;
-        // de travers sur la route : doucement, le temps de se remettre dans l'axe
-        let off = signed_angle(fwd, (r.line.point(s + 9.0, 0.0) - self.here).normalize_or_zero()).abs();
+        let (s, side) = self.along(self.here);
+        // de travers sur la route : doucement, le temps de se remettre dans
+        // l'axe (rouler droit, mais sur le côté, n'est pas être de travers)
+        let edge = (self.half - 1.6).max(0.0);
+        let off = signed_angle(fwd, (r.line.point(s + 9.0, side.clamp(-edge, edge)) - self.here).normalize_or_zero()).abs();
         let askew = if off > 0.45 { (16.0 - 9.0 * off).max(6.0) } else { f32::MAX };
         // un tremplin avant le virage : en l'air, on ne freine pas
         let lay = layout();
@@ -927,44 +1015,99 @@ impl BotBrain {
         (steer, th, br, false)
     }
 
-    /// Se garer dans la place de station la plus proche, dans le sens de la
-    /// piste ; ratée, on recule dans l'axe et on recommence
+    /// En roue libre jusqu'au bord de la piste, hors du chemin du camion,
+    /// puis plus un geste : une voiture à l'arrêt ne consomme rien
+    fn drive_save(&mut self, me: &SelfView, dt: f32) -> (f32, bool, bool, bool) {
+        let pos = me.car.pos2;
+        let off = self.r(pos) - mid_r();
+        let lane = self.lane_at(if off < 0.0 { -0.75 } else { 0.75 });
+        let steer = self.follow_lane(me, lane, dt);
+        let clear = layout().truck_off(pos).abs() > TRUCK_HALF_WIDTH + 2.0 || off.abs() > self.half - 2.0;
+        if clear {
+            return (steer, false, false, me.speed < 4.0);
+        }
+        let (th, _) = speed_control(me.speed, 7.0, 0.5);
+        (steer, th, false, false)
+    }
+
+    /// La place où faire le plein : celle déjà choisie tant qu'elle est libre
+    fn pick_bay(&mut self, pos: Vec2, world: &Perception) -> Option<(Vec2, Vec2)> {
+        let kept = self.bay.and_then(|b| world.bays.iter().find(|x| x.0.distance(b) < 1.0).copied());
+        // (tout près de la station : celle dont l'entrée est la plus proche)
+        let gate = |b: &&(Vec2, Vec2)| (bay_gate(b.0, b.1).distance(pos) * 10.0) as i32;
+        let beside = || world.bays.iter().filter(|b| b.0.distance(pos) < 40.0).min_by_key(gate).copied();
+        let bay = kept.or_else(beside).or_else(|| nearest_bay(pos, world));
+        self.bay = bay.map(|b| b.0);
+        bay
+    }
+
+    /// Se garer dans une place de station, dans le sens de la piste : d'abord
+    /// l'entrée, un point dans l'axe derrière la place, puis tout droit. Raté :
+    /// on retourne à l'entrée (en reculant si elle est tout près).
     fn drive_fuel(&mut self, p: &BotProfile, me: &SelfView, world: &Perception, dt: f32) -> (f32, bool, bool, bool) {
         let pos = me.car.pos2;
-        let Some((bay, axis)) = nearest_bay(pos, world) else { return self.drive_truck(p, me, world, false, dt) };
+        let Some((bay, axis)) = self.pick_bay(pos, world) else { return self.drive_truck(p, me, world, false, dt) };
         // (dans l'axe de la place : u devant, v sur le côté)
         let d = pos - bay;
-        let side = Vec2::new(-axis.y, axis.x);
-        let (u, v) = (d.dot(axis), d.dot(side));
-        let gap = self.arc(pos, bay);
-        if !(-9.0..26.0).contains(&gap) || d.length() > 32.0 {
+        let (u, v) = (d.dot(axis), d.dot(Vec2::new(-axis.y, axis.x)));
+        let gate = bay_gate(bay, axis);
+        if d.length() > 34.0 || !in_sight(pos, gate) {
+            let gap = self.arc(pos, bay);
             let lane = if (0.0..60.0).contains(&gap) { self.r(bay).clamp(self.lane_at(-0.85), self.lane_at(0.85)) } else { self.choose_lane(me, world, self.lane_at(-0.15), None) };
             let steer = self.follow_lane(me, lane, dt);
             let (limit, _) = self.bump_limit(p, me);
-            let cruise = if (0.0..60.0).contains(&gap) { 6.0 + (gap - 20.0).max(0.0) * 0.6 } else { p.cruise * MAX_SPEED.get() };
-            let (th, br) = speed_control(me.speed, cruise.min(limit), 0.5);
+            // (pas trop vite en arrivant : il faut encore tourner vers la place)
+            let near = 12.0 + (d.length() - 34.0).max(0.0) * 0.5;
+            let (th, br) = speed_control(me.speed, (p.cruise * MAX_SPEED.get()).min(limit).min(near), 0.5);
             return (steer, th, br, false);
         }
         let along = me.car.fwd.dot(axis);
-        let missed = u > 1.0 || (u > -3.0 && (v.abs() > 0.9 || along < 0.85));
-        if missed && self.retry <= 0.0 {
-            self.retry = 2.2 + self.rand();
-            self.note = "raté, je me regare";
-        }
-        if self.retry > 0.0 && u > -10.0 {
-            // marche arrière, en se remettant dans l'axe de la place
-            let steer = steer_towards(pos, me.car.fwd, bay + axis * (u - 6.0), 2.0, true);
-            let (th, br) = speed_control(me.speed, -5.0, 0.4);
-            return (steer, th, br, true);
-        }
-        self.retry = 0.0;
-        if u.abs() < 0.45 && v.abs() < 0.9 {
+        if u.abs() < 0.7 && v.abs() < 0.75 && along > 0.9 {
             // garé : frein (sans repartir en arrière)
+            self.jam = 0.0;
             return (0.0, me.speed < -0.4, me.speed > 0.4, true);
         }
-        let steer = steer_towards(pos, me.car.fwd, bay + axis * (u + 5.0).min(3.0), 2.6, false);
-        let (th, br) = speed_control(me.speed, ((-u).max(0.0) * 0.9).clamp(1.2, 9.0), 0.4);
-        (steer, th, br, true)
+        let close = d.length() < 16.0;
+        if self.jam < 0.0 {
+            // quelqu'un est derrière : un peu plus loin, puis on réessaie
+            self.jam = (self.jam + dt).min(0.0);
+            return (0.0, me.speed < 5.0, false, true);
+        }
+        // Dans l'entonnoir de la place : tout droit dedans
+        let aligned = u < 0.7 && v.abs() < 0.3 + 0.2 * (-u).max(0.0) && (u < -7.0 || along > 0.85);
+        if aligned && self.retry <= 0.0 {
+            let ahead = (u + 5.0).min(3.0);
+            let steer = steer_towards(pos, me.car.fwd, bay + axis * ahead, 2.6, false);
+            let speed = if along < 0.7 { 5.0 } else { ((-u).max(0.0) * 1.1).clamp(1.2, 13.0) };
+            let (th, br) = speed_control(me.speed, speed, 0.4);
+            return (steer, th, br, close);
+        }
+        // Sinon : à l'entrée
+        let to = gate - pos;
+        let off = signed_angle(me.car.fwd, to.normalize_or_zero()).abs();
+        self.note = "raté, je me regare";
+        // (trop près pour redresser : on recule pour de bon avant de réessayer)
+        self.retry = if to.length() < 2.5 || u < -11.0 {
+            0.0
+        } else if self.retry <= 0.0 && u > -8.0 {
+            2.5
+        } else {
+            self.retry
+        };
+        if off > 1.7 && to.length() < 18.0 {
+            self.jam = if me.speed.abs() < 0.8 { self.jam + dt } else { 0.0 };
+            if self.jam > 1.4 {
+                self.jam = -1.6;
+                self.retry = 0.0;
+                self.bay = None;
+            }
+            let steer = steer_towards(pos, me.car.fwd, gate, 2.0, true);
+            let (th, br) = speed_control(me.speed, -7.0, 0.4);
+            return (steer, th, br, true);
+        }
+        let steer = steer_towards(pos, me.car.fwd, gate, 2.6, false);
+        let (th, br) = speed_control(me.speed, if off > 0.7 { 6.0 } else { (to.length() * 0.9).clamp(5.0, 13.0) }, 0.4);
+        (steer, th, br, close)
     }
 
     /// Faire une passe : un équipier devant, bien dans l'axe, qui est plus
@@ -1304,14 +1447,14 @@ impl BotBrain {
         if me.inv.rocket > 0 {
             let mut best: Option<(f32, Entity, bool)> = None;
             for c in &opponents {
-                // (caché par la fumée : il ne le voit pas, comme un joueur)
-                if c.immune || c.shielded || world.hidden(pos, c.pos2) {
-                    continue;
-                }
                 let d = c.pos2.distance(pos);
                 // (chercheuse : il suffit d'être à peu près en face ; double : plus large)
                 let tier = me.inv.rocket_tier;
-                if !(6.0..if tier == 3 { 60.0 } else { 36.0 }).contains(&d) {
+                if c.immune || c.shielded || !(6.0..if tier == 3 { 60.0 } else { 36.0 }).contains(&d) {
+                    continue;
+                }
+                // (caché par la fumée : il ne le voit pas, comme un joueur)
+                if world.hidden(pos, c.pos2) {
                     continue;
                 }
                 let tolerance = match tier {
@@ -1334,7 +1477,7 @@ impl BotBrain {
                 }
                 // pas encore dans l'axe : on tourne pour viser (si l'envie y est)
                 let off = signed_angle(fwd, to.normalize_or_zero()).abs();
-                if !(clear && miss < tolerance) && off < 0.6 && self.hunt.is_none() && !matches!(self.goal, Goal::Heal | Goal::Collect | Goal::Ball | Goal::Score | Goal::Push) {
+                if !(clear && miss < tolerance) && off < 0.6 && self.hunt.is_none() && !matches!(self.goal, Goal::Heal | Goal::Collect | Goal::Ball | Goal::Score | Goal::Push | Goal::Save) {
                     let roll = self.rand();
                     if roll < p.aggression * 0.08 || Some(c.entity) == squatter {
                         self.hunt = Some(c.entity);
@@ -1360,6 +1503,21 @@ impl BotBrain {
         // (sous bouclier, la charge ne nous coûte rien : on fonce sans compter)
         let shielded = me.health.shield > 0.0;
         // (tier 3 allumé : autant en profiter tant qu'il dure, en ligne droite)
+        // (baril : garé, on ne gâche pas un booster ; en route vers le baril ou
+        // la station, il emmène sans consommer d'essence)
+        if world.win == Some(WinRule::Barrel) && me.inv.booster > 0 {
+            let far = match self.goal {
+                Goal::Save | Goal::Push => return,
+                Goal::Ball => world.ball.is_some_and(|b| way_ahead(pos, b) > 70.0),
+                Goal::Fuel => self.bay.is_some_and(|b| way_ahead(pos, b) > 160.0 && b.distance(pos) > 120.0),
+                _ => false,
+            };
+            if far && !me.boosting && !me.car.on_truck && !bump_near && me.speed > 10.0 && out.steer.abs() < 0.15 && self.rand() < 0.1 {
+                self.pending_item = Some((ItemKind::Booster, 0.05));
+                self.note = "booster : c'est de l'essence en moins";
+                return;
+            }
+        }
         if me.inv.booster > 0 && me.inv.booster_time > 0.0 && !me.boosting && !me.car.on_truck && !bump_near && out.steer.abs() < 0.2 && self.rand() < 0.1 {
             self.pending_item = Some((ItemKind::Booster, 0.05));
             self.note = "booster à volonté !";
@@ -1669,6 +1827,13 @@ fn in_sight(from: Vec2, to: Vec2) -> bool {
     let lay = layout();
     let n = (from.distance(to) / 1.5).ceil().max(1.0);
     lay.net().is_empty() || (1..n as i32).all(|k| lay.edge_distance(from.lerp(to, k as f32 / n)) < -0.4)
+}
+
+/// L'entrée d'une place : dans son axe, derrière elle, encore sur la route
+fn bay_gate(bay: Vec2, axis: Vec2) -> Vec2 {
+    let lay = layout();
+    let at = |g: f32| bay - axis * g;
+    [14.0, 12.0, 10.0].into_iter().map(at).find(|p| lay.edge_distance(*p) < -1.5).unwrap_or(at(9.0))
 }
 
 /// La place de station libre la plus proche (milieu, et sens où se garer)

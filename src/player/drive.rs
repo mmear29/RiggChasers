@@ -104,6 +104,11 @@ pub(crate) fn drive(
             heal_slot.0 = None;
         }
     }
+    // Les voitures passent en trois temps : ce qu'elles veulent faire (`plan`),
+    // leur physique, puis ce qui s'ensuit (`settle_step`). La physique ne lit que
+    // la photo ci-dessus : elle est répartie sur les cœurs du processeur
+    let flat = !crate::sphere::on();
+    let mut waiting: Vec<(DriveItemItem, Vec<OtherCar>, Plan, Option<StepReport>)> = Vec::new();
     for mut c in q.iter_mut() {
         // Le joueur local roule une fois sa voiture choisie et son numéro
         // de joueur connu ; un PNJ a sa place dès sa création
@@ -131,9 +136,14 @@ pub(crate) fn drive(
         // est exact (celui du jeu l'est pour la voiture suivie)
         let view = crate::sphere::around(c.tf.translation.xz());
         if view.same() {
-            drive_one(&mut c, dt, &mut net, &mut materials, &mut commands, &skid, &ground, &others, &mut out_of_lives, &mut impact_events, &mut scrape_events, &mut heal_slot, frozen, &mut rams);
-            if in_sandbox() {
-                crate::sandbox::look_after(&mut c, dt, &ground, &others);
+            match plan(&mut c, dt, &mut net, &mut materials, &ground, &others, &mut out_of_lives, frozen) {
+                Some(p) if flat => waiting.push((c, others, p, None)),
+                Some(p) => {
+                    let report = roll(&mut c, &p, &ground, &others, dt);
+                    settle_step(&mut c, p, report, dt, &mut net, &mut commands, &skid, &ground, &others, &mut impact_events, &mut scrape_events, &mut heal_slot, &mut rams);
+                }
+                None if in_sandbox() => crate::sandbox::look_after(&mut c, dt, &ground, &others),
+                None => {}
             }
             continue;
         }
@@ -144,7 +154,11 @@ pub(crate) fn drive(
             o.vel = crate::sphere::turned(o.vel, yaw);
         }
         let ground = ground.bypass_change_detection();
-        view.over(ground, |ground| drive_one(&mut c, dt, &mut net, &mut materials, &mut commands, &skid, ground, &others, &mut out_of_lives, &mut impact_events, &mut scrape_events, &mut heal_slot, frozen, &mut rams));
+        view.over(ground, |ground| {
+            let Some(p) = plan(&mut c, dt, &mut net, &mut materials, ground, &others, &mut out_of_lives, frozen) else { return };
+            let report = roll(&mut c, &p, ground, &others, dt);
+            settle_step(&mut c, p, report, dt, &mut net, &mut commands, &skid, ground, &others, &mut impact_events, &mut scrape_events, &mut heal_slot, &mut rams);
+        });
         let (p, yaw) = view.back(c.tf.translation.xz());
         crate::sphere::carry_car(&mut c.tf, &mut c.body, p, yaw);
         if let Some(prev) = &mut c.trail.prev {
@@ -154,12 +168,20 @@ pub(crate) fn drive(
             });
         }
     }
+    crate::fx::smoke_field::share_out(&mut waiting, 3, |_, (c, others, p, report)| *report = Some(roll(c, p, &ground, others, dt)));
+    for (mut c, others, p, report) in waiting {
+        let Some(report) = report else { continue };
+        settle_step(&mut c, p, report, dt, &mut net, &mut commands, &skid, &ground, &others, &mut impact_events, &mut scrape_events, &mut heal_slot, &mut rams);
+        if in_sandbox() {
+            crate::sandbox::look_after(&mut c, dt, &ground, &others);
+        }
+    }
     if !still.is_empty() {
         still.retain(|e, _| q.contains(*e) && in_sandbox());
     }
     // (chocs au boost visant une voiture qui n'existe plus : oubliés)
     rams.retain(|r| q.get(r.victim).is_ok());
-    rams.truncate(16);
+    rams.truncate(256);
 }
 
 /// Événements d'une voiture, reportés dans le repère du jeu (voir `drive`)
@@ -181,31 +203,33 @@ impl Settled<'_, '_, VehicleScrape> {
     }
 }
 
+/// Ce qu'une voiture va faire pendant cette image
+struct Plan {
+    input: DriveInput,
+    burnout: bool,
+    /// Place d'avant la physique
+    pos2: Vec2,
+    vel_before: Vec2,
+}
+
+/// La physique d'une voiture : ne touche à rien d'autre qu'elle
+fn roll(c: &mut DriveItemItem, p: &Plan, ground: &Ground, others: &[OtherCar], dt: f32) -> StepReport {
+    step_vehicle(&mut c.tf, &mut c.body, &mut c.car_steer.angle, &car_dims(c.model.0), &p.input, ground, others, dt)
+}
+
+/// Avant la physique : placement, réapparition, objets, et ce que demandent les
+/// commandes (rien : la voiture ne roule pas pendant cette image)
 #[allow(clippy::too_many_arguments)]
-fn drive_one(
+fn plan(
     c: &mut DriveItemItem,
     dt: f32,
     net: &mut Net,
     materials: &mut Assets<StandardMaterial>,
-    commands: &mut Commands,
-    skid: &SkidAssets,
     ground: &Ground,
     others: &[OtherCar],
     out_of_lives: &mut EventWriter<OutOfLives>,
-    impacts: &mut EventWriter<VehicleImpact>,
-    scrapes: &mut EventWriter<VehicleScrape>,
-    heal_slot: &mut HealSlot,
     frozen: bool,
-    rams: &mut Vec<Ram>,
-) {
-    // (planète : ce qui sort de ce calcul est reporté dans le repère du jeu)
-    let mut impact_events = Settled(impacts);
-    let mut scrape_events = Settled(scrapes);
-    let shock = |commands: &mut Commands, pos: Vec3, axis: Vec3| {
-        let (pos, axis) = crate::sphere::settled_dir(pos, axis);
-        commands.spawn(ShockwaveRequest { pos, axis });
-    };
-    let entity = c.entity;
+) -> Option<Plan> {
     let is_local = c.local.is_some();
     let model = c.model.0;
     let index = c.car.slot;
@@ -216,9 +240,7 @@ fn drive_one(
     let car = &mut *c.car;
     let body = &mut *c.body;
     let controls = c.controls;
-    let car_steer = &mut *c.car_steer;
     let car_status = &mut *c.car_status;
-    let spin_speed = &mut *c.spin_speed;
     let health = &mut *c.health;
     let lives = &mut *c.lives;
     let inv = &mut *c.inv;
@@ -226,7 +248,6 @@ fn drive_one(
     let race = &mut *c.race;
     let trail = &mut *c.trail;
     let snd = &mut *c.snd;
-    let rear_spin = &mut *c.rear_spin;
 
     // (Re)placement sur la grille quand on connait notre numéro de joueur
     if car.placed_as != Some(index) {
@@ -262,7 +283,7 @@ fn drive_one(
         if let Some(m) = materials.get_mut(&car.body) {
             m.base_color = c.look.paint(model, index);
         }
-        return;
+        return None;
     }
 
     // ── Points de vie : minuteries, et réapparition après une mise hors service ──
@@ -285,7 +306,7 @@ fn drive_one(
                 car_status.0 = STATUS_OUT;
                 net.my_state = make_state(tf, STATUS_OUT, model, lights);
             }
-            return;
+            return None;
         }
         if health.dead_wait >= RESPAWN_DELAY.get() || controls.action {
             // Réapparition au milieu de la ligne d'arrivée, dans le sens de la
@@ -308,7 +329,7 @@ fn drive_one(
             health.immune = IMMUNITY_DURATION.get();
             car_status.0 = health.status();
             publish_state(net, is_local, index, make_state(tf, car_status.0, model, lights), race.laps);
-            return;
+            return None;
         }
     }
 
@@ -329,7 +350,7 @@ fn drive_one(
         health.immune = health.immune.max(FLIP_IMMUNITY.get());
         car_status.0 = health.status();
         publish_state(net, is_local, index, make_state(tf, car_status.0, model, lights), race.laps);
-        return;
+        return None;
     }
 
     let forward = body.forward();
@@ -610,8 +631,52 @@ fn drive_one(
         },
     };
     // (vitesse d'avant les chocs de cette image : qui fonçait sur qui)
-    let vel_before = body.vel.xz();
-    let report = step_vehicle(tf, body, &mut car_steer.angle, &car_dims(model), &input, ground, others, dt);
+    Some(Plan { input, burnout, pos2, vel_before: body.vel.xz() })
+}
+
+/// Après la physique : dégâts, sons, soins, traces, tours, réseau
+#[allow(clippy::too_many_arguments)]
+fn settle_step(
+    c: &mut DriveItemItem,
+    Plan { input, burnout, pos2, vel_before }: Plan,
+    report: StepReport,
+    dt: f32,
+    net: &mut Net,
+    commands: &mut Commands,
+    skid: &SkidAssets,
+    ground: &Ground,
+    others: &[OtherCar],
+    impacts: &mut EventWriter<VehicleImpact>,
+    scrapes: &mut EventWriter<VehicleScrape>,
+    heal_slot: &mut HealSlot,
+    rams: &mut Vec<Ram>,
+) {
+    // (planète : ce qui sort de ce calcul est reporté dans le repère du jeu)
+    let mut impact_events = Settled(impacts);
+    let mut scrape_events = Settled(scrapes);
+    let shock = |commands: &mut Commands, pos: Vec3, axis: Vec3| {
+        let (pos, axis) = crate::sphere::settled_dir(pos, axis);
+        commands.spawn(ShockwaveRequest { pos, axis });
+    };
+    let DriveInput { throttle, brake, handbrake, boosting, kick, oil, .. } = input;
+    let entity = c.entity;
+    let is_local = c.local.is_some();
+    let model = c.model.0;
+    let index = c.car.slot;
+    let lights = c.lights.on();
+    let tf = &mut *c.tf;
+    let body = &mut *c.body;
+    let controls = c.controls;
+    let car_status = &mut *c.car_status;
+    let spin_speed = &mut *c.spin_speed;
+    let health = &mut *c.health;
+    let lives = &mut *c.lives;
+    let inv = &mut *c.inv;
+    let effects = &mut *c.effects;
+    let race = &mut *c.race;
+    let trail = &mut *c.trail;
+    let snd = &mut *c.snd;
+    let rear_spin = &mut *c.rear_spin;
     // l'auteur du dernier coup reçu ne compte que quelques secondes
     if let Some((_, age)) = &mut health.last_hit {
         *age += dt;
@@ -1122,7 +1187,7 @@ pub(crate) fn safe_respawn_angle(ground: &Ground, wanted: f32) -> f32 {
 }
 
 /// Un choc au boost entre deux voitures simulées ici : la percutée sera
-/// projetée (dès qu'elle passe dans `drive_one`)
+/// projetée (dès qu'elle passe dans `settle_step`)
 pub(crate) struct Ram {
     victim: Entity,
     push: Vec2,

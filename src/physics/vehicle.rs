@@ -200,18 +200,27 @@ pub(crate) fn step_vehicle(
     // Boîtes de collision : les nôtres (dans le repère de la voiture), celles
     // du camion et celles des autres voitures (dans le monde, pour l'image)
     let car_boxes = dims.collision_boxes();
+    // (ce qui est trop loin pour être touché pendant cette image est écarté
+    // tout de suite : avec des dizaines de voitures, presque tout)
+    let span = |boxes: &[(Vec3, Vec3, bool)]| boxes.iter().map(|(c, half, _)| c.length() + half.length()).fold(0.0_f32, f32::max);
+    let here = tf.translation;
+    let reach = span(&car_boxes) + (body.vel.length() + 40.0) * dt + 1.0;
     let truck_boxes: Vec<(Obb, usize, bool)> = ground
         .obstacles
         .iter()
         .enumerate()
         .flat_map(|(i, obs)| obs.segments.iter().filter(|s| s.solid).map(move |seg| (segment_box(obs, seg), i, seg.inside)))
+        .filter(|(b, ..)| b.center.distance(here) < b.half.length() + reach)
         .collect();
     let other_boxes: Vec<(Obb, Vec3)> = if input.collide_with_cars {
         others
             .iter()
-            .flat_map(|o| {
+            .filter(|o| o.pos.distance(here) < reach + 12.0)
+            .map(|o| (o, car_dims(o.model).collision_boxes()))
+            .filter(|(o, boxes)| o.pos.distance(here) < reach + span(boxes))
+            .flat_map(|(o, boxes)| {
                 let vel = Vec3::new(o.vel.x, 0.0, o.vel.y);
-                car_dims(o.model).collision_boxes().map(move |(c, half, _)| (Obb::from_local(o.pos, o.rot, c, half), vel))
+                boxes.map(move |(c, half, _)| (Obb::from_local(o.pos, o.rot, c, half), vel))
             })
             .collect()
     } else {

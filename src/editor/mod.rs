@@ -189,6 +189,8 @@ pub(crate) struct EditorState {
     pub(crate) fill_cache: Option<(Arc<TrackLayout>, Arc<Vec<bool>>)>,
     pub(crate) tool: Tool,
     pub(crate) view: View,
+    /// Essai « Avec PNJ » : le nombre tapé
+    pub(crate) test_bots: String,
     pub(crate) drag: Drag,
     pub(crate) drag_last: Vec2,
     // forme
@@ -270,6 +272,7 @@ impl Default for EditorState {
             redo: Vec::new(),
             tool: Tool::Shape,
             view: View { center: Vec2::ZERO, zoom: 4.0, fit_pending: true },
+            test_bots: "20".into(),
             drag: Drag::None,
             drag_last: Vec2::ZERO,
             preset: ShapePreset::Ring,

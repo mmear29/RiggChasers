@@ -94,7 +94,7 @@ pub(crate) fn spray_mud(
         (w[0] * SOIL_GREEN.get() + w[1] * SOIL_GREY.get() + w[2] * SOIL_RED.get()) * zone
     };
     let (rolling, mut falls) = rollers.list(&ground, dt);
-    for r in &rolling {
+    for r in rolling.iter().filter(|r| r.far.is_finite()) {
         // (sur le camion ou en l'air : pas de boue)
         let on: Vec<Vec3> = r.wheels.iter().filter(|w| w.1).map(|w| w.0).collect();
         let Some(first) = on.first() else { continue };

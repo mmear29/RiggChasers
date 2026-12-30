@@ -10,6 +10,9 @@
 //! `mid_r()` vaut longueur / TAU : un écart de `du` le long de la piste fait
 //! donc `du * mid_r()` mètres (comme sur un cercle), quelle que soit la forme.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use crate::*;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, LazyLock, OnceLock, RwLock};
@@ -1376,9 +1379,25 @@ pub(crate) fn wrap_pi_f(a: f32) -> f32 {
 
 static LAYOUT: LazyLock<RwLock<Arc<TrackLayout>>> = LazyLock::new(|| RwLock::new(Arc::new(TrackLayout::build(&CircuitData::base()))));
 
-/// Le tracé du circuit en cours
-pub(crate) fn layout() -> Arc<TrackLayout> {
-    LAYOUT.read().map(|l| l.clone()).unwrap_or_else(|e| e.into_inner().clone())
+/// Change à chaque nouveau tracé
+static LAYOUT_AGE: AtomicU32 = AtomicU32::new(1);
+
+/// Le tracé du circuit en cours. Demandé des centaines de fois par PNJ et par
+/// image : chaque cœur du processeur garde sa propre référence, sinon tous
+/// attendent leur tour au même verrou
+pub(crate) fn layout() -> Rc<Arc<TrackLayout>> {
+    thread_local! {
+        static MINE: RefCell<Option<(u32, Rc<Arc<TrackLayout>>)>> = const { RefCell::new(None) };
+    }
+    let age = LAYOUT_AGE.load(Ordering::Acquire);
+    MINE.with_borrow_mut(|mine| match mine {
+        Some((seen, lay)) if *seen == age => lay.clone(),
+        _ => {
+            let lay = Rc::new(LAYOUT.read().map(|l| l.clone()).unwrap_or_else(|e| e.into_inner().clone()));
+            *mine = Some((age, lay.clone()));
+            lay
+        }
+    })
 }
 
 /// Change de circuit (le monde doit ensuite être reconstruit : voir `rebuild`)
@@ -1387,6 +1406,7 @@ pub(crate) fn set_layout(l: Arc<TrackLayout>) {
         Ok(mut g) => *g = l,
         Err(e) => *e.into_inner() = l,
     }
+    LAYOUT_AGE.fetch_add(1, Ordering::Release);
 }
 
 /// Coordonnées de piste (u, r) d'un point du monde

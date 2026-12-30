@@ -10,6 +10,8 @@ bevy_egui = "0.33"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 bevy_obj = "0.15"
+# (seulement avec l'option « mesure »)
+mesure_ecs = { package = "bevy_ecs", version = "0.15", features = ["trace"], optional = true }
 
 # lecture directe des manettes PlayStation (src/config/playstation.rs) ;
 # même version que gilrs, déjà utilisé par Bevy
@@ -33,6 +35,8 @@ wgpu-hal = { path = "vendor/wgpu-hal" }
 # banc d'essai : simulation sans fenêtre, captures, mesure des images/s
 # (voir src/banc/mod.rs et CLAUDE.md)
 banc = []
+# le banc, qui écrit en plus le temps de chaque système du jeu (BANC_SYSTEMES=1)
+mesure = ["banc", "dep:mesure_ecs"]
 
 # Compilation rapide pour le code du jeu, optimisée pour Bevy lui-même
 [profile.dev]

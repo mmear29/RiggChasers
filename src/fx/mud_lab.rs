@@ -33,6 +33,10 @@ const MAX_ROWS: usize = 900;
 const MAX_SPLATS: usize = 1800;
 /// Au-delà (m), personne ne verrait la boue
 const SEEN: f32 = 140.0;
+/// Croûtes de voitures refaites par image, au plus (les plus proches d'abord),
+/// et surfaces relevées : sinon une foule de PNJ qui se cognent fige le jeu
+const COATS_PER_FRAME: usize = 1;
+const SURVEYS_PER_FRAME: usize = 3;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub(crate) enum MudStyle {
@@ -241,8 +245,18 @@ pub(crate) struct Roller {
     pub(crate) wide: f32,
     /// Ce qu'il arrache au sol, de 0 à 1,3
     pub(crate) power: f32,
-    /// Distance (m) à la caméra la plus proche
+    /// Distance (m) à la caméra la plus proche ; infinie quand la voiture est
+    /// perdue dans la foule (`CROWD_FX`) : elle ne projette rien
     pub(crate) far: f32,
+}
+
+/// Jusqu'à quelle distance se trouvent les `keep` voitures les plus proches
+/// (sans limite s'il n'y en a pas plus)
+pub(crate) fn crowd_reach(mut far: Vec<f32>, keep: usize) -> f32 {
+    if far.len() <= keep {
+        return f32::INFINITY;
+    }
+    *far.select_nth_unstable_by(keep.max(1) - 1, |a, b| a.total_cmp(b)).1
 }
 
 impl Roller {
@@ -317,6 +331,8 @@ impl Rollers<'_, '_> {
             let wheels = [2, 3].map(|k| tf.transform_point(Vec3::new(dims.wheels[k].0, 0.0, dims.wheels[k].1))).map(|p| (p, low(p)));
             out.push(Roller { car, vel, fwd, spin, wheels, wheel_r: dims.wheel_r, wide: 0.13, power, far: self.far(tf.translation) });
         }
+        let reach = crowd_reach(out.iter().map(|r: &Roller| r.far).collect(), CROWD_FX.get() as usize);
+        out.iter_mut().filter(|r| r.far > reach).for_each(|r| r.far = f32::INFINITY);
         // le camion : quand il accélère, ou qu'il force dans une montée
         if let Ok((e, tf, truck)) = self.trucks.get_single() {
             let (speed, effort, drop) = &mut *self.truck;
@@ -424,12 +440,14 @@ pub(super) fn throw(
                 drops(&mut lab.rows, seed, (jet, seq), at + way * r.wheel_r * 0.7 + Vec3::Y * 0.1, vel, 0.8, count, 0.032);
                 seq += 2;
             }
+            if low && r.power >= 0.12 {
+                thrown = thrown.max(r.power * soft);
+            }
             if !low || soft < 0.02 || r.power < 0.12 || r.far > SEEN || last.distance(at) > 4.0 {
                 // (le jet est coupé : la prochaine rangée ne s'y reliera pas)
                 lab.wheels.insert((r.car, n), (at, 0.0, seq + 2));
                 continue;
             }
-            thrown = thrown.max(r.power * soft);
             let moved = (at - last) / dt;
             let throw = (1.6 + 4.4 * r.power.min(1.0)) * force;
             // une rangée tous les 8 cm de jet (moins serrées au loin)
@@ -820,10 +838,11 @@ pub(super) fn cover(
     tremplins: Query<&Transform, With<TremplinEntity>>,
     parts: Query<(Option<&Mesh3d>, &GlobalTransform, Has<WheelRot>, Has<bevy::pbr::NotShadowCaster>)>,
     (meshes, materials): (Option<ResMut<Assets<Mesh>>>, Option<ResMut<Assets<StandardMaterial>>>),
-    mut hits: EventReader<VehicleImpact>,
+    (mut hits, eyes): (EventReader<VehicleImpact>, Query<&GlobalTransform, (With<Camera3d>, With<PlayerView>)>),
 ) {
     let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else { return };
     let hurt: HashSet<Entity> = hits.read().map(|h| h.entity).collect();
+    let mut surveys = 0;
     if lab.style == MudStyle::Old {
         return;
     }
@@ -832,13 +851,15 @@ pub(super) fn cover(
     lab.hides.retain(|e, _| vehicles.contains(*e));
     for (car, at, me) in &vehicles {
         let h = lab.hides.entry(car).or_default();
+        let far = eyes.iter().map(|e| e.translation().distance(at.translation())).reduce(f32::min).unwrap_or(0.0);
         // la surface : au début (modèles et rampes en place), puis après un choc
         h.survey -= dt;
         if hurt.contains(&car) {
             // (pas à chaque petit choc)
-            h.survey = h.survey.min(1.0);
+            h.survey = h.survey.min(1.0 + far / 40.0);
         }
-        if h.survey <= 0.0 && h.task.is_none() {
+        if h.survey <= 0.0 && h.task.is_none() && surveys < SURVEYS_PER_FRAME {
+            surveys += 1;
             let back = at.affine().inverse();
             let mut todo = vec![car];
             let mut tins = Vec::new();
@@ -885,11 +906,12 @@ pub(super) fn cover(
         h.wait -= dt;
         h.since += dt;
         // (dix fois par seconde sous les projections, sinon deux fois)
-        if h.wait > 0.0 || (!h.fresh && h.since < 0.5) || (h.mud.is_empty() && h.mesh.is_none()) {
+        // (et moins souvent de loin)
+        if h.wait > 0.0 || (!h.fresh && h.since < 0.5) || far > SEEN && h.style == style || (h.mud.is_empty() && h.mesh.is_none()) {
             continue;
         }
         h.drip(h.since.min(0.6));
-        (h.wait, h.since, h.fresh) = (0.09 + 0.02 * roll(car.index(), began.elapsed().subsec_micros()), 0.0, false);
+        (h.wait, h.since, h.fresh) = ((0.09 + 0.02 * roll(car.index(), began.elapsed().subsec_micros())) * (1.0 + (far - 15.0).max(0.0) / 15.0), 0.0, false);
         if h.style != style {
             h.drop_mesh(&mut commands);
             (h.mesh, h.style) = (None, style);
@@ -1464,9 +1486,9 @@ fn mud_hub(style: MudStyle, radius: f32, half: f32, seed: u32) -> Mesh {
 pub(super) fn stick(
     mut commands: Commands,
     (lab, time): (Res<MudLab>, Res<Time>),
-    mut cars: Query<(Entity, &CarModel, &mut Muddy)>,
+    mut cars: Query<(Entity, &CarModel, &mut Muddy, &GlobalTransform)>,
     parts: Query<(&CarPart, &Parent)>,
-    children: Query<&Children>,
+    (children, eyes): (Query<&Children>, Query<&GlobalTransform, (With<Camera3d>, With<PlayerView>)>),
     (spots, shapes): (Query<&Transform, Without<TarCoat>>, Shapes),
     mut coats: Query<&mut Transform, With<TarCoat>>,
     wheels: Query<(Entity, &WheelRot, &Parent)>,
@@ -1475,11 +1497,23 @@ pub(super) fn stick(
 ) {
     let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else { return };
     let hurt: HashSet<Entity> = hits.read().map(|h| h.entity).collect();
-    for (car, model, mut m) in &mut cars {
+    let far = |at: &GlobalTransform| eyes.iter().map(|e| e.translation().distance(at.translation())).reduce(f32::min).unwrap_or(0.0);
+    // Au tour de qui : ceux qui attendent depuis longtemps et qu'on voit de près
+    let mut turns: Vec<(f32, Entity)> = cars
+        .iter()
+        .filter(|(car, _, m, _)| m.wait <= 0.0 && m.amount > 0.02 && (m.stale || hurt.contains(car)))
+        .map(|(car, _, m, at)| (far(at), (0.1 - m.wait), car))
+        .filter(|(far, ..)| *far < SEEN)
+        .map(|(far, late, car)| (late / (10.0 + far), car))
+        .collect();
+    turns.sort_by(|a, b| b.0.total_cmp(&a.0));
+    turns.truncate(COATS_PER_FRAME);
+    for (car, model, mut m, at) in &mut cars {
         m.wait -= time.delta_secs();
         m.stale |= hurt.contains(&car);
+        let turn = turns.iter().any(|t| t.1 == car);
         let gone = m.hubs.iter().any(|h| coats.get(*h).is_err());
-        if m.style != lab.style || gone || (m.stale && m.wait <= 0.0) {
+        if m.style != lab.style || gone || turn {
             for e in std::mem::take(&mut m.coats).into_iter().map(|c| c.0).chain(std::mem::take(&mut m.hubs)) {
                 if let Some(c) = commands.get_entity(e) {
                     c.despawn_recursive();
@@ -1488,7 +1522,7 @@ pub(super) fn stick(
             if m.style != lab.style {
                 (m.style, m.material) = (lab.style, None);
             }
-            (m.stale, m.wait) = (true, 0.0);
+            (m.stale, m.wait) = (true, m.wait.min(0.0));
         }
         if m.amount <= 0.02 {
             continue;
@@ -1496,8 +1530,8 @@ pub(super) fn stick(
         let style = m.style;
         let shell = m.material.get_or_insert_with(|| materials.add(crate::items::tar::mud_material(style == MudStyle::Smooth))).clone();
         crate::items::tar::set_amount(&mut materials, &shell, m.amount);
-        if m.stale && m.wait <= 0.0 {
-            (m.stale, m.wait) = (false, 0.4);
+        if turn {
+            (m.stale, m.wait) = (false, 0.4 * (1.0 + (far(at) - 15.0).max(0.0) / 12.0));
             let dims = car_dims(model.0);
             let seed = car.index();
             m.coats = coat(&mut commands, car, &shell, &parts, &children, &spots, &shapes, &mut meshes, &|mesh, original, at, blocked| mud_crust(style, &dims, seed, mesh, original, at, blocked));

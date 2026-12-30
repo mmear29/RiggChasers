@@ -1154,6 +1154,18 @@ crate::knobs! {
     BARREL_VOLUME: KF = KF::new(0.8), [0.0, 1.5], Live,
         "Volume du plein",
         "Volume du bruit de pompe quand un réservoir se remplit.";
+    BARREL_ALERT: KF = KF::new(25.0), [0.0, 100.0], Live,
+        "Alerte réservoir bas (%)",
+        "En dessous de cette part du réservoir, la jauge du HUD passe au rouge et clignote (deux fois plus vite sous les deux cinquièmes de cette valeur).";
+    BARREL_RIVALS: KB = KB::new(false), [0.0, 1.0], Live,
+        "Voir l'essence des adversaires",
+        "Coché : le classement montre le réservoir de chacun. Décoché : seulement qui roule encore, qui a le baril et qui est en panne.";
+    BOT_FUEL_FULL: KF = KF::new(0.8), [0.0, 1.0], Live,
+        "PNJ : réservoir quasi plein",
+        "Au-dessus de cette part, un PNJ ne court plus après le baril (sauf s'il passe tout près) et n'attaque plus celui qui le porte.";
+    BOT_FUEL_LOW: KF = KF::new(0.35), [0.0, 1.0], Live,
+        "PNJ : réservoir bas",
+        "En dessous, un PNJ économise : il attend garé au bord de la piste, et ne repart que pour le baril ou si le camion passe devant lui.";
 
     [Gameplay, "Modes en équipe : chariot"]
     CONVOY_SPEED: KF = KF::new(13.0), [1.0, 40.0], Live,
@@ -1548,9 +1560,6 @@ crate::knobs! {
     HUD_SPEED_MAX: KF = KF::new(200.0), [80.0, 400.0], Live,
         "Vitesse en haut du compteur",
         "Vitesse (km/h) à laquelle toutes les barres du compteur sont allumées. Ne change pas la conduite.";
-    HUD_GAS: KF = KF::new(64.0), [0.0, 100.0], Live,
-        "Essence affichée (%)",
-        "Valeur fixe, sans effet, dans tous les modes sauf « Baril d'essence », où la jauge montre la vraie essence.";
     HUD_GOLD: KU = KU::new(1250), [0.0, 99999.0], Live,
         "Or affiché",
         "Valeur fixe, sans effet sur le jeu : l'or n'existe pas encore.";
@@ -2423,6 +2432,9 @@ crate::knobs! {
         "Nombre maximal de blocs en même temps.";
 
     [Graphics, "Fumées : toutes"]
+    CROWD_FX: KU = KU::new(12), [2.0, 200.0], Live,
+        "Foule : voitures qui fument et projettent de la boue",
+        "Quand il y a plus de voitures que cela, seules les plus proches de la caméra fument (pneus, pot, poussière) et projettent de la boue ; le moteur abîmé fume chez deux fois plus. La conduite n'en dépend pas.";
     FUMI_RANGE: KF = KF::new(110.0), [10.0, 400.0], Live,
         "Distance maximale",
         "Au-delà de cette distance (m) de la caméra, les sources ne fument plus (elles coûteraient pour rien).";

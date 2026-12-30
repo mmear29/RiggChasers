@@ -281,7 +281,7 @@ pub(crate) fn setup(
 
     // La piste, les murs, l'herbe, le décor et les arbres dépendent du
     // circuit : ils sont construits par `apply_circuit` (world/build.rs)
-    let terrain = Terrain::new(layout());
+    let terrain = Terrain::new((*layout()).clone());
 
     // Voiture locale (placée sur la grille dès que son numéro est connu)
     // Voitures voxel exportées depuis Blender (caisse + roue pour chaque modèle)

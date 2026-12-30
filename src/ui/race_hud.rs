@@ -318,6 +318,9 @@ pub(crate) fn hearts(pen: &Pen, x: f32, y: f32, k: f32, step: f32, centered: boo
     }
 }
 
+/// Rivaux affichés en haut à gauche, au plus (une partie en ligne tient dedans)
+const RIVALS_SHOWN: usize = 9;
+
 /// Un rival : cercle de PV, point de sa couleur, pseudo, cœurs
 fn draw_rival(pen: &mut Pen, x: f32, row: &ScoreEntry, color: Color32, team: Option<Color32>) {
     let y = 74.0;
@@ -516,23 +519,102 @@ fn draw_feed(pen: &mut Pen, board: &Scoreboard, top: f32) {
     pen.fade = 1.0;
 }
 
-/// Essence, voxels (réserve) et or, à gauche au-dessus du compteur
-fn draw_gauges(pen: &Pen, voxels: usize, fuel: Option<f32>, blink: bool) {
+/// La jauge d'essence (mode Baril)
+#[derive(Clone, Copy)]
+pub(crate) struct FuelGauge {
+    /// Ce qui reste (pendant un plein, elle remonte)
+    pub(crate) share: f32,
+    /// Plein en cours
+    filling: bool,
+    /// 0 : tout va bien ; 1 : réserve ; 2 : bientôt la panne
+    alarm: u8,
+    /// Heure de l'écran (s), pour les animations
+    time: f32,
+}
+
+/// Rouge de l'alerte
+const ALARM: Color32 = Color32::from_rgb(0xFF, 0x2A, 0x2A);
+
+impl FuelGauge {
+    fn new(left: f32, fill: f32, time: f32) -> Self {
+        let least = BARREL_ALERT.get() / 100.0;
+        let filling = fill > 0.0;
+        let alarm = if filling || left > least { 0 } else { 1 + (left <= least * 0.4) as u8 };
+        Self { share: left + (1.0 - left) * fill, filling, alarm, time }
+    }
+    pub(crate) fn alarmed(&self) -> bool {
+        self.alarm > 0
+    }
+    /// Battement, de 0 à 1 (deux fois plus vite tout à la fin)
+    pub(crate) fn beat(&self) -> f32 {
+        0.5 - 0.5 * (self.time * TAU * 1.6 * self.alarm.max(1) as f32).cos()
+    }
+    /// Couleur de ce qui est écrit
+    pub(crate) fn ink(&self, usual: Color32) -> Color32 {
+        if self.alarmed() { blend(&[ALARM, WHITE], self.beat() * 0.7) } else { usual }
+    }
+    /// Fond qui bat derrière la jauge
+    pub(crate) fn plate(&self) -> Option<Color32> {
+        if self.filling {
+            Some(GOLD.gamma_multiply(0.15 + 0.35 * self.beat()))
+        } else {
+            // (presque opaque : sur l'herbe, un rouge transparent vire à l'orange)
+            self.alarmed().then(|| blend(&[Color32::from_rgb(0x38, 0x08, 0x16), Color32::from_rgb(0xD8, 0x18, 0x20)], self.beat()).gamma_multiply(0.88))
+        }
+    }
+
+    fn draw(&self, pen: &Pen) {
+        let beat = self.beat();
+        if let Some(color) = self.plate() {
+            pen.rect(42.0, 653.0, 246.0, 64.0, 12.0, color);
+        }
+        // en alerte, la pompe tremble
+        let shake = if self.alarmed() { (self.time * 55.0).sin() * 1.3 * self.alarm as f32 * beat } else { 0.0 };
+        let color = self.ink(ORANGE);
+        let moved = |points: &[(f32, f32)]| points.iter().map(|p| (p.0 + shake, p.1)).collect::<Vec<_>>();
+        pen.rect(49.0, 660.0, 50.0, 50.0, 7.0, NAVY);
+        pen.line(&moved(&[(60.0, 672.0), (78.0, 672.0), (78.0, 698.0), (60.0, 698.0)]), 3.5, color, true);
+        pen.line(&moved(&[(78.0, 680.0), (83.0, 680.0), (83.0, 692.0), (84.0, 694.3), (86.0, 695.0), (88.0, 694.3), (89.0, 692.0), (89.0, 680.0), (84.0, 674.0)]), 3.5, color, false);
+        pen.rect(64.0 + shake, 677.0, 10.0, 6.0, 0.0, color);
+        pen.text(104.0, 681.0, if self.alarmed() { "RÉSERVE" } else { "Gas" }, ink(18.0, color));
+        pen.text(278.0, 684.0, &format!("{:.0} %", (self.share * 100.0).ceil()), ink(23.0, self.ink(WHITE)).end());
+        if !self.alarmed() {
+            pen.cells((104.0, 688.0, 174.0, 14.0), 14, self.share, &GAS);
+            return;
+        }
+        // Les cases rouges battent, la dernière s'éteint et se rallume ; une
+        // lueur parcourt les cases vides
+        const N: usize = 14;
+        let full = if self.share > 0.0 { ((self.share * N as f32).round() as usize).max(1) } else { 0 };
+        let wave = (self.time * 0.8 * self.alarm as f32).fract() * (N + 4) as f32 - 2.0;
+        pen.rect(104.0, 688.0, 174.0, 14.0, 4.0, NAVY);
+        let step = 168.0 / N as f32;
+        for k in 0..N {
+            let empty = Color32::from_rgb(0x3A, 0x1E, 0x3C);
+            let color = if k + 1 == full {
+                if beat > 0.45 { blend(&[ALARM, WHITE], (beat - 0.45) * 1.2) } else { empty }
+            } else if k < full {
+                blend(&[Color32::from_rgb(0xB0, 0x10, 0x18), ALARM], beat)
+            } else {
+                blend(&[empty, ALARM], (1.0 - (k as f32 - wave).abs() / 2.0).max(0.0) * 0.6)
+            };
+            pen.rect(107.0 + k as f32 * step, 691.0, step - 2.0, 8.0, 1.0, color);
+        }
+    }
+}
+
+/// Essence (seulement si le mode s'en sert), voxels (réserve) et or, à gauche
+/// au-dessus du compteur
+fn draw_gauges(pen: &Pen, voxels: usize, fuel: Option<FuelGauge>) {
+    if let Some(f) = fuel {
+        f.draw(pen);
+    }
     let gauge = |y: f32, name: &str, color: Color32, share: f32, colors: &[Color32]| {
         pen.rect(49.0, y + 4.0, 50.0, 50.0, 7.0, NAVY);
         pen.text(104.0, y + 25.0, name, ink(18.0, color));
         pen.text(278.0, y + 28.0, &format!("{:.0} %", share * 100.0), ink(23.0, WHITE).end());
         pen.cells((104.0, y + 32.0, 174.0, 14.0), 14, share, colors);
     };
-    if blink {
-        // (bientôt la panne, ou plein en cours)
-        pen.rect(42.0, 653.0, 246.0, 64.0, 12.0, Color32::from_rgba_unmultiplied(0xFF, 0x2E, 0x6E, 120));
-    }
-    gauge(656.0, "Gas", ORANGE, fuel.unwrap_or(HUD_GAS.get() / 100.0), &GAS);
-    // la pompe
-    pen.line(&[(60.0, 672.0), (78.0, 672.0), (78.0, 698.0), (60.0, 698.0)], 3.5, ORANGE, true);
-    pen.line(&[(78.0, 680.0), (83.0, 680.0), (83.0, 692.0), (84.0, 694.3), (86.0, 695.0), (88.0, 694.3), (89.0, 692.0), (89.0, 680.0), (84.0, 674.0)], 3.5, ORANGE, false);
-    pen.rect(64.0, 677.0, 10.0, 6.0, 0.0, ORANGE);
 
     let bag = VOXEL_BAG_MAX.get();
     gauge(722.0, "Voxels", MINT, if bag == 0 { 0.0 } else { (voxels as f32 / bag as f32).min(1.0) }, &VOXELS);
@@ -776,7 +858,7 @@ pub(crate) fn race_hud(
     let lay = layout();
     if geom.as_ref().is_none_or(|g| !Arc::ptr_eq(&g.layout, &lay)) {
         let t = Instant::now();
-        *geom = Some(MiniGeom::new(lay, ctx));
+        *geom = Some(MiniGeom::new((*lay).clone(), ctx));
         debug!("Mini-carte dessinée en {:.0?}", t.elapsed());
     }
     let geom = geom.as_ref().unwrap();
@@ -846,7 +928,14 @@ pub(crate) fn race_hud(
             // ── En haut à gauche : les rivaux ──
             // (nombreux sur une petite part d'écran : plus petits, pour ne pas
             // passer sous les objets)
-            let (zoom, others) = (pen.s, board.rows.values().filter(|r| Some(r.key) != me).count());
+            let mut rivals: Vec<&ScoreEntry> = board.rows.values().filter(|r| Some(r.key) != me).collect();
+            // (essai avec une foule de PNJ : ceux qui roulent encore, et un nombre)
+            let hidden = rivals.len().saturating_sub(RIVALS_SHOWN);
+            if hidden > 0 {
+                rivals.sort_by_key(|r| r.lives == 0);
+                rivals.truncate(RIVALS_SHOWN);
+            }
+            let (zoom, others) = (pen.s, rivals.len() + (hidden > 0) as usize);
             let row = 130.0 + 94.0 * others.saturating_sub(1) as f32;
             match &touch {
                 // (à droite du bouton de pause)
@@ -857,13 +946,16 @@ pub(crate) fn race_hud(
                     pen.at(0.0, 0.0);
                 }
             }
-            for (i, row) in board.rows.values().filter(|r| Some(r.key) != me).enumerate() {
+            for (i, row) in rivals.iter().enumerate() {
                 let color = cars.iter().find(|c| c.key == row.key).map_or(Color32::GRAY, |c| c.color);
                 let team = game.team(row.key).filter(|_| teams).map(team_ink);
                 match touch.as_ref().filter(|t| t.lay.portrait) {
                     Some(t) => t.chip(i, others, short_name(&row.name), row.lives, team.unwrap_or(color)),
                     None => draw_rival(&mut pen, 84.0 + 94.0 * i as f32, row, color, team),
                 }
+            }
+            if hidden > 0 && !touch.as_ref().is_some_and(|t| t.lay.portrait) {
+                pen.text(84.0 + 94.0 * RIVALS_SHOWN as f32, 84.0, &format!("+{hidden}"), ink(28.0, WHITE).mid());
             }
             // ── En haut au milieu : notre vie, les objets ──
             pen.s = zoom;
@@ -882,23 +974,22 @@ pub(crate) fn race_hud(
             let fuel = (active_mode().rules.win == WinRule::Barrel).then(|| {
                 let f = me.and_then(|m| game.gauge.get(&m).copied()).unwrap_or(1.0);
                 let fill = if me.is_some() && game.carrier() == me { (game.ball.timer / crate::teams::ball::hold().max(0.05)).clamp(0.0, 1.0) } else { 0.0 };
-                (f + (1.0 - f) * fill, f < 0.2 || fill > 0.0)
+                FuelGauge::new(f, fill, (ctx.input(|i| i.time) % 1000.0) as f32)
             });
-            let blink = fuel.is_some_and(|f| f.1) && (ctx.input(|i| i.time) * 3.0).fract() < 0.5;
             let voxels = carried.iter().filter(|lv| lv.owner == *e).count();
             match &touch {
                 Some(t) if t.lay.portrait => {
                     let bag = VOXEL_BAG_MAX.get().max(1);
                     let (lap, zone) = lap_and_zone(watched.as_ref().unwrap().7);
-                    t.lcd([fuel.map_or(HUD_GAS.get() / 100.0, |f| f.0), (voxels as f32 / bag as f32).min(1.0)], blink, &thousands(HUD_GOLD.get()), &lap, zone);
+                    t.lcd(fuel, (voxels as f32 / bag as f32).min(1.0), &thousands(HUD_GOLD.get()), &lap, zone);
                 }
                 Some(t) => {
-                    draw_gauges(&t.pen.lens((42.0, 653.0), (18.0, 106.0), 0.88), voxels, fuel.map(|f| f.0), blink);
+                    draw_gauges(&t.pen.lens((42.0, 653.0), (18.0, 106.0), 0.88), voxels, fuel);
                     let (lap, zone) = lap_and_zone(watched.as_ref().unwrap().7);
                     t.lap(&lap, zone);
                 }
                 None => {
-                    draw_gauges(&pen, voxels, fuel.map(|f| f.0), blink);
+                    draw_gauges(&pen, voxels, fuel);
                     draw_speed(&pen, body.speed.abs() * 3.6);
                 }
             }

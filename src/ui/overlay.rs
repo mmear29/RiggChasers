@@ -16,6 +16,14 @@ pub(crate) fn scoreboard_window(ctx: &egui::Context, board: &Scoreboard, game: &
         let key = |r: &ScoreEntry| if show_laps { r.laps as i64 } else { r.lives as i64 };
         team(a).cmp(&team(b)).then(key(b).cmp(&key(a))).then(b.kills.cmp(&a.kills)).then(a.deaths.cmp(&b.deaths))
     });
+    // (foule de PNJ : les premiers, les joueurs, puis combien d'autres)
+    let all = rows.len();
+    let mut place = 0;
+    rows.retain(|r| {
+        place += 1;
+        place <= 16 || !r.bot
+    });
+    let hidden = all - rows.len();
     egui::Area::new(egui::Id::new("scoreboard")).anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0]).order(egui::Order::Foreground).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).fill(egui::Color32::from_rgba_unmultiplied(15, 15, 20, 235)).inner_margin(egui::Margin::same(16)).show(ui, |ui| {
             ui.vertical_centered(|ui| {
@@ -59,6 +67,9 @@ pub(crate) fn scoreboard_window(ctx: &egui::Context, board: &Scoreboard, game: &
                     ui.end_row();
                 }
             });
+            if hidden > 0 {
+                ui.label(cell(format!("et {hidden} autres")));
+            }
         });
     });
 }

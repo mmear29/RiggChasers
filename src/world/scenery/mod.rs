@@ -653,7 +653,7 @@ pub(crate) fn update_scenery(
             glow: materials.add(flat(AlphaMode::Add)),
         }
     });
-    let mut w = Maker { commands: &mut commands, meshes: &mut meshes, lavas: &mut lavas, crowds: &mut crowds, seas: &mut seas, mats: mats.clone(), lay: layout() };
+    let mut w = Maker { commands: &mut commands, meshes: &mut meshes, lavas: &mut lavas, crowds: &mut crowds, seas: &mut seas, mats: mats.clone(), lay: (*layout()).clone() };
     spawn_ground(&mut w, theme, &mut materials, &mut images, &g);
     if g.scenery {
         match theme {

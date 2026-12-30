@@ -35,6 +35,10 @@ pub(crate) const BOT_NAMES: [&str; 14] = [
     "Maëlo", "Malo", "Erwan", "Gwendal", "Morvan", "Eliaz", "Nolwenn", "Rozenn", "Bleuenn", "Izold", "Sterenn", "Azenor", "Gwenn", "Aelig",
 ];
 
+/// Le plus de PNJ qu'un essai de circuit accepte (une place tient dans un octet,
+/// dont les dernières valeurs sont prises : voir `KILLER_TRUCK`)
+pub(crate) const MAX_TEST_BOTS: u8 = 200;
+
 /// Réglages de la partie qui concernent les PNJ
 #[derive(Resource)]
 pub(crate) struct MatchSetup {
@@ -240,10 +244,18 @@ pub(crate) fn recruits(seed: u32, count: u8) -> Vec<Recruit> {
     // prénoms tous différents
     let mut names: Vec<&str> = BOT_NAMES.to_vec();
     (0..count)
-        .map(|_| {
+        .map(|k| {
+            // (plus de PNJ que de prénoms : on recommence la liste, numérotée)
+            if names.is_empty() {
+                names = BOT_NAMES.to_vec();
+            }
+            let again = k as usize / BOT_NAMES.len();
             let model = (bot_rand(&mut seed) * car_count() as f32) as u8 % car_count().max(1);
             let brain = seed;
-            let name = format!("Bot {}", names.swap_remove((bot_rand(&mut seed) * names.len() as f32) as usize % names.len().max(1)));
+            let mut name = format!("Bot {}", names.swap_remove((bot_rand(&mut seed) * names.len() as f32) as usize % names.len().max(1)));
+            if again > 0 {
+                name += &format!(" {}", again + 1);
+            }
             Recruit { model, name, seed: brain }
         })
         .collect()
@@ -338,23 +350,40 @@ pub(crate) fn bot_think(
     world.mines.extend(ground.obstacles.iter().filter(|o| o.passing).map(|o| o.pivot));
     world.smoke = smoke.columns();
 
+    // (les voxels perdus, rangés une fois pour toutes par voiture)
+    let mut lost: HashMap<Entity, Vec<Vec2>> = HashMap::default();
+    for (t, lv) in loose.iter().filter(|(_, lv)| lv.pickable_in <= 0.3) {
+        lost.entry(lv.owner).or_default().push(t.translation.xz());
+    }
+    let mut dragged: HashMap<Entity, usize> = HashMap::default();
+    for lv in &trailing {
+        *dragged.entry(lv.owner).or_default() += 1;
+    }
+
     // ── Chaque PNJ décide ──
-    for (entity, mut bot, mut controls, inv, race, effects) in &mut bots {
+    // (chacun ne lit que la photo et n'écrit que chez lui : ils sont répartis
+    // sur les cœurs du processeur)
+    let frozen = settings.freeze_npcs && testing() || layout().data.lab;
+    let mut heads: Vec<_> = bots
+        .iter_mut()
+        .map(|b| {
+            let mine = (lost.remove(&b.0).unwrap_or_default(), dragged.get(&b.0).copied().unwrap_or(0));
+            (b, mine)
+        })
+        .collect();
+    crate::fx::smoke_field::share_out(&mut heads, 4, |_, ((entity, bot, controls, inv, race, effects), (my_loose, carried))| {
+        let (entity, carried) = (*entity, *carried);
+        let my_loose = std::mem::take(my_loose);
         // Option de test « figer les PNJ », ou essai de boue : il ne fait plus rien
-        if settings.freeze_npcs && testing() || layout().data.lab {
-            *controls = VehicleControls { handbrake: true, ..default() };
-            continue;
+        if frozen {
+            **controls = VehicleControls { handbrake: true, ..default() };
+            return;
         }
         let Some(mut me_view) = world.car(entity).copied() else {
-            *controls = VehicleControls::default();
-            continue;
+            **controls = VehicleControls::default();
+            return;
         };
-        let Ok((_, _, body, health, _, _)) = cars.get(entity) else { continue };
-        let my_loose: Vec<Vec2> = loose
-            .iter()
-            .filter(|(_, lv)| lv.owner == entity && lv.pickable_in <= 0.3)
-            .map(|(t, _)| t.translation.xz())
-            .collect();
+        let Ok((_, _, body, health, _, _)) = cars.get(entity) else { return };
         let view = crate::sphere::around(me_view.pos2);
         let (seen, my_loose) = if view.same() {
             (None, my_loose)
@@ -365,7 +394,6 @@ pub(crate) fn bot_think(
         if let Some(c) = world.car(entity) {
             me_view = *c;
         }
-        let carried = trailing.iter().filter(|lv| lv.owner == entity).count();
         let me = SelfView {
             car: &me_view,
             speed: body.speed,
@@ -373,19 +401,20 @@ pub(crate) fn bot_think(
             inv,
             race,
             boosting: effects.boost.is_some(),
+            fuel: cars.get(entity).ok().and_then(|c| game.gauge.get(&c.4.slot).copied()).unwrap_or(1.0),
             towing: effects.flail == Tow::On,
             airborne: body.no_wheel_time > 0.05,
             carried,
             loose: &my_loose,
         };
-        let bot = &mut *bot;
+        let bot = &mut **bot;
         // (profil réglé dans le menu de debug : pris en compte tout de suite)
         let fresh = BotProfile::new(bot.profile.difficulty);
         if fresh != bot.profile {
             bot.profile = fresh;
         }
         bot.brain.carry(|p| view.see(p));
-        *controls = view.within(|| bot.brain.update(&bot.profile, &me, world, dt));
+        **controls = view.within(|| bot.brain.update(&bot.profile, &me, world, dt));
         bot.brain.carry(|p| view.back(p).0);
         // Huile multicolore : pas d'écran à brouiller, il zigzague et n'ose
         // plus se servir de ses objets
@@ -395,5 +424,5 @@ pub(crate) fn bot_think(
             controls.steer = (controls.steer + sway * RAINBOW_BOT_SWAY.get() * fade).clamp(-1.0, 1.0);
             controls.use_item = false;
         }
-    }
+    });
 }

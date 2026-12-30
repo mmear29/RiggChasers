@@ -44,7 +44,7 @@ pub(super) fn run() {
         .add_systems(Update, sim_god)
         .add_systems(Update, sim_killbot.after(GameSet::Physics))
         .add_systems(Update, sim_bot_idle.after(crate::ai::bot_think).before(GameSet::Physics))
-        .add_systems(Last, (sim_census, sim_teams, sim_routes));
+        .add_systems(Last, (sim_census, sim_teams, sim_routes, sim_fuel));
     super::sound(&mut app);
     app.run();
 }
@@ -91,7 +91,7 @@ fn sim_control(
         net.role = Role::Host;
         net.my_index = Some(0);
         setup.npc = true;
-        setup.bots = env_or("SIM_PNJ", 1u8).clamp(1, 7);
+        setup.bots = env_or("SIM_PNJ", 1u8).clamp(1, crate::ai::MAX_TEST_BOTS);
         setup.seed = std::env::var("SIM_SEED").ok().and_then(|v| v.parse().ok());
         setup.difficulty = match env_or("SIM_LEVEL", 1u8) { 0 => Difficulty::Easy, 2 => Difficulty::Hard, _ => Difficulty::Average };
         setup.start_match();
@@ -1275,6 +1275,57 @@ fn sim_teams(mut f: Local<u32>, game: Res<TeamGame>, ground: Res<Ground>, truck:
         *last = Some(now);
         let goals: Vec<String> = bots.iter().map(|(d, b)| format!("{}{}:{:?}/{}", d.slot, if game.team(d.slot) == Some(0) { "B" } else { "R" }, b.brain.goal, b.brain.note)).collect();
         println!("[{:6.1}s] EQUIPES {:?} porteur={:?} points={:?} tours=[{:.2}, {:.2}] dessus={:?} camion={:.1} m/s gagnant={:?} jauges={:?} sortis={:?} manche={} gagnées={:?} champion={:?} boules={} coups={} | {}", *f as f32 / 60.0, game.ball.phase, game.carrier(), game.goals, game.laps[0], game.laps[1], game.riders, truck.single().speed, game.winner, game.gauge.iter().map(|(s, v)| format!("{s}:{v:.2}")).collect::<Vec<_>>(), game.out, game.series.round, game.series.wins, game.series.champion, flails.list.len(), flails.hits, goals.join("  "));
+    }
+}
+
+/// Mode baril, toutes les 30 s et à chaque plein : par PNJ, essence, pleins,
+/// secondes de gaz, distance, et part du temps sur le camion, à l'arrêt et
+/// pour chacun de ses buts
+#[allow(clippy::type_complexity)]
+fn sim_fuel(
+    game: Res<TeamGame>,
+    ground: Res<Ground>,
+    bots: Query<(&DrivenCar, &Bot, &VehicleBody, &VehicleControls, &Transform, &Health)>,
+    mut seen: Local<std::collections::BTreeMap<u8, (f32, u32, [u32; 4], f32, std::collections::BTreeMap<String, u32>)>>,
+    mut f: Local<u32>,
+) {
+    if active_mode().rules.win != WinRule::Barrel {
+        return;
+    }
+    *f += 1;
+    let truck = ground.obstacles.first().map(crate::ai::perception::TruckView::from_obstacle);
+    for (d, bot, body, c, tf, h) in &bots {
+        let e = seen.entry(d.slot).or_insert((1.0, 0, [0; 4], 0.0, default()));
+        let fuel = game.gauge.get(&d.slot).copied().unwrap_or(1.0);
+        if fuel > e.0 + 0.01 {
+            e.1 += 1;
+            println!("[{:6.1}s] PLEIN {} (il restait {:.0} %)", *f as f32 / 60.0, d.slot, e.0 * 100.0);
+        }
+        e.0 = fuel;
+        let on = crate::ai::perception::truck_contact(truck.as_ref(), &ground, tf.translation).0;
+        for (n, yes) in e.2.iter_mut().zip([true, crate::teams::uses_gas(c, body.speed), on, !on && body.speed.abs() < 1.0 && !h.dead]) {
+            *n += yes as u32;
+        }
+        e.3 += if on { 0.0 } else { body.speed.abs() / 60.0 };
+        // SIM_SUIVI=n : ce PNJ pas à pas ; 9 : celui qui porte le baril
+        let who = env_or("SIM_SUIVI", 99u8);
+        if *f % 15 == 0 && (who == d.slot || who == 9 && game.carrier() == Some(d.slot)) {
+            let bay = usable_stations(&layout().data.stations).iter().flat_map(|s| (0..4).map(|b| s.bay_middle(b)).collect::<Vec<_>>()).map(|(b, a)| {
+                let q = tf.translation.xz() - b;
+                (q.dot(a), q.dot(Vec2::new(-a.y, a.x)), body.forward().xz().dot(a))
+            }).min_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1)));
+            let cam = truck.map(|t| t.local(tf.translation.xz()));
+            println!("[{:6.2}s] SUIVI {} en {:.0},{:.0} h{:.1} droit {:.1} bord {:.1} {:.1} m/s volant {:.2} gaz {} frein {} place {bay:.1?} baril {:.0?} camion {cam:.0?} {}", *f as f32 / 60.0, d.slot, tf.translation.x, tf.translation.z, tf.translation.y, tf.up().y, layout().edge_distance(tf.translation.xz()), body.speed, c.steer, c.throttle as u8, c.brake as u8, game.ball.pos, bot.brain.trace());
+        }
+        let goal = format!("{:?}", bot.brain.goal);
+        *e.4.entry(goal.split('(').next().unwrap_or("").to_string()).or_default() += 1;
+    }
+    if *f % 1800 == 0 {
+        for (slot, (fuel, fills, n, way, goals)) in seen.iter() {
+            let part = |k: u32| 100.0 * k as f32 / n[0].max(1) as f32;
+            let goals: Vec<String> = goals.iter().map(|(g, k)| format!("{g} {:.0}", part(*k))).collect();
+            println!("[{:6.1}s] ESSENCE {slot} reste {:.0} % pleins {fills} en course {:.0} s gaz {:.0} s route {way:.0} m camion {:.0} % arrêt {:.0} % | {}", *f as f32 / 60.0, fuel * 100.0, n[0] as f32 / 60.0, n[1] as f32 / 60.0, part(n[2]), part(n[3]), goals.join(", "));
+        }
     }
 }
 

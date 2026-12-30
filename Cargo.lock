@@ -4518,6 +4518,7 @@ name = "ring_racers"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "bevy_ecs",
  "bevy_egui",
  "bevy_obj",
  "serde",

@@ -14,6 +14,8 @@ mod photo;
 mod reseau;
 mod simulation;
 mod sphere;
+#[cfg(feature = "mesure")]
+mod systemes;
 mod telephone;
 
 use crate::ai::{Bot, MatchSetup};
@@ -25,6 +27,8 @@ const SHOTS_DIR: &str = "target/banc/captures";
 
 pub(crate) fn run() {
     let _ = std::fs::create_dir_all(saves!(""));
+    #[cfg(feature = "mesure")]
+    systemes::listen();
     // BANC_CONFIG=identifiant : config de réglages des parties (sinon celle par défaut)
     select_config(&env_or("BANC_CONFIG", String::new()));
     if env_or("BANC_FENETRE", 0u8) == 1 {
@@ -126,6 +130,9 @@ fn windowed() {
         app.add_systems(PostUpdate, no_hud.before(bevy::render::view::VisibilitySystems::VisibilityPropagate));
     }
     // BANC_MANETTE=1 : manette PlayStation lue directement, et ce qu'elle envoie
+    if env_or("BANC_JOUEUR", 0u8) == 1 {
+        app.add_systems(Last, voices.run_if(bevy::time::common_conditions::on_timer(std::time::Duration::from_secs(1))));
+    }
     if env_or("BANC_MANETTE", 0u8) == 1 || env_or("BANC_JOUEUR", 0u8) == 1 {
         app.add_plugins(crate::config::playstation::PlayStationPlugin).add_systems(Update, show_pad);
     }
@@ -143,6 +150,9 @@ fn windowed() {
     app.add_systems(Update, lap_shots.after(GameSet::Truck));
     if std::env::var("BANC_NEON_PHOTOS").is_ok() {
         app.add_systems(Update, neon_shots);
+    }
+    if std::env::var("BANC_ECRIT").is_ok() {
+        app.add_systems(First, writes);
     }
     if std::env::var("BANC_CLICS").is_ok() || std::env::var("BANC_EDITEUR").is_ok() {
         app.add_systems(First, clicks.after(bevy::time::TimeSystem));
@@ -318,7 +328,7 @@ fn bench(
         net.enabled = false;
         net.role = Role::Host;
         net.my_index = Some(0);
-        setup.bots = env_or("BANC_PNJ", 1u8).min(7);
+        setup.bots = env_or("BANC_PNJ", 1u8).min(crate::ai::MAX_TEST_BOTS);
         setup.npc = setup.bots > 0;
         setup.start_match();
         if let Ok((mut car, mut m)) = local.get_single_mut() {
@@ -494,13 +504,48 @@ fn press_keys(time: Res<Time<Real>>, mut keys: ResMut<ButtonInput<KeyCode>>) {
             "e" => KeyCode::KeyE,
             "v" => KeyCode::KeyV,
             "entree" => KeyCode::Enter,
+            "tab" => KeyCode::Tab,
             _ => KeyCode::Escape,
         };
+        // (Tab reste enfoncée : le tableau des scores ne se voit que pendant ce temps)
+        let hold = if code == KeyCode::Tab { 2.0 } else { 0.1 };
         if was < at && now >= at {
             keys.press(code);
-        } else if was < at + 0.1 && now >= at + 0.1 {
+        } else if was < at + hold && now >= at + hold {
             keys.release(code);
         }
+    }
+}
+
+/// BANC_JOUEUR=1 : boucles de son en marche (les autres sont en pause), et celles de notre voiture
+fn voices(cars: Query<(&crate::audio::car::CarVoice, Has<LocalCar>)>, sinks: Query<&AudioSink>) {
+    let on = |e: Entity| sinks.get(e).is_ok_and(|s| !s.is_paused());
+    let all = |v: &crate::audio::car::CarVoice| [v.engine, v.skid, v.scrape, v.deck, v.mud].map(on);
+    let count: usize = cars.iter().map(|(v, _)| all(v).into_iter().filter(|x| *x).count()).sum();
+    if let Some((mine, _)) = cars.iter().find(|c| c.1) {
+        let volume = |e: Entity| sinks.get(e).map_or(0.0, |s| s.volume());
+        println!("BOUCLES {count} sur {} ; la nôtre : moteur {:.4} pneus {:.4} boue {:.4} {:?}", cars.iter().count() * 5, volume(mine.engine), volume(mine.skid), volume(mine.mud), all(mine));
+    }
+}
+
+/// BANC_ECRIT="6:45 7:entree 8:efface" : à ces instants, écrit ces lettres dans la case choisie
+fn writes(real: Res<Time<Real>>, windows: Query<Entity, With<bevy::window::PrimaryWindow>>, mut keys: EventWriter<bevy::input::keyboard::KeyboardInput>, mut done: Local<usize>) {
+    use bevy::input::{keyboard::{Key, KeyboardInput}, ButtonState};
+    let (all, Ok(window)) = (env_or("BANC_ECRIT", String::new()), windows.get_single()) else { return };
+    let Some((at, text)) = all.split_whitespace().nth(*done).and_then(|w| w.split_once(':')) else { return };
+    if real.elapsed_secs() < at.parse().unwrap_or(0.0) {
+        return;
+    }
+    *done += 1;
+    let mut hit = |key_code: KeyCode, logical_key: Key| {
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            keys.send(KeyboardInput { key_code, logical_key: logical_key.clone(), state, repeat: false, window });
+        }
+    };
+    match text {
+        "entree" => hit(KeyCode::Enter, Key::Enter),
+        "efface" => hit(KeyCode::Backspace, Key::Backspace),
+        _ => text.chars().for_each(|c| hit(KeyCode::F24, Key::Character(c.to_string().into()))),
     }
 }
 

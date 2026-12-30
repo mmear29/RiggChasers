@@ -17,6 +17,12 @@ pub(crate) fn color_for(index: u8) -> Color {
     Color::srgb(r, g, b)
 }
 
+/// Demi-longueur et demi-largeur gardées libres autour d'une voiture au départ
+/// (la plus longue fait 4,65 m)
+const GRID_ROOM: Vec2 = Vec2::new(2.65, 1.1);
+/// Écart entre deux rangées de la grille (m)
+const GRID_ROW: f32 = 6.0;
+
 /// Position de départ sur la grille (4 couloirs, plusieurs rangées), juste
 /// avant la ligne de départ, voiture tournée dans le sens de la course
 pub(crate) fn start_slot(index: u8) -> (Vec3, f32) {
@@ -25,15 +31,90 @@ pub(crate) fn start_slot(index: u8) -> (Vec3, f32) {
         let (p, yaw) = crate::sandbox::waiting_place(&lay, index);
         return (Vec3::new(p.x, 0.0, p.y), yaw);
     }
-    let lane = (index % 4) as f32;
-    let row = (index / 4) as f32;
-    let spacing = (4.5_f32).min((lay.half_w * 2.0 - 3.0) / 4.0);
-    let r = lay.mid_r + (lane - 1.5) * spacing + 0.75 * spacing / 4.5;
-    let a = lay.start_u - (1.2 + 1.8 * (row + (lane % 2.0) * 0.5)) / lay.mid_r;
-    // (essai de boue : le PNJ de l'autre côté du joueur que le camion)
-    let r = if lay.data.lab && index > 0 { lay.mid_r - 14.0 } else { r };
-    let p = lay.point(a, r);
+    // (calculées une fois par circuit, un peu d'avance à chaque fois)
+    type Grid = (std::sync::Arc<TrackLayout>, Vec<(Vec2, f32)>);
+    static GRID: std::sync::Mutex<Option<Grid>> = std::sync::Mutex::new(None);
+    let mut known = GRID.lock().unwrap_or_else(|e| e.into_inner());
+    let n = index as usize;
+    if !known.as_ref().is_some_and(|(l, g)| std::sync::Arc::ptr_eq(l, &lay) && g.len() > n) {
+        let grid = start_grid(&lay, (n + 1).next_power_of_two().max(16));
+        *known = Some(((*lay).clone(), grid));
+    }
+    let (p, a) = known.as_ref().map_or((Vec2::ZERO, 0.0), |(_, g)| g[n]);
     (Vec3::new(p.x, 0.0, p.y), track_yaw(a))
+}
+
+/// Les `count` premières places de la grille : (endroit, angle du circuit).
+/// Chacune recule jusqu'à être libre : ni sur une autre voiture (dans un virage
+/// serré, l'intérieur se resserre), ni sur le camion, une station, un tremplin
+/// ou un mur. Une place ne dépend que de celles d'avant : la même chez tous.
+fn start_grid(lay: &TrackLayout, count: usize) -> Vec<(Vec2, f32)> {
+    // (centre, sens, demi-longueur et demi-largeur)
+    type Block = (Vec2, Vec2, Vec2);
+    let corners = |(c, d, h): Block| [(1.0, 1.0), (1.0, -1.0), (-1.0, -1.0), (-1.0, 1.0)].map(|(x, y)| c + d * (h.x * x) + d.perp() * (h.y * y));
+    let apart = |a: Block, b: Block| {
+        let (p, q) = (corners(a), corners(b));
+        [a.1, a.1.perp(), b.1, b.1.perp()].iter().any(|n| {
+            let span = |s: [Vec2; 4]| s.iter().map(|v| v.dot(*n)).fold((f32::MAX, f32::MIN), |m, x| (m.0.min(x), m.1.max(x)));
+            let (a, b) = (span(p), span(q));
+            a.1 <= b.0 || b.1 <= a.0
+        })
+    };
+    let (anchor, ahead, ..) = lay.truck_frame(lay.truck_u);
+    let truck = (TRUCK_RAMP_LEN + TRUCK_BED_LEN + TRUCK_CAB_LEN) * 0.5;
+    let mut taken: Vec<Block> = vec![(anchor + ahead * truck, ahead, Vec2::new(truck + 1.0, TRUCK_HALF_WIDTH + 0.5))];
+    for t in &lay.data.tremplins {
+        let (long, wide, _) = t.size();
+        taken.push((t.center(), t.axes().0, Vec2::new(long, wide) * 0.5 + 0.3));
+    }
+    for t in &lay.data.stations {
+        let ((a0, a1), (b0, b1)) = (crate::world::station::STATION_A, crate::world::station::STATION_B);
+        taken.push((t.world((a0 + a1) * 0.5, (b0 + b1) * 0.5), t.axes().0, Vec2::new(a1 - a0, b1 - b0) * 0.5 + 0.3));
+    }
+    let wall = |p: Vec2| lay.edge_distance(p) > -0.2;
+    let spacing = (4.5_f32).min((lay.half_w * 2.0 - 3.0) / 4.0);
+    // (grille normale pleine, avec des dizaines de PNJ : on serre les voitures
+    // sur toute la largeur, en reculant depuis la ligne jusqu'à un tour)
+    let wide = ((lay.half_w * 2.0 - 1.0) / 2.6).floor().clamp(1.0, 20.0) as usize;
+    let mut tight = 0;
+    let at = |a: f32, r: f32| {
+        let e = 0.5 / lay.mid_r;
+        (a, (lay.point(a, r), (lay.point(a + e, r) - lay.point(a - e, r)).normalize_or(Vec2::X), GRID_ROOM))
+    };
+    (0..count)
+        .map(|k| {
+            let (lane, row) = ((k % 4) as f32, (k / 4) as f32);
+            let place = |back: f32, lane: f32| {
+                let r = lay.mid_r + (lane - 1.5) * spacing + 0.75 * spacing / 4.5;
+                // (essai de boue : le PNJ de l'autre côté du joueur que le camion)
+                let r = if lay.data.lab && k > 0 { lay.mid_r - 14.0 } else { r };
+                at(lay.start_u - (1.2 + GRID_ROW * row + 0.9 * (lane % 2.0) + back) / lay.mid_r, r)
+            };
+            let free = |b: &(f32, Block)| taken.iter().all(|t| apart(*t, b.1)) && !corners(b.1).into_iter().any(wall);
+            let (a, block) = (0..120)
+                .find_map(|i| {
+                    // (son couloir est pris sur plus de 3 m : un autre fait l'affaire)
+                    let back = i as f32 * 0.5;
+                    let others = (0..4).filter(|_| back >= 3.0).map(|l| (back - 3.0, l as f32));
+                    std::iter::once((back, lane)).chain(others).map(|(b, l)| place(b, l)).find(free)
+                })
+                .or_else(|| {
+                    while tight < ((lay.length - 6.0) * 2.0) as usize * wide {
+                        let (back, side) = ((tight / wide) as f32 * 0.5, (tight % wide) as f32);
+                        tight += 1;
+                        let a = lay.start_u - (1.2 + back) / lay.mid_r;
+                        let b = at(a, lay.mid_r + (side - (wide - 1) as f32 * 0.5) * 2.6);
+                        if free(&b) {
+                            return Some(b);
+                        }
+                    }
+                    None
+                })
+                .unwrap_or_else(|| place(0.0, lane));
+            taken.push(block);
+            (block.0, a)
+        })
+        .collect()
 }
 
 /// Construit les parties visibles d'une voiture (enfants de son entité).
@@ -419,6 +500,44 @@ mod tests {
             // (entre les roues, le milieu est à côté d'elles)
             let away = Vec2::new(z - 1.2, p[1] - axle).length();
             assert!(x <= PLAIN_WIDE + 1e-4 || away > WHEEL_RADIUS + 0.04, "{p:?} : à {away} m de l'essieu, hauteur {y}");
+        }
+    }
+
+
+    /// Dix voitures (huit joueurs et deux PNJ) : aucune ne touche une autre au
+    /// départ, et toutes sont sur la piste, sur tous les circuits
+    #[test]
+    fn nobody_starts_on_top_of_another() {
+        let mut circuits: Vec<_> = list_circuits().into_iter().filter_map(|c| load_circuit(&c.0).ok()).filter(|c| !c.sandbox).collect();
+        circuits.push(CircuitData::base());
+        circuits.push(CircuitData::planet());
+        for data in circuits {
+            let lay = TrackLayout::build(&data);
+            let grid = start_grid(&lay, 10);
+            // (de quoi voir un tremplin dont le coin entre sous une voiture)
+            for (i, (p, a)) in grid.iter().enumerate() {
+                let d = (lay.point(a + 0.001, lay.mid_r) - lay.point(a - 0.001, lay.mid_r)).normalize_or_zero();
+                for k in 0..45 {
+                    let q = *p + d * ((k / 5) as f32 * 0.5 - 2.0) + d.perp() * ((k % 5) as f32 * 0.4 - 0.8);
+                    assert!(!lay.data.tremplins.iter().any(|t| t.contains(q, 0.0)), "{} : place {i} dans un tremplin", data.name);
+                }
+            }
+            for (i, (p, a)) in grid.iter().enumerate() {
+                assert!(lay.open || lay.edge_distance(*p) < -1.0, "{} : place {i} hors de la piste", data.name);
+                let back = (lay.start_u - a) * lay.mid_r;
+                assert!(back < 45.0, "{} : place {i} à {back:.0} m de la ligne", data.name);
+                for (j, (q, _)) in grid.iter().enumerate().take(i) {
+                    // (deux voitures côte à côte : 2,2 m au moins)
+                    assert!(p.distance(*q) >= 2.19, "{} : places {j} et {i} à {:.1} m", data.name, p.distance(*q));
+                }
+            }
+            // Essai avec beaucoup de PNJ : pareil, tant qu'il reste de la place
+            // (un tout petit circuit est plein avant 200 voitures)
+            let crowd = start_grid(&lay, 201);
+            let near = |i: usize| (0..i).any(|j| crowd[i].0.distance(crowd[j].0) < 2.19);
+            let first = (0..crowd.len()).find(|i| near(*i)).unwrap_or(crowd.len());
+            println!("{} : {first} places, {:.0} m", data.name, lay.length);
+            assert!(first as f32 >= (lay.length * 0.4).min(201.0), "{} : seulement {first} places", data.name);
         }
     }
 }
