@@ -50,9 +50,11 @@ pub(crate) enum Action {
     Detach,
     /// Jouer son emote (vehicle/emotes.rs) ; à la manette, un appui long
     Emote,
+    /// Vue classique ou vue de haut (camera.rs)
+    View,
 }
 
-pub(crate) const ACTIONS: [Action; 14] = [
+pub(crate) const ACTIONS: [Action; 15] = [
     Action::Accelerate,
     Action::Brake,
     Action::SteerLeft,
@@ -67,6 +69,7 @@ pub(crate) const ACTIONS: [Action; 14] = [
     Action::Lights,
     Action::Detach,
     Action::Emote,
+    Action::View,
 ];
 
 impl Action {
@@ -90,6 +93,7 @@ impl Action {
             Action::Lights => "Phares",
             Action::Detach => "Lâcher le fléau",
             Action::Emote => "Emote (manette : long)",
+            Action::View => "Changer de vue",
         }
     }
 }
@@ -303,6 +307,10 @@ pub(crate) struct Controls {
     /// Vitesse de la caméra au stick droit
     pub(crate) camera_speed: f32,
     pub(crate) invert_camera_y: bool,
+    /// Vue de haut, au lieu de la vue classique
+    pub(crate) top_view: bool,
+    /// Vue de haut : elle tourne avec la voiture, dont l'avant reste en haut
+    pub(crate) top_turns: bool,
 }
 
 pub(crate) fn default_keyboard() -> Slots<KbInput> {
@@ -324,6 +332,7 @@ pub(crate) fn default_keyboard() -> Slots<KbInput> {
     set(Action::Lights, Some(Key(K::KeyL)), None);
     set(Action::Detach, Some(Mouse(MouseButton::Right)), None);
     set(Action::Emote, Some(Key(K::KeyE)), None);
+    set(Action::View, Some(Key(K::KeyV)), None);
     s
 }
 
@@ -345,6 +354,7 @@ pub(crate) fn default_pad() -> Slots<GamepadButton> {
     set(Action::Lights, Some(B::DPadUp), None);
     set(Action::Detach, Some(B::LeftThumb), None);
     set(Action::Emote, Some(B::DPadLeft), None);
+    set(Action::View, Some(B::DPadDown), None);
     s
 }
 
@@ -361,6 +371,8 @@ impl Default for Controls {
             rumble_strength: 0.7,
             camera_speed: 1.0,
             invert_camera_y: false,
+            top_view: false,
+            top_turns: false,
         }
     }
 }
@@ -379,6 +391,8 @@ struct ControlsFile {
     force_vibrations: Option<f32>,
     vitesse_camera: Option<f32>,
     inverser_camera: Option<bool>,
+    vue_de_haut: bool,
+    vue_tourne: bool,
 }
 
 impl Controls {
@@ -410,6 +424,7 @@ impl Controls {
         c.rumble_strength = f.force_vibrations.unwrap_or(d.rumble_strength).clamp(0.0, 1.0);
         c.camera_speed = f.vitesse_camera.unwrap_or(d.camera_speed).clamp(0.2, 3.0);
         c.invert_camera_y = f.inverser_camera.unwrap_or(d.invert_camera_y);
+        (c.top_view, c.top_turns) = (f.vue_de_haut, f.vue_tourne);
         c
     }
 
@@ -453,6 +468,8 @@ impl Controls {
             force_vibrations: Some(self.rumble_strength),
             vitesse_camera: Some(self.camera_speed),
             inverser_camera: Some(self.invert_camera_y),
+            vue_de_haut: self.top_view,
+            vue_tourne: self.top_turns,
         };
         let _ = std::fs::create_dir_all(saves!(""));
         if let Err(e) = std::fs::write(CONTROLS_FILE, serde_json::to_string_pretty(&f).unwrap_or_default()) {
@@ -907,7 +924,13 @@ pub(crate) struct ControlsPlugin;
 
 impl Plugin for ControlsPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(Controls::load())
+        let controls = Controls::load();
+        // BANC_VUE=haut : vue de haut pour tout le monde (tourne : elle suit la voiture)
+        #[cfg(feature = "banc")]
+        let view = crate::banc::env_or("BANC_VUE", String::new());
+        #[cfg(feature = "banc")]
+        let controls = Controls { top_view: matches!(view.as_str(), "haut" | "tourne"), top_turns: view == "tourne", ..controls };
+        app.insert_resource(controls)
             .init_resource::<ActivePad>()
             .init_resource::<Actions>()
             .init_resource::<Rebinding>()
@@ -952,7 +975,7 @@ mod tests {
         assert!(c.emote_shared());
         assert!(c.pad[Action::SteerLeft.index()].contains(&Some(GamepadButton::DPadLeft)));
         // (un ancien fichier où E et la croix gauche servent déjà à autre chose)
-        let (old, e) = (ACTIONS.len() - 1, Action::Emote.index());
+        let (old, e) = (Action::Emote.index(), Action::Emote.index());
         c.keyboard[Action::Handbrake.index()][1] = Some(KbInput::Key(KeyCode::KeyE));
         c.pad[Action::Handbrake.index()][1] = Some(GamepadButton::DPadLeft);
         c.free_new_actions(old, old);

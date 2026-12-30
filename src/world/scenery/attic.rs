@@ -539,6 +539,8 @@ pub(crate) fn spawn(w: &mut Maker) {
         let swing = Mover::Swing { hook, long: 60.0, angle: 0.035 + 0.03 * dice(k as i32, 1, 47), speed: 0.7 + 0.2 * dice(k as i32, 2, 47) };
         let e = w.part(&bulb, if shine > 0.0 { &mats.bright } else { &mats.lit }, Transform::from_translation(hook - Vec3::Y * 60.0), Some(swing));
         if shine <= 0.0 {
+            // (allumées, elles restent : cachées, elles n'éclaireraient plus)
+            w.commands.entity(e).insert(super::OverTrack);
             continue;
         }
         let (color, power) = (Color::linear_rgb(BULB.x, BULB.y, BULB.z), 3800.0 * 1000.0 * SCENERY_LIGHT.get() * shine);

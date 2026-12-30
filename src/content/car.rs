@@ -457,6 +457,15 @@ pub(crate) fn builtin_cars() -> Vec<CarDef> {
     ]
 }
 
+/// Voitures qui ont changé d'identifiant : (ancien, nouveau). L'ancien reste
+/// compris dans les sauvegardes ; son fichier, s'il traîne encore, est ignoré.
+const RENAMED: [(&str, &str); 1] = [("bmw", "berline")];
+
+/// Identifiant actuel d'une voiture
+pub(crate) fn current_id(id: &str) -> &str {
+    RENAMED.iter().find(|(old, _)| *old == id).map_or(id, |(_, new)| new)
+}
+
 /// Charge les voitures : celles du jeu (dans cet ordre), remplacées par leur
 /// fichier s'il existe, puis les autres fichiers du dossier, triés par nom.
 /// L'ordre donne le numéro de modèle utilisé en jeu et sur le réseau.
@@ -465,6 +474,9 @@ pub(crate) fn load_cars() -> (Vec<CarDef>, Vec<String>) {
     let mut errors = Vec::new();
     let mut extra = Vec::new();
     for (id, text) in read_json_dir(CARS_DIR) {
+        if current_id(&id) != id {
+            continue;
+        }
         match serde_json::from_str::<CarDef>(&text) {
             Ok(c) if c.format == CAR_FORMAT => {
                 let mut c = c.sanitized();
@@ -540,6 +552,7 @@ pub(crate) fn car_count() -> u8 {
 
 /// Numéro de modèle d'une voiture d'après son identifiant
 pub(crate) fn car_index(id: &str) -> Option<u8> {
+    let id = current_id(id);
     cars().iter().position(|c| c.id == id).map(|i| i as u8)
 }
 
@@ -571,6 +584,15 @@ pub(crate) fn read_json_dir(dir: &str) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Une voiture renommée se retrouve sous son ancien identifiant
+    #[test]
+    fn renamed_cars_are_found() {
+        for (old, new) in RENAMED {
+            assert!(car_index(new).is_some() && car_index(old) == car_index(new), "{old}");
+            assert!(!cars().iter().any(|c| c.id == old), "{old}");
+        }
+    }
 
     /// Chaque voiture du jeu : fichiers présents, gabarit dans les limites, et
     /// aucune pièce hors de ses boîtes de collision

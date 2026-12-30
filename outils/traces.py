@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Finitions des voitures : coffre (couvercle à part, compartiment vide dessous)
 et tracés fins (joints de portes et de capot, poignées, calandre...), ajoutés
-aux modèles déjà dans le jeu. La BMW a les siens dans voiture_bmw.py.
+aux modèles déjà dans le jeu. La Berline a les siens dans voiture_berline.py.
 
   python outils/traces.py [police taxi ...] [dossier assets où écrire]
 Sans nom : toutes. Sans dossier : écrit dans le jeu. Relancer refait tout à

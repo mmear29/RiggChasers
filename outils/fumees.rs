@@ -15,6 +15,10 @@
 //   Flammes en boucle, moitié moins larges que hautes : jet_droit,
 //   jet_fou, jet_pulse.
 //   (160 : finesse du calcul, 256 : taille d'une image)
+//   ./fumees.exe explosion 160 128 explosion_dessus.png apercu.png dessus
+//   La même explosion, photographiée d'en haut (« lumière d'en haut » devient
+//   celle du haut de l'image). Les quatre sont réunies dans une seule planche,
+//   volutes_dessus.png, par outils/volutes_dessus.py.
 //
 // Les PNG écrits ne sont pas compressés : les passer ensuite dans
 // outils/png_compresse.py, puis les ranger dans assets/textures/volutes_*.png
@@ -286,6 +290,18 @@ impl Sim {
             });
         }
     }
+    /// La boîte couchée : ce qui était vu d'en haut est vu de face
+    fn from_above(&self) -> Sim {
+        let n = self.n;
+        let lay = |a: &Vec<f32>| {
+            let mut out = vec![0.0; n * n * n];
+            slabs(&mut out, n * n, |k, s| {
+                for j in 0..n { for i in 0..n { s[i + n * j] = a[i + n * (k + n * (n - 1 - j))]; } }
+            });
+            out
+        };
+        Sim { n, v: [Vec::new(), Vec::new(), Vec::new()], dens: lay(&self.dens), heat: lay(&self.heat), p: Vec::new(), floor: false }
+    }
     /// L'image vue de face, `t` pixels de côté (`thick` : opacité de la fumée,
     /// `shade` : force des ombres dans la fumée, `wide` : part de la largeur montrée)
     fn image(&self, t: usize, thick: f32, shade: f32, wide: f32) -> Vec<[f32; 4]> {
@@ -430,6 +446,7 @@ fn main() {
     let puff = kind == "bouffee";
     let boom = !jet && !puff;
     let first = kind == "explosion";
+    let above = a.get(6).is_some_and(|s| s == "dessus");
     let mut sim = Sim::new(n, boom);
     let life = if boom { 1.9f32 } else { 1.8 };
     let dt = if jet { 1.0 / 120.0 } else { 0.0125f32 };
@@ -516,7 +533,8 @@ fn main() {
             }
             time += dt;
         }
-        images.push(sim.image(t, if boom { 55.0 } else if jet { 90.0 } else { 26.0 }, if boom { 14.0 } else { 9.0 }, if jet { 0.5 } else { 1.0 }));
+        let laid = above.then(|| sim.from_above());
+        images.push(laid.as_ref().unwrap_or(&sim).image(t, if boom { 55.0 } else if jet { 90.0 } else { 26.0 }, if boom { 14.0 } else { 9.0 }, if jet { 0.5 } else { 1.0 }));
         eprintln!("image {f} t {time:.2} fumée {:.0} chaleur max {:.2}", sim.dens.iter().sum::<f32>(), sim.heat.iter().copied().fold(0.0, f32::max));
     }
     if jet {
@@ -542,7 +560,7 @@ fn main() {
             let p = img[y * t + x];
             // rien ne doit toucher le bord d'une image (sauf le sol)
             let m = [x, t - 1 - x, y].into_iter().min().unwrap() as f32 / (t as f32 * 0.06);
-            let m = if boom { m } else { m.min((t - 1 - y) as f32 / (t as f32 * if jet { 0.02 } else { 0.06 })) }.min(1.0);
+            let m = if boom && !above { m } else { m.min((t - 1 - y) as f32 / (t as f32 * if jet { 0.02 } else { 0.06 })) }.min(1.0);
             let al = p[3] * m * m * (3.0 - 2.0 * m);
             let o = ((f / 8 * t + y) * t * 8 + f % 8 * t + x) * 4;
             for (c, v) in [p[0], p[1], p[2], al].into_iter().enumerate() { sheet[o + c] = (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8; }

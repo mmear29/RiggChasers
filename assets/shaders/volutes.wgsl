@@ -3,7 +3,8 @@
 //
 // Planche (8 x 8 images) : R = écart de lumière droite - gauche, V = lumière
 // reçue d'en haut, B = chaleur, A = opacité. Une couche par effet :
-// 0 à 3 explosions, 4 bouffée, 5 à 7 flammes d'échappement (en boucle).
+// 0 à 3 explosions, 4 bouffée, 5 à 7 flammes d'échappement (en boucle), 8 les
+// quatre explosions vues d'en haut (un quart chacune), numérotées ici 8 à 11.
 
 #import ring_racers::halo::shine
 #import bevy_pbr::mesh_view_bindings::view
@@ -16,6 +17,7 @@ struct VoluteParams {
 };
 
 const PUFF = 4;
+const ABOVE = 8;
 
 @group(2) @binding(0) var<uniform> p: VoluteParams;
 @group(2) @binding(1) var sheets: texture_2d_array<f32>;
@@ -53,7 +55,11 @@ fn vertex(v: Vertex) -> Inter {
     var up = view.world_from_view[1].xyz;
     var corner = v.corner;
     let layer = i32(v.frame.y + 0.5);
-    if (layer > PUFF) {
+    // caméra qui regarde vers le bas : l'explosion a ses images vues d'en haut
+    let above = layer < PUFF && view.world_from_view[2].y > 0.8;
+    if (above) {
+        // (face à la caméra, comme une bouffée)
+    } else if (layer > PUFF) {
         // la flamme suit son pot, tournée le plus possible vers la caméra ;
         // vue dans l'axe, on lui garde quand même un peu de longueur
         let flat = v.axis - to_cam * dot(v.axis, to_cam);
@@ -84,6 +90,10 @@ fn vertex(v: Vertex) -> Inter {
         // (le feu perce à travers sa fumée)
         ahead = size * 0.42;
     }
+    if (above) {
+        // (elle monte bien plus haut que les voitures : elle les couvre)
+        ahead = size * 0.45;
+    }
     if (layer > PUFF) {
         // (une flamme qui vient vers la caméra est vraiment devant le sol)
         ahead = 0.25 + max(dot(v.axis, to_cam), 0.0) * max(corner.y, 0.0) * size;
@@ -94,7 +104,7 @@ fn vertex(v: Vertex) -> Inter {
     }
     let side = sign(v.shape.x);
     out.uv = vec2(v.corner.x * side + 0.5, 0.5 - v.corner.y);
-    out.frame = v.frame;
+    out.frame = v.frame + vec2(0.0, select(0.0, f32(ABOVE), above));
     out.tint = v.tint;
     out.fire_only = v.shape.w;
     out.sun = vec4(dot(p.sun_dir.xyz, right) * side, dot(p.sun_dir.xyz, up), dot(p.sun_dir.xyz, to_cam), v.shape.z);
@@ -103,12 +113,18 @@ fn vertex(v: Vertex) -> Inter {
 
 fn image(uv: vec2<f32>, n: f32, layer: i32, lod: f32) -> vec4<f32> {
     let i = clamp(n, 0.0, 63.0);
+    let above = layer >= ABOVE;
+    let quarter = select(1.0, 0.5, above);
     // (à un demi-pixel des bords : pas de débordement sur l'image voisine)
     // (`lod` compte en images de 256 pixels ; elles peuvent être plus petites)
-    let px = f32(textureDimensions(sheets).x) / 8.0;
+    let px = f32(textureDimensions(sheets).x) / 8.0 * quarter;
     let l = max(lod - log2(256.0 / px), 0.0);
     let e = 0.5 * exp2(l) / px;
     let q = (vec2(i % 8.0, floor(i / 8.0)) + clamp(uv, vec2(e), vec2(1.0 - e))) / 8.0;
+    if (above) {
+        let k = layer - ABOVE;
+        return textureSampleLevel(sheets, sheets_sampler, (q + vec2(f32(k % 2), f32(k / 2))) * 0.5, ABOVE, l);
+    }
     return textureSampleLevel(sheets, sheets_sampler, q, layer, l);
 }
 
@@ -139,7 +155,7 @@ fn jet_heat(uv: vec2<f32>, cells: vec2<f32>, n: f32, layer: i32, g: f32) -> f32 
 fn fragment(in: Inter) -> @location(0) vec4<f32> {
     let voxel = p.sun_dir.w > 1.5;
     let layer = i32(in.frame.y + 0.5);
-    let jet = layer > PUFF;
+    let jet = layer > PUFF && layer < ABOVE;
     // (gros carrés en largeur et en hauteur : une flamme est étroite)
     let cells = vec2(select(in.sun.w, max(round(in.sun.w * in.fire_only), 4.0), jet), in.sun.w);
     let texel = max(length(dpdx(in.uv)), length(dpdy(in.uv))) * 256.0;
@@ -173,8 +189,10 @@ fn fragment(in: Inter) -> @location(0) vec4<f32> {
             discard;
         }
         alpha = select(0.96, 0.80, layer == PUFF);
-        side = round(side * 6.0) / 6.0;
-        top = round(top * 5.0) / 5.0;
+        // (vue d'en haut : plus de nuances, c'est tout ce qui lui donne du relief)
+        let steps = select(vec2(6.0, 5.0), vec2(14.0, 10.0), layer >= ABOVE);
+        side = round(side * steps.x) / steps.x;
+        top = round(top * steps.y) / steps.y;
         heat = round(heat * 9.0) / 9.0;
         // (pas de grands aplats rouge sombre : c'est déjà de la fumée)
         heat = select(0.0, heat, heat > 0.28);
@@ -195,10 +213,16 @@ fn fragment(in: Inter) -> @location(0) vec4<f32> {
     }
     // soleil : de côté, d'en haut ou d'en bas, de face, à contre-jour
     let s = in.sun;
-    let lit = max(s.x, 0.0) * clamp(0.45 + side * 1.3, 0.0, 1.0)
+    var lit = max(s.x, 0.0) * clamp(0.45 + side * 1.3, 0.0, 1.0)
         + max(-s.x, 0.0) * clamp(0.45 - side * 1.3, 0.0, 1.0)
         + max(s.y, 0.0) * top + max(-s.y, 0.0) * 0.25
         + max(s.z, 0.0) * 0.55 + max(-s.z, 0.0) * (1.0 - alpha) * 0.9;
+    if (layer >= ABOVE) {
+        // le soleil est presque derrière la caméra : tout serait du même gris ;
+        // on éclaire les bosses d'un côté, comme sur une carte en relief
+        lit = clamp(0.05 + 0.85 * top * top + 1.5 * side, 0.0, 1.5);
+        top = top * top;
+    }
     var col = in.tint.rgb * bevel * (p.ambient.rgb * (0.35 + 0.65 * top) + p.sun.rgb * lit * 1.5);
     if (layer != PUFF) {
         // feu : rouge sombre, orange, jaune, blanc

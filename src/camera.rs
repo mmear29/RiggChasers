@@ -1,6 +1,9 @@
 //! Caméra à la troisième personne. Clic droit maintenu + souris : on tourne
 //! autour de la voiture (comme dans Blender) ; l'angle choisi est gardé,
 //! la touche C (ou le clic molette) remet la caméra derrière la voiture.
+//!
+//! Vue de haut (touche V, ou Paramètres > Général) : la voiture au milieu de
+//! l'image, le terrain autour ; chaque joueur choisit la sienne.
 
 use crate::*;
 use bevy::input::mouse::MouseMotion;
@@ -18,9 +21,15 @@ pub(crate) struct CameraOrbit {
 
 /// Une orientation par part d'écran (une seule, sauf en multijoueur local)
 #[derive(Resource, Default)]
-pub(crate) struct CameraOrbits([CameraOrbit; MAX_SEATS]);
+/// (2e valeur : vue de haut ; 3e : elle tourne avec la voiture)
+pub(crate) struct CameraOrbits([CameraOrbit; MAX_SEATS], [bool; MAX_SEATS], [bool; MAX_SEATS]);
 
 impl CameraOrbits {
+    /// Ce joueur a-t-il choisi la vue de haut ?
+    pub(crate) fn top(&self, n: usize) -> bool {
+        self.1[n]
+    }
+
     /// Place de la caméra par rapport à une voiture de cap `yaw`, dans le
     /// repère où elle est à plat (vue du joueur `n`)
     pub(crate) fn offset(&self, n: usize, yaw: f32) -> Vec3 {
@@ -44,11 +53,28 @@ impl CameraOrbit {
     }
 }
 
+/// Champ de vision (rad, en hauteur) d'une image de cette forme
+fn lens_fov(aspect: f32) -> f32 {
+    // (moitié d'écran très large : le champ de vision en largeur est limité,
+    // sinon tout paraît petit et étiré sur les bords)
+    let limit = 2.0 * ((LOCAL_FOV_MAX.get().to_radians() * 0.5).tan() / aspect).atan();
+    let fov = if touch_landscape() { TOUCH_CAM_FOV.get() } else { CAM_FOV.get() };
+    fov.to_radians().min(limit)
+}
+
+/// Vue de haut : le point `seen` au milieu, le haut de l'image vers `yaw`
+/// (0 : le nord), et `span` m de terrain sur le petit côté de l'image
+fn from_the_top(seen: Vec3, yaw: f32, span: f32, aspect: f32) -> Transform {
+    let rotation = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-TOP_PITCH.get().clamp(45.0, 90.0).to_radians());
+    let distance = span * 0.5 / (lens_fov(aspect) * 0.5).tan() / aspect.min(1.0);
+    Transform { translation: seen + rotation * Vec3::Z * distance, rotation, scale: Vec3::ONE }
+}
+
 /// Clic droit maintenu : la souris fait tourner la caméra (curseur caché et
 /// bloqué pendant ce temps, pour tourner sans fin)
 pub(crate) fn camera_orbit_input(
     mouse: Res<ButtonInput<MouseButton>>,
-    (usual, play, controls, time): (Res<Actions>, Res<LocalPlay>, Res<Controls>, Res<Time<Real>>),
+    (usual, mut play, mut controls, time): (Res<Actions>, ResMut<LocalPlay>, ResMut<Controls>, Res<Time<Real>>),
     screen: Res<State<AppState>>,
     mut motion: EventReader<MouseMotion>,
     mut orbits: ResMut<CameraOrbits>,
@@ -70,6 +96,31 @@ pub(crate) fn camera_orbit_input(
         if w.cursor_options.grab_mode != grab {
             w.cursor_options.grab_mode = grab;
             w.cursor_options.visible = !dragging;
+        }
+    }
+    // changer de vue : le choix est gardé (joueurs locaux : le temps de ces parties)
+    for n in 0..play.seats.len().max(1) {
+        if playing && play.actions(&usual, n as u8).just(Action::View) {
+            if let Some(s) = play.seats.get_mut(n) {
+                s.controls.top_view = !s.controls.top_view;
+            } else {
+                controls.top_view = !controls.top_view;
+                controls.save();
+            }
+        }
+        // téléphone, bouton « VUE » : recentre la caméra si on l'a tournée, sinon change de vue
+        let turned = orbits.0[n].yaw != 0.0 || orbits.0[n].pitch != 0.0;
+        if playing && n == 0 && touch_on() && !turned && usual.just(Action::CameraReset) {
+            controls.top_view = !controls.top_view;
+            controls.save();
+        }
+        let own = play.seats.get(n).map_or(&*controls, |s| &s.controls);
+        let top = own.top_view;
+        if orbits.2[n] != own.top_turns {
+            orbits.2[n] = own.top_turns;
+        }
+        if orbits.1[n] != top {
+            (orbits.0[n], orbits.1[n]) = (CameraOrbit::default(), top);
         }
     }
     if !playing {
@@ -103,7 +154,8 @@ fn from_the_sky(t: f32, end: Transform, seen: Vec3, (lo, hi): (Vec2, Vec2), fov:
     let s = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
     // à la verticale, le haut de l'image dans le sens de la voiture : la
     // caméra n'a plus qu'à se redresser, sans tourner
-    let (yaw, _, _) = end.rotation.to_euler(EulerRot::YXZ);
+    let ahead = end.rotation * (Vec3::NEG_Z + Vec3::Y);
+    let yaw = (-ahead.x).atan2(-ahead.z);
     let above = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-FRAC_PI_2);
     // assez haut pour que tout le circuit tienne dans l'image
     let half = (hi - lo) * 0.5;
@@ -121,14 +173,27 @@ fn from_the_sky(t: f32, end: Transform, seen: Vec3, (lo, hi): (Vec2, Vec2), fov:
     Transform { translation: aim + rotation * Vec3::Z * distance, rotation, scale: end.scale }
 }
 
+/// Où en est une vue : son choix, depuis quand (s), et en vue de haut la
+/// hauteur de la voiture, le recul et le sens de l'image, tous adoucis
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Followed {
+    top: Option<bool>,
+    since: f32,
+    y: f32,
+    zoom: f32,
+    yaw: f32,
+}
+
+#[allow(clippy::type_complexity)]
 pub(crate) fn camera_follow(
     time: Res<Time<Real>>,
     (orbits, views): (Res<CameraOrbits>, Res<Views>),
     ground: Res<Ground>,
-    cars: Query<&Transform, (Or<(With<DrivenCar>, With<RemoteCar>)>, Without<Camera3d>)>,
+    cars: Query<(&Transform, Option<&VehicleBody>), (Or<(With<DrivenCar>, With<RemoteCar>)>, Without<Camera3d>)>,
     truck: Query<&Transform, (With<Truck>, Without<Camera3d>)>,
     mut cams: Query<(&PlayerView, &mut Transform, &Camera, &Projection), With<Camera3d>>,
     (loading, victory, sandbox): (Res<crate::ui::loading::Loading>, Res<Victory>, Res<crate::sandbox::Sandbox>),
+    mut followed: Local<[Followed; MAX_SEATS]>,
 ) {
     let descent = loading.descent();
     let whole = in_sandbox();
@@ -150,14 +215,57 @@ pub(crate) fn camera_follow(
             continue;
         }
         let n = view.0 as usize % MAX_SEATS;
+        // (changement de vue : `turn`, part du chemin qui reste à faire cette image)
+        let dt = time.delta_secs();
+        let top = orbits.top(n) && matches!(views.0[n], Watch::Car(..));
+        let state = &mut followed[n];
+        let fresh = descent.is_some() || state.top.is_none();
+        if state.top.replace(top) != Some(top) {
+            state.since = 0.0;
+        }
+        let ease = |t: f32| {
+            let x = (t / TOP_SWITCH.get().max(0.001)).clamp(0.0, 1.0);
+            x * x * (3.0 - 2.0 * x)
+        };
+        let done = ease(state.since);
+        state.since = if fresh { f32::MAX } else { (state.since + dt).min(1.0e6) };
+        let turn = if done >= 1.0 || fresh { 1.0 } else { (ease(state.since) - done) / (1.0 - done) };
+        let before = *cam;
         let (target, offset, look, aside) = match views.0[n] {
             Watch::Nothing => continue,
             Watch::Car(e, _) => {
-                let Ok(car) = cars.get(e) else { continue };
+                let Ok((car, body)) = cars.get(e) else { continue };
                 // La caméra ne suit que le cap de la voiture (pas son tangage ni son
                 // roulis) : elle reste droite même quand la voiture fait des tonneaux.
                 let f = car.rotation * Vec3::NEG_Z;
                 let yaw = if f.x.abs() + f.z.abs() > 0.05 { (-f.x).atan2(-f.z) } else { 0.0 };
+                if top {
+                    let speed = body.map_or(0.0, |b| b.vel.xz().length()) / 30.0;
+                    // (sinon l'image garde le même sens ; elle y revient en douceur)
+                    let yaw = if orbits.2[n] { yaw } else { 0.0 };
+                    if fresh || done == 0.0 {
+                        (state.y, state.zoom, state.yaw) = (car.translation.y, speed, yaw);
+                    }
+                    let near = |k: f32| 1.0 - (-k * dt).exp();
+                    // (les bosses et les sauts ne secouent pas l'image)
+                    state.y += (car.translation.y - state.y) * near(4.0);
+                    state.zoom += (speed.min(2.0) - state.zoom) * near(1.5);
+                    state.yaw += wrap_pi(yaw - state.yaw) * near(TOP_TURN_SPEED.get());
+                    let span = TOP_SPAN.get() * (1.0 + state.zoom * TOP_SPEED_ZOOM.get());
+                    let seen = car.translation.with_y(state.y);
+                    let goal = from_the_top(seen, state.yaw + orbits.0[n].yaw, span, aspect);
+                    *cam = if turn < 1.0 {
+                        Transform { translation: before.translation.lerp(goal.translation, turn), rotation: before.rotation.slerp(goal.rotation, turn), ..goal }
+                    } else {
+                        goal
+                    };
+                    if let (Some(t), Projection::Perspective(p)) = (descent.filter(|t| *t < 1.0), projection) {
+                        let lay = layout();
+                        let bounds = if lay.open { (seen.xz() - lay.mid_r, seen.xz() + lay.mid_r) } else { lay.bounds };
+                        *cam = from_the_sky(t, *cam, seen, bounds, p.fov, aspect);
+                    }
+                    continue;
+                }
                 (car.translation, orbits.offset(n, yaw), if touch_landscape() { TOUCH_CAM_LOOK.get() } else { CAM_LOOK_HEIGHT.get() }, 0.0)
             }
             // le camion : on tourne lentement autour
@@ -186,12 +294,16 @@ pub(crate) fn camera_follow(
         let floor = ground_height_at(&ground, eye.x, eye.z) + CAM_FLOOR.get();
         eye.y = eye.y.max(floor);
         // (avant le départ, elle est tout de suite à sa place)
-        let k = if descent.is_some() { 1.0 } else { 1.0 - (-CAM_FOLLOW.get() * time.delta_secs()).exp() };
+        let k = if descent.is_some() || turn < 1.0 { 1.0 } else { 1.0 - (-CAM_FOLLOW.get() * time.delta_secs()).exp() };
         cam.translation = cam.translation.lerp(eye, k);
         // (le camion se range à gauche de l'image : la carte est à droite)
         let side = (target - cam.translation).cross(Vec3::Y).normalize_or_zero() * aside;
         let seen = target + Vec3::Y * look + side;
         cam.look_at(seen, Vec3::Y);
+        if turn < 1.0 {
+            cam.translation = before.translation.lerp(cam.translation, turn);
+            cam.rotation = before.rotation.slerp(cam.rotation, turn);
+        }
         if let (Some(t), Projection::Perspective(p)) = (descent.filter(|t| *t < 1.0), projection) {
             // (planète : elle tient tout entière dans l'image)
             let bounds = if lay.open { (target.xz() - lay.mid_r, target.xz() + lay.mid_r) } else { lay.bounds };
@@ -252,12 +364,7 @@ pub(crate) fn boost_fx(
                 Some(e) if e.donut_kick > 0.0 => extra * 0.4,
                 _ => 0.0,
             };
-            // (moitié d'écran très large : le champ de vision en largeur est limité,
-            // sinon tout paraît petit et étiré sur les bords)
-            let wide = cam.logical_viewport_size().map_or(1.0, |s| s.x / s.y.max(1.0));
-            let limit = 2.0 * ((LOCAL_FOV_MAX.get().to_radians() * 0.5).tan() / wide).atan();
-            let fov = if touch_landscape() { TOUCH_CAM_FOV.get() } else { CAM_FOV.get() };
-            let target = fov.to_radians().min(limit) + extra;
+            let target = lens_fov(cam.logical_viewport_size().map_or(1.0, |s| s.x / s.y.max(1.0))) + extra;
             if in_sandbox() {
                 p.fov = crate::sandbox::SKY_FOV;
                 continue;
@@ -320,6 +427,27 @@ impl Plugin for CameraPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Vue de haut : la voiture est au milieu de l'image, et `span` m de
+    /// terrain y tiennent, quels que soient la forme de l'image et son sens
+    #[test]
+    fn la_vue_de_haut_est_centree() {
+        let seen = Vec3::new(12.0, 1.0, -30.0);
+        for (yaw, aspect) in [(0.0_f32, 16.0 / 9.0), (2.0, 1.0), (-1.0, 0.6), (3.0, 3.5)] {
+            let cam = from_the_top(seen, yaw, 40.0, aspect);
+            let eye = cam.compute_matrix().inverse();
+            let place = |p: Vec3| {
+                let v = eye.transform_point3(p);
+                let half = (lens_fov(aspect) * 0.5).tan() * -v.z;
+                Vec2::new(v.x / (half * aspect), v.y / half)
+            };
+            assert!(place(seen).length() < 0.001);
+            let right = cam.rotation * Vec3::X * 20.0;
+            assert!((place(seen + right).x - 1.0 / aspect.max(1.0)).abs() < 0.01);
+            // le haut de l'image est bien du côté de `yaw`
+            assert!(place(seen + Quat::from_rotation_y(yaw) * Vec3::NEG_Z * 5.0).y > 0.1);
+        }
+    }
 
     /// Du ciel, tout le circuit est dans l'image ; à la fin, la caméra est
     /// exactement à sa place, et le chemin ne fait aucun saut

@@ -484,7 +484,7 @@ fn pick_skies(time: Res<Time<Real>>, mut choice: ResMut<LobbyChoice>, mut run: L
     }
 }
 
-/// BANC_APPUIS="5:g 9:echap 10:entree 11:e" : touches frappées à ces instants
+/// BANC_APPUIS="5:g 9:echap 10:entree 11:e 12:v" : touches frappées à ces instants
 fn press_keys(time: Res<Time<Real>>, mut keys: ResMut<ButtonInput<KeyCode>>) {
     let (was, now) = (time.elapsed_secs() - time.delta_secs(), time.elapsed_secs());
     for (at, key) in env_or("BANC_APPUIS", String::new()).split([' ', '_']).filter_map(|s| s.split_once(':')) {
@@ -492,6 +492,7 @@ fn press_keys(time: Res<Time<Real>>, mut keys: ResMut<ButtonInput<KeyCode>>) {
         let code = match key {
             "g" => KeyCode::KeyG,
             "e" => KeyCode::KeyE,
+            "v" => KeyCode::KeyV,
             "entree" => KeyCode::Enter,
             _ => KeyCode::Escape,
         };

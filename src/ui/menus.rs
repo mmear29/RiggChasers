@@ -50,6 +50,10 @@ pub(crate) enum MenuAction {
     TabTest,
     /// Mini-carte et chat affichés ou non
     ToggleMinimap,
+    /// Vue classique ou de haut
+    ToggleView,
+    /// Vue de haut : elle tourne avec la voiture ou non
+    ToggleTurns,
     ToggleChat,
     /// Graphismes (voir config/graphics.rs)
     CycleQuality,
@@ -255,12 +259,27 @@ pub(crate) fn rebuild_screen_ui(
                 } else {
                     menu_columns(p, |row| {
                         menu_column(row, f, "Affichage", |c| {
+                            let own = seat.map_or(&*controls, |s| &s.controls);
+                            menu_button(c, f, if own.top_view { "Vue : de haut" } else { "Vue : classique" }, MenuAction::ToggleView);
+                            let key = if seat.map_or(controls.device == InputDevice::Gamepad, |s| matches!(s.device, Some(LocalDevice::Pad(_)))) {
+                                let style = seat.map_or(pad.style, |s| s.style);
+                                own.pad[Action::View.index()].iter().flatten().next().map(|b| style.button(*b).to_string())
+                            } else {
+                                own.keyboard[Action::View.index()].iter().flatten().next().map(|k| k.label())
+                            };
+                            match key.filter(|_| !touch_on()) {
+                                Some(k) => menu_note(c, f, &format!("En course : {k}")),
+                                None if touch_on() => menu_note(c, f, "En course : bouton VUE"),
+                                None => menu_note(c, f, "Derrière la voiture, ou au-dessus d'elle"),
+                            }
+                            menu_button(c, f, &format!("{}  La vue de haut tourne", mark(own.top_turns)), MenuAction::ToggleTurns);
+                            menu_note(c, f, "Coché : l'avant de la voiture reste en haut");
                             menu_button(c, f, &format!("{}  Masquer les infos (²)", mark(settings.hide_hud)), MenuAction::ToggleHud);
-                            menu_note(c, f, "Texte blanc en haut à gauche ; le HUD reste affiché");
+                            menu_note(c, f, "Texte blanc en haut à gauche");
                             menu_button(c, f, &format!("{}  Mini-carte", mark(settings.show_minimap)), MenuAction::ToggleMinimap);
                             menu_note(c, f, "En bas à droite pendant les parties");
                             menu_button(c, f, &format!("{}  Chat", mark(settings.show_chat)), MenuAction::ToggleChat);
-                            menu_note(c, f, "Salle d'attente et partie (Entrée pour écrire en partie)");
+                            menu_note(c, f, "Entrée pour écrire en partie");
                         });
                         if seat.is_none() && !touch_on() {
                             menu_column(row, f, "Contrôles", |c| {
@@ -490,6 +509,8 @@ pub(crate) fn menu_actions(
                         | MenuAction::ToggleGpuMeshes
                         | MenuAction::ToggleAntialiasing
                         | MenuAction::ToggleMinimap
+                        | MenuAction::ToggleView
+                        | MenuAction::ToggleTurns
                         | MenuAction::ToggleChat
                 ) {
                     &ui.toggle
@@ -574,6 +595,8 @@ pub(crate) fn menu_actions(
                         _ => c.invert_camera_y = !c.invert_camera_y,
                     });
                 }
+                MenuAction::ToggleView => play.edit_controls(&mut controls, |c| c.top_view = !c.top_view),
+                MenuAction::ToggleTurns => play.edit_controls(&mut controls, |c| c.top_turns = !c.top_turns),
                 MenuAction::ToggleMinimap => settings.show_minimap = !settings.show_minimap,
                 MenuAction::ToggleChat => settings.show_chat = !settings.show_chat,
                 MenuAction::CycleQuality => graphics.next_quality(),

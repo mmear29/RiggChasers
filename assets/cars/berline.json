@@ -1,13 +1,13 @@
 {
   "format": "ring_racers_car",
   "version": 1,
-  "id": "bmw",
-  "name": "BMW 320 Cd",
+  "id": "berline",
+  "name": "Berline",
   "author": "Ring Racers",
-  "icon": "icons/voiture_bmw.png",
+  "icon": "icons/voiture_berline.png",
   "model": {
     "kind": "voxel",
-    "prefix": "models/bmw",
+    "prefix": "models/berline",
     "parts": {
       "capot": {
         "center": [

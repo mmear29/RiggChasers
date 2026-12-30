@@ -680,8 +680,19 @@ pub(crate) struct SceneryPlugin;
 impl Plugin for SceneryPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<colosseum::Roar>().init_resource::<war_sky::SkyBlast>().add_plugins((MaterialPlugin::<lava::LavaMaterial>::default(), MaterialPlugin::<lava::SkyLavaMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }, MaterialPlugin::<colosseum::CrowdMaterial> { prepass_enabled: false, ..default() }, MaterialPlugin::<lagoon::SeaMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }, MaterialPlugin::<war_sky::SkyWarMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }, MaterialPlugin::<war::WarMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }))
-            .add_systems(Update, (update_scenery.after(crate::world::build::apply_circuit), animate_scenery, lava::update_lava, lava::update_sky_lava, colosseum::update_crowd, lagoon::update_sea, lagoon::sea_noise))
+            .add_systems(Update, (update_scenery.after(crate::world::build::apply_circuit), clear_view, animate_scenery, lava::update_lava, lava::update_sky_lava, colosseum::update_crowd, lagoon::update_sea, lagoon::sea_noise))
             .add_systems(Update, (war::battle, war::flicker, war::update_war_material, war::war_haze, war::war_noise, war_sky::big_blast, war_sky::update_war_sky, war_sky::dogfights, war_flak::flak).after(update_scenery));
+    }
+}
+
+/// Pend au-dessus de la piste : caché dès qu'un joueur est en vue de haut
+#[derive(Component)]
+pub(crate) struct OverTrack;
+
+fn clear_view(orbits: Res<crate::camera::CameraOrbits>, mut hanging: Query<&mut Visibility, With<OverTrack>>) {
+    let top = (0..MAX_SEATS).any(|n| orbits.top(n));
+    for mut v in &mut hanging {
+        v.set_if_neq(if top { Visibility::Hidden } else { Visibility::Inherited });
     }
 }
 

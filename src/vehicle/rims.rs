@@ -260,7 +260,7 @@ fn hubcap(s: &mut Sketch) {
     s.plug((0.0, 0.0), 0.15, (0.010, 0.0), 20, CHROME);
 }
 
-/// BMW : cinq paires de branches fines, fond noir
+/// Berline : cinq paires de branches fines, fond noir
 fn twin_spokes(s: &mut Sketch) {
     s.base(0.08, 0.07, SILVER, BLACK);
     s.brake(0.07);

@@ -23,7 +23,7 @@ use bevy::tasks::{AsyncComputeTaskPool, Task};
 /// Les planches, dans l'ordre de [`Sheet`]. Elles sont dans le programme
 /// lui-même, comme la matière : sur un autre PC, un fichier manquant ou abîmé
 /// ferait disparaître toutes les flammes
-const SHEETS: [&[u8]; 8] = [
+const SHEETS: [&[u8]; 9] = [
     include_bytes!("../../assets/textures/volutes_explosion.png"),
     include_bytes!("../../assets/textures/volutes_gerbe.png"),
     include_bytes!("../../assets/textures/volutes_chapelet.png"),
@@ -32,6 +32,9 @@ const SHEETS: [&[u8]; 8] = [
     include_bytes!("../../assets/textures/volutes_jet_droit.png"),
     include_bytes!("../../assets/textures/volutes_jet_fou.png"),
     include_bytes!("../../assets/textures/volutes_jet_pulse.png"),
+    // les quatre explosions vues d'en haut, un quart de la planche chacune
+    // (la matière les choisit toute seule pour une caméra qui regarde vers le bas)
+    include_bytes!("../../assets/textures/volutes_dessus.png"),
 ];
 /// La matière (assets/shaders/volutes.wgsl), voir `setup_shader`
 const SHADER: Handle<Shader> = Handle::weak_from_u128(0x5269_6e67_566f_6c75_7465_7301);
@@ -440,7 +443,7 @@ pub(crate) fn update_volutes(
 mod tests {
     use super::*;
 
-    /// Les huit planches du programme se lisent, en grand et en petit
+    /// Les neuf planches du programme se lisent, en grand et en petit
     #[test]
     fn les_planches_se_lisent() {
         let img = read_sheets(true).expect("planches illisibles");

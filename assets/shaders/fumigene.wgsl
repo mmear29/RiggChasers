@@ -9,7 +9,7 @@ struct Params {
     sun_dir: vec4<f32>,  // w : côté d'une case
     sun: vec4<f32>,      // w : opacité par mètre
     ambient: vec4<f32>,  // w : blocs affichés par case
-    more: vec4<f32>,     // irrégularité des bords, opacité des fumées légères devant sa voiture
+    more: vec4<f32>,     // irrégularité des bords, opacité des fumées légères devant sa voiture, trou en vue de haut
     lo: vec4<f32>,       // w : distance dégagée devant la caméra
     hi: vec4<f32>,       // w : relief des blocs
     bend: vec4<f32>,     // sphère : la voiture (x, z), courbure du sol (0 : plat)
@@ -101,6 +101,11 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let block = cell / max(p.ambient.w, 1.0);
     let brick_size = cell * 8.0;
     let clear = p.lo.w;
+    // vue de haut : la voiture est au milieu de l'image, la fumée s'éclaircit
+    // seulement au-dessus d'elle
+    let ahead = -view.world_from_view[2].xyz;
+    let from_top = smoothstep(0.75, 0.92, -ahead.y);
+    let off_axis = length(cross(dir, ahead));
     var color = vec3<f32>(0.0);
     var seen = 1.0; // ce qui passe encore à travers
     var normal = -sign(ray) * vec3<f32>(vec3<f32>(enter.x, enter.y, enter.z) == vec3<f32>(t));
@@ -140,6 +145,8 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
                 let thick = clamp(dv.y / max(d, 0.001), 0.0, 1.0);
                 k *= mix(mix(p.more.y, 0.025, thick), 1.0, smoothstep(clear - 1.0, clear + 0.8, t));
                 k *= mix(smoothstep(1.2, 5.0, t), 1.0, thick);
+                let hole = from_top * (1.0 - smoothstep(p.more.z * 0.6, p.more.z * 1.5 + 0.01, off_axis * t));
+                k *= mix(1.0, mix(p.more.y, 0.05, thick), hole);
                 // lumière : face du bloc, et fumée entre lui et le soleil
                 let s = p.sun_dir.xyz;
                 // (pas la peine de l'affiner pour un bloc qu'on devine à peine)

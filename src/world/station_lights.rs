@@ -309,6 +309,117 @@ fn glass_mesh() -> Mesh {
         .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]))
 }
 
+// ───────────────────────────── Toit ─────────────────────────────
+
+/// L'auvent de la station : tout ce qui est au-dessus de cette hauteur, dans
+/// cette emprise (demi-longueur, demi-largeur), dans le repère du modèle
+const ROOF: (f32, Vec2) = (4.65, Vec2::new(7.6, 5.6));
+/// Pareil pour son enseigne et ses halos, qui débordent un peu
+const ROOF_GLOW: (f32, Vec2) = (4.0, Vec2::new(8.4, 6.4));
+
+/// Le toit d'une station, à part du reste : il s'efface quand on passe
+/// dessous en vue de haut
+#[derive(Component)]
+pub(crate) struct StationRoof {
+    alpha: f32,
+}
+
+/// Lettres et halos de l'auvent : cachés quand il s'efface
+#[derive(Component)]
+pub(crate) struct RoofGlow;
+
+/// Coupe un maillage en deux : ce qui est sous l'auvent, et l'auvent
+fn split_roof(model: &Mesh, (low, half): (f32, Vec2)) -> Option<(Mesh, Mesh)> {
+    let Some(VertexAttributeValues::Float32x3(at)) = model.attribute(Mesh::ATTRIBUTE_POSITION) else { return None };
+    let (mut body, mut roof) = (Vec::new(), Vec::new());
+    let all: Vec<usize> = model.indices()?.iter().collect();
+    for t in all.chunks_exact(3) {
+        let up = t.iter().all(|i| at[*i][1] > low && at[*i][0].abs() < half.x && at[*i][2].abs() < half.y);
+        if up { &mut roof } else { &mut body }.extend(t.iter().map(|i| *i as u32));
+    }
+    let part = |list| model.clone().with_inserted_indices(Indices::U32(list));
+    Some((part(body), part(roof)))
+}
+
+/// Détache le toit de chaque station dès que son modèle est là
+#[allow(clippy::type_complexity)]
+pub(crate) fn detach_roofs(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    stations: Query<Entity, (With<StationEntity>, Without<StationRoof>)>,
+    children: Query<&Children>,
+    mut parts: Query<(&mut Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
+    (mut meshes, materials): (ResMut<Assets<Mesh>>, Option<ResMut<Assets<StandardMaterial>>>),
+    mut cut: Local<Option<(Handle<Mesh>, Option<(Handle<Mesh>, Handle<Mesh>)>)>>,
+) {
+    let Some(mut materials) = materials.filter(|_| !stations.is_empty()) else { return };
+    let (model, halves) = cut.get_or_insert_with(|| (asset_server.load(GltfAssetLabel::Primitive { mesh: 0, primitive: 0 }.from_asset(STATION_MODEL)), None));
+    if halves.is_none() {
+        let Some((body, roof)) = meshes.get(&*model).and_then(|m| split_roof(m, ROOF)) else { return };
+        *halves = Some((meshes.add(body), meshes.add(roof)));
+    }
+    let Some((body, roof)) = halves else { return };
+    for station in &stations {
+        for e in children.iter_descendants(station) {
+            let Ok((mut mesh, paint)) = parts.get_mut(e) else { continue };
+            if mesh.0.id() != model.id() {
+                continue;
+            }
+            let Some(own) = materials.get(&paint.0).cloned() else { continue };
+            mesh.0 = body.clone();
+            // (sa matière à lui : les stations ne s'effacent pas toutes ensemble)
+            let own = materials.add(own);
+            commands.entity(station).insert(StationRoof { alpha: 1.0 }).with_children(|p| {
+                p.spawn((Mesh3d(roof.clone()), MeshMaterial3d(own)));
+            });
+            break;
+        }
+    }
+}
+
+/// Vue de haut : le toit s'efface quand la voiture suivie passe dessous
+pub(crate) fn fade_roofs(
+    time: Res<Time<Real>>,
+    (orbits, views, screen, ret): (Res<crate::camera::CameraOrbits>, Res<Views>, Res<State<AppState>>, Res<SettingsReturn>),
+    cars: Query<&Transform, (Or<(With<DrivenCar>, With<RemoteCar>)>, Without<StationRoof>)>,
+    mut stations: Query<(&Transform, &mut StationRoof, &Children)>,
+    parts: Query<&MeshMaterial3d<StandardMaterial>>,
+    mut glows: Query<&mut Visibility, With<RoofGlow>>,
+    materials: Option<ResMut<Assets<StandardMaterial>>>,
+) {
+    let Some(mut materials) = materials.filter(|_| !stations.is_empty()) else { return };
+    let playing = in_match(screen.get(), &ret);
+    let under: Vec<Vec3> = views
+        .0
+        .iter()
+        .enumerate()
+        .filter(|(n, _)| playing && orbits.top(*n))
+        .filter_map(|(_, w)| if let Watch::Car(e, _) = w { cars.get(*e).ok().map(|t| t.translation) } else { None })
+        .collect();
+    let k = 1.0 - (-7.0 * time.delta_secs()).exp();
+    for (tf, mut roof, children) in &mut stations {
+        let back = tf.compute_affine().inverse();
+        // (dès que la voiture touche le bord de l'auvent)
+        let open = under.iter().map(|p| back.transform_point3(*p)).any(|p| p.y < ROOF.0 && p.x.abs() < ROOF.1.x + 1.0 && p.z.abs() < ROOF.1.y + 1.0);
+        let goal = if open { STATION_ROOF_ALPHA.get().clamp(0.0, 1.0) } else { 1.0 };
+        if roof.alpha == goal {
+            continue;
+        }
+        let alpha = roof.alpha + (goal - roof.alpha) * k;
+        roof.alpha = if (alpha - goal).abs() < 0.005 { goal } else { alpha };
+        let mut signs = glows.iter_many_mut(children);
+        while let Some(mut v) = signs.fetch_next() {
+            v.set_if_neq(if roof.alpha > 0.7 { Visibility::Inherited } else { Visibility::Hidden });
+        }
+        for m in children.iter().filter_map(|c| parts.get(*c).ok()) {
+            if let Some(m) = materials.get_mut(&m.0) {
+                m.base_color.set_alpha(roof.alpha);
+                m.alpha_mode = if roof.alpha < 1.0 { AlphaMode::Blend } else { AlphaMode::Opaque };
+            }
+        }
+    }
+}
+
 // ───────────────────────────── Mise en place ─────────────────────────────
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -352,6 +463,8 @@ pub(crate) fn light_stations(
     let Some(mut images) = images else { return };
     let model = model.get_or_insert_with(|| asset_server.load(GltfAssetLabel::Primitive { mesh: 0, primitive: 0 }.from_asset(STATION_MODEL)));
     let Some((lit, halo)) = meshes.get(&*model).map(glow_meshes) else { return };
+    let (Some((lit, sign)), Some((halo, aura))) = (split_roof(&lit, ROOF_GLOW), split_roof(&halo, ROOF_GLOW)) else { return };
+    let (sign, aura) = (meshes.add(sign), meshes.add(aura));
     let (lit, halo, glass, pools) = (meshes.add(lit), meshes.add(halo), meshes.add(glass_mesh()), meshes.add(pool_mesh()));
     let extension = GlowExt { params: glow_params() };
     let flat = |alpha_mode| StandardMaterial { unlit: true, alpha_mode, ..default() };
@@ -364,6 +477,8 @@ pub(crate) fn light_stations(
         commands.entity(station).insert(StationLit).with_children(|p| {
             p.spawn((Mesh3d(lit.clone()), MeshMaterial3d(lit_mat.clone()), NotShadowCaster));
             p.spawn((Mesh3d(halo.clone()), MeshMaterial3d(halo_mat.clone()), NotShadowCaster, NotShadowReceiver));
+            p.spawn((Mesh3d(sign.clone()), MeshMaterial3d(lit_mat.clone()), NotShadowCaster, RoofGlow));
+            p.spawn((Mesh3d(aura.clone()), MeshMaterial3d(halo_mat.clone()), NotShadowCaster, NotShadowReceiver, RoofGlow));
             p.spawn((Mesh3d(pools.clone()), MeshMaterial3d(halo_mat.clone()), NotShadowCaster, NotShadowReceiver, Visibility::Hidden, StationPools));
             p.spawn((Mesh3d(glass.clone()), MeshMaterial3d(glass_mat), NotShadowCaster, RenderLayers::layer(GLASS_LAYER), StationGlass));
             let point = |kind, x, y, z, range| {
@@ -518,6 +633,10 @@ pub(crate) fn update_mirror(
         .filter_map(|(parent, mat, main_tf)| {
             let station = *stations.get(parent.get()).ok()?;
             let eye = station.compute_affine().inverse().transform_point3(main_tf.translation);
+            // (vue de haut : la vitre est sur la tranche, rien à y voir)
+            if eye.y > 14.0 {
+                return None;
+            }
             let far = eye.distance(Vec3::new(-1.0, 1.7, GLASS_Z));
             let view = mirror_view(eye).filter(|_| far < STATION_MIRROR_DISTANCE.get())?;
             Some((far, station, view, mat.id()))

@@ -2078,6 +2078,29 @@ crate::knobs! {
     CAMERA_ORBIT_SENSITIVITY: KF = KF::new(0.006), [0.001, 0.03], Live,
         "Sensibilité de la souris",
         "Rotation de la caméra (rad) par pixel de souris, clic droit maintenu.";
+
+    [Graphics, "Caméra : vue de haut"]
+    TOP_SPAN: KF = KF::new(36.0), [10.0, 150.0], Live,
+        "Terrain visible",
+        "Ce qu'on voit du terrain, voiture à l'arrêt (m, sur le plus petit côté de l'image). La voiture reste au milieu.";
+    TOP_SPEED_ZOOM: KF = KF::new(0.35), [0.0, 2.0], Live,
+        "Recul avec la vitesse",
+        "Part de terrain en plus à 30 m/s (0 : aucun recul) : la caméra monte pour voir venir.";
+    TOP_PITCH: KF = KF::new(74.0), [45.0, 90.0], Live,
+        "Hauteur de vue",
+        "Angle (degrés) de la caméra : 90, tout droit vers le bas ; plus petit, on voit mieux le côté des voitures.";
+    TOP_TURN_SPEED: KF = KF::new(3.0), [0.5, 20.0], Live,
+        "Vitesse de rotation",
+        "Pour qui a coché « La vue tourne » dans ses paramètres : vitesse à laquelle elle suit la voiture (plus bas : plus doux).";
+    TOP_CLEAR: KF = KF::new(2.6), [0.0, 10.0], Live,
+        "Trou dans la fumée",
+        "Rayon (m) autour de ta voiture où la fumée s'éclaircit, pour que tu la voies toujours (0 : aucun).";
+    TOP_SWITCH: KF = KF::new(0.6), [0.0, 3.0], Live,
+        "Durée du changement de vue",
+        "Temps (s) que met la caméra pour passer d'une vue à l'autre.";
+    STATION_ROOF_ALPHA: KF = KF::new(0.15), [0.0, 1.0], Live,
+        "Toit de la station",
+        "Ce qui reste du toit de la station essence quand on passe dessous en vue de haut (0 : invisible, 1 : opaque).";
     BOOST_STREAKS_PER_SEC: KF = KF::new(70.0), [0.0, 400.0], Live,
         "Traits de vitesse",
         "Traits blancs de vitesse par seconde pendant le booster.";
