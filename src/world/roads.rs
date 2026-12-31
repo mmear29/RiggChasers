@@ -208,7 +208,8 @@ fn turn_cost(a: Vec2, b: Vec2) -> f32 {
     if c < -0.4 { 90.0 } else if c < 0.94 { 7.0 * (1.0 - c) } else { 0.0 }
 }
 
-/// Place libre (m) autour d'un point : jusqu'au mur, ou jusqu'à une station
+/// Place libre (m) autour d'un point : jusqu'au mur, à une station ou à un
+/// objet importé qui arrête les voitures
 /// (négatif : dehors, ou dedans)
 fn room(lay: &TrackLayout, p: Vec2) -> f32 {
     let mut free = -lay.edge_distance(p);
@@ -217,7 +218,7 @@ fn room(lay: &TrackLayout, p: Vec2) -> f32 {
         let (x, y) = ((a - (STATION_A.0 + STATION_A.1) * 0.5).abs() - (STATION_A.1 - STATION_A.0) * 0.5, (b - (STATION_B.0 + STATION_B.1) * 0.5).abs() - (STATION_B.1 - STATION_B.0) * 0.5);
         free = free.min(Vec2::new(x.max(0.0), y.max(0.0)).length() + x.max(y).min(0.0));
     }
-    free
+    lay.solids.iter().filter(|s| s.blocks()).fold(free, |free, s| free.min(s.distance(p)))
 }
 
 /// L'arrière d'un tremplin arrête les voitures, et un booster à contresens

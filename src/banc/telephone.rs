@@ -5,7 +5,8 @@
 //!
 //! Cas : tout (rien de retiré), ciel, lumieres, sol, objets (tout sauf le
 //! sol), vide (aucun modèle), station (toute), modele (son modèle seul), halos,
-//! boosters, tremplins, decor ; lampes (celles de la station, retirées pour de bon : à
+//! boosters, tremplins, decor, bouge (ce qui bouge dans le décor), fixe (le
+//! reste du décor), loin (ses petits objets à plus de 60 m) ; lampes (celles de la station, retirées pour de bon : à
 //! mettre en dernier ; direct : sans l'image à part de `last_pass.rs`).
 
 use crate::world::station_lights::{GlowMaterial, StationLamp};
@@ -36,6 +37,7 @@ pub(super) fn trials(
     mut visible: Query<&mut Visibility>,
     unculled: Query<(), With<NoFrustumCulling>>,
     (stations, lamps, glows): (Query<Entity, With<StationEntity>>, Query<Entity, With<StationLamp>>, Query<Entity, With<MeshMaterial3d<GlowMaterial>>>),
+    (movers, bounds, eyes): (Query<Entity, With<crate::world::scenery::Mover>>, Query<(Entity, &GlobalTransform, &bevy::render::primitives::Aabb), With<Mesh3d>>, Query<&GlobalTransform, With<PlayerView>>),
     (pads, jumps, scenery, parents): (Query<Entity, With<BoostPadEntity>>, Query<Entity, With<TremplinEntity>>, Query<Entity, With<crate::world::scenery::SceneryEntity>>, Query<&Parent>),
 ) {
     if *screen.get() != AppState::Playing && !in_sandbox() {
@@ -83,6 +85,15 @@ pub(super) fn trials(
         "sol" => ground.iter().collect(),
         "objets" => meshes.iter().filter(|m| !m.1).map(|m| m.0).collect(),
         "decor" => scenery.iter().collect(),
+        // (une pièce suit ce à quoi elle est accrochée)
+        "bouge" => movers.iter().collect(),
+        "fixe" => scenery.iter().filter(|e| !movers.contains(*e) && !parents.iter_ancestors(*e).any(|p| movers.contains(p))).collect(),
+        "loin" => {
+            let eye = eyes.iter().next().map_or(Vec3::ZERO, |e| e.translation());
+            let far = |(_, at, b): &(Entity, &GlobalTransform, &bevy::render::primitives::Aabb)| Vec3::from(b.half_extents).length() * at.compute_transform().scale.max_element() < 2.5 && at.translation().distance(eye) > 60.0;
+            let ours = |e: Entity| scenery.contains(e) || parents.iter_ancestors(e).any(|p| scenery.contains(p));
+            bounds.iter().filter(far).map(|b| b.0).filter(|e| ours(*e)).collect()
+        }
         "station" => stations.iter().collect(),
         "boosters" => pads.iter().collect(),
         "tremplins" => jumps.iter().collect(),

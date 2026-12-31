@@ -1,5 +1,6 @@
 package fr.ringracers;
 
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Matrix;
@@ -15,6 +16,10 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.google.androidgamesdk.GameActivity;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 /** Ouvre le jeu (bibliothèque Rust « ring_racers ») en plein écran. */
 public class MainActivity extends GameActivity {
@@ -50,6 +55,34 @@ public class MainActivity extends GameActivity {
         fullscreen();
     }
 
+    /** Le joueur vient-il de demander à partager un rapport de plantage ? (src/crash.rs) */
+    private static native boolean partage();
+
+    private final Handler attente = new Handler(Looper.getMainLooper());
+    private final Runnable partager = new Runnable() {
+        @Override
+        public void run() {
+            if (partage()) ouvrePartage();
+            attente.postDelayed(this, 500);
+        }
+    };
+
+    /** La feuille de partage d'Android, avec le texte du rapport : le joueur choisit à qui. */
+    private void ouvrePartage() {
+        File texte = new File(getFilesDir(), "saves/plantages/partage.txt");
+        try (FileInputStream in = new FileInputStream(texte)) {
+            byte[] lu = new byte[(int) Math.min(texte.length(), 100_000)];
+            int n = in.read(lu);
+            Intent envoi = new Intent(Intent.ACTION_SEND);
+            envoi.setType("text/plain");
+            envoi.putExtra(Intent.EXTRA_SUBJECT, "Ring Racers : rapport de plantage");
+            envoi.putExtra(Intent.EXTRA_TEXT, new String(lu, 0, Math.max(n, 0), StandardCharsets.UTF_8));
+            startActivity(Intent.createChooser(envoi, "Envoyer le rapport"));
+        } catch (IOException | RuntimeException e) {
+            android.util.Log.w("RingRacers", "Rapport non partagé", e);
+        }
+    }
+
     /** Dit au jeu si l'app est cachée : le son s'arrête, sinon il use la batterie (mobile.rs). */
     private static native void sommeil(boolean cachee);
 
@@ -57,11 +90,13 @@ public class MainActivity extends GameActivity {
     protected void onStart() {
         super.onStart();
         sommeil(false);
+        attente.post(partager);
     }
 
     @Override
     protected void onStop() {
         super.onStop();
+        attente.removeCallbacks(partager);
         sommeil(true);
     }
 

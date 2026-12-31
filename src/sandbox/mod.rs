@@ -367,6 +367,7 @@ fn places(lay: &TrackLayout) -> Vec<Vec2> {
     things.extend(d.tremplins.iter().map(|t| (Vec2::new(t.x, t.z), Vec2::new(t.length, t.width).length() * 0.5)));
     things.extend(d.boosters.iter().map(|t| (Vec2::new(t.x, t.z), Vec2::new(t.length, t.width).length() * 0.5)));
     things.extend(d.stations.iter().map(|t| (Vec2::new(t.x, t.z), 11.0)));
+    things.extend(lay.solids.iter().map(|s| (s.center, s.half.length())));
     things.extend(d.props.objects.iter().map(|o| (Vec2::new(o.pos[0], o.pos[2]), 1.5 * o.scale)));
     let height = |p: Vec2| {
         let (u, r) = lay.uv(p);

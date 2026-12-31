@@ -29,6 +29,9 @@ double-cliquer sur RingRacers.exe. Rien d'autre à installer.
 - Jouer à distance : voir JOUER_A_DISTANCE.md. Tout le monde doit avoir la
   même version du jeu (elle est écrite dans le menu principal).
 
+- Si le jeu plante : relance-le, il propose d'envoyer un rapport. S'il ne
+  démarre plus, le rapport est dans saves\\plantages. Rien n'est envoyé seul.
+
 Les réglages du joueur sont dans le dossier « saves », créé par le jeu.
 """
 
@@ -42,6 +45,9 @@ if os.path.isdir(assets):
 os.makedirs(OUT, exist_ok=True)
 shutil.copytree(os.path.join(ROOT, "assets"), assets)
 shutil.copy2(os.path.join(BUILD, "release", "ring_racers.exe"), os.path.join(OUT, "RingRacers.exe"))
+# (noms des fonctions, sous le nom que l'exe connaît : sans lui, un rapport de
+# plantage ne donne que des adresses)
+shutil.copy2(os.path.join(BUILD, "release", "ring_racers.pdb"), OUT)
 shutil.copy2(os.path.join(ROOT, "JOUER_A_DISTANCE.md"), OUT)
 # (BOM et fins de ligne de Windows : lisible dans le Bloc-notes)
 with open(os.path.join(OUT, "LISEZMOI.txt"), "w", encoding="utf-8-sig", newline="\r\n") as f:

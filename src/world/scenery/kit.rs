@@ -215,6 +215,11 @@ impl Kit {
         self.lit.into_iter().filter(|s| !s.index.is_empty())
     }
 
+    /// Tout, séparément : objets éclairés, lumineux, lueurs
+    pub(crate) fn into_parts(self) -> (Vec<Shape>, Shape, Shape) {
+        (self.lit.into_iter().filter(|s| !s.index.is_empty()).collect(), self.bright, self.glow)
+    }
+
     /// Retire les objets éclairés, prêts pour la matière de la foule : des
     /// « tissus » qui ne bougent pas (`foule.wgsl`)
     pub(crate) fn take_still(&mut self) -> Vec<Shape> {
@@ -234,6 +239,7 @@ impl Kit {
             w.lamp(lamp);
         }
         let mats = w.mats.clone();
+        let simple = theme().simple();
         for (k, shape) in self.lit.into_iter().chain([self.bright, self.glow]).enumerate() {
             if shape.index.is_empty() {
                 continue;
@@ -244,6 +250,7 @@ impl Kit {
                 e.insert(bevy::pbr::NotShadowCaster);
             }
             match k {
+                0..SECTORS if simple => e.insert(MeshMaterial3d(mats.simple.clone())),
                 0..SECTORS => e.insert(MeshMaterial3d(mats.lit.clone())),
                 SECTORS => e.insert((MeshMaterial3d(mats.bright.clone()), bevy::pbr::NotShadowCaster)),
                 _ => e.insert((MeshMaterial3d(mats.glow.clone()), bevy::pbr::NotShadowCaster)),

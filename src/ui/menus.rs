@@ -29,6 +29,7 @@ pub(crate) enum MenuAction {
     SfxUp,
     ToggleMute,
     ToggleFreezeNpcs,
+    ToggleRooms,
     ToggleTestRockets,
     ToggleFastTruckEvents,
     /// Ouvrir une page de choix, y choisir la ligne n, ou en sortir (picker.rs)
@@ -55,6 +56,8 @@ pub(crate) enum MenuAction {
     /// Vue de haut : elle tourne avec la voiture ou non
     ToggleTurns,
     ToggleChat,
+    /// Montre le dernier rapport de plantage (src/crash.rs)
+    ShowReport,
     /// Graphismes (voir config/graphics.rs)
     CycleQuality,
     ToggleVsync,
@@ -245,16 +248,24 @@ pub(crate) fn rebuild_screen_ui(
                         None => controls_tab_ui(p, f, &controls, &pad, &rebinding, controls_tab.0, true),
                     }
                 } else if tab == SettingsTab::Test {
-                    menu_column(p, f, "Tests", |c| {
-                        menu_note(c, f, "Seulement pendant un essai de circuit lancé de l'éditeur, jamais dans une vraie partie");
+                    menu_columns(p, |row| {
+                    menu_column(row, f, "Garage", |c| {
+                        menu_button(c, f, &format!("{}  Tous les garages", mark(garage.every_room)), MenuAction::ToggleRooms);
+                        menu_note(c, f, "Sans les gagner, jusqu'à la fermeture du jeu : au Garage, « Fond du garage »");
+                        menu_note(c, f, "Pendant un essai de circuit :");
+                        menu_note(c, f, "F1 : menu de debug (réglages)");
+                        menu_note(c, f, "Pavé 1 à 6 : événement du camion");
+                        menu_note(c, f, "1 caisse · 2 fumée · 3 huile");
+                        menu_note(c, f, "4 invisible · 5 spécial ×2 · 6 essence");
+                    });
+                    menu_column(row, f, "Tests", |c| {
+                        menu_note(c, f, "Seulement pendant un essai de circuit");
                         menu_button(c, f, &format!("{}  Figer les PNJ", mark(settings.freeze_npcs)), MenuAction::ToggleFreezeNpcs);
                         menu_button(c, f, &format!("{}  Roquettes test", mark(settings.test_rockets)), MenuAction::ToggleTestRockets);
                         menu_note(c, f, &format!("Une toutes les {} s, en travers de la bosse", TEST_ROCKET_INTERVAL.get() as i32));
                         menu_button(c, f, &format!("{}  Événements camion rapides", mark(settings.fast_truck_events)), MenuAction::ToggleFastTruckEvents);
                         menu_note(c, f, &format!("Un toutes les {} s au lieu de {} s", TRUCK_EVENT_TEST_INTERVAL.get() as i32, TRUCK_EVENT_INTERVAL.get() as i32));
-                        menu_note(c, f, "En lancer un tout de suite, au pavé numérique : 1 caisse, 2 fumée, 3 huile,");
-                        menu_note(c, f, "4 invisible, 5 spécial ×2, 6 essence (option cochée : aussi 1 à 6 en haut du clavier)");
-                        menu_note(c, f, "F1 pendant un essai de circuit (éditeur) : menu de debug, tous les réglages en direct");
+                    });
                     });
                 } else {
                     menu_columns(p, |row| {
@@ -300,6 +311,10 @@ pub(crate) fn rebuild_screen_ui(
                             menu_note(c, f, "Les lois des prochaines parties (conduite, dégâts, objets...)");
                             menu_note(c, f, "En réseau : la config de l'hôte, pour tout le monde");
                             menu_note(c, f, "Créer ou modifier : F1 pendant un essai de circuit");
+                            if crate::crash::latest().is_some() {
+                                menu_button(c, f, "Rapport de plantage", MenuAction::ShowReport);
+                                menu_note(c, f, if touch_on() { "Le dernier, à partager avec l'auteur du jeu" } else { "Montre le dernier, à envoyer à l'auteur du jeu" });
+                            }
                         });
                     });
                 }
@@ -463,7 +478,7 @@ pub(crate) fn menu_actions(
     mut local: Query<&mut DrivenCar, With<LocalCar>>,
     // (pas d'éditeur dans les simulations sans fenêtre)
     (mut editor_test, mut editor): (ResMut<crate::editor::EditorTest>, Option<ResMut<crate::editor::EditorState>>),
-    (mut graphics, mut tab, mut lobby): (ResMut<Graphics>, ResMut<SettingsTab>, ResMut<Lobby>),
+    (mut graphics, mut tab, mut lobby, mut garage): (ResMut<Graphics>, ResMut<SettingsTab>, ResMut<Lobby>, ResMut<Garage>),
     (mut controls, mut rebinding, mut controls_tab, real): (ResMut<Controls>, ResMut<Rebinding>, ResMut<ControlsTab>, Res<Time<Real>>),
     (mut play, mut try_planet, active): (ResMut<LocalPlay>, EventWriter<crate::sphere::TryPlanet>, Res<ActiveCircuit>),
 ) {
@@ -489,6 +504,7 @@ pub(crate) fn menu_actions(
                     MenuAction::ToggleHud
                         | MenuAction::ToggleMute
                         | MenuAction::ToggleFreezeNpcs
+                        | MenuAction::ToggleRooms
                         | MenuAction::ToggleTestRockets
                         | MenuAction::ToggleFastTruckEvents
                         | MenuAction::ToggleVsync
@@ -539,6 +555,11 @@ pub(crate) fn menu_actions(
                 MenuAction::SfxUp => settings.sfx_volume = step_volume(settings.sfx_volume, 0.1),
                 MenuAction::ToggleMute => settings.muted = !settings.muted,
                 MenuAction::ToggleHud => settings.hide_hud = !settings.hide_hud,
+                MenuAction::ToggleRooms => {
+                    garage.every_room = !garage.every_room;
+                    // (la page se refait avec les réglages)
+                    settings.set_changed();
+                }
                 MenuAction::ToggleFreezeNpcs => settings.freeze_npcs = !settings.freeze_npcs,
                 MenuAction::ToggleTestRockets => settings.test_rockets = !settings.test_rockets,
                 MenuAction::ToggleFastTruckEvents => settings.fast_truck_events = !settings.fast_truck_events,
@@ -549,6 +570,11 @@ pub(crate) fn menu_actions(
                         Difficulty::Easy => Difficulty::Average,
                         Difficulty::Average => Difficulty::Hard,
                         Difficulty::Hard => Difficulty::Easy,
+                    }
+                }
+                MenuAction::ShowReport => {
+                    if let Some(path) = crate::crash::latest() {
+                        crate::crash::told(path).show();
                     }
                 }
                 MenuAction::TabGeneral => *tab = SettingsTab::General,

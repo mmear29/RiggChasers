@@ -37,6 +37,9 @@ pub(crate) enum Do {
     Sky(u8),
     /// Copier l'adresse (0 : à distance, 1 : même maison)
     Copy(u8),
+    /// Rapport de plantage : le copier, l'ouvrir (téléphone : le partager)
+    CopyReport,
+    ShowReport,
     /// Ferme la partie en ligne, ou quitte le salon
     Leave,
     Close,
@@ -52,6 +55,8 @@ pub(crate) enum Page {
     Skies,
     Invite,
     Progress,
+    /// Le jeu a planté la dernière fois (src/crash.rs)
+    Report,
 }
 
 #[derive(Resource, Default)]
@@ -73,12 +78,17 @@ pub(crate) struct Home {
     skies: Vec<egui::TextureId>,
     gifts: Vec<Option<egui::TextureId>>,
     emotes: Vec<Option<egui::TextureId>>,
+    /// Le rapport de plantage montré, et ce qu'on vient d'en faire ; cherché
+    /// une fois par lancement
+    report: crate::crash::Told,
+    report_note: &'static str,
+    looked: bool,
 }
 
 impl Home {
     /// Une fenêtre prend l'écran : la voiture attend
     fn covers(&self) -> bool {
-        matches!(self.page, Page::Invite | Page::Progress)
+        matches!(self.page, Page::Invite | Page::Progress | Page::Report)
     }
 }
 
@@ -117,6 +127,13 @@ pub(crate) fn home_actions(
         home.quiet = 3;
     }
     home.quiet = home.quiet.saturating_sub(1);
+    // le jeu a planté la dernière fois : on le dit dès que l'accueil se voit
+    if !home.looked && *screen.get() == AppState::MainMenu && sandbox.cover(screen.get()) <= 0.0 {
+        home.looked = true;
+        if let Some(path) = crate::crash::unseen().filter(|_| !cfg!(feature = "banc") || std::env::var("BANC_RAPPORT").is_ok()) {
+            (home.report, home.page, home.report_note) = (crate::crash::told(path), Page::Report, "");
+        }
+    }
     let free = picker.open.is_none() && !home.typing && home.quiet == 0;
     // Échap, ou le bouton « retour » : ferme la fenêtre
     if free && home.page != Page::None && (keys.just_pressed(KeyCode::Escape) || actions.pad_back) {
@@ -219,12 +236,19 @@ pub(crate) fn home_actions(
         Do::Progress => home.page = Page::Progress,
         // (fait en dessinant : seul egui a le presse-papiers)
         Do::Copy(_) => {}
+        Do::CopyReport => home.report_note = "Copié : colle-le dans un message.",
+        Do::ShowReport => home.report.show(),
         Do::Leave => {
             home.page = Page::None;
             leave(&mut net, &mut lobby, None);
             chat.clear();
         }
-        Do::Close => home.page = Page::None,
+        Do::Close => {
+            if home.page == Page::Report {
+                home.report.dismiss();
+            }
+            home.page = Page::None;
+        }
     }
 }
 

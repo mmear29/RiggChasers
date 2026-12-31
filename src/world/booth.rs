@@ -47,11 +47,13 @@ pub(crate) struct BoothView {
     pub(crate) lift: f32,
     /// Échelle sortie, de 0 à 1 (pompiers)
     pub(crate) ladder: f32,
+    /// Fond du garage (place dans `ROOMS`)
+    pub(crate) room: u8,
 }
 
 impl Default for BoothView {
     fn default() -> Self {
-        BoothView { car: None, yaw: -0.6, pitch: 0.24, distance: 7.6, lift: 0.0, ladder: 0.0 }
+        BoothView { car: None, yaw: -0.6, pitch: 0.24, distance: 7.6, lift: 0.0, ladder: 0.0, room: 0 }
     }
 }
 
@@ -59,10 +61,13 @@ impl Default for BoothView {
 pub(crate) struct Booths(pub(crate) Vec<BoothView>);
 
 #[derive(Component)]
-pub(crate) struct BoothRoom(usize);
+pub(crate) struct BoothRoom(usize, u8);
 /// Le disque du plateau, ou la voiture dessus : tournent ensemble
 #[derive(Component)]
 pub(crate) struct OnTurntable(usize);
+/// Le disque du plateau, et le garage auquel il va
+#[derive(Component)]
+pub(crate) struct Plate(u8);
 #[derive(Component)]
 pub(crate) struct BoothCar(pub(crate) u8, pub(crate) CarLook);
 
@@ -76,20 +81,21 @@ pub(crate) fn update_booths(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     rooms: Query<(Entity, &BoothRoom)>,
-    mut turning: Query<(Entity, &OnTurntable, Option<&BoothCar>, &mut Transform, Option<&mut LadderOut>), Without<PlayerView>>,
+    mut turning: Query<(Entity, &OnTurntable, (Option<&BoothCar>, Option<&Plate>), &mut Transform, Option<&mut LadderOut>), Without<PlayerView>>,
     mut cams: Query<(&PlayerView, &mut Transform, &mut Projection)>,
 ) {
     let on = in_studio(screen.get());
     let count = if on { booths.0.len() } else { 0 };
     for (e, room) in &rooms {
-        if room.0 >= count {
+        // (parti, ou un autre fond choisi)
+        if room.0 >= count || booths.0[room.0].room != room.1 {
             commands.entity(e).despawn_recursive();
         }
     }
     let mut shown = vec![false; count];
-    for (e, on_table, car, mut tf, ladder) in &mut turning {
+    for (e, on_table, (car, plate), mut tf, ladder) in &mut turning {
         let view = booths.0.get(on_table.0).filter(|_| on_table.0 < count);
-        let keep = view.is_some_and(|v| car.is_none_or(|c| v.car == Some((c.0, c.1))));
+        let keep = view.is_some_and(|v| car.is_none_or(|c| v.car == Some((c.0, c.1))) && plate.is_none_or(|p| p.0 == v.room));
         if !keep {
             commands.entity(e).despawn_recursive();
             continue;
@@ -103,8 +109,8 @@ pub(crate) fn update_booths(
         }
     }
     for (n, view) in booths.0.iter().enumerate().take(count) {
-        if !rooms.iter().any(|(_, r)| r.0 == n) {
-            spawn_room(&mut commands, &mut meshes, &mut materials, n);
+        if !rooms.iter().any(|(_, r)| (r.0, r.1) == (n, view.room)) {
+            spawn_room(&mut commands, &mut meshes, &mut materials, n, view.room);
         }
         let at = booth_at(n);
         if let (Some((model, look)), false) = (view.car, shown[n]) {
@@ -157,8 +163,27 @@ pub(crate) fn spawn_show_car(
         .id()
 }
 
-/// Le décor : sol, murs, plateau tournant, enseigne, pneus et établi
-fn spawn_room(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, n: usize) {
+/// Le plateau tournant et le décor autour : ici le garage de salon (sol, murs,
+/// enseigne, pneus et établi), les autres dans rooms.rs
+fn spawn_room(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, n: usize, room: u8) {
+    let at = booth_at(n);
+    commands.spawn((
+        OnTurntable(n),
+        Plate(room),
+        Transform::from_translation(at + Vec3::Y * 0.06),
+        Mesh3d(meshes.add(if room == 0 { turntable_mesh() } else { super::rooms::plate_mesh(room) })),
+        MeshMaterial3d(materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.5, metallic: 0.3, ..default() })),
+    ));
+    if room > 0 {
+        commands.spawn((BoothRoom(n, room), Transform::from_translation(at), Visibility::default())).with_children(|p| {
+            super::rooms::spawn_decor(p, meshes, materials, n, room);
+            // (les deux autres sont en plein jour : ces spots n'y feraient que des taches au sol)
+            if room == 1 {
+                super::booth_lights::spawn_spots(p, n);
+            }
+        });
+        return;
+    }
     let mut mat = |r: u8, g: u8, b: u8, rough: f32, metal: f32| {
         materials.add(StandardMaterial { base_color: Color::srgb_u8(r, g, b), perceptual_roughness: rough, metallic: metal, ..default() })
     };
@@ -168,17 +193,10 @@ fn spawn_room(commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mu
     let (red, wood) = (mat(182, 34, 34, 0.5, 0.1), mat(150, 104, 62, 0.9, 0.0));
     let sign = materials.add(StandardMaterial { emissive: Color::srgb(1.0, 0.72, 0.2).to_linear() * 1.6, ..default() });
 
-    let at = booth_at(n);
-    commands.spawn((
-        OnTurntable(n),
-        Transform::from_translation(at + Vec3::Y * 0.06),
-        Mesh3d(meshes.add(turntable_mesh())),
-        MeshMaterial3d(materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.5, metallic: 0.3, ..default() })),
-    ));
     let cube = meshes.add(Cuboid::from_length(1.0));
     let tyre = meshes.add(Cylinder::new(0.46, 0.3).mesh().resolution(12).build());
     let hub = meshes.add(Cylinder::new(0.22, 0.32).mesh().resolution(10).build());
-    commands.spawn((BoothRoom(n), Transform::from_translation(at), Visibility::default())).with_children(|p| {
+    commands.spawn((BoothRoom(n, room), Transform::from_translation(at), Visibility::default())).with_children(|p| {
         let mut block = |x: f32, y: f32, z: f32, w: f32, h: f32, d: f32, m: &Handle<StandardMaterial>, flat: bool| {
             let mut e = p.spawn((Mesh3d(cube.clone()), MeshMaterial3d(m.clone()), Transform::from_xyz(x, y, z).with_scale(Vec3::new(w, h, d))));
             if flat {
@@ -248,7 +266,7 @@ fn turntable_mesh() -> Mesh {
 }
 
 /// Mot en voxels, centré, face à +z (lettres de l'enseigne seulement)
-fn letters(word: &str) -> VoxelShape {
+pub(super) fn letters(word: &str) -> VoxelShape {
     let glyph = |c: char| -> [&str; 7] {
         match c {
             'G' => [" ### ", "#   #", "#    ", "#  ##", "#   #", "#   #", " ### "],

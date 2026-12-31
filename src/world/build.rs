@@ -95,11 +95,12 @@ pub(crate) fn apply_circuit(
     if active.data.sandbox {
         park_truck_away(&mut ground);
     }
-    // le camion reste le premier obstacle ; les stations et les
-    // tremplins viennent après
+    // le camion reste le premier obstacle ; les stations, les tremplins et
+    // les objets importés viennent après
     ground.obstacles.truncate(1);
     ground.obstacles.extend(all_station_obstacles(&lay));
     ground.obstacles.extend(all_tremplin_obstacles(&lay));
+    ground.obstacles.extend(all_solid_obstacles(&lay));
     if lay.open {
         ground.terrain.ruts.clear();
         crate::sphere::ground::spawn(&mut commands, &mut meshes, &mut planets, &mut images, &graphics);
@@ -269,16 +270,19 @@ pub(crate) fn spawn_props(
         if o.model == PROP_TREE && (tree_on_track(lay, p) || !trees_grow(lay, p)) {
             continue;
         }
-        let y = ground_height(theme(), lay, p).max(prop_floor(lay, p)) + o.pos[1];
+        let y = prop_height(lay, p) + o.pos[1];
         let rot = Quat::from_euler(EulerRot::YXZ, o.rot[1].to_radians(), o.rot[0].to_radians(), o.rot[2].to_radians());
         spawn_prop(commands, asset_server, &trees, &o.model, Vec3::new(p.x, y, p.y), rot, o.scale);
+        if !o.solids.is_empty() && o.model != PROP_TREE {
+            commands.spawn((Awaited { scene: asset_server.load(prop_scene(&o.model)), object: o.clone() }, PropEntity, CircuitEntity));
+        }
     }
     for (k, stroke) in data.props.painted.iter().enumerate() {
         for (p, yaw, scale) in scatter_points(lay, stroke, k as u32) {
             if stroke.prop == PROP_TREE && !trees_grow(lay, p) {
                 continue;
             }
-            let y = ground_height(theme(), lay, p).max(prop_floor(lay, p));
+            let y = prop_height(lay, p);
             spawn_prop(commands, asset_server, &trees, &stroke.prop, Vec3::new(p.x, y, p.y), Quat::from_rotation_y(yaw), scale);
         }
     }
@@ -315,10 +319,23 @@ pub(crate) fn tree_on_track(lay: &TrackLayout, p: Vec2) -> bool {
 }
 
 /// Le décor laisse-t-il pousser un arbre ici ? (jamais sans herbe, ni sur le
-/// boulevard et les immeubles de la ville)
+/// boulevard et les immeubles de la ville, ni sur les rails et le village de
+/// la vallée)
 fn trees_grow(lay: &TrackLayout, p: Vec2) -> bool {
-    let park = p.cmpgt(lay.bounds.0 - 21.0).all() && p.cmplt(lay.bounds.1 + 21.0).all();
-    !theme().no_green() && (theme() != Theme::City || park)
+    let within = |m: f32| p.cmpgt(lay.bounds.0 - m).all() && p.cmplt(lay.bounds.1 + m).all();
+    match theme() {
+        Theme::City => within(21.0),
+        Theme::Meadow => within(crate::world::scenery::meadow::TREES_REACH),
+        t => !t.no_green(),
+    }
+}
+
+/// Tous les arbres que l'auteur du circuit a posés ou peints
+pub(crate) fn planted_trees(lay: &TrackLayout) -> Vec<Vec2> {
+    let props = &lay.data.props;
+    let alone = props.objects.iter().filter(|o| o.model == PROP_TREE).map(|o| Vec2::new(o.pos[0], o.pos[2]));
+    let painted = props.painted.iter().enumerate().filter(|(_, s)| s.prop == PROP_TREE).flat_map(|(k, s)| scatter_points(lay, s, k as u32)).map(|t| t.0);
+    alone.chain(painted).collect()
 }
 
 /// Sur la piste elle-même, un objet se pose sur le sol de la piste
@@ -328,6 +345,20 @@ pub(crate) fn prop_floor(lay: &TrackLayout, p: Vec2) -> f32 {
         lay.base_height(u, r.clamp(lay.inner_r(), lay.outer_r()))
     } else {
         f32::MIN
+    }
+}
+
+/// Hauteur du pied d'un objet posé en `p`
+pub(crate) fn prop_height(lay: &TrackLayout, p: Vec2) -> f32 {
+    ground_height(theme(), lay, p).max(prop_floor(lay, p))
+}
+
+/// Le chemin de la scène d'un modèle importé
+fn prop_scene(model: &str) -> bevy::asset::AssetPath<'static> {
+    if model.to_lowercase().ends_with(".obj") {
+        model.to_string().into()
+    } else {
+        GltfAssetLabel::Scene(0).from_asset(model.to_string())
     }
 }
 
@@ -376,12 +407,7 @@ fn spawn_prop(commands: &mut Commands, asset_server: &AssetServer, trees: &TreeA
         }
         return;
     }
-    let scene: Handle<Scene> = if model.to_lowercase().ends_with(".obj") {
-        asset_server.load(model.to_string())
-    } else {
-        asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.to_string()))
-    };
-    commands.spawn((SceneRoot(scene), tf, PropEntity, CircuitEntity));
+    commands.spawn((SceneRoot(asset_server.load(prop_scene(model))), tf, PropEntity, CircuitEntity));
 }
 
 /// Le sol de la piste ajoutée au pinceau (asphalte), une case tous les 50 cm.

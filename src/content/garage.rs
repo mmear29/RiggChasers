@@ -44,6 +44,13 @@ pub(crate) struct Garage {
     /// Emote de la touche « Emote », et celle jouée quand on gagne (vide : la danse)
     pub(crate) emote: String,
     pub(crate) cheer: String,
+    /// Fonds de garage gagnés, par leur nom dans `ROOMS`, en plus du salon
+    pub(crate) rooms: Vec<String>,
+    /// Celui qu'on a choisi (vide : le salon)
+    pub(crate) room: String,
+    /// Essai (Paramètres > Test) : tous les fonds, jusqu'à la fermeture du jeu
+    #[serde(skip)]
+    pub(crate) every_room: bool,
 }
 
 impl Garage {
@@ -100,6 +107,16 @@ impl Garage {
         emote_index(&self.cheer).filter(|n| self.has_emote(*n)).unwrap_or(DANCE)
     }
 
+    /// A-t-on ce fond de garage (sa place dans `ROOMS`) ?
+    pub(crate) fn has_room(&self, n: u8) -> bool {
+        ROOMS.get(n as usize).is_some_and(|r| n == 0 || self.every_room || self.rooms.iter().any(|id| id == r.id))
+    }
+
+    /// Celui qu'on a choisi
+    pub(crate) fn room(&self) -> u8 {
+        room_index(&self.room).filter(|n| self.has_room(*n)).unwrap_or(0)
+    }
+
     /// Toutes les voitures qu'on peut choisir : celles du jeu, puis celles du
     /// garage (dont le modèle existe)
     pub(crate) fn choices(&self) -> Vec<(u8, CarLook)> {
@@ -135,6 +152,9 @@ mod tests {
         assert_eq!((g.race_emote(), g.cheer()), (DANCE, DANCE));
         let e = Garage { emote: "dodo".into(), cheer: "donut".into(), emotes: vec!["donut".into()], ..default() };
         assert_eq!((e.race_emote(), e.cheer()), (DANCE, DONUT));
+        // (un garage pas gagné, ou qui n'existe plus : le salon)
+        assert_eq!((e.room(), Garage { room: "labo".into(), ..default() }.room(), Garage { room: "x".into(), rooms: vec!["x".into()], ..default() }.room()), (0, 0, 0));
+        assert_eq!(Garage { room: "labo".into(), rooms: vec!["labo".into()], ..default() }.room(), 3);
         // (la couronne d'une ancienne voiture : sans chapeau)
         assert_eq!(CarLook { hat: CROWN, ..default() }.sanitized().hat, 0);
         assert_eq!(g.choices().len(), car_count() as usize + 1);

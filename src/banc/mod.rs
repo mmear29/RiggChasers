@@ -58,7 +58,26 @@ fn sound(app: &mut App) {
 fn windowed() {
     let _ = std::fs::create_dir_all(SHOTS_DIR);
     let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+    // BANC_PLANTE="sorte,s" : plante exprès (panique, memoire, pile, abandon,
+    // tache, fige ; rien : seulement le témoin), pour vérifier les rapports de
+    // `target/banc/saves/plantages` ; BANC_RAPPORT=1 : l'accueil les montre
+    let fail = std::env::var("BANC_PLANTE").ok();
+    let log = if fail.is_some() {
+        crate::crash::watch();
+        app.add_plugins(crate::crash::CrashPlugin);
+        crate::crash::log_plugin()
+    } else {
+        default()
+    };
+    if let Some((how, at)) = fail.as_deref().and_then(|f| f.split_once(',')) {
+        let (how, at) = (how.to_string(), at.parse::<f32>().unwrap_or(8.0));
+        app.add_systems(Update, move |time: Res<Time<Real>>, mut done: Local<bool>| {
+            if time.elapsed_secs() > at && !std::mem::replace(&mut *done, true) {
+                crate::crash::fail(&how);
+            }
+        });
+    }
+    app.add_plugins(DefaultPlugins.set(log).set(WindowPlugin {
         primary_window: Some(Window {
             title: "Ring Racers (banc d'essai)".into(),
             present_mode: bevy::window::PresentMode::AutoNoVsync,
@@ -447,6 +466,11 @@ fn garage_screen(
         return;
     }
     *garage = Garage::load();
+    // BANC_FOND=miteux : ce fond de garage (`ROOMS`), et tous gagnés
+    if let Ok(room) = std::env::var("BANC_FOND") {
+        garage.rooms = ROOMS.iter().map(|r| r.id.to_string()).collect();
+        garage.room = room;
+    }
     // (cadeaux de BANC_NIVEAU)
     give_gifts(env_or("BANC_NIVEAU", String::new()).split(',').next().and_then(|l| l.parse().ok()).unwrap_or(0), &mut garage);
     for (slot, text) in env_or("BANC_GARAGE", String::new()).split(';').enumerate().take(GARAGE_SLOTS) {
@@ -1103,10 +1127,13 @@ fn force_level(mut levels: ResMut<Levels>, mut garage: ResMut<Garage>, mut point
     let v: Vec<u32> = env_or("BANC_NIVEAU", String::new()).split(',').filter_map(|x| x.trim().parse().ok()).collect();
     let [level, now, ..] = v[..] else { return };
     levels.solo = Track { level, points: now, ..default() };
-    (garage.rims.clear(), garage.hats.clear());
+    (garage.rims.clear(), garage.hats.clear(), garage.rooms.clear());
     give_gifts(level, &mut garage);
     if let Some(gain) = v.get(2) {
         points.show(levels.solo, *gain, "Victoire contre 3 PNJ".into());
+        // (le garage de la tranche, s'il y en a un : tiré à coup sûr)
+        let drops = crate::content::levels::draw_drops(level, levels.solo.plus(*gain).level, &mut garage, || 0.0);
+        points.gain.iter_mut().for_each(|g| g.drops = drops.clone());
     }
 }
 

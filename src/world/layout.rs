@@ -223,6 +223,9 @@ pub(crate) struct PropObject {
     /// Rotation en degrés autour de x, y (vertical), z
     pub(crate) rot: [f32; 3],
     pub(crate) scale: f32,
+    /// Collisions simples (world/solids.rs) ; aucune : on passe au travers
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) solids: Vec<SolidData>,
 }
 
 /// Le prop intégré au jeu
@@ -261,6 +264,7 @@ impl CircuitData {
                 pos: [radius * angle.cos(), 0.0, radius * angle.sin()],
                 rot: [0.0; 3],
                 scale: 1.0,
+                solids: Vec::new(),
             });
         }
         c
@@ -356,6 +360,11 @@ impl CircuitData {
             o.pos = o.pos.map(r2);
             o.rot = o.rot.map(r2);
             o.scale = r2(o.scale);
+            for s in &mut o.solids {
+                s.pos = s.pos.map(r4);
+                s.size = s.size.map(r4);
+                s.yaw = r2(s.yaw);
+            }
         }
         for b in &mut c.paint {
             b.x = r2(b.x);
@@ -893,6 +902,8 @@ pub(crate) struct TrackLayout {
     /// Planète (`src/sphere`) : un sol plat sans fin ni mur ; route, zones et
     /// trajet du camion s'y demandent à `sphere::frame()`
     pub(crate) open: bool,
+    /// Collisions des objets importés, sur la piste ou à son bord
+    pub(crate) solids: Vec<Solid>,
 }
 
 impl TrackLayout {
@@ -963,11 +974,14 @@ impl TrackLayout {
             truck_path: None,
             truck_r: mid_r,
             open: false,
+            solids: Vec::new(),
         };
         layout.circle = layout.detect_circle();
         layout.build_grid();
         layout.mask = PaintMask::build(&layout, &data.paint).map(Arc::new);
         layout.extend_bounds();
+        // (avant les routes, qui les contournent)
+        layout.solids = solids_on_track(&layout);
         layout.refresh_truck_path();
         if data.planet {
             layout.wrap_planet();
@@ -1051,8 +1065,16 @@ impl TrackLayout {
         if data.stations != self.data.stations || data.tremplins != self.data.tremplins || data.boosters != self.data.boosters {
             l.roads = OnceLock::new();
         }
+        let solids = |d: &CircuitData| d.props.objects.iter().filter(|o| !o.solids.is_empty()).cloned().collect::<Vec<_>>();
+        let same_solids = solids(data) == solids(&self.data);
+        if !same_solids {
+            l.roads = OnceLock::new();
+        }
         let same_way = data.truck_via == self.data.truck_via && (data.truck_via.is_empty() || l.roads.get().is_some());
         l.data = data.clone();
+        if !same_solids || l.roads.get().is_none() {
+            l.solids = solids_on_track(&l);
+        }
         if !same_way {
             l.refresh_truck_path();
         }

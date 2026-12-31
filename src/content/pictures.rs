@@ -107,10 +107,17 @@ pub(crate) fn emote_picture(images: &mut Assets<Image>, n: usize) -> Handle<Imag
     add(images, MADE[n].get_or_init(|| emote_photo(n)))
 }
 
+/// Image d'un fond de garage (place dans `ROOMS`)
+pub(crate) fn room_picture(images: &mut Assets<Image>, n: usize) -> Handle<Image> {
+    static MADE: [std::sync::OnceLock<Vec<u8>>; ROOMS.len()] = [const { std::sync::OnceLock::new() }; ROOMS.len()];
+    add(images, MADE[n].get_or_init(|| room_photo(n)))
+}
+
 pub(crate) fn gift_picture(images: &mut Assets<Image>, gift: Gift) -> Handle<Image> {
     match gift {
         Gift::Rim(id) => rim_picture(images, rim_index(id).unwrap_or(0) as usize),
         Gift::Hat(name) => hat_picture(images, HATS.iter().position(|h| *h == name).unwrap_or(0)),
         Gift::Emote(id) => emote_picture(images, emote_index(id).unwrap_or(1) as usize - 1),
+        Gift::Room(id) => room_picture(images, room_index(id).unwrap_or(0) as usize),
     }
 }

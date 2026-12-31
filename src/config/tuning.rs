@@ -844,6 +844,11 @@ crate::knobs! {
         "Bandes du sommet",
         "Couleur des bandes peintes au sommet des tremplins (en alternance avec du noir). Prise en compte au prochain chargement du circuit.";
 
+    [Gameplay, "Objets importés"]
+    PROP_SOLIDS_SHOWN: KB = KB::new(false), [0.0, 1.0], Live,
+        "Voir les collisions",
+        "Montre en rouge les collisions des objets importés (celles qu'on ajoute dans l'éditeur, onglet « Décor »). Seulement pendant un essai de circuit.";
+
     [Gameplay, "Boosters posés au sol"]
     BOOST_PAD_LENGTH: KF = KF::new(6.0), [1.5, 40.0], Next,
         "Longueur d'un booster neuf",
@@ -1658,13 +1663,13 @@ crate::knobs! {
         "Couleur du ciel uni",
         "Couleur du fond quand le ciel est réglé sur « Couleur unie ».";
 
-    [Graphics, "Décors 3D : ville, volcan, lune, grenier, colisée, lagon"]
+    [Graphics, "Décors 3D : ville, volcan, lune, grenier, colisée, lagon, guerre, vallée, Far West, cité volante"]
     SCENERY_LIGHT: KF = KF::new(1.0), [0.0, 5.0], Next,
         "Force des lampes du décor",
         "Multiplie toutes les vraies lumières des décors (lampadaires, lave, balises, ampoules) qui éclairent la piste.";
     LIGHT_SCENERY: KB = KB::new(false), [0.0, 1.0], Next,
         "Décors allégés",
-        "Grenier, champ de bataille et Colisée moins coûteux à dessiner : éclairage simplifié des gradins, pas de projecteurs au grenier, immeubles lointains simplifiés et moins de fumées à la guerre. Toujours actif sur téléphone. Change au prochain lancement de partie.";
+        "Grenier, champ de bataille et Colisée moins coûteux à dessiner : éclairage simplifié des gradins, pas de projecteurs au grenier, immeubles lointains simplifiés et moins de fumées à la guerre, moitié moins d'objets dans la vallée, le Far West et la cité volante. Toujours actif sur téléphone. Change au prochain lancement de partie.";
     CITY_LAMPS: KU = KU::new(26), [0.0, 80.0], Next,
         "Ville : lampadaires de la piste",
         "Nombre de lampadaires au bord de la piste. Ils l'éclairent vraiment : plus il y en a, plus c'est coûteux.";
@@ -1947,6 +1952,159 @@ crate::knobs! {
     WAR_RED: KC = KC::color(0.36, 0.15, 0.11), [0.0, 1.0], Live,
         "Guerre : zone rouge",
         "Couleur de la terre rougie de la zone rouge.";
+    MEADOW_TREES: KU = KU::new(46), [0.0, 200.0], Next,
+        "Vallée : arbres",
+        "Chênes, peupliers et cerisiers en fleurs autour de la piste (ceux du circuit restent).";
+    MEADOW_FLOWERS: KU = KU::new(90), [0.0, 400.0], Next,
+        "Vallée : massifs de fleurs",
+        "Coquelicots, tournesols, lavande et blé au bord de la piste.";
+    MEADOW_ANIMALS: KU = KU::new(30), [0.0, 120.0], Next,
+        "Vallée : animaux",
+        "Vaches et moutons qui broutent près de la piste.";
+    MEADOW_BUTTERFLIES: KU = KU::new(36), [0.0, 200.0], Next,
+        "Vallée : papillons",
+        "Nombre de papillons au-dessus des fleurs.";
+    MEADOW_BIRDS: KU = KU::new(30), [0.0, 200.0], Next,
+        "Vallée : hirondelles",
+        "Nombre d'hirondelles au-dessus du circuit.";
+    MEADOW_BALLOONS: KU = KU::new(6), [0.0, 20.0], Next,
+        "Vallée : montgolfières",
+        "Nombre de montgolfières autour du circuit.";
+    MEADOW_TRAIN: KF = KF::new(11.0), [-40.0, 40.0], Next,
+        "Vallée : vitesse du train (m/s)",
+        "Vitesse du train à vapeur qui fait le tour du circuit (0 : arrêté, négatif : marche arrière).";
+    MEADOW_MILLS: KF = KF::new(0.07), [0.0, 1.0], Next,
+        "Vallée : moulins (tours par seconde)",
+        "Vitesse des ailes des moulins à vent.";
+    MEADOW_WIND: KF = KF::new(1.0), [0.0, 4.0], Live,
+        "Vallée : vent",
+        "À quel point les fleurs et le blé se balancent (0 : pas de vent).";
+    MEADOW_HAZE: KF = KF::new(1500.0), [0.0, 5000.0], Live,
+        "Vallée : air bleuté (m)",
+        "Distance où l'air cache les collines (0 : aucun). Plus petit = plus dense.";
+    MEADOW_HAZE_COLOR: KC = KC::color(0.70, 0.86, 0.97), [0.0, 1.0], Live,
+        "Vallée : couleur de l'air",
+        "Couleur que prennent les collines au loin.";
+    MEADOW_MUSIC: KF = KF::new(2.6), [0.0, 6.0], Live,
+        "Vallée : force de la musique",
+        "Multiplie le volume de la musique en course, dans ce décor seulement.";
+    MEADOW_VOLUME: KF = KF::new(0.55), [0.0, 3.0], Live,
+        "Vallée : volume de la campagne",
+        "Oiseaux, cloches des vaches et vent, par rapport au volume des bruitages.";
+    WEST_CACTI: KU = KU::new(80), [0.0, 400.0], Next,
+        "Far West : cactus",
+        "Nombre de cactus autour de la piste.";
+    WEST_BRUSH: KU = KU::new(130), [0.0, 600.0], Next,
+        "Far West : herbes sèches et buissons",
+        "Nombre de touffes au bord de la piste.";
+    WEST_WEEDS: KU = KU::new(16), [0.0, 100.0], Next,
+        "Far West : boules d'herbes sèches",
+        "Nombre de boules qui roulent dans le vent. Une voiture qui les touche les envoie valser ; elles ne la freinent jamais.";
+    WEST_WEED_WIND: KF = KF::new(6.0), [0.0, 30.0], Live,
+        "Far West : vent (m/s)",
+        "Vitesse à laquelle le vent pousse les boules d'herbes sèches.";
+    WEST_WIND: KF = KF::new(1.0), [0.0, 4.0], Live,
+        "Far West : vent dans les herbes",
+        "À quel point les herbes se balancent (0 : pas de vent).";
+    WEST_TRAIN: KF = KF::new(12.0), [1.0, 40.0], Next,
+        "Far West : vitesse du train (m/s)",
+        "Vitesse de la locomotive à vapeur, d'un tunnel à l'autre par le pont en bois.";
+    WEST_TRAIN_GAP: KF = KF::new(5.0), [0.0, 120.0], Next,
+        "Far West : attente du train (s)",
+        "Temps entre deux passages du train sur le pont.";
+    WEST_RIDERS: KU = KU::new(5), [0.0, 30.0], Next,
+        "Far West : cavaliers",
+        "Nombre de cow-boys qui galopent autour du circuit, derrière la diligence.";
+    WEST_CATTLE: KU = KU::new(14), [0.0, 80.0], Next,
+        "Far West : bétail",
+        "Nombre de vaches à longues cornes près de la piste.";
+    WEST_BIRDS: KU = KU::new(12), [0.0, 100.0], Next,
+        "Far West : vautours",
+        "Nombre de vautours qui tournent au-dessus du circuit.";
+    WEST_LAMPS: KU = KU::new(18), [0.0, 80.0], Next,
+        "Far West : lanternes au bord de la piste",
+        "Nombre de lanternes qui éclairent la piste (plus = plus coûteux).";
+    WEST_HAZE: KF = KF::new(900.0), [0.0, 5000.0], Live,
+        "Far West : brume dorée (m)",
+        "Distance où la poussière du soir cache le décor (0 : aucune). Plus petit = plus dense.";
+    WEST_HAZE_COLOR: KC = KC::color(0.90, 0.50, 0.36), [0.0, 1.0], Live,
+        "Far West : couleur de la brume",
+        "Couleur de la poussière au loin.";
+    WEST_MUSIC: KF = KF::new(2.6), [0.0, 6.0], Live,
+        "Far West : force de la musique",
+        "Multiplie le volume de la musique en course, dans ce décor seulement.";
+    WEST_VOLUME: KF = KF::new(0.55), [0.0, 3.0], Live,
+        "Far West : volume du désert",
+        "Vent, grillons, coyotes et train au loin, par rapport au volume des bruitages.";
+    WEST_SOIL: KC = KC::color(0.80, 0.52, 0.27), [0.0, 1.0], Live,
+        "Far West : sol de la zone verte",
+        "Couleur du sable qui remplace l'herbe de la piste.";
+    WEST_DIRT: KC = KC::color(0.54, 0.30, 0.16), [0.0, 1.0], Live,
+        "Far West : chemin du camion",
+        "Couleur de la terre où passe le camion.";
+    WEST_STONE: KC = KC::color(0.45, 0.37, 0.32), [0.0, 1.0], Live,
+        "Far West : zone neutre",
+        "Couleur de la pierre qui remplace le béton.";
+    WEST_RED: KC = KC::color(0.62, 0.16, 0.08), [0.0, 1.0], Live,
+        "Far West : zone rouge",
+        "Couleur de la terre rouge de la zone rouge.";
+    ALIEN_EDGE: KF = KF::new(7.5), [4.0, 20.0], Next,
+        "Cité volante : largeur de l'île (m)",
+        "Largeur de plateforme entre les murets et le vide. Décor seulement : on ne peut pas y tomber.";
+    ALIEN_CLOUDS: KF = KF::new(-5.0), [-10.0, -2.5], Next,
+        "Cité volante : niveau des nuages (m)",
+        "Hauteur de la mer de nuages par rapport au sol du circuit.";
+    ALIEN_CLOUD_SPEED: KF = KF::new(1.0), [0.0, 5.0], Live,
+        "Cité volante : vitesse des nuages",
+        "Vitesse de la mer de nuages (0 : figée).";
+    ALIEN_CLOUD_LIGHT: KC = KC::color(0.98, 0.76, 0.88), [0.0, 1.0], Live,
+        "Cité volante : nuages au soleil",
+        "Couleur du dessus des nuages.";
+    ALIEN_CLOUD_DARK: KC = KC::color(0.42, 0.33, 0.70), [0.0, 1.0], Live,
+        "Cité volante : nuages à l'ombre",
+        "Couleur des creux entre les nuages.";
+    ALIEN_ISLES: KU = KU::new(15), [0.0, 40.0], Next,
+        "Cité volante : îles et tours",
+        "Nombre d'îles flottantes autour du circuit, avec leurs tours à néons.";
+    ALIEN_SAUCERS: KU = KU::new(18), [0.0, 100.0], Next,
+        "Cité volante : soucoupes",
+        "Nombre de soucoupes qui circulent autour du circuit.";
+    ALIEN_JELLYFISH: KU = KU::new(12), [0.0, 60.0], Next,
+        "Cité volante : méduses",
+        "Nombre de méduses du ciel.";
+    ALIEN_WHALES: KU = KU::new(3), [0.0, 12.0], Next,
+        "Cité volante : baleines",
+        "Nombre de baleines qui nagent dans les nuages.";
+    ALIEN_PEOPLE: KU = KU::new(30), [0.0, 200.0], Next,
+        "Cité volante : habitants",
+        "Nombre de petits aliens qui regardent la course.";
+    ALIEN_LAMPS: KU = KU::new(22), [0.0, 80.0], Next,
+        "Cité volante : néons au bord de la piste",
+        "Nombre de néons qui éclairent la piste (plus = plus coûteux).";
+    ALIEN_HAZE: KF = KF::new(1100.0), [0.0, 5000.0], Live,
+        "Cité volante : brume mauve (m)",
+        "Distance où la brume cache la ville (0 : aucune). Plus petit = plus dense.";
+    ALIEN_HAZE_COLOR: KC = KC::color(0.62, 0.45, 0.76), [0.0, 1.0], Live,
+        "Cité volante : couleur de la brume",
+        "Couleur de la ville au loin.";
+    ALIEN_MUSIC: KF = KF::new(2.6), [0.0, 6.0], Live,
+        "Cité volante : force de la musique",
+        "Multiplie le volume de la musique en course, dans ce décor seulement.";
+    ALIEN_VOLUME: KF = KF::new(0.55), [0.0, 3.0], Live,
+        "Cité volante : volume de la cité",
+        "Ronronnement des machines, soucoupes et chant des baleines, par rapport au volume des bruitages.";
+    ALIEN_SOIL: KC = KC::color(0.12, 0.56, 0.50), [0.0, 1.0], Live,
+        "Cité volante : sol de la zone verte",
+        "Couleur de la mousse extraterrestre qui remplace l'herbe de la piste.";
+    ALIEN_DIRT: KC = KC::color(0.33, 0.24, 0.50), [0.0, 1.0], Live,
+        "Cité volante : chemin du camion",
+        "Couleur du sol violet où passe le camion.";
+    ALIEN_STONE: KC = KC::color(0.33, 0.32, 0.46), [0.0, 1.0], Live,
+        "Cité volante : zone neutre",
+        "Couleur des plaques de métal qui remplacent le béton.";
+    ALIEN_RED: KC = KC::color(0.70, 0.12, 0.38), [0.0, 1.0], Live,
+        "Cité volante : zone rouge",
+        "Couleur du sol magenta de la zone rouge.";
 
     [Graphics, "Couleurs du ciel et flou de vitesse"]
     GRADE_TINT: KF = KF::new(1.0), [0.0, 3.0], Live,

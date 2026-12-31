@@ -122,5 +122,6 @@ extern "C" fn Java_fr_ringracers_MainActivity_sommeil(_env: *mut std::ffi::c_voi
         *now = asleep != 0;
     }
     WAKE.notify_all();
+    crate::crash::hidden(asleep != 0);
     info!("Son {}", if asleep != 0 { "endormi" } else { "réveillé" });
 }

@@ -32,7 +32,7 @@ pub(super) fn run() {
     let mut app = headless();
     app.add_systems(Update, sim_truck_specials.after(GameSet::Physics))
         .add_systems(Update, (truck_oil, count_items).after(GameSet::Physics))
-        .add_systems(Update, (sim_control, sim_impacts, sim_trace, sim_trace2, sim_mask, sim_flap, sim_dump, sim_rfx, sim_state, sim_debris_truck, sim_bounds, sim_reverse, sim_voxrule, sim_truckev, sim_ram, sim_station, sim_tremplin, sim_truck_jump, sim_paint, sim_booster).after(GameSet::Physics))
+        .add_systems(Update, (sim_control, sim_impacts, sim_trace, sim_trace2, sim_mask, sim_flap, sim_dump, sim_rfx, sim_state, sim_debris_truck, sim_bounds, sim_reverse, sim_voxrule, sim_truckev, sim_ram, sim_station, (sim_tremplin, sim_solid), sim_truck_jump, sim_paint, sim_booster).after(GameSet::Physics))
         .add_systems(Update, smoke_script.after(GameSet::NetReceive).before(GameSet::Items))
         .add_systems(Update, sim_reset.after(GameSet::Hud))
         .add_systems(Startup, sim_circuit)
@@ -809,6 +809,64 @@ fn sim_tremplin(
     }
 }
 
+/// Chocs contre un objet importé (`SIM_SCENARIO=objet` avec `SIM_OBJETS`) :
+/// `enfonce` : de combien (m) un coin de la caisse est entré dedans au pire ;
+/// `traverse` : la voiture est ressortie de l'autre côté
+fn sim_solid(
+    mut me: Query<(&mut Transform, &mut VehicleBody, &mut Health, &CarModel), (With<LocalCar>, Without<Bot>)>,
+    ground: Res<Ground>,
+    mut f: Local<u32>,
+    mut m: Local<[f32; 4]>,
+) {
+    if env_or("SIM_SCENARIO", "race".to_string()) != "objet" { return; }
+    let lay = layout();
+    let Some(s) = lay.solids.first().copied() else { return };
+    // (vitesse, d'où l'on vient autour de l'objet, décalage, cap en plus)
+    let cases: [(&str, f32, f32, f32, f32); 9] = [
+        ("face 5 m/s", 5.0, 0.0, 0.0, 0.0),
+        ("face 15 m/s", 15.0, 0.0, 0.0, 0.0),
+        ("face 30 m/s", 30.0, 0.0, 0.0, 0.0),
+        ("face 45 m/s", 45.0, 0.0, 0.0, 0.0),
+        ("coin 20 m/s", 20.0, 0.0, 1.0, 0.0),
+        ("biais 25 m/s", 25.0, 45.0, 0.0, 0.0),
+        ("cote 25 m/s", 25.0, 90.0, 0.0, 0.0),
+        ("en travers 20 m/s", 20.0, 0.0, 0.0, 90.0),
+        ("arriere 15 m/s", 15.0, 180.0, 0.0, 180.0),
+    ];
+    *f += 1;
+    const SPAN: u32 = 120;
+    if *f < 200 { return; }
+    let (case, step) = (((*f - 200) / SPAN) as usize, (*f - 200) % SPAN);
+    let Some((name, v, from, off, turn)) = cases.get(case).copied() else { return };
+    let Ok((mut tf, mut body, mut hp, model)) = me.get_single_mut() else { return };
+    let yaw = s.yaw + from.to_radians();
+    let dir = Vec2::new(-yaw.sin(), -yaw.cos());
+    let side = Vec2::new(yaw.cos(), -yaw.sin());
+    if step == 0 {
+        hp.hp = 100;
+        let p = s.center - dir * (s.half.length() + 5.0) + side * (off * s.half.y);
+        body.place(&mut tf, Vec3::new(p.x, ground_height_at(&ground, p.x, p.y) + 0.05, p.y), yaw + turn.to_radians());
+        body.vel = Vec3::new(dir.x, 0.0, dir.y) * v;
+        *m = [0.0; 4];
+        return;
+    }
+    let base = prop_height(&lay, s.foot);
+    for (c, half, wheel) in car_dims(model.0).collision_boxes() {
+        if wheel { continue; }
+        for q in Obb::from_local(tf.translation, tf.rotation, c, half).vertices() {
+            if q.y > base + s.bottom && q.y < base + s.top {
+                m[0] = m[0].max((-s.distance(q.xz())).min(base + s.top - q.y));
+            }
+        }
+    }
+    m[1] = m[1].max((tf.translation.xz() - s.center).dot(dir));
+    m[2] = m[2].max(tf.translation.y - base);
+    if step == SPAN - 1 {
+        let through = m[1] > s.half.length() + 1.0 && m[2] < s.top;
+        println!("OBJET {name:<18} enfonce {:.2} m, haut max {:.2}, fin à {:.1} m du bord, PV {}{}{}", m[0], m[2], s.distance(tf.translation.xz()), hp.hp, if through { " (passé au-delà)" } else { "" }, if body.flipped { " RETOURNÉ" } else { "" });
+    }
+}
+
 /// Lame de chasse-neige (`SIM_SCENARIO=lame`) : toutes les 6 s, notre voiture
 /// est posée devant le camion, chaque fois autrement ; son vol est mesuré.
 /// Borne (`SIM_SCENARIO=essence`) : l'arrêt et le départ du camion.
@@ -1161,6 +1219,21 @@ pub(super) fn sim_circuit(mut active: ResMut<ActiveCircuit>, mut mode: ResMut<Ac
         let p = ShapePreset::ALL.into_iter().find(|p| p.id() == c).expect("forme inconnue");
         CircuitData::from_preset(p, env_or("SIM_SIZE", 1.0f32), env_or("SIM_STRETCH", 1.0f32))
     };
+    // des objets avec collisions, posés sur la piste : "modèle,échelle,rond (0
+    // ou 1),position 0..1,décalage,lacet;..."
+    if let Ok(s) = std::env::var("SIM_OBJETS") {
+        let lay = TrackLayout::build(&data);
+        for one in s.split(';').filter(|x| !x.is_empty()) {
+            let v: Vec<&str> = one.split(',').map(str::trim).collect();
+            let n = |k: usize, or: f32| v.get(k).map_or(or, |x| x.parse().expect("SIM_OBJETS"));
+            let p = lay.point(n(3, 0.5) * TAU, lay.mid_r + n(4, 0.0));
+            let solids = vec![solid_for(v[0], n(2, 0.0) > 0.0)];
+            data.props.objects.push(PropObject { model: v[0].into(), pos: [p.x, 0.0, p.y], rot: [0.0, n(5, 0.0), 0.0], scale: n(1, 1.0), solids });
+        }
+        // (le fichier du circuit les garde)
+        let again: CircuitData = serde_json::from_str(&data.to_json()).unwrap();
+        assert_eq!(again.props.objects.last().map(|o| o.solids.len()), data.props.objects.last().map(|o| o.solids.len()));
+    }
     // un tremplin en travers du circuit : "longueur,largeur,hauteur[,position 0..1,décalage,lacet ajouté]"
     if let Ok(s) = std::env::var("SIM_TREMPLIN") {
         let v: Vec<f32> = s.split(',').map(|x| x.trim().parse().expect("SIM_TREMPLIN")).collect();
@@ -1208,8 +1281,8 @@ pub(super) fn sim_circuit(mut active: ResMut<ActiveCircuit>, mut mode: ResMut<Ac
         for (x, z, r) in [(-95.0, 0.0, 14.0), (95.0, 0.0, 14.0), (0.0, -60.0, 20.0), (0.0, 62.0, 20.0), (0.0, 0.0, 12.0), (-40.0, 0.0, 9.0), (40.0, 0.0, 9.0)] {
             data.props.painted.push(PaintStroke { prop: PROP_TREE.into(), x, z, radius: r, density: 1.2 });
         }
-        data.props.objects.push(PropObject { model: "props/rocher.obj".into(), pos: [-20.0, 0.0, 0.0], rot: [0.0, 30.0, 0.0], scale: 2.0 });
-        data.props.objects.push(PropObject { model: "props/rocher.obj".into(), pos: [22.0, 0.0, 3.0], rot: [0.0, -60.0, 0.0], scale: 1.4 });
+        data.props.objects.push(PropObject { model: "props/rocher.obj".into(), pos: [-20.0, 0.0, 0.0], rot: [0.0, 30.0, 0.0], scale: 2.0, solids: Vec::new() });
+        data.props.objects.push(PropObject { model: "props/rocher.obj".into(), pos: [22.0, 0.0, 3.0], rot: [0.0, -60.0, 0.0], scale: 1.4, solids: Vec::new() });
         std::fs::write(&out, data.to_json()).unwrap();
         println!("EXPORT {out}");
     }

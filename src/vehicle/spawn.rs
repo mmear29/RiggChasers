@@ -71,6 +71,7 @@ fn start_grid(lay: &TrackLayout, count: usize) -> Vec<(Vec2, f32)> {
         let ((a0, a1), (b0, b1)) = (crate::world::station::STATION_A, crate::world::station::STATION_B);
         taken.push((t.world((a0 + a1) * 0.5, (b0 + b1) * 0.5), t.axes().0, Vec2::new(a1 - a0, b1 - b0) * 0.5 + 0.3));
     }
+    taken.extend(lay.solids.iter().filter(|s| s.blocks()).map(|s| (s.center, s.axes().0, s.half + 0.3)));
     let wall = |p: Vec2| lay.edge_distance(p) > -0.2;
     let spacing = (4.5_f32).min((lay.half_w * 2.0 - 3.0) / 4.0);
     // (grille normale pleine, avec des dizaines de PNJ : on serre les voitures

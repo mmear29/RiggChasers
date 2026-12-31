@@ -141,6 +141,30 @@ impl Board<'_> {
         }
     }
 
+    /// Le texte coupé en lignes de cette largeur
+    fn wrapped(&self, text: &str, ink: Ink, w: f32) -> Vec<String> {
+        let mut lines = vec![String::new()];
+        for word in text.split_whitespace() {
+            let line = lines.last_mut().unwrap();
+            let longer = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+            if !line.is_empty() && self.pen.letters_width(&longer, ink) > w {
+                lines.push(word.to_string());
+            } else {
+                *line = longer;
+            }
+        }
+        lines
+    }
+
+    /// Texte sur plusieurs lignes ; rend sa hauteur
+    fn paragraph(&self, (x, y, w): (f32, f32, f32), text: &str, ink: Ink, step: f32) -> f32 {
+        let lines = self.wrapped(text, ink, w);
+        for (n, l) in lines.iter().enumerate() {
+            self.write((x, y + n as f32 * step, w, step), l, ink, false);
+        }
+        lines.len() as f32 * step
+    }
+
     /// Bouton avec un titre en gros caractères
     fn big(&mut self, r: R, text: &str, size: f32, act: Do, on: bool, look: Look) {
         let c = self.button(r, act, on, look);
@@ -224,15 +248,16 @@ pub(crate) fn home_ui(
     let home = &mut *home;
     if home.skies.is_empty() {
         home.skies = SKIES.iter().map(|s| contexts.add_image(server.load(s.preview))).collect();
-        home.gifts = vec![None; GIFTS.len()];
+        home.gifts = vec![None; all_gifts().len()];
         home.emotes = vec![None; EMOTES.len()];
     }
     // (chaque image se calcule une fois : une seule par passage)
     let level = f.levels.solo.level;
-    let next = GIFTS.iter().position(|g| g.0 > level);
+    let gifts = all_gifts();
+    let next = next_gift(level, &f.garage).and_then(|n| gifts.iter().position(|g| *g == n));
     let wanted = next.filter(|n| home.gifts[*n].is_none()).or_else(|| home.gifts.iter().position(|g| g.is_none() && home.page == Page::Progress));
     if let Some(n) = wanted {
-        home.gifts[n] = Some(contexts.add_image(gift_picture(&mut images, GIFTS[n].1)));
+        home.gifts[n] = Some(contexts.add_image(gift_picture(&mut images, gifts[n].2)));
     }
     let emote = (f.garage.race_emote() as usize).clamp(1, EMOTES.len()) - 1;
     if home.emotes[emote].is_none() {
@@ -351,6 +376,9 @@ pub(crate) fn home_ui(
         play_ui(&mut commands, &f.settings, if matches!(d, Do::Sky(_) | Do::Ready) { &sounds.toggle } else { &sounds.click }, 0.6);
         if let (Do::Copy(n), Some((_, ip, vpn))) = (d, &home.address) {
             ctx.copy_text(if n == 0 { vpn.clone().unwrap_or_default() } else { ip.clone() });
+        }
+        if d == Do::CopyReport {
+            ctx.copy_text(home.report.text.clone());
         }
         home.asked = Some(d);
     }
@@ -661,6 +689,36 @@ fn invite_page(b: &mut Board, home: &Home, lobby: &Lobby, (x, y, w, h): R) {
     b.big((x + w - 234.0, y + h - 60.0, 210.0, 42.0), "Au bac à sable", 18.0, Do::Close, true, Look::Main);
 }
 
+/// Le jeu a planté la dernière fois : ce qui s'est passé, et le rapport à donner
+fn report_page(b: &mut Board, home: &Home, (x, y, w, h): R) {
+    b.window((x, y, w, h));
+    b.write((x + 24.0, y + 14.0, w - 90.0, 44.0), "Le jeu a planté", ink(27.0, GOLD), true);
+    close_cross(b, x + w - 56.0, y + 18.0, 36.0);
+    let mut at = y + 64.0;
+    let text = format!("La dernière fois ({}), le jeu s'est arrêté tout seul. Désolé ! Un rapport a été écrit pour comprendre pourquoi.", home.report.date);
+    at += b.paragraph((x + 24.0, at, w - 48.0), &text, ink(16.0, WHITE), 22.0) + 12.0;
+    let lines = b.wrapped(&home.report.what, ink(14.0, SOFT), w - 76.0);
+    let tall = lines.len().min(4) as f32 * 19.0 + 20.0;
+    b.panel((x + 24.0, at, w - 48.0, tall), Color32::from_rgb(0x08, 0x10, 0x22), thin(), 1.5);
+    for (n, l) in lines.iter().take(4).enumerate() {
+        b.write((x + 38.0, at + 10.0 + n as f32 * 19.0, w - 76.0, 19.0), l, ink(14.0, SOFT), false);
+    }
+    at += tall + 14.0;
+    b.paragraph((x + 24.0, at, w - 48.0), "Envoie-le à l'auteur du jeu, avec ce que tu étais en train de faire. Il contient ton matériel, ton pseudo et ce que le jeu faisait. Rien n'est envoyé tout seul.", ink(15.0, SOFT), 21.0);
+    if !home.report_note.is_empty() {
+        b.write((x + 24.0, y + h - 92.0, w - 48.0, 22.0), home.report_note, ink(15.0, GREEN), false);
+    }
+    let (bw, by) = ((w - 72.0) / 3.0, y + h - 62.0);
+    if cfg!(target_os = "android") {
+        // (egui n'a pas le presse-papiers du téléphone : la feuille de partage)
+        b.big((x + 24.0, by, bw * 2.0 + 12.0, 44.0), "Partager", 18.0, Do::ShowReport, true, Look::Main);
+    } else {
+        b.big((x + 24.0, by, bw, 44.0), "Copier", 18.0, Do::CopyReport, true, Look::Main);
+        b.line((x + 36.0 + bw, by, bw, 44.0), "Voir le fichier", 17.0, Do::ShowReport, true, Look::Plain, 0.5);
+    }
+    b.line((x + 48.0 + bw * 2.0, by, bw, 44.0), "Fermer", 17.0, Do::Close, true, Look::Plain, 0.5);
+}
+
 /// Les cadeaux de chaque niveau
 fn progress_page(b: &mut Board, home: &Home, f: &Facts, (x, y, w, h): R, columns: usize) {
     b.window((x, y, w, h));
@@ -681,23 +739,27 @@ fn progress_page(b: &mut Board, home: &Home, f: &Facts, (x, y, w, h): R, columns
         b.write((x + w - 28.0 - more_w, y + 76.0, more_w + 1.0, 28.0), &more, ink(17.0, SOFT), false);
     }
     let top = y + if under { 134.0 } else { 120.0 };
-    let (gap, rows) = (12.0, GIFTS.len().div_ceil(columns));
+    let gifts = all_gifts();
+    let (gap, rows) = (12.0, gifts.len().div_ceil(columns));
     let cw = (w - 56.0 - gap * (columns - 1) as f32) / columns as f32;
     let ch = ((y + h - 26.0 - top - gap * (rows - 1) as f32) / rows as f32).min(150.0);
-    let next = GIFTS.iter().position(|g| g.0 > t.level);
-    for (n, (level, gift)) in GIFTS.iter().enumerate() {
+    let next = next_gift(t.level, &f.garage).and_then(|n| gifts.iter().position(|g| *g == n));
+    for (n, (from, to, gift)) in gifts.iter().enumerate() {
         let r = (x + 28.0 + (n % columns) as f32 * (cw + gap), top + (n / columns) as f32 * (ch + gap), cw, ch);
-        let won = *level <= t.level;
-        let (state, color) = if won { ("Gagné", GREEN) } else if next == Some(n) { ("Prochain", GOLD) } else { ("À gagner", SOFT) };
-        b.panel(r, Color32::from_white_alpha(18), if won || next == Some(n) { color } else { thin() }, 2.0);
-        b.write((r.0 + 12.0, r.1 + 7.0, cw * 0.55, 22.0), &format!("Niveau {level}"), ink(15.0, WHITE), false);
+        let won = *to <= t.level || from != to && gift.owned(&f.garage);
+        // (un garage que chaque niveau peut maintenant donner)
+        let maybe = from != to && t.level + 1 >= *from;
+        let (state, color) = if won { ("Gagné", GREEN) } else if maybe { ("À trouver", GOLD) } else if next == Some(n) { ("Prochain", GOLD) } else { ("À gagner", SOFT) };
+        let near = won || maybe || next == Some(n);
+        b.panel(r, Color32::from_white_alpha(18), if near { color } else { thin() }, 2.0);
+        b.write((r.0 + 12.0, r.1 + 7.0, cw * 0.55, 22.0), &if from == to { format!("Niveau {to}") } else if under { format!("Niv. {from}-{to}") } else { format!("Niveaux {from} à {to}") }, ink(15.0, WHITE), false);
         b.write((r.0 + cw * 0.55, r.1 + 7.0, cw * 0.45 - 12.0, 22.0), state, ink(14.0, color).end(), false);
         let side = (ch - 66.0).min(cw * 0.6);
         if let Some(id) = home.gifts[n] {
             let mut pen = b.pen.lens((0.0, 0.0), (0.0, 0.0), 1.0);
             pen.painter = b.pen.painter.clone();
             // (pas encore gagné : plus pâle)
-            pen.fade = if won || next == Some(n) { 1.0 } else { 0.5 };
+            pen.fade = if near { 1.0 } else { 0.5 };
             pen.picture((r.0 + (cw - side) * 0.5, r.1 + 32.0, side, side), id);
         }
         b.write((r.0 + 8.0, r.1 + ch - 30.0, cw - 16.0, 24.0), &gift.short_label(), ink(16.0, WHITE).mid(), false);
@@ -743,14 +805,15 @@ fn wide_page(b: &mut Board, f: &Facts, lobby: &Lobby, home: &mut Home, chat: &mu
     entry(b, "Quitter", Do::Quit, true, false);
     // ── Prochain cadeau, niveau ──
     let low = h - 720.0;
-    if let Some((n, (level, gift))) = GIFTS.iter().enumerate().find(|(_, g)| g.0 > f.levels.solo.level) {
+    if let Some((from, to, gift)) = next_gift(f.levels.solo.level, &f.garage) {
+        let n = all_gifts().iter().position(|g| g.2 == gift).unwrap_or(0);
         let r = (14.0, low + 542.0, 240.0, 56.0);
         b.button(r, Do::Progress, true, Look::Bare);
         b.pen.rect(20.0, low + 548.0, 44.0, 44.0, 6.0, Color32::from_white_alpha(22));
         if let Some(id) = home.gifts[n] {
             b.pen.picture((22.0, low + 550.0, 40.0, 40.0), id);
         }
-        b.write((74.0, low + 547.0, 176.0, 20.0), &format!("Prochain cadeau, niveau {level}"), ink(13.5, SOFT), false);
+        b.write((74.0, low + 547.0, 176.0, 20.0), &if from == to { format!("Prochain cadeau, niveau {to}") } else { format!("À trouver, niveaux {from} à {to}") }, ink(13.5, SOFT), false);
         b.write((74.0, low + 567.0, 176.0, 24.0), &gift.short_label(), ink(18.0, GOLD), false);
     }
     level_row(b, f, (20.0, low + 621.0, 228.0, 48.0));
@@ -800,6 +863,7 @@ fn wide_page(b: &mut Board, f: &Facts, lobby: &Lobby, home: &mut Home, chat: &mu
         Page::None => {}
         Page::Skies => sky_panel(b, f, home, (w - 286.0, 16.0, 270.0, 41.0)),
         Page::Invite => invite_page(b, home, lobby, (middle - 290.0, h * 0.5 - 215.0, 580.0, 430.0)),
+        Page::Report => report_page(b, home, (middle - 290.0, h * 0.5 - 180.0, 580.0, 360.0)),
         Page::Progress => {
             let pw = (w - x0 - 40.0).min(960.0);
             progress_page(b, home, f, (middle - pw * 0.5, h * 0.5 - 326.0, pw, 652.0), 4);
@@ -870,6 +934,7 @@ fn tall_page(b: &mut Board, f: &Facts, lobby: &Lobby, home: &mut Home, chat: &mu
         Page::None => {}
         Page::Skies => sky_panel(b, f, home, (w - 334.0, top + 12.0, 320.0, 54.0)),
         Page::Invite => invite_page(b, home, lobby, (8.0, h * 0.5 - 230.0, w - 16.0, 460.0)),
+        Page::Report => report_page(b, home, (8.0, h * 0.5 - 190.0, w - 16.0, 380.0)),
         Page::Progress => progress_page(b, home, f, (6.0, 24.0, w - 12.0, h - 40.0), 3),
     }
 }

@@ -796,7 +796,14 @@ impl BotBrain {
             if hit { 60.0 } else { 0.0 }
         };
         let ramps = lay.data.tremplins.iter().map(|t| cost(t.center(), t.axes().0, t.axes().1, t.size().0, t.size().1, true)).sum::<f32>();
-        ramps + lay.data.boosters.iter().map(|b| cost(b.center(), b.axes().0, b.axes().1, b.size().0, b.size().1, false)).sum::<f32>()
+        let solid = |b: &Solid| {
+            let (at, off) = route.line.uv(b.center);
+            let (gap, reach) = (route.line.gap(s, at), b.half.length());
+            let near = gap > -reach && gap < 40.0 + reach && (mid_r() + off - lane).abs() < b.across(route.line.frame(at).2) + 1.6;
+            if near { 60.0 * SOLID_COST } else { 0.0 }
+        };
+        let solids = lay.solids.iter().filter(|b| b.blocks()).map(solid).sum::<f32>();
+        ramps + solids + lay.data.boosters.iter().map(|b| cost(b.center(), b.axes().0, b.axes().1, b.size().0, b.size().1, false)).sum::<f32>()
     }
 
     // ───────────────────────────── Conduite ─────────────────────────────
@@ -837,7 +844,7 @@ impl BotBrain {
                     cost += 80.0;
                 }
             }
-            cost += if self.route.is_some() { self.road_lane_cost(lane) } else { tremplin_lane_cost(pos, lane) + boost_pad_lane_cost(pos, lane) };
+            cost += if self.route.is_some() { self.road_lane_cost(lane) } else { tremplin_lane_cost(pos, lane) + boost_pad_lane_cost(pos, lane) + solid_lane_cost(pos, lane) };
             for o in &world.oil {
                 let a = self.arc(pos, *o);
                 if a > -2.0 && a < 40.0 && (self.r(*o) - lane).abs() < OIL_RADIUS.get() + 1.9 {
@@ -1704,6 +1711,16 @@ impl BotBrain {
         if me.health.shield <= 0.0 {
             for m in &world.mines {
                 obstacles.push((*m, Vec2::ZERO, 1.5));
+            }
+        }
+        // les objets du circuit : une file de ronds sur leur longueur
+        for s in layout().solids.iter().filter(|s| s.blocks() && s.distance(pos) < 30.0) {
+            let (f, r) = s.axes();
+            let (axis, long, short) = if s.half.x > s.half.y { (f, s.half.x, s.half.y) } else { (r, s.half.y, s.half.x) };
+            let n = ((long / short.max(0.6)).ceil() as i32).clamp(1, 12);
+            for k in 0..n {
+                let at = ((k as f32 + 0.5) / n as f32 * 2.0 - 1.0) * (long - short).max(0.0);
+                obstacles.push((s.center + axis * at, Vec2::ZERO, short + 1.1));
             }
         }
         let climbing = matches!(self.goal, Goal::Heal | Goal::Evict(_) | Goal::Score | Goal::Push);

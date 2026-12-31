@@ -51,6 +51,8 @@ mod teams;
 mod sandbox;
 /// La danse du vainqueur, à la fin de la partie
 mod victory;
+/// Rapports écrits quand le jeu plante
+mod crash;
 /// Ébauche du circuit en forme de sphère, à part du reste du jeu
 #[allow(dead_code)] // (code produit par les dérivations de Bevy)
 mod sphere;
@@ -78,12 +80,14 @@ pub(crate) use world::paint::*;
 pub(crate) use world::roads::*;
 pub(crate) use world::sky::*;
 pub(crate) use world::scenery::{ground_height, refresh_theme, theme, theme_palette, theme_wall, Theme};
+pub(crate) use world::solids::*;
 pub(crate) use world::station::*;
 pub(crate) use world::tremplin::*;
 pub(crate) use world::boost_pad::*;
 pub(crate) use world::surface::*;
 pub(crate) use player::couch::*;
 pub(crate) use world::booth::{self, *};
+pub(crate) use world::rooms::{room_index, room_photo, ROOMS};
 pub(crate) use vehicle::lights::*;
 pub(crate) use physics::body::*;
 pub(crate) use physics::colliders::*;
@@ -181,7 +185,13 @@ pub(crate) type CarState = [f32; 10];
 pub(crate) fn build_stamp() -> String {
     let secs: i64 = env!("RR_BUILD_TIME").parse().unwrap_or(0) + 3600;
     let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    // date civile à partir du nombre de jours depuis 1970 (algorithme de H. Hinnant)
+    let (y, m, d) = civil_date(days);
+    format!("{} du {d:02}/{m:02}/{y} à {:02}:{:02}", env!("CARGO_PKG_VERSION"), rem / 3600, rem % 3600 / 60)
+}
+
+/// (année, mois, jour) à partir du nombre de jours depuis 1970 (algorithme de
+/// H. Hinnant)
+pub(crate) fn civil_date(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -190,8 +200,7 @@ pub(crate) fn build_stamp() -> String {
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
-    format!("{} du {d:02}/{m:02}/{y} à {:02}:{:02}", env!("CARGO_PKG_VERSION"), rem / 3600, rem % 3600 / 60)
+    (yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, d)
 }
 
 /// Dossier du jeu : celui qui contient `assets/` (fichiers de contenu) et où
@@ -230,7 +239,11 @@ fn main() {
     #[cfg(feature = "banc")]
     banc::run();
     #[cfg(not(feature = "banc"))]
-    run_game();
+    {
+        crash::watch();
+        run_game();
+        crash::closed();
+    }
 }
 
 #[cfg(not(feature = "banc"))]
@@ -247,8 +260,8 @@ fn run_game() {
                 ..default()
             }),
             ..default()
-        }))
-        .add_plugins(GamePlugin)
+        }).set(crash::log_plugin()))
+        .add_plugins((GamePlugin, crash::CrashPlugin))
         .add_plugins(crate::config::playstation::PlayStationPlugin)
         // éditeur de circuit (interface egui) et objets .obj importés
         .add_plugins((bevy_egui::EguiPlugin, bevy_obj::ObjPlugin, editor::EditorPlugin));

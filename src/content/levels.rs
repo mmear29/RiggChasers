@@ -7,6 +7,9 @@
 //! - ce qui est gagné ne se perd jamais : le niveau ne baisse pas ;
 //! - pas de points en réseau, à plusieurs sur un écran, ni dans un essai.
 //!
+//! Les fonds de garage (`DROPS`) se gagnent par tirage : chaque niveau passé dans
+//! leur tranche peut les donner, et le dernier les donne à coup sûr.
+//!
 //! Nouveau cadeau : une ligne dans `GIFTS`. Qui a déjà le niveau le reçoit au
 //! lancement suivant.
 
@@ -24,6 +27,8 @@ pub(crate) enum Gift {
     Hat(&'static str),
     /// Emote, par son nom de fichier dans `EMOTES`
     Emote(&'static str),
+    /// Fond de garage, par son nom de fichier dans `ROOMS`
+    Room(&'static str),
 }
 
 /// Les cadeaux, et le niveau qui les donne (dans l'ordre)
@@ -41,25 +46,105 @@ pub(crate) const GIFTS: [(u32, Gift); 11] = [
     (11, Gift::Hat("Canard de bain")),
 ];
 
+/// Les garages à tirer : du premier au dernier niveau qui peut les donner
+/// (tranches choisies par l'auteur)
+pub(crate) const DROPS: [(u32, u32, Gift); 3] = [
+    (5, 10, Gift::Room("miteux")),
+    (10, 15, Gift::Room("banlieue")),
+    (15, 20, Gift::Room("labo")),
+];
+
+/// Chance que ce niveau donne le garage de cette tranche : une sur les niveaux
+/// qui restent, donc autant de chances à chacun, et le dernier le donne toujours
+fn drop_chance(level: u32, from: u32, to: u32) -> f32 {
+    if level < from { 0.0 } else { 1.0 / (to.saturating_sub(level) + 1) as f32 }
+}
+
+/// Tire les garages des niveaux passés, de `before` à `after` ; donne ceux
+/// gagnés, et le niveau de chacun. `luck` : un nombre au hasard, de 0 à 1
+pub(crate) fn draw_drops(before: u32, after: u32, garage: &mut Garage, mut luck: impl FnMut() -> f32) -> Vec<(u32, Gift)> {
+    let mut won = Vec::new();
+    for level in before + 1..=after {
+        for (from, to, gift) in DROPS {
+            if !gift.owned(garage) && luck() < drop_chance(level, from, to) {
+                gift.give(garage);
+                won.push((level, gift));
+            }
+        }
+    }
+    won
+}
+
+/// Un nombre au vrai hasard, de 0 à 1
+fn chance() -> f32 {
+    use std::hash::{BuildHasher, Hasher};
+    let n = std::collections::hash_map::RandomState::new().build_hasher().finish();
+    (n >> 40) as f32 / (1u64 << 24) as f32
+}
+
 impl Gift {
+    /// Met ce cadeau au garage ; vrai s'il n'y était pas
+    fn give(self, garage: &mut Garage) -> bool {
+        let (list, id) = match self {
+            Gift::Rim(id) => (&mut garage.rims, id),
+            Gift::Hat(name) => (&mut garage.hats, name),
+            Gift::Emote(id) => (&mut garage.emotes, id),
+            Gift::Room(id) => (&mut garage.rooms, id),
+        };
+        let new = !list.iter().any(|x| x == id);
+        if new {
+            list.push(id.to_string());
+        }
+        new
+    }
+
+    pub(crate) fn owned(self, garage: &Garage) -> bool {
+        let (list, id) = match self {
+            Gift::Rim(id) => (&garage.rims, id),
+            Gift::Hat(name) => (&garage.hats, name),
+            Gift::Emote(id) => (&garage.emotes, id),
+            Gift::Room(id) => (&garage.rooms, id),
+        };
+        list.iter().any(|x| x == id)
+    }
+
     pub(crate) fn label(self) -> String {
         match self {
             Gift::Rim(id) => format!("jantes « {} »", rim_index(id).map_or(id, |n| RIMS[n as usize].name)),
             Gift::Hat(name) => format!("chapeau « {name} »"),
             Gift::Emote(id) => format!("emote « {} »", emote_index(id).map_or(id, |n| EMOTES[n as usize - 1].name)),
+            Gift::Room(id) => format!("fond de garage « {} »", room_index(id).map_or(id, |n| ROOMS[n as usize].name)),
         }
     }
-}
 
-impl Gift {
     /// Pareil en court, avec une majuscule (page Progression)
     pub(crate) fn short_label(self) -> String {
         match self {
             Gift::Rim(id) => format!("Jantes {}", rim_index(id).map_or(id, |n| RIMS[n as usize].name).to_lowercase()),
             Gift::Hat(name) => name.into(),
             Gift::Emote(id) => format!("Emote {}", emote_index(id).map_or(id, |n| EMOTES[n as usize - 1].name).to_lowercase()),
+            Gift::Room(id) => room_index(id).map_or(id, |n| ROOMS[n as usize].name).into(),
         }
     }
+}
+
+/// Tout ce qui se gagne, dans l'ordre : niveau (ou tranche de niveaux) et cadeau
+pub(crate) fn all_gifts() -> Vec<(u32, u32, Gift)> {
+    let mut all: Vec<_> = GIFTS.iter().map(|g| (g.0, g.0, g.1)).chain(DROPS).collect();
+    all.sort_by_key(|g| (g.1, g.0));
+    all
+}
+
+/// Le prochain cadeau à ce niveau : le premier sûr, sinon un garage à tirer
+/// (son dernier niveau)
+pub(crate) fn next_gift(level: u32, garage: &Garage) -> Option<(u32, u32, Gift)> {
+    let sure = GIFTS.iter().find(|g| g.0 > level).map(|g| (g.0, g.0, g.1));
+    sure.or_else(|| DROPS.into_iter().find(|d| !d.2.owned(garage)))
+}
+
+/// Le garage que le prochain niveau peut donner
+pub(crate) fn next_drop(level: u32, garage: &Garage) -> Option<Gift> {
+    DROPS.iter().find(|d| (d.0..=d.1).contains(&(level + 1)) && !d.2.owned(garage)).map(|d| d.2)
 }
 
 /// Niveau qui donne ce cadeau (None : libre depuis le début)
@@ -129,16 +214,9 @@ impl Levels {
 /// Met au garage tout ce que ce niveau a fait gagner ; vrai s'il y a du neuf
 pub(crate) fn give_gifts(level: u32, garage: &mut Garage) -> bool {
     let mut new = false;
-    for (_, gift) in GIFTS.iter().filter(|g| g.0 <= level) {
-        let (list, id) = match gift {
-            Gift::Rim(id) => (&mut garage.rims, id),
-            Gift::Hat(name) => (&mut garage.hats, name),
-            Gift::Emote(id) => (&mut garage.emotes, id),
-        };
-        if !list.iter().any(|x| x == id) {
-            list.push(id.to_string());
-            new = true;
-        }
+    // (un garage dont la tranche est finie : on l'a forcément)
+    for (_, _, gift) in all_gifts().into_iter().filter(|g| g.1 <= level) {
+        new |= gift.give(garage);
     }
     new
 }
@@ -166,6 +244,8 @@ pub(crate) struct Gain {
     /// Âge de la barre à l'écran (s), et niveau qu'elle montre
     pub(crate) age: f32,
     pub(crate) shown: u32,
+    /// Garages tirés, et le niveau qui a donné chacun
+    pub(crate) drops: Vec<(u32, Gift)>,
 }
 
 /// La partie en cours, vue par les niveaux
@@ -180,7 +260,7 @@ pub(crate) struct MatchPoints {
 
 impl MatchPoints {
     pub(crate) fn show(&mut self, before: Track, points: u32, why: String) {
-        self.gain = Some(Gain { before, points, why, age: 0.0, shown: before.level });
+        self.gain = Some(Gain { before, points, why, age: 0.0, shown: before.level, drops: Vec::new() });
     }
 }
 
@@ -232,7 +312,12 @@ pub(crate) fn count_points(
             levels.solo.wins += outcome.won as u32;
             levels.save();
             info!("Niveau solo : +{points} points, niveau {} ({} / {})", levels.solo.level, levels.solo.points, level_cost(levels.solo.level));
-            if levels.solo.level > before.level && give_gifts(levels.solo.level, &mut garage) {
+            let drops = draw_drops(before.level, levels.solo.level, &mut garage, chance);
+            let lucky = !drops.is_empty();
+            if let Some(gain) = &mut now.gain {
+                gain.drops = drops;
+            }
+            if levels.solo.level > before.level && (give_gifts(levels.solo.level, &mut garage) || lucky) {
                 if let Err(e) = garage.save() {
                     warn!("Cadeau non enregistré : {e}");
                 }
@@ -290,6 +375,7 @@ mod tests {
                 Gift::Rim(id) => rim_index(id).is_some(),
                 Gift::Hat(name) => HATS.contains(&name) && name != HATS[CROWN as usize - 1],
                 Gift::Emote(id) => emote_index(id).is_some(),
+                Gift::Room(id) => room_index(id).is_some(),
             }, "{g:?}");
         }
         // au début, seulement la danse ; une emote au niveau 4 (choix de l'auteur)
@@ -302,6 +388,36 @@ mod tests {
         assert!(g.has_hat(HATS.iter().position(|h| *h == "Cône de chantier").unwrap() as u8 + 1));
         assert!(give_gifts(99, &mut g) && g.owned_rims().len() == RIMS.len() && (0..=HATS.len() as u8).all(|h| g.has_hat(h) != (h == CROWN)));
         assert!((1..=EMOTES.len() as u8).all(|n| g.has_emote(n)));
+    }
+
+    /// Chaque garage tombe dans sa tranche, à n'importe lequel de ses niveaux,
+    /// jamais deux fois, et toujours avant la fin
+    #[test]
+    fn garages_drop_in_their_levels() {
+        for (n, (from, to, gift)) in DROPS.into_iter().enumerate() {
+            assert!(from < to && matches!(gift, Gift::Room(id) if room_index(id).is_some_and(|r| r > 0)));
+            let mut seen = vec![0; to as usize + 1];
+            for _ in 0..3000 {
+                let mut g = Garage::default();
+                let won: Vec<_> = (0..25).flat_map(|l| draw_drops(l, l + 1, &mut g, chance)).filter(|w| w.1 == gift).collect();
+                assert_eq!(won.len(), 1);
+                assert!((from..=to).contains(&won[0].0), "garage {n} au niveau {}", won[0].0);
+                seen[won[0].0 as usize] += 1;
+            }
+            // (six niveaux, autant de chances à chacun)
+            assert!(seen[from as usize..].iter().all(|k| (380..=620).contains(k)), "{seen:?}");
+        }
+        // plusieurs niveaux d'un coup : tous comptent
+        let mut g = Garage::default();
+        assert_eq!(draw_drops(4, 20, &mut g, chance).len(), 3);
+        assert!((0..ROOMS.len() as u8).all(|n| g.has_room(n)));
+        // au lancement : seulement les tranches finies
+        let mut g = Garage::default();
+        give_gifts(12, &mut g);
+        assert_eq!(g.rooms, ["miteux"]);
+        assert_eq!((next_drop(12, &g), next_drop(3, &g), next_gift(12, &g).map(|n| n.2)), (Some(Gift::Room("banlieue")), None, Some(Gift::Room("banlieue"))));
+        give_gifts(99, &mut g);
+        assert_eq!(next_gift(99, &g), None);
     }
 
     #[test]

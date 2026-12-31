@@ -564,7 +564,7 @@ fn seaplane(kit: &mut Kit) {
     }
 }
 
-fn balloon(kit: &mut Kit, colors: [Vec3; 2]) {
+pub(super) fn balloon(kit: &mut Kit, colors: [Vec3; 2]) {
     let s = Spot::new(Vec3::ZERO, 0.0);
     kit.ball(s, Vec3::new(4.6, 5.2, 4.6), 0.62, |p| {
         let slice = ((p.x.atan2(p.z) / TAU + 0.5) * 12.0) as i32;

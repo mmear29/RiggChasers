@@ -1433,7 +1433,433 @@ def niveau():
     save("niveau", fade(x / np.abs(x).max(), 0.2) * 0.6)
 
 
-ALL = {f.__name__: f for f in (nuit, volcan, lune, grenier, colisee, lagon, vagues, guerre, front, helico, canon, dca, foule_boucle, foule_ola, foule_clameur, foule_oh, cornu, fleau_choc, fleau_sol, fleau_roule, fleau_lache, plein, special, borne, pompe, huile_roule, huile_colle, patate_tic, patate_passe, manche, victoire, defile, pouet, pistolet, pipette, niveau)}
+# ───────────── le grand jour, le Far West, la cité volante ─────────────
+
+def banjo(f, d):
+    """Banjo : corde d'acier sur une peau, sèche et brillante"""
+    t = tt(0.55)
+    x = sum(np.sin(np.pi * k * 0.12) / k ** 0.75 * np.sin(2 * np.pi * k * f * (1 + 0.00012 * k * k) * t) * np.exp(-t * (5.5 + 1.5 * k)) for k in range(1, 18) if k * f < 9500)
+    peau = np.sin(2 * np.pi * 330 * t) * np.exp(-t * 55) * 0.25
+    return (x + peau + filt(noise(0.55), 5000, 1500) * np.exp(-t * 220) * 0.2) * np.minimum(t * 1500, 1) * 0.85
+
+
+def accordeon(f, d):
+    """Accordéon : deux lames un peu désaccordées"""
+    e = env(int(d * SR), 0.05, 0.6, 0.85, 0.09)
+    t = np.arange(len(e)) / SR
+    x = sum(sum(np.sin(2 * np.pi * k * f * c * t + k * c) / k ** 1.15 for k in (1, 2, 3, 4, 5, 6, 7, 9)) for c in (0.9965, 1.0035))
+    x += 0.35 * sum(np.sin(2 * np.pi * k * f * 0.5 * t) / k for k in (1, 3, 5))
+    return filt(x, 3400, 160) * e * (1 + 0.06 * np.sin(2 * np.pi * 5.2 * t)) * 0.22
+
+
+def violon(f, d):
+    e = env(int(d * SR), 0.06, 0.6, 0.85, 0.12)
+    t = np.arange(len(e)) / SR
+    p = np.cumsum(f * (1 + 0.007 * np.sin(2 * np.pi * 5.6 * t) * np.clip(t * 3 - 0.4, 0, 1) - 0.02 * np.exp(-t * 28))) / SR
+    x = sum(np.sin(2 * np.pi * k * p) / k * (1.4 if k in (3, 4, 7) else 1) for k in range(1, 20) if k * f < 9000)
+    return (filt(x, 4600, 220) + filt(rng.standard_normal(len(t)), 6000, 2500) * 0.03) * e * 0.34
+
+
+def jour():
+    """Grand jour : la fête au village. Banjo, accordéon, violon, sifflet et
+    mains qui claquent. Sol majeur, 126, un ton plus haut à la fin."""
+    s = Song(126, 56)
+    a = ["G", "G", "C", "G", "G", "Em", "C", "D"]
+    b = ["C", "G", "D", "Em", "C", "G", "D", "G"]
+    parts = (("matin", ["G", "C", "G", "D"], 0), ("couplet", a, 0), ("couplet2", a, 0), ("refrain", b, 0),
+             ("pont", ["Em", "C", "G", "D", "Em", "C", "D", "D"], 0), ("refrain", b, 0), ("refrain2", b, 2), ("fin", ["G", "C", "D", "G"], 0))
+    bar, starts = 0, []
+    for name, chords, up in parts:
+        starts.append((name, bar * 4, up))
+        big = name.startswith("refrain")
+        for k_, ch in enumerate(chords):
+            at = bar * 4
+            root = 43 + (NAMES[CHORDS[ch].split()[0][0]] - 7) % 12
+            root += up - (12 if root > 48 else 0)
+            tones = [n + up for n in voicing(ch, 62)]
+            five = 79 + up  # la corde haute du banjo, toujours la même
+            roll = [tones[0], tones[1], five, tones[2], tones[1], five, tones[2], tones[0], tones[1], tones[2], five, tones[1], tones[2], five, tones[0], tones[1]]
+            quiet = name in ("matin",) or name == "pont" and k_ < 4
+            if not (name == "pont" and k_ < 4):
+                for k, n in enumerate(roll):
+                    s.put(banjo(hz(n), 0.2), at + k / 4 + (0.02 if k % 2 else 0), (0.27 if k % 4 == 0 else 0.19) * rng.uniform(0.9, 1.05), 0.4, 0.14)
+            else:
+                for k in range(8):
+                    s.put(corde(hz([root + 12, *tones, tones[1], tones[2], tones[0], tones[1]][k]), 0.8, 1.4, 1.5), at + k / 2, 0.27, 0.3, 0.4)
+            # contrebasse : la fondamentale, puis la quinte
+            if name != "matin" or k_ >= 2:
+                fifth = root + 7 if root < 43 else root - 5
+                for k, n in ((0, root), (1, fifth), (2, root), (3, fifth)) if big else ((0, root), (2, fifth)):
+                    s.put(basse(hz(n), 0.8 * s.beat), at + k, 0.62, 0, 0.05)
+            # guitare : à contretemps
+            for k in (0.5, 1, 1.5, 2.5, 3, 3.5) if big else (1, 3, 3.5):
+                for j, n in enumerate(tones + [tones[0] + 12]):
+                    s.put(corde(hz(n), 0.28, 0.8, 0.6), at + k + j * 0.012, 0.17 if k % 1 else 0.24, -0.45, 0.15)
+            for n in voicing(ch, 55):
+                s.put(accordeon(hz(n + up), 3.9 * s.beat) * 1.0, at, 0.24 if big or name == "pont" else 0.13, -0.2, 0.3)
+            if not quiet:
+                for k in (range(4) if big else (0, 2)):
+                    s.put(kick(0.30, 118, 52, 0.15), at + k, 0.60, wet=0.03)
+                for k in (1, 3):
+                    s.put(mains(), at + k, 0.78 if big else 0.55, 0.15, 0.3)
+                for k in range(8):
+                    s.put(shaker(1.0 if k % 2 else 0.5), at + k / 2, 0.42, -0.5, 0.06)
+                if big:  # tambourin
+                    for k in (0.5, 1.5, 2.5, 3.5):
+                        s.put(hat(op=True), at + k, 0.20, 0.5, 0.15)
+            if big and k_ in (0, 4):
+                s.put(cymbale(1.8), at, 0.16, 0.2, 0.4)
+            if k_ == len(chords) - 1 and name not in ("matin", "fin"):
+                for k in range(8):
+                    s.put(tambour(0.4 + 0.07 * k, 0.12), at + 2 + k / 4, 0.24, 0.1, 0.2)
+            bar += 1
+    matin = "D5:2 G5:2 B5:4 | C6:3 B5:1 A5:2 G5:2 | B5:2 D6:2 G5:4 | A5:8"
+    air = ("G5:1 A5:1 B5:2 D6:1 B5:1 A5:1 G5:1 | B5:2 A5:1 G5:1 D5:4 | E5:1 G5:1 C6:2 B5:1 A5:1 G5:2 | B5:6 -:2 |"
+           "G5:1 A5:1 B5:2 D6:1 E6:1 D6:1 B5:1 | G5:2 B5:2 E5:4 | E5:1 G5:1 A5:2 G5:1 E5:1 C5:2 | D5:2 F#5:2 A5:4")
+    air2 = "|".join(air.split("|")[:4]) + "| D6:2 B5:1 D6:1 G6:2 D6:2 | E6:2 D6:1 B5:1 G5:4 | C6:1 B5:1 A5:2 G5:1 A5:1 B5:2 | A5:3 B5:1 D6:4"
+    chant = ("E6:3 D6:1 C6:2 G5:2 | D6:3 B5:1 G5:4 | A5:2 F#5:2 A5:2 D6:2 | B5:6 A5:2 |"
+             "G5:2 C6:2 E6:3 C6:1 | D6:2 B5:2 G5:4 | F#5:2 A5:2 C6:2 A5:2 | G5:8")
+    ohe = "G4:4 E4:4 | D4:6 -:2 | A4:4 F#4:4 | B4:6 -:2 | G4:4 C5:4 | B4:6 -:2 | A4:4 F#4:4 | G4:8"
+    pont = "E5:6 G5:2 | C5:6 E5:2 | D5:4 G5:4 | F#5:6 A5:2 | G5:4 B5:4 | E6:4 C6:4 | D6:8 | D6:4 -:4"
+    for name, at, up in starts:
+        if name == "matin":
+            s.line(matin, whistle, at, 0.42, 0.1, 0.6)
+        elif name == "couplet":
+            s.line(air, violon, at, 0.42, 0.15, 0.35)
+        elif name == "couplet2":
+            s.line(air2, violon, at, 0.36, 0.25, 0.35)
+            s.line(air2, whistle, at, 0.34, -0.25, 0.45)
+        elif name == "pont":
+            s.line(pont, accordeon, at, 0.62, 0.0, 0.5)
+        elif name == "fin":
+            s.line("B5:3 A5:1 G5:4 | E5:2 G5:2 C6:4 | A5:2 F#5:2 D5:4 | G5:8", violon, at, 0.40, 0.1, 0.5)
+        else:
+            s.line(chant, accordeon, at, 0.62, -0.2, 0.35, shift=up)
+            s.line(chant, violon, at, 0.34, 0.3, 0.35, shift=up)
+            for pan in (-0.5, 0.5):
+                s.line(ohe, voix_ete, at, 0.44, pan, 0.5, shift=up)
+            if name == "refrain2":
+                s.line(chant, whistle, at, 0.30, 0.0, 0.5, shift=up)
+    s.finish(1.5, 7500, "musique_jour", 0.18)
+
+
+def twang(f, d):
+    """Guitare électrique grave au son clair, avec trémolo"""
+    t = tt(min(d + 0.5, 2.4))
+    x = sum(np.sin(np.pi * k * 0.15) / k ** 0.8 * np.sin(2 * np.pi * k * f * (1 - 0.012 * np.exp(-t * 18)) * t) * np.exp(-t * (1.5 + 0.7 * k)) for k in range(1, 22) if k * f < 6500)
+    trem = 1 - 0.32 * (0.5 + 0.5 * np.sin(2 * np.pi * 6.4 * t)) * np.clip(t * 4, 0, 1)
+    return np.tanh(x * 1.3) * trem * np.where(t > d, np.exp(-(t - d) * 9), 1) * np.minimum(t * 1200, 1) * 0.8
+
+
+def harmonica(f, d):
+    e = env(int(d * SR), 0.09, 0.6, 0.85, 0.16)
+    t = np.arange(len(e)) / SR
+    p = np.cumsum(f * (1 + 0.010 * np.sin(2 * np.pi * 5.0 * t) * np.clip(t * 2.5 - 0.3, 0, 1) - 0.055 * np.exp(-t * 11))) / SR
+    x = sum(np.sin(2 * np.pi * k * p + 0.3 * k) / k ** 0.85 * (1.5 if k % 2 else 0.8) for k in range(1, 14) if k * f < 8000)
+    return filt(x + 0.06 * rng.standard_normal(len(t)), 3600, 380) * e * (1 + 0.22 * np.sin(2 * np.pi * 5.0 * t)) * 0.26
+
+
+def fouet():
+    t = tt(0.5)
+    vent = filt(noise(0.5), 3500, 900) * np.exp(-((t - 0.13) / 0.05) ** 2) * 0.25
+    clac = np.where(t > 0.19, np.exp(-(t - 0.19) * 48), 0) * filt(noise(0.5), 9000, 1400) * 1.3
+    return vent + clac
+
+
+def couchant():
+    """Far West : le duel au soleil. Siffleur, guitare qui résonne, galop,
+    trompette, chœur d'hommes, cloche et fouet. Ré mineur, 116."""
+    s = Song(116, 60)
+    a = ["Dm", "Dm", "C", "Dm", "Bb", "F", "Gm", "A"]
+    b = ["Dm", "C", "Bb", "F", "Gm", "Dm", "A", "Dm"]
+    parts = (("seul", ["Dm", "Dm", "Bb", "A"], 0), ("piste", a, 0), ("piste2", a, 0), ("duel", b, 0),
+             ("village", ["Gm", "Dm", "Bb", "F", "Gm", "Dm", "A", "A7"], 0), ("duel", b, 0), ("train", ["Dm", "Dm", "Bb", "C"], 0), ("duel2", b, 2), ("nuit", ["Dm", "Gm", "A", "Dm"], 0))
+    bar, starts = 0, []
+    for name, chords, up in parts:
+        starts.append((name, bar * 4, up))
+        big = name.startswith("duel")
+        still = name in ("seul", "village", "nuit")
+        for k_, ch in enumerate(chords):
+            at = bar * 4
+            root = 38 + (NAMES[CHORDS[ch].split()[0][0]] + (1 if "#" in CHORDS[ch].split()[0] else 0) - 2) % 12
+            root += up - (12 if root > 45 else 0)
+            tones = [n + up for n in voicing(ch, 57)]
+            # le galop : ta-ga-da, ta-ga-da
+            if not still:
+                for k in range(4):
+                    for b_, g in ((0, 1.0), (0.5, 0.55), (0.75, 0.75)):
+                        s.put(conga((105 if g == 1.0 else 150) * rng.uniform(0.97, 1.03), False), at + k + b_, 0.46 * g, 0.35 * (-1) ** k, 0.15)
+                        s.put(corde(hz(tones[(k + int(b_ * 4)) % 3] + 12), 0.16, 0.6, 0.4), at + k + b_, 0.20 * g, -0.5, 0.15)
+                for k in (0, 2):
+                    s.put(kick(0.34, 110, 44, 0.08), at + k, 0.62, wet=0.05)
+                for k in (1, 3):
+                    s.put(snare(0.22, 170), at + k, 0.30 if not big else 0.44, 0.1, 0.4)
+            for k, n in ((0, root), (1.5, root), (2, root + 7 if root < 40 else root - 5), (3.5, root)) if not still else ((0, root),):
+                s.put(basse(hz(n), (0.9 if not still else 3.6) * s.beat), at + k, 0.60, 0, 0.06)
+            # guitare en arpège, large
+            if still or name.startswith("piste"):
+                arp = [root + 12, tones[0] + 0, tones[1], tones[2], tones[0] + 12, tones[2], tones[1], tones[2]]
+                for k, n in enumerate(arp):
+                    s.put(corde(hz(n), 1.2, 1.2, 2.0), at + k / 2, 0.30 if still else 0.18, 0.45, 0.55)
+            if big or name == "train":
+                for n in voicing(ch, 50):
+                    s.put(pad(hz(n + up), 4 * s.beat, 1900, 0.25, 0.8), at, 0.34, wet=0.45)
+                for n in voicing(ch, 62)[:2]:
+                    s.put(violon(hz(n + up), 3.8 * s.beat), at, 0.13, -0.3, 0.6)
+            if name in ("village", "nuit"):
+                for n in voicing(ch, 53):
+                    s.put(choir(hz(n), 3.9 * s.beat), at, 0.20, 0, 0.7)
+            # « hou ! ha ! » et le fouet
+            if big or name == "piste2":
+                for k, f_, d in ((1.0, 146, 0.16), (1.5, 146, 0.12), (3.0, 110, 0.22)):
+                    if (k_ + int(k)) % 2:
+                        for pan in (-0.5, 0.0, 0.5):
+                            s.put(homme(f_ * 2 ** (up / 12) * rng.uniform(0.99, 1.01), d), at + k, 0.30, pan, 0.4)
+                if k_ % 4 == 3:
+                    s.put(fouet(), at + 2.6, 0.55, 0.5, 0.5)
+            if name == "train":  # la vapeur, de plus en plus vite
+                for k in range(16):
+                    t = tt(0.16)
+                    s.put(filt(noise(0.16), 3800, 700) * np.exp(-t * (26 if k % 4 else 14)), at + k / 4, 0.42 if k % 4 == 0 else 0.22, 0.6 - 0.1 * k_, 0.15)
+            if big and k_ in (0, 4) or name == "village" and k_ == 0:
+                s.put(cloche(hz(50 + up), 4.0), at, 0.34, -0.3, 0.6)
+                s.put(cymbale(2.4), at, 0.14 if big else 0.05, 0.3, 0.5)
+            if k_ == len(chords) - 1 and name in ("piste2", "village", "train"):
+                for k in range(8):
+                    s.put(timbale(hz(38 + (k // 4) * 3), 0.8), at + 2 + k / 4, 0.20 + 0.04 * k, 0, 0.35)
+            bar += 1
+    # (le sifflet du train, trois notes à la fois)
+    train = starts[6][1]
+    for k, d in ((0, 0.8), (1.2, 1.9), (8, 0.5), (9, 2.2)):
+        for n, g in ((69, 1), (74, 0.8), (77, 0.8), (81, 0.4)):
+            s.put(flute(hz(n), d * s.beat) * 1.0, train + k, 0.32 * g, 0.55, 0.8)
+    seul = "A5:4 D6:3 A5:1 | F5:8 | G5:2 F5:2 D5:4 | E5:8"
+    piste = ("D3:2 -:1 D3:1 F3:2 A3:2 | G3:1 F3:1 D3:6 | C3:2 -:1 C3:1 E3:2 G3:2 | F3:1 E3:1 D3:6 |"
+             "D3:2 F3:2 A#3:4 | A3:2 G3:1 F3:1 C3:4 | G3:2 A#3:2 D4:2 A#3:2 | A3:8")
+    siffle = ("A5:3 D6:1 F6:2 E6:2 | D6:3 A5:1 F5:4 | G5:3 C6:1 E6:2 D6:2 | A5:8 |"
+              "A#5:3 D6:1 F6:4 | E6:2 C6:2 A5:4 | A#5:2 D6:2 G6:3 F6:1 | E6:8")
+    duel = ("F5:3 A5:1 D6:4 | E6:3 D6:1 C6:2 G5:2 | F5:2 A#5:2 D6:3 A#5:1 | C6:6 A5:2 |"
+            "D6:3 A#5:1 G5:2 A#5:2 | A5:3 F5:1 D5:4 | E5:2 A5:2 C#6:2 E6:2 | D6:8")
+    hommes = "D4:4 D4:4 | E4:4 C4:4 | D4:4 A#3:4 | C4:6 A3:2 | G3:4 A#3:4 | A3:4 D4:4 | C#4:4 E4:4 | D4:8"
+    village = ("D6:4 A#5:4 | A5:6 F5:2 | A#5:3 A5:1 F5:4 | A5:2 G5:2 F5:4 |"
+               "D5:2 G5:2 A#5:4 | A5:6 D6:2 | C#6:4 E6:4 | A5:8")
+    nuit_ = "D6:4 A5:4 | A#5:2 A5:2 G5:4 | E5:4 C#5:4 | D5:8"
+    for name, at, up in starts:
+        if name == "seul":
+            s.line(seul, whistle, at, 0.60, 0.1, 1.0)
+        elif name == "piste":
+            s.line(piste, twang, at, 0.62, -0.1, 0.5)
+        elif name == "piste2":
+            s.line(piste, twang, at, 0.44, -0.2, 0.5)
+            s.line(siffle, whistle, at, 0.58, 0.15, 0.8)
+        elif name == "village":
+            s.line(village, harmonica, at, 0.60, 0.1, 0.8)
+        elif name == "nuit":
+            s.line(nuit_, whistle, at, 0.50, 0.1, 1.0)
+        elif name == "train":
+            s.line("D3:1 D3:1 F3:1 D3:1 A3:1 D3:1 G3:1 F3:1 | D3:1 D3:1 F3:1 D3:1 A3:1 D3:1 C4:1 A3:1 | A#2:1 A#2:1 D3:1 A#2:1 F3:1 A#2:1 G3:1 F3:1 | C3:1 C3:1 E3:1 C3:1 G3:1 C3:1 A#3:1 G3:1", twang, at, 0.55, -0.1, 0.35)
+        else:
+            s.line(duel, trompette, at, 0.52, 0.12, 0.7, shift=up)
+            s.line(duel, violon, at, 0.26, -0.35, 0.6, shift=up)
+            s.line(duel, twang, at, 0.26, 0.4, 0.5, shift=up - 24)
+            for pan in (-0.55, 0.0, 0.55):
+                s.line(hommes, lambda f, d: homme(f, d), at, 0.24, pan, 0.6, shift=up)
+            if name == "duel2":
+                s.line(duel, whistle, at, 0.36, 0.0, 0.8, shift=up)
+    s.finish(2.6, 6000, "musique_couchant", 0.18)
+
+
+def alien():
+    """Cité volante : arpèges de synthé, cloches de verre, thérémine et chœur,
+    en ré lydien (la quarte haute fait flotter). 124."""
+    s = Song(124, 64)
+    a = ["D", "E/D", "Dmaj", "E/D"] * 2
+    b = ["Bm", "A", "Gmaj", "D", "Bm", "A", "E/D", "E/D"]
+    c = ["Gmaj", "A", "Bm", "D", "Gmaj", "A", "D", "D"]
+    parts = (("nuages", ["D", "E/D", "D", "E/D"], 0), ("ville", a, 0), ("ville2", b, 0), ("vol", c, 0), ("abîme", ["Bm", "Bm", "E/D", "E/D", "Gmaj", "Gmaj", "A", "A"], 0),
+             ("ville3", a, 0), ("vol", c, 0), ("vol2", c, 2), ("nuages", ["D", "E/D", "D", "E/D"], 0))
+    bar, starts = 0, []
+    for name, chords, up in parts:
+        starts.append((name, bar * 4, up))
+        big = name.startswith("vol")
+        for k_, ch in enumerate(chords):
+            at = bar * 4
+            root = 38 + (NAMES[CHORDS[ch].split()[0][0]] - 2) % 12
+            root += up - (12 if root > 45 else 0)
+            tones = [n + up for n in voicing(ch, 62)]
+            notes = tones + [tones[0] + 12, tones[1] + 12]
+            for n in voicing(ch, 55):
+                s.put(pad(hz(n + up), 4 * s.beat, 1400 if big else 850 + 500 * np.sin((bar % 8) / 8 * np.pi), 0.4, 1.4), at, 0.40, wet=0.6)
+            # l'arpège : 3 par 3, à cheval sur la mesure
+            if name != "abîme":
+                soft = name == "nuages"
+                for k in range(16):
+                    n = notes[(k * 3 + bar) % len(notes)] + (12 if k % 6 == 5 else 0)
+                    s.put(pluck(hz(n), 0.2 * s.beat, 0.13, 1500 + 1600 * (0.5 - 0.5 * np.cos(bar / 4 * np.pi))), at + k / 4, (0.17 if k % 4 else 0.25) * (0.7 if soft else 1), 0.7 * np.sin(k * 0.9 + bar), 0.5)
+            # cloches de verre
+            for k, j in ((0, 3), (1.5, 1), (2.75, 4)) if bar % 2 == 0 else ((0.75, 2), (2, 4), (3.5, 0)):
+                s.put(bell(hz(notes[j % len(notes)] + 12), 1, 2.76, 1.3, 1.6), at + k, 0.13, 0.6 * (-1) ** j, 0.8)
+            if name not in ("nuages", "abîme"):
+                for k in range(8):  # basse qui rebondit
+                    s.put(strings_bass(hz(root + (12 if k % 2 else 0)), 0.36 * s.beat, 520 + 260 * (k % 4 == 3)), at + k / 2, 0.55, wet=0.04)
+                for k in range(4):
+                    s.put(kick(), at + k, 0.80, wet=0.02)
+                    s.put(hat(op=True), at + k + 0.5, 0.26, 0.3, 0.08)
+                for k in (1, 3):
+                    s.put(snare(0.26, 200), at + k, 0.34, 0.0, 0.35)
+                    s.put(mains(), at + k, 0.42, 0.0, 0.35)
+                for k in range(16):
+                    s.put(shaker(0.4 + 0.5 * (k % 4 == 2)), at + k / 4, 0.32, -0.5, 0.1)
+            elif name == "abîme":
+                for k, g in ((0, 1.0), (0.5, 0.5), (2.5, 0.7)):
+                    s.put(taiko(58, 1.1), at + k, 0.42 * g, 0, 0.4)
+                s.put(strings_bass(hz(root - 12 if root > 36 else root), 3.6 * s.beat, 300), at, 0.50, wet=0.1)
+            if big and k_ in (0, 4):
+                s.put(cymbale(2.4), at, 0.18, 0.3, 0.5)
+            if k_ == len(chords) - 1 and name not in ("nuages",):
+                t = tt(4 * s.beat)  # montée de bruit
+                s.put(filt(noise(4 * s.beat), 7000, 900) * (t / t[-1]) ** 2.2 * 0.5, at, 0.30, 0, 0.3)
+            bar += 1
+    nuages = "A5:8 | G#5:8 | F#5:4 E5:4 | E5:8"
+    ville = ("F#5:3 E5:3 A5:2 | G#5:3 F#5:3 E5:2 | F#5:3 A5:3 C#6:2 | B5:8 |"
+             "F#5:3 E5:3 A5:2 | G#5:3 B5:3 E6:2 | C#6:3 A5:3 F#5:2 | G#5:8")
+    ville2 = ("D6:3 C#6:3 B5:2 | C#6:3 A5:3 E5:2 | B5:3 A5:3 G5:2 | A5:8 |"
+              "D6:3 C#6:3 F#6:2 | E6:3 C#6:3 A5:2 | B5:4 G#5:4 | E5:4 B5:4")
+    vol = ("B5:4 D6:3 F#6:1 | E6:4 C#6:4 | D6:3 C#6:1 B5:4 | A5:6 F#5:2 |"
+           "G5:2 B5:2 D6:2 F#6:2 | E6:4 A6:4 | F#6:8 | -:4 A5:2 C#6:2")
+    abime = "F#5:8 | D5:8 | E5:8 | G#5:8 | B5:8 | F#5:6 G5:2 | A5:8 | E5:8"
+    chœur = "G4:8 | A4:8 | B4:8 | A4:8 | G4:8 | A4:8 | A4:8 | F#4:8"
+    verre = lambda f, d: bell(f, d, 2.0, 1.1, 0.9)
+    for name, at, up in starts:
+        if name == "nuages":
+            s.line(nuages, theremin, at, 0.34, 0.0, 0.9)
+        elif name in ("ville", "ville3"):
+            s.line(ville, verre, at, 0.52, 0.15, 0.6)
+            if name == "ville3":
+                s.line(ville, lead, at, 0.24, -0.2, 0.5)
+        elif name == "ville2":
+            s.line(ville2, lead, at, 0.36, -0.1, 0.5)
+            s.line(ville2, verre, at, 0.30, 0.3, 0.6)
+        elif name == "abîme":
+            s.line(abime, theremin, at, 0.44, 0.0, 1.0)
+            s.line(abime, choir, at, 0.40, 0.0, 0.9, shift=-12)
+        else:
+            s.line(vol, lead, at, 0.42, 0.1, 0.5, shift=up)
+            s.line(vol, theremin, at, 0.26, -0.3, 0.7, shift=up)
+            s.line(vol, verre, at, 0.24, 0.35, 0.6, shift=up)
+            s.line(chœur, choir, at, 0.44, -0.2, 0.8, shift=up)
+            s.line(chœur, choir, at, 0.34, 0.3, 0.8, shift=up + 7 if name == "vol2" else up)
+    s.finish(2.4, 7500, "musique_alien", 0.18, delay=0.75)
+
+
+def _fond(d):
+    """Un bruit de fond de `d` secondes, et de quoi y poser un son en boucle"""
+    x = np.zeros(int(d * SR))
+
+    def pose(y, when, g=1.0):
+        i = (int(when * SR) + np.arange(len(y))) % len(x)
+        x[i] += y * g
+    return x, pose
+
+
+def campagne():
+    """La vallée au soleil (boucle) : oiseaux, abeilles, vaches et clocher au loin"""
+    d = 26
+    x, pose = _fond(d)
+    t = np.arange(len(x)) / SR
+    x += 0.05 * filt(rng.standard_normal(len(x)), 900, 150) * (0.7 + 0.3 * np.sin(2 * np.pi * t * 2 / d))
+    for _ in range(26):  # chants d'oiseaux, chacun le sien
+        when, base, g = rng.uniform(0, d), rng.uniform(2300, 4600), rng.uniform(0.03, 0.10)
+        way, rate = rng.uniform(-0.25, 0.35), rng.uniform(0.09, 0.17)
+        for k in range(rng.integers(2, 8)):
+            u = tt(rate * 0.8)
+            f = base * (1 + way * u / u[-1] + 0.05 * np.sin(2 * np.pi * 28 * u)) * (1 + 0.06 * (k % 3))
+            pose(np.sin(2 * np.pi * np.cumsum(f) / SR) * np.sin(np.pi * u / u[-1]) ** 1.5, when + k * rate, g)
+    for when, g in ((5.0, 0.13), (17.0, 0.09)):  # le coucou
+        for k, f in ((0, 660), (0.34, 523), (1.5, 660), (1.84, 523)):
+            u = tt(0.26)
+            pose(np.sin(2 * np.pi * f * u) * np.sin(np.pi * u / u[-1]), when + k, g)
+    for when, f, g in ((9.5, 118, 0.20), (20.6, 98, 0.15)):  # meuh
+        u = tt(1.5)
+        p = np.cumsum(f * (1 + 0.28 * np.sin(np.pi * np.clip(u / 1.3, 0, 1)))) / SR
+        y = sum(np.sin(2 * np.pi * k * p) / k for k in range(1, 16))
+        pose(filt(y, 750, 130) * np.sin(np.pi * u / u[-1]) ** 0.6, when, g)
+    for k in range(4):  # le clocher
+        pose(cloche(hz("G4"), 3.5), 13.0 + 1.6 * k, 0.075)
+    for when in (2.0, 15.5):  # une abeille passe
+        u = tt(2.6)
+        f = 215 * (1 + 0.06 * np.sin(2 * np.pi * 1.3 * u))
+        pose(filt(saw(1.0, np.cumsum(f) / SR), 1600, 200) * np.sin(np.pi * u / u[-1]) ** 3, when, 0.06)
+    save("campagne", x / np.abs(x).max() * 0.75)
+
+
+def western():
+    """Le désert au soir (boucle) : vent, grillons, coyotes, aigle, train au loin"""
+    d = 28
+    x, pose = _fond(d)
+    t = np.arange(len(x)) / SR
+    x += 0.20 * filt(rng.standard_normal(len(x)), 420, 90) * (0.55 + 0.45 * np.sin(2 * np.pi * t * 3 / d - 1))
+    souffle = filt(rng.standard_normal(len(x)), 1300, 700, 3)  # le vent qui siffle
+    x += 0.10 * souffle * np.clip(np.sin(2 * np.pi * t * 2 / d), 0, 1) ** 2
+    # grillons : des trilles courts et réguliers
+    for f, rate, g, off in ((4300, 0.62, 0.028, 0.0), (4850, 0.70, 0.020, 0.3)):
+        for k in range(int(d / rate)):
+            for j in range(3):
+                u = tt(0.030)
+                pose(np.sin(2 * np.pi * f * u) * np.sin(np.pi * u / u[-1]), off + k * d / int(d / rate) + j * 0.045, g)
+    for when, f, g, long in ((6.0, 470, 0.13, 2.2), (8.6, 560, 0.09, 1.7), (21.5, 430, 0.08, 2.4)):  # coyotes
+        u = tt(long)
+        k = u / long
+        pitch = f * (0.72 + 0.55 * np.sin(np.pi * np.clip(k * 1.15, 0, 1)) ** 0.7) * (1 + 0.012 * np.sin(2 * np.pi * 6 * u))
+        p = 2 * np.pi * np.cumsum(pitch) / SR
+        y = (np.sin(p) + 0.35 * np.sin(2 * p) + 0.12 * np.sin(3 * p)) * np.sin(np.pi * k) ** 0.7
+        pose(y, when, g)
+        pose(y, when + 0.42, g * 0.35)  # l'écho du canyon
+    for when in (13.0, 13.9):  # l'aigle
+        u = tt(0.75)
+        p = 2 * np.pi * np.cumsum(2500 * (1 - 0.32 * u / u[-1])) / SR
+        pose((np.sin(p) + 0.4 * np.sin(2.01 * p) + 0.12 * noise(0.75)) * np.sin(np.pi * u / u[-1]) ** 0.8, when, 0.055)
+    for when, long in ((16.5, 0.6), (17.5, 2.0)):  # le sifflet du train, très loin
+        u = tt(long)
+        y = sum(np.sin(2 * np.pi * f * (1 - 0.02 * np.exp(-u * 8)) * u) for f in (440, 554, 659)) * np.minimum(u * 9, 1) * np.minimum((long - u) * 6, 1)
+        pose(filt(y, 1500), when, 0.055)
+        pose(filt(y, 900), when + 0.5, 0.025)
+    save("western", x / np.abs(x).max() * 0.75)
+
+
+def cite_volante():
+    """La cité (boucle) : ronron des réacteurs, soucoupes, chants de baleines,
+    carillons et radio alien"""
+    d = 28
+    x, pose = _fond(d)
+    t = np.arange(len(x)) / SR
+    q = lambda f: round(f * d) / d  # (tombe juste au bout de la boucle)
+    x += 0.10 * filt(rng.standard_normal(len(x)), 300, 50)
+    x += 0.07 * sum(np.sin(2 * np.pi * q(f) * t + k) / (k + 1) for k, f in enumerate((55, 55.4, 110.3, 165.2))) * (0.7 + 0.3 * np.sin(2 * np.pi * t * 4 / d))
+    x += 0.05 * filt(rng.standard_normal(len(x)), 1800, 500) * (0.5 + 0.5 * np.sin(2 * np.pi * t * 2 / d)) ** 2
+    for when, f, g in ((2.0, 340, 0.11), (9.0, 420, 0.08), (15.5, 290, 0.12), (23.0, 380, 0.08)):  # une soucoupe passe
+        u = tt(2.4)
+        k = u / u[-1]
+        pitch = f * (1.25 - 0.45 * k) * (1 + 0.09 * np.sin(2 * np.pi * 9 * u))
+        p = 2 * np.pi * np.cumsum(pitch) / SR
+        pose((np.sin(p) + 0.35 * np.sin(2 * p)) * np.sin(np.pi * k) ** 2, when, g)
+    for when, f, up, g in ((5.0, 150, 1.7, 0.17), (12.0, 210, 0.6, 0.12), (19.0, 130, 1.9, 0.16)):  # les baleines
+        u = tt(3.4)
+        k = u / u[-1]
+        p = 2 * np.pi * np.cumsum(f * (1 + (up - 1) * k ** 1.6) * (1 + 0.02 * np.sin(2 * np.pi * 4.5 * u))) / SR
+        y = (np.sin(p) + 0.5 * np.sin(2 * p) + 0.2 * np.sin(3 * p)) * np.sin(np.pi * k) ** 1.2
+        for n in range(4):
+            pose(y, when + 0.55 * n, g * 0.45 ** n)
+    for k in range(16):  # carillons
+        pose(bell(hz([86, 88, 90, 92, 93, 97][rng.integers(6)]), 1, 2.76, 0.9, 1.2), rng.uniform(0, d), rng.uniform(0.015, 0.045))
+    for when in (8.0, 21.0):  # la radio : un babil de petits bips
+        for k in range(11):
+            u = tt(0.06)
+            pose(np.sin(2 * np.pi * rng.choice([780, 980, 1170, 1560]) * u) * np.sin(np.pi * u / u[-1]), when + k * 0.085, 0.035)
+    save("cite_volante", x / np.abs(x).max() * 0.75)
+
+
+ALL = {f.__name__: f for f in (nuit, volcan, lune, grenier, colisee, lagon, vagues, guerre, front, helico, canon, dca, foule_boucle, foule_ola, foule_clameur, foule_oh, cornu, fleau_choc, fleau_sol, fleau_roule, fleau_lache, plein, special, borne, pompe, huile_roule, huile_colle, patate_tic, patate_passe, jour, couchant, alien, campagne, western, cite_volante, manche, victoire, defile, pouet, pistolet, pipette, niveau)}
 wanted = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else list(ALL)
 for name in wanted:
     ALL[name]()

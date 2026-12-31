@@ -1,7 +1,9 @@
 //! Décors en vraie 3D autour du circuit, selon son ciel : la ville la nuit
 //! (`city.rs`), le volcan (`lava.rs`), la lune (`moon.rs`), le grenier
-//! (`attic.rs`), le Colisée (`colosseum.rs`), le lagon (`lagoon.rs`) et le champ
-//! de bataille (`war.rs`). Les autres ciels gardent l'herbe et le panorama seul.
+//! (`attic.rs`), le Colisée (`colosseum.rs`), le lagon (`lagoon.rs`), le champ
+//! de bataille (`war.rs`), la vallée en plein jour (`meadow.rs`), le Far West au
+//! couchant (`western.rs`) et la cité volante (`skycity.rs`). La couleur unie
+//! garde l'herbe seule.
 //!
 //! Rien ici ne touche au jeu : pas de collision, pas de changement de
 //! conduite, rien en réseau. L'option graphique « Décor 3D » ne garde que le
@@ -25,6 +27,11 @@ pub(crate) mod war;
 #[allow(dead_code)] // (code produit par les dérivations de Bevy)
 pub(crate) mod war_sky;
 pub(crate) mod war_flak;
+pub(crate) mod nature;
+pub(crate) mod meadow;
+pub(crate) mod western;
+#[allow(dead_code)] // (code produit par les dérivations de Bevy)
+pub(crate) mod skycity;
 
 use crate::*;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
@@ -44,6 +51,9 @@ pub(crate) enum Theme {
     Colosseum,
     Lagoon,
     War,
+    Meadow,
+    West,
+    Skycity,
 }
 
 static THEME: AtomicU8 = AtomicU8::new(0);
@@ -58,6 +68,9 @@ pub(crate) fn theme() -> Theme {
         5 => Theme::Colosseum,
         6 => Theme::Lagoon,
         7 => Theme::War,
+        8 => Theme::Meadow,
+        9 => Theme::West,
+        10 => Theme::Skycity,
         _ => Theme::None,
     }
 }
@@ -97,6 +110,9 @@ pub(crate) fn refresh_theme() -> Theme {
         Some("colisee") => Theme::Colosseum,
         Some("lagon") => Theme::Lagoon,
         Some("apocalypse") => Theme::War,
+        Some("jour") => Theme::Meadow,
+        Some("couchant") => Theme::West,
+        Some("alien") => Theme::Skycity,
         _ => Theme::None,
     };
     THEME.store(t as u8, Ordering::Relaxed);
@@ -104,9 +120,18 @@ pub(crate) fn refresh_theme() -> Theme {
 }
 
 impl Theme {
+    /// Terrain et décor fixe à l'éclairage simplifié (assets/shaders/decor.wgsl) ?
+    /// (vérifié pour ces trois décors ; les autres comptent sur leurs lampes)
+    pub(crate) fn simple(self) -> bool {
+        light_scenery() && matches!(self, Theme::Meadow | Theme::West | Theme::Skycity)
+    }
     /// Pas d'herbe ni d'arbres dans ce décor
     pub(crate) fn no_green(self) -> bool {
-        matches!(self, Theme::Lava | Theme::Moon | Theme::Attic | Theme::Colosseum | Theme::Lagoon | Theme::War)
+        matches!(self, Theme::Lava | Theme::Moon | Theme::Attic | Theme::Colosseum | Theme::Lagoon | Theme::War | Theme::West | Theme::Skycity)
+    }
+    /// Son sol a une image dessinée par `ground_texture` (sinon : herbe unie)
+    fn drawn_ground(self) -> bool {
+        self.no_green() || self == Theme::Meadow
     }
 }
 
@@ -125,12 +150,16 @@ pub(crate) fn theme_palette(usual: [Vec3; 7]) -> [Vec3; 7] {
         Theme::Colosseum => (of(&COLISEE_SOIL), of(&COLISEE_DIRT), of(&COLISEE_RED)),
         Theme::Lagoon => (of(&LAGOON_SOIL), of(&LAGOON_DIRT), of(&LAGOON_RED)),
         Theme::War => (of(&WAR_SOIL), of(&WAR_DIRT), of(&WAR_RED)),
+        Theme::West => (of(&WEST_SOIL), of(&WEST_DIRT), of(&WEST_RED)),
+        Theme::Skycity => (of(&ALIEN_SOIL), of(&ALIEN_DIRT), of(&ALIEN_RED)),
         _ => return usual,
     };
     let paved = match theme() {
         Theme::Colosseum => of(&COLISEE_STONE),
         Theme::Lagoon => of(&LAGOON_STONE),
         Theme::War => of(&WAR_STONE),
+        Theme::West => of(&WEST_STONE),
+        Theme::Skycity => of(&ALIEN_STONE),
         _ => usual[2],
     };
     [green, dirt, paved, red, usual[4], dirt * 0.42, red * 0.35]
@@ -145,6 +174,10 @@ pub(crate) fn theme_wall(usual: ([Vec3; 2], Vec3)) -> ([Vec3; 2], Vec3) {
         Theme::Lagoon => ([rgb(0.98, 0.42, 0.34), rgb(0.99, 0.96, 0.88)], rgb(0.86, 0.76, 0.58)),
         // béton noirci et jaune de chantier usé
         Theme::War => ([rgb(0.74, 0.55, 0.14), rgb(0.27, 0.255, 0.24)], rgb(0.36, 0.33, 0.29)),
+        // terre cuite et ivoire
+        Theme::West => ([rgb(0.80, 0.34, 0.14), rgb(0.96, 0.86, 0.66)], rgb(0.52, 0.32, 0.20)),
+        // métal turquoise et violet
+        Theme::Skycity => ([rgb(0.10, 0.80, 0.78), rgb(0.46, 0.24, 0.80)], rgb(0.24, 0.18, 0.42)),
         _ => usual,
     }
 }
@@ -188,12 +221,39 @@ pub(crate) enum Mover {
     Sail { lo: Vec2, hi: Vec2, y: f32, start: f32, speed: f32 },
     /// Vol en cercle, penché dans le virage ; `flap` : battement d'ailes
     Glide { center: Vec2, radius: f32, y: f32, start: f32, speed: f32, flap: f32 },
+    /// Patte ou nageoire : balance d'avant en arrière (pas par seconde)
+    Stride { angle: f32, speed: f32, phase: f32 },
+    /// Tête qui se baisse puis se relève (radians, négatif : vers le bas)
+    Nod { low: f32, high: f32, every: f32, seed: f32 },
+    /// Bouffée (fumée, poussière) : s'éloigne en grossissant, puis s'efface
+    Puff { from: Vec3, drift: Vec3, speed: f32, seed: f32, size: f32 },
+    /// Train d'un tunnel à l'autre : parcourt `length` mètres, disparaît
+    /// `gap` mètres (dans la montagne), puis repart du début
+    Rail { from: Vec3, dir: Vec3, length: f32, gap: f32, start: f32, speed: f32 },
+    /// Papillon, luciole : va et vient au hasard autour d'un point ; `flap` :
+    /// ses ailes battent, sinon il s'allume et s'éteint
+    Flutter { center: Vec3, radius: f32, speed: f32, seed: f32, size: f32, flap: bool },
+    /// Méduse du ciel : se contracte pour monter, puis redescend
+    Pulse { from: Vec3, drift: f32, every: f32, seed: f32, size: f32 },
+    /// Sort de son trou, regarde, et y retourne
+    Peek { from: Vec3, height: f32, every: f32, seed: f32 },
     /// Bond hors de l'eau (dauphin), une fois par période
     Leap { from: Vec3, dir: Vec3, length: f32, height: f32, time: f32, every: f32, seed: f32 },
 }
 
+/// Force du vent dans les feuillages de ce décor
+fn breeze() -> f32 {
+    match theme() {
+        Theme::Meadow => MEADOW_WIND.get(),
+        Theme::West => WEST_WIND.get(),
+        Theme::Skycity => 1.0,
+        _ => LAGOON_WIND.get(),
+    }
+}
+
 pub(crate) fn animate_scenery(time: Res<Time>, mut q: Query<(&Mover, &mut Transform)>) {
     let t = time.elapsed_secs_wrapped();
+    let wind = breeze();
     for (m, mut tf) in &mut q {
         match m {
             Mover::Street { from, dir, length, start, speed } => {
@@ -243,7 +303,7 @@ pub(crate) fn animate_scenery(time: Res<Time>, mut q: Query<(&Mover, &mut Transf
             Mover::Sway { base, seed } => {
                 // (les rafales traversent le décor : voisins presque ensemble)
                 let a = t * 1.25 - (tf.translation.x + tf.translation.z) * 0.045 + seed * 1.6;
-                let push = (0.035 + 0.055 * (0.5 + 0.5 * a.sin()) + 0.018 * (t * 4.1 + seed * TAU).sin()) * LAGOON_WIND.get();
+                let push = (0.035 + 0.055 * (0.5 + 0.5 * a.sin()) + 0.018 * (t * 4.1 + seed * TAU).sin()) * wind;
                 tf.rotation = Quat::from_axis_angle(Vec3::new(0.7, 0.0, -0.714), push) * *base;
             }
             Mover::Float { from, yaw, drift, seed } => {
@@ -269,6 +329,55 @@ pub(crate) fn animate_scenery(time: Res<Time>, mut q: Query<(&Mover, &mut Transf
                     let beat = ((t * 0.21 + start * 7.0).sin() * 3.0).clamp(0.0, 1.0);
                     tf.scale.y = tf.scale.x * (0.55 + beat * flap * 0.95 * (t * 9.0 + start * 60.0).sin());
                 }
+            }
+            Mover::Stride { angle, speed, phase } => {
+                tf.rotation = Quat::from_rotation_x((t * speed * TAU + phase).sin() * angle);
+            }
+            Mover::Nod { low, high, every, seed } => {
+                // (elle reste un moment en bas, un moment en haut)
+                let k = (0.5 + 0.9 * (t / every * TAU + seed * TAU).sin()).clamp(0.0, 1.0);
+                tf.rotation = Quat::from_rotation_x(low.lerp(*high, k * k * (3.0 - 2.0 * k)));
+            }
+            Mover::Puff { from, drift, speed, seed, size } => {
+                let k = (t * speed + seed).fract();
+                let out = k * (2.0 - k);
+                tf.translation = *from + Vec3::new(drift.x * out, drift.y * k, drift.z * out) + Vec3::X * (0.25 * size * (k * 8.0 + seed * 40.0).sin());
+                tf.scale = Vec3::splat(size * (0.35 + 0.9 * out) * ((1.0 - k) * 3.0).min(1.0));
+            }
+            Mover::Rail { from, dir, length, gap, start, speed } => {
+                let s = (start + speed * t).rem_euclid(length + gap);
+                tf.translation = *from + *dir * s;
+                tf.scale = if s < *length { Vec3::ONE } else { Vec3::ZERO };
+            }
+            Mover::Flutter { center, radius, speed, seed, size, flap } => {
+                let (a, s) = (t * speed, seed * 50.0);
+                let at = |a: f32| Vec3::new((a * 0.61 + s).sin() + 0.4 * (a * 1.73 + s * 2.0).sin(), 0.30 * (a * 2.3 + s).sin() + 0.16 * (a * 5.1 + s).sin(), (a * 0.47 + s * 3.0).cos() + 0.4 * (a * 1.39 + s).cos()) * *radius;
+                tf.translation = *center + at(a);
+                if *flap {
+                    let d = at(a + 0.05) - at(a);
+                    tf.rotation = Quat::from_rotation_y((-d.x).atan2(-d.z));
+                    tf.scale = Vec3::new(size * (0.18 + 0.82 * (t * 15.0 + s).sin().abs()), *size, *size);
+                } else {
+                    tf.scale = Vec3::splat(size * (0.5 + 1.1 * (t * 1.3 + s).sin()).clamp(0.0, 1.0));
+                }
+            }
+            Mover::Pulse { from, drift, every, seed, size } => {
+                let k = (t / every + seed).fract();
+                // (contraction brève, puis elle s'étale en ralentissant)
+                let squeeze = if k < 0.28 { (k / 0.28 * PI).sin() } else { 0.0 };
+                let a = seed * TAU + t * 0.05;
+                let lift = (t * 0.17 + seed * 30.0).sin() * 3.0 + 0.8 * (k * PI).sin();
+                tf.translation = *from + Vec3::new(a.cos() * drift, lift, a.sin() * drift);
+                tf.scale = Vec3::new(1.0 - 0.20 * squeeze, 1.0 + 0.24 * squeeze, 1.0 - 0.20 * squeeze) * *size;
+                tf.rotation = Quat::from_rotation_y(a) * Quat::from_rotation_x(0.12 * (t * 0.4 + seed * 9.0).sin());
+            }
+            Mover::Peek { from, height, every, seed } => {
+                let k = (t / every + seed).fract();
+                let up = ((k * 9.0).min((0.62 - k) * 14.0)).clamp(0.0, 1.0);
+                tf.translation = *from + Vec3::Y * (up * height);
+                // (il se tourne d'un coup, à droite, à gauche)
+                let look = ((k * 6.0).floor() * 2.4 + seed * 40.0).sin();
+                tf.rotation = Quat::from_rotation_y(seed * TAU + look * 0.9);
             }
             Mover::Leap { from, dir, length, height, time, every, seed } => {
                 let k = (t / every + seed).fract() * every / time;
@@ -329,6 +438,23 @@ fn on_loop(lo: Vec2, hi: Vec2, s: f32) -> (Vec2, Vec2) {
     (sides[0].0, Vec2::X)
 }
 
+/// Éclairage simplifié (assets/shaders/decor.wgsl) : soleil, lumière
+/// ambiante, creux et brume
+#[derive(Asset, bevy::render::render_resource::AsBindGroup, TypePath, Clone, Debug, Default)]
+pub(crate) struct SimpleExt {
+    /// (réservé : une matière doit avoir au moins une valeur)
+    #[uniform(100)]
+    spare: Vec4,
+}
+
+impl bevy::pbr::MaterialExtension for SimpleExt {
+    fn fragment_shader() -> bevy::render::render_resource::ShaderRef {
+        "shaders/decor.wgsl".into()
+    }
+}
+
+pub(crate) type SimpleMaterial = bevy::pbr::ExtendedMaterial<StandardMaterial, SimpleExt>;
+
 #[derive(Clone)]
 pub(crate) struct SceneryMats {
     pub(crate) lit: Handle<StandardMaterial>,
@@ -337,6 +463,12 @@ pub(crate) struct SceneryMats {
     pub(crate) inside: Handle<StandardMaterial>,
     pub(crate) bright: Handle<StandardMaterial>,
     pub(crate) glow: Handle<StandardMaterial>,
+    /// Sans éclairage et sans halo : un nuage
+    pub(crate) flat: Handle<StandardMaterial>,
+    /// Comme `lit`, bien moins cher : le décor fixe allégé
+    pub(crate) simple: Handle<SimpleMaterial>,
+    /// Eau calme : lisse, elle reflète le ciel
+    pub(crate) water: Handle<StandardMaterial>,
 }
 
 /// De quoi poser le décor dans la scène
@@ -346,6 +478,7 @@ pub(crate) struct Maker<'a, 'w, 's> {
     pub(crate) lavas: &'a mut Assets<lava::LavaMaterial>,
     pub(crate) crowds: &'a mut Assets<colosseum::CrowdMaterial>,
     pub(crate) seas: &'a mut Assets<lagoon::SeaMaterial>,
+    pub(crate) clouds: &'a mut Assets<skycity::CloudMaterial>,
     pub(crate) mats: SceneryMats,
     pub(crate) lay: std::sync::Arc<TrackLayout>,
 }
@@ -393,6 +526,9 @@ pub(crate) fn ground_height(theme: Theme, lay: &TrackLayout, p: Vec2) -> f32 {
     if theme == Theme::War {
         return war::ground(lay, p, usual);
     }
+    if theme == Theme::Skycity {
+        return skycity::ground(lay, p, usual);
+    }
     if !matches!(theme, Theme::Lava | Theme::Moon) {
         return usual;
     }
@@ -426,8 +562,13 @@ pub(crate) fn ground_texture(theme: Theme) -> (Image, f32) {
         Theme::Moon => 26.0,
         Theme::Colosseum => 22.0,
         Theme::Lagoon => 18.0,
-        Theme::War => 24.0,
+        Theme::War | Theme::Meadow | Theme::West => 24.0,
+        Theme::Skycity => skycity::PLATES,
         _ => 20.0,
+    };
+    let lawn = {
+        let l = OUTER_GRASS_COLOR.col().to_srgba();
+        Vec3::new(l.red, l.green, l.blue)
     };
     let mut data = Vec::with_capacity((N * N * 4) as usize * 4 / 3 + 16);
     // (le bruit se raccorde d'un carreau à l'autre)
@@ -509,6 +650,36 @@ pub(crate) fn ground_texture(theme: Theme) -> (Image, f32) {
                         c * if crack || rut { k * 0.62 } else { k }
                     }
                 }
+                Theme::Meadow => {
+                    // pré : touffes plus sombres, trèfle, brins secs
+                    let k = 0.86 + 0.22 * ring(x, y, 8, 1) + 0.16 * ring(x, y, 32, 2) + 0.10 * grain;
+                    let bit = dice(x / 2, y / 2, 6);
+                    let clover = ring(x, y, 16, 4) > 0.70;
+                    let c = if clover { lawn * Vec3::new(0.80, 0.92, 0.95) } else { lawn };
+                    if bit > 0.990 {
+                        c * k + Vec3::new(0.16, 0.12, 0.0)
+                    } else if bit < 0.03 {
+                        c * k * 0.84
+                    } else {
+                        c * k
+                    }
+                }
+                Theme::West => {
+                    // sable orangé ridé par le vent, terre rouge craquelée, cailloux
+                    let k = 0.76 + 0.24 * ring(x, y, 8, 1) + 0.14 * ring(x, y, 32, 2) + 0.08 * grain;
+                    let wave = (y as f32 + 10.0 * ring(x, y / 4, 8, 5)).rem_euclid(12.0) < 2.5;
+                    let bare = ring(x, y, 16, 3) * 0.7 + ring(x, y, 64, 7) * 0.3;
+                    let crack = (ring(x, y, 32, 4) - 0.5).abs() < 0.03;
+                    let bit = dice(x / 2, y / 2, 6);
+                    if bare > 0.60 {
+                        Vec3::new(0.66, 0.31, 0.17) * if crack { k * 0.68 } else { k }
+                    } else if bit < 0.012 {
+                        Vec3::new(0.52, 0.34, 0.24) * k
+                    } else {
+                        Vec3::new(0.86, 0.55, 0.30) * if wave { k * 0.92 } else { k }
+                    }
+                }
+                Theme::Skycity => skycity::plate(x, y, &ring),
                 _ => {
                     // dalles de basalte, fissures sombres
                     let k = 0.55 + 0.5 * ring(x, y, 16, 1) + 0.25 * ring(x, y, 64, 2) + 0.12 * grain;
@@ -555,20 +726,27 @@ pub(crate) fn ground_texture(theme: Theme) -> (Image, f32) {
 
 /// Le sol autour de la piste (jamais dessous) : une grille qui épouse le pied
 /// des murets, et le reste jusqu'à l'horizon
-fn spawn_ground(w: &mut Maker, theme: Theme, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>, g: &Graphics) {
+fn spawn_ground(w: &mut Maker, theme: Theme, materials: &mut Assets<StandardMaterial>, simples: &mut Assets<SimpleMaterial>, images: &mut Assets<Image>, g: &Graphics) {
     const CELL: f32 = 2.0;
     const NEAR: f32 = 24.0;
     const FAR: f32 = 260.0;
     let lay = w.lay.clone();
-    let (mat, tile) = if theme.no_green() {
+    let (mat, tile) = if theme.drawn_ground() {
         let (img, tile) = ground_texture(theme);
         (StandardMaterial { base_color_texture: Some(images.add(img)), perceptual_roughness: 0.95, reflectance: 0.1, ..default() }, tile)
     } else {
         // (mate : sous un soleil rasant, elle brillait comme de l'eau)
         (StandardMaterial { base_color: OUTER_GRASS_COLOR.col(), perceptual_roughness: 0.95, reflectance: 0.1, ..default() }, 10.0)
     };
+    let simple = theme.simple().then(|| simples.add(SimpleMaterial { base: mat.clone(), extension: SimpleExt::default() }));
     let mat = materials.add(mat);
-    let (lo, top) = if theme == Theme::Lagoon { lagoon::widen(&lay, NEAR) } else { (lay.bounds.0 - NEAR, lay.bounds.1 + NEAR) };
+    let ground = |mut e: EntityCommands| {
+        match &simple {
+            Some(m) => e.insert(MeshMaterial3d(m.clone())),
+            None => e.insert(MeshMaterial3d(mat.clone())),
+        };
+    };
+    let (lo, top) = if matches!(theme, Theme::Lagoon | Theme::Skycity) { lagoon::widen(&lay, NEAR) } else { (lay.bounds.0 - NEAR, lay.bounds.1 + NEAR) };
     // (nombre entier de cases, et de grandes cases de 8 m)
     let hi = lo + ((top - lo) / (4.0 * CELL)).ceil() * (4.0 * CELL);
     let height = |p: Vec2| ground_height(theme, &lay, p);
@@ -577,14 +755,16 @@ fn spawn_ground(w: &mut Maker, theme: Theme, materials: &mut Assets<StandardMate
         Theme::Lava => LAVA_FLOOR,
         Theme::Lagoon => lagoon::FLOOR,
         Theme::Moon => moon::rim(&lay, lo, p),
+        Theme::Skycity => skycity::FLOOR,
         _ => -0.1,
     };
     let near = grass_mesh(&lay, lo, hi, tile, &height, &rim);
-    w.commands.spawn((Mesh3d(w.meshes.add(g.static_mesh(near))), MeshMaterial3d(mat.clone()), Transform::default(), SceneryEntity, CircuitEntity));
+    ground(w.commands.spawn((Mesh3d(w.meshes.add(g.static_mesh(near))), Transform::default(), SceneryEntity, CircuitEntity)));
     match theme {
         Theme::Lava => lava::spawn_lake(w, lo, hi),
         Theme::Lagoon => lagoon::spawn_water(w, lo, hi, g.scenery),
         Theme::Moon => moon::spawn_plain(w, lo, hi, tile, &mat, g),
+        Theme::Skycity => skycity::spawn_clouds(w, lo, hi),
         // la ville a son propre asphalte ; ailleurs, un grand cadre plat
         _ => {
             let quads = [
@@ -598,7 +778,7 @@ fn spawn_ground(w: &mut Maker, theme: Theme, materials: &mut Assets<StandardMate
                 let q = [Vec2::new(a.x, a.y), Vec2::new(a.x, b.y), Vec2::new(b.x, b.y), Vec2::new(b.x, a.y)];
                 shape.face(q.map(|p| Vec3::new(p.x, -0.1, p.y)), Vec3::Y, [Vec4::ONE; 4], q.map(|p| (p / tile).to_array()));
             }
-            w.commands.spawn((Mesh3d(w.meshes.add(shape.mesh())), MeshMaterial3d(mat), Transform::default(), SceneryEntity, CircuitEntity));
+            ground(w.commands.spawn((Mesh3d(w.meshes.add(shape.mesh())), Transform::default(), SceneryEntity, CircuitEntity)));
         }
     }
 }
@@ -610,7 +790,7 @@ pub(crate) fn update_scenery(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    (mut lavas, mut crowds, mut seas, mut wars): (ResMut<Assets<lava::LavaMaterial>>, ResMut<Assets<colosseum::CrowdMaterial>>, ResMut<Assets<lagoon::SeaMaterial>>, ResMut<Assets<war::WarMaterial>>),
+    (mut lavas, mut crowds, mut seas, mut wars, mut clouds, mut simples): (ResMut<Assets<lava::LavaMaterial>>, ResMut<Assets<colosseum::CrowdMaterial>>, ResMut<Assets<lagoon::SeaMaterial>>, ResMut<Assets<war::WarMaterial>>, ResMut<Assets<skycity::CloudMaterial>>, ResMut<Assets<SimpleMaterial>>),
     mut images: ResMut<Assets<Image>>,
     asset_server: Res<AssetServer>,
     g: Res<Graphics>,
@@ -649,12 +829,15 @@ pub(crate) fn update_scenery(
         SceneryMats {
             inside: materials.add(StandardMaterial { perceptual_roughness: 0.9, reflectance: 0.15, ..default() }),
             lit: materials.add(StandardMaterial { perceptual_roughness: 0.9, reflectance: 0.15, cull_mode: None, ..default() }),
+            simple: simples.add(SimpleMaterial { base: StandardMaterial { cull_mode: None, ..default() }, extension: SimpleExt::default() }),
             bright: materials.add(crate::fx::halo::luminous(flat(AlphaMode::Opaque))),
             glow: materials.add(flat(AlphaMode::Add)),
+            flat: materials.add(flat(AlphaMode::Opaque)),
+            water: materials.add(StandardMaterial { perceptual_roughness: 0.12, reflectance: 0.6, ..default() }),
         }
     });
-    let mut w = Maker { commands: &mut commands, meshes: &mut meshes, lavas: &mut lavas, crowds: &mut crowds, seas: &mut seas, mats: mats.clone(), lay: (*layout()).clone() };
-    spawn_ground(&mut w, theme, &mut materials, &mut images, &g);
+    let mut w = Maker { commands: &mut commands, meshes: &mut meshes, lavas: &mut lavas, crowds: &mut crowds, seas: &mut seas, clouds: &mut clouds, mats: mats.clone(), lay: (*layout()).clone() };
+    spawn_ground(&mut w, theme, &mut materials, &mut simples, &mut images, &g);
     if g.scenery {
         match theme {
             Theme::City => city::spawn(&mut w),
@@ -667,11 +850,14 @@ pub(crate) fn update_scenery(
                 let mat = wars.add(war::material());
                 war::spawn(&mut w, mat, &mut materials, &asset_server);
             }
+            Theme::Meadow => meadow::spawn(&mut w),
+            Theme::West => western::spawn(&mut w),
+            Theme::Skycity => skycity::spawn(&mut w),
             Theme::None => {}
         }
     }
     if theme != Theme::None {
-        info!("Décor {theme:?} posé en {:.0} ms", start.elapsed().as_secs_f32() * 1000.0);
+        info!("Décor {theme:?} posé en {:.0} ms (circuit de {} à {})", start.elapsed().as_secs_f32() * 1000.0, w.lay.bounds.0, w.lay.bounds.1);
     }
 }
 
@@ -679,8 +865,9 @@ pub(crate) struct SceneryPlugin;
 
 impl Plugin for SceneryPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<colosseum::Roar>().init_resource::<war_sky::SkyBlast>().add_plugins((MaterialPlugin::<lava::LavaMaterial>::default(), MaterialPlugin::<lava::SkyLavaMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }, MaterialPlugin::<colosseum::CrowdMaterial> { prepass_enabled: false, ..default() }, MaterialPlugin::<lagoon::SeaMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }, MaterialPlugin::<war_sky::SkyWarMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }, MaterialPlugin::<war::WarMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }))
-            .add_systems(Update, (update_scenery.after(crate::world::build::apply_circuit), clear_view, animate_scenery, lava::update_lava, lava::update_sky_lava, colosseum::update_crowd, lagoon::update_sea, lagoon::sea_noise))
+        app.init_resource::<colosseum::Roar>().init_resource::<war_sky::SkyBlast>().add_plugins((MaterialPlugin::<lava::LavaMaterial>::default(), MaterialPlugin::<lava::SkyLavaMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }, MaterialPlugin::<colosseum::CrowdMaterial> { prepass_enabled: false, ..default() }, MaterialPlugin::<lagoon::SeaMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }, MaterialPlugin::<war_sky::SkyWarMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }, MaterialPlugin::<war::WarMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }, MaterialPlugin::<skycity::CloudMaterial> { prepass_enabled: false, shadows_enabled: false, ..default() }, MaterialPlugin::<SimpleMaterial> { prepass_enabled: false, ..default() }))
+            .add_systems(Update, (update_scenery.after(crate::world::build::apply_circuit), clear_view, animate_scenery, lava::update_lava, lava::update_sky_lava, colosseum::update_crowd, lagoon::update_sea, lagoon::sea_noise, nature::air_noise, skycity::update_clouds))
+            .add_systems(Update, western::tumble.after(update_scenery))
             .add_systems(Update, (war::battle, war::flicker, war::update_war_material, war::war_haze, war::war_noise, war_sky::big_blast, war_sky::update_war_sky, war_sky::dogfights, war_flak::flak).after(update_scenery));
     }
 }

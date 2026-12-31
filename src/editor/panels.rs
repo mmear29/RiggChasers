@@ -756,6 +756,7 @@ fn props_panel(ui: &mut egui::Ui, st: &mut EditorState) {
             ui.small("Arbres posés sur la piste (en rouge) : ils n'apparaissent pas en jeu.");
             if let Some(i) = st.selected_object.filter(|i| *i < st.data.props.objects.len()) {
                 ui.separator();
+                let lay = st.layout.clone();
                 let o = &mut st.data.props.objects[i];
                 ui.label(egui::RichText::new(format!("Objet : {}", name(&o.model))).strong());
                 egui::Grid::new("obj").num_columns(2).show(ui, |ui| {
@@ -775,6 +776,15 @@ fn props_panel(ui: &mut egui::Ui, st: &mut EditorState) {
                     ui.add(egui::Slider::new(&mut o.rot[2], -180.0..=180.0).text("Autour de z (°)"));
                 });
                 ui.add(egui::Slider::new(&mut o.scale, 0.05..=20.0).logarithmic(true).text("Échelle"));
+                if o.model != PROP_TREE {
+                    let same = solids_ui(ui, &lay, o);
+                    if same {
+                        let (model, solids) = (o.model.clone(), o.solids.clone());
+                        for o in st.data.props.objects.iter_mut().filter(|o| o.model == model) {
+                            o.solids = solids.clone();
+                        }
+                    }
+                }
                 if ui.button("🗑 Supprimer l'objet").on_hover_text("Touche Suppr").clicked() {
                     st.data.props.objects.remove(i);
                     st.selected_object = None;
@@ -784,6 +794,84 @@ fn props_panel(ui: &mut egui::Ui, st: &mut EditorState) {
     }
     ui.separator();
     ui.small(format!("{} zone(s) peinte(s), {} objet(s)", st.data.props.painted.len(), st.data.props.objects.len()));
+}
+
+/// Collisions d'un objet importé ; vrai : à recopier sur ses semblables
+fn solids_ui(ui: &mut egui::Ui, lay: &TrackLayout, o: &mut PropObject) -> bool {
+    let mut on = !o.solids.is_empty();
+    if ui.checkbox(&mut on, "Collisions").on_hover_text("Coché : voitures, roquettes, balle et fléau s'y cognent. Sinon, on passe au travers.").changed() {
+        o.solids = if on { vec![solid_for(&o.model, false)] } else { Vec::new() };
+    }
+    if !on {
+        return false;
+    }
+    ui.small("En rouge sur le plan. Une forme simple suffit ; ajoutes-en pour suivre un objet compliqué.");
+    // (affiché en mètres sur la piste ; gardé avant l'échelle de l'objet)
+    let scale = o.scale.abs().max(0.001);
+    let mut gone = None;
+    let mut twin = None;
+    let model = o.model.clone();
+    let many = o.solids.len();
+    for (k, s) in o.solids.iter_mut().enumerate() {
+        egui::CollapsingHeader::new(format!("Forme {}", k + 1)).id_salt(("forme", k)).default_open(many < 3).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut s.round, false, "Boîte");
+                ui.radio_value(&mut s.round, true, "Rond");
+            });
+            let metres = |ui: &mut egui::Ui, name: &str, v: &mut f32, least: f32| {
+                ui.label(name);
+                let mut m = *v * scale;
+                if ui.add(egui::DragValue::new(&mut m).speed(0.05).max_decimals(2).range(least..=200.0).suffix(" m")).changed() {
+                    *v = m / scale;
+                }
+                ui.end_row();
+            };
+            egui::Grid::new(("mesures", k)).num_columns(2).show(ui, |ui| {
+                if s.round {
+                    metres(ui, "Diamètre", &mut s.size[0], 0.1);
+                } else {
+                    metres(ui, "Largeur", &mut s.size[0], 0.1);
+                    metres(ui, "Longueur", &mut s.size[2], 0.1);
+                }
+                metres(ui, "Hauteur", &mut s.size[1], 0.1);
+                metres(ui, "Décalage x", &mut s.pos[0], -200.0);
+                metres(ui, "Décalage z", &mut s.pos[2], -200.0);
+                metres(ui, "Au-dessus du sol", &mut s.pos[1], -200.0);
+            });
+            if !s.round {
+                ui.add(egui::Slider::new(&mut s.yaw, -180.0..=180.0).text("Rotation (°)"));
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Taille de l'objet").on_hover_text("Remet cette forme à la taille du modèle").clicked() {
+                    *s = solid_for(&model, s.round);
+                }
+                if ui.add_enabled(many < MOST_SOLIDS, egui::Button::new("Doubler")).on_hover_text("Ajoute une copie de cette forme, à côté").clicked() {
+                    let mut t = s.clone();
+                    t.pos[0] += t.size[0];
+                    twin = Some(t);
+                }
+                if ui.button("🗑").on_hover_text("Retire cette forme").clicked() {
+                    gone = Some(k);
+                }
+            });
+        });
+    }
+    if let Some(k) = gone {
+        o.solids.remove(k);
+    }
+    o.solids.extend(twin);
+    let same = ui.button("Pareil pour ces objets").on_hover_text("Donne ces collisions à tous les objets du même modèle").clicked();
+    let placed: Vec<Solid> = solids_of(o).collect();
+    if placed.iter().any(|s| s.on_truck_path(lay)) {
+        caution(ui, "⚠ Sur le chemin du camion : il passera à travers");
+    }
+    if placed.iter().any(|s| s.blocks() && lay.drivable(s.center) && !way_past(lay, s)) {
+        caution(ui, "⚠ Il ne reste plus la place de passer à côté");
+    }
+    if o.rot[0] != 0.0 || o.rot[2] != 0.0 {
+        ui.small("Objet incliné : la collision reste droite, à la taille de ce qu'il occupe.");
+    }
+    same
 }
 
 /// Fenêtres de confirmation

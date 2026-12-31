@@ -36,7 +36,7 @@ pub(crate) fn plug(app: &mut App) {
             // (une page de choix ouverte est dessinée avec la 3D)
             let page = picker.as_ref().is_some_and(|p| p.open.is_some());
             let home = touch_on() && crate::sandbox::behind_home(screen.get()) && !page;
-            let heavy = matches!(theme(), Theme::Moon | Theme::Lagoon);
+            let heavy = matches!(theme(), Theme::Moon | Theme::Lagoon | Theme::Skycity);
             let share = if heavy { SANDBOX_3D_HEAVY.get().min(SANDBOX_3D.get()) } else { SANDBOX_3D.get() };
             height.1 = if playing { auto.scale } else if home { share } else { 1.0 };
         })

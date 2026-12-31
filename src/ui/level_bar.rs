@@ -103,7 +103,7 @@ pub(crate) fn spawn_level_bar(p: &mut ChildBuilder, f: &HudFonts, gain: &Gain) {
 pub(crate) fn fill_level_bar(
     mut commands: Commands,
     (time, victory, settings): (Res<Time<Real>>, Res<Victory>, Res<Settings>),
-    (mut now, sounds, images): (ResMut<MatchPoints>, Option<Res<UiSounds>>, Option<ResMut<Assets<Image>>>),
+    (mut now, sounds, images, garage): (ResMut<MatchPoints>, Option<Res<UiSounds>>, Option<ResMut<Assets<Image>>>, Res<Garage>),
     mut parts: Query<(&BarPart, &mut Node, Option<&mut Text>, Option<&mut ImageNode>, Option<&mut BackgroundColor>)>,
     // (éclat du dernier niveau passé, de 1 à 0)
     mut flash: Local<f32>,
@@ -129,8 +129,11 @@ pub(crate) fn fill_level_bar(
         }
     }
     *flash = (*flash - dt / 0.8).max(0.0);
-    let won: Vec<Gift> = GIFTS.iter().filter(|g| g.0 > gain.before.level && g.0 <= track.level).map(|g| g.1).collect();
-    let next = GIFTS.iter().find(|g| g.0 > track.level);
+    let won: Vec<Gift> = GIFTS.iter().filter(|g| g.0 > gain.before.level && g.0 <= track.level).map(|g| g.1)
+        // (un garage tombé : en dernier, c'est lui qu'on montre)
+        .chain(gain.drops.iter().filter(|d| d.0 <= track.level).map(|d| d.1))
+        .collect();
+    let next = next_gift(track.level, &garage);
     for (part, mut node, text, image, back) in &mut parts {
         let write = |s: String| {
             if let Some(mut t) = text {
@@ -170,10 +173,15 @@ pub(crate) fn fill_level_bar(
             }
             BarPart::NextImage => {
                 node.display = if next.is_none() { Display::None } else { Display::Flex };
-                show(next.map(|g| g.1), track.level);
+                show(next.map(|g| g.2), track.level);
             }
             BarPart::NextText => write(match next {
-                Some((level, g)) => format!("Prochain cadeau, au niveau {level} : {}", g.label()),
+                Some((from, to, g)) if from == to => {
+                    let maybe = next_drop(track.level, &garage).map_or(String::new(), |g| format!(". Et peut-être : {} !", g.label()));
+                    format!("Prochain cadeau, au niveau {to} : {}{maybe}", g.label())
+                }
+                Some((from, to, g)) if from > track.level + 1 => format!("À gagner entre les niveaux {from} et {to} : {}", g.label()),
+                Some((_, to, g)) => format!("Peut tomber à chaque niveau, jusqu'au {to} : {}", g.label()),
                 None => "Tu as gagné tous les cadeaux. D'autres arriveront !".into(),
             }),
         }

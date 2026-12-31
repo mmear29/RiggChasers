@@ -13,6 +13,8 @@ const CEILING: f32 = 5.2;
 const CELL: f32 = 1.25;
 /// Largeur d'un tube (m)
 const TUBE: f32 = 0.1;
+/// Recul de la rampe de spots (m)
+const BACK: f32 = -4.6;
 /// Lumière d'un spot (lumens), quand le réglage vaut 1
 const SPOT: f32 = 1_100_000.0;
 
@@ -132,7 +134,6 @@ pub(crate) fn spawn_show_lights(p: &mut ChildBuilder, meshes: &mut Assets<Mesh>,
     let mut dark = |at: Vec3, size: Vec3, turn: f32| {
         p.spawn((Mesh3d(bar.clone()), MeshMaterial3d(steel.clone()), Transform::from_translation(at).with_rotation(Quat::from_rotation_z(turn)).with_scale(size), NotShadowCaster));
     };
-    const BACK: f32 = -4.6;
     dark(Vec3::new(0.0, CEILING - 0.05, BACK), Vec3::new(12.0, 0.12, 0.12), 0.0);
     let beams = [(-4.6, -1.7), (-2.4, 0.4), (2.4, -0.4), (4.6, 1.7)];
     for (x, _) in beams {
@@ -143,6 +144,11 @@ pub(crate) fn spawn_show_lights(p: &mut ChildBuilder, meshes: &mut Assets<Mesh>,
         // (un peu décalés : ils se croisent sans clignoter)
         p.spawn((ShowLight { kind: Kind::Beam, room }, Mesh3d(meshes.add(mesh)), MeshMaterial3d(beam.clone()), Transform::from_xyz(0.0, 0.0, BACK + k as f32 * 0.02), NotShadowCaster));
     }
+    spawn_spots(p, room);
+}
+
+/// Les deux vraies lumières, derrière la voiture : au salon et au garage miteux
+pub(crate) fn spawn_spots(p: &mut ChildBuilder, room: usize) {
     for x in [-4.6, 4.6] {
         p.spawn((
             ShowLight { kind: Kind::Spot, room },

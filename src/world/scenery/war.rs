@@ -79,24 +79,34 @@ pub(crate) fn update_war_material(mut mats: ResMut<Assets<WarMaterial>>, mut las
     }
 }
 
-/// La brume de poussière dorée, qui donne sa profondeur à l'image
+/// La brume, qui donne sa profondeur à l'image : poussière dorée du champ de
+/// bataille, air bleuté de la vallée, or du Far West, mauve de la cité
 pub(crate) fn war_haze(
     mut commands: Commands,
     cams: Query<(Entity, Has<DistanceFog>, &GlobalTransform), (With<Camera3d>, Without<booth::ThumbCamera>)>,
     loading: Res<crate::ui::loading::Loading>,
     (screen, ret, blast): (Res<State<AppState>>, Res<SettingsReturn>, Res<war_sky::SkyBlast>),
-    (mut seen, mut last, mut high): (Local<u64>, Local<f32>, Local<bool>),
+    (mut seen, mut last, mut high): (Local<Option<(u64, Theme)>>, Local<f32>, Local<bool>),
 ) {
-    let wanted = theme() == Theme::War && WAR_HAZE.get() > 0.0 && in_match(screen.get(), &ret);
+    // (portée, couleur, lueur du côté du soleil)
+    let (far, air, glow) = match theme() {
+        Theme::War => (WAR_HAZE.get(), WAR_HAZE_COLOR.col(), Color::srgba(1.0, 0.72, 0.38, 0.30)),
+        Theme::Meadow => (MEADOW_HAZE.get(), MEADOW_HAZE_COLOR.col(), Color::srgba(1.0, 0.98, 0.90, 0.10)),
+        Theme::West => (WEST_HAZE.get(), WEST_HAZE_COLOR.col(), Color::srgba(1.0, 0.70, 0.34, 0.45)),
+        Theme::Skycity => (ALIEN_HAZE.get(), ALIEN_HAZE_COLOR.col(), Color::srgba(1.0, 0.70, 0.80, 0.20)),
+        _ => (0.0, Color::WHITE, Color::WHITE),
+    };
+    let wanted = far > 0.0 && in_match(screen.get(), &ret);
     // (l'explosion géante illumine toute la poussière)
     let flash = blast.flash() * 0.55;
-    let fresh = std::mem::replace(&mut *seen, knobs_generation()) != knobs_generation() || (std::mem::replace(&mut *last, flash) - flash).abs() > 0.0005;
-    let color = WAR_HAZE_COLOR.col().mix(&Color::srgb(1.0, 0.72, 0.40), flash);
+    let now = Some((knobs_generation(), theme()));
+    let fresh = std::mem::replace(&mut *seen, now) != now || (std::mem::replace(&mut *last, flash) - flash).abs() > 0.0005;
+    let color = air.mix(&Color::srgb(1.0, 0.72, 0.40), flash);
     // (départ : vue du ciel, la brume s'écarte pour montrer le circuit)
     let descent = loading.descent().is_some();
     let fresh = fresh || descent || std::mem::replace(&mut *high, descent) != descent;
     for (e, has, tf) in &cams {
-        let reach = if descent { WAR_HAZE.get().max(tf.translation().y * 8.0) } else { WAR_HAZE.get() };
+        let reach = if descent { far.max(tf.translation().y * 8.0) } else { far };
         if !wanted {
             if has {
                 commands.entity(e).remove::<DistanceFog>();
@@ -104,7 +114,7 @@ pub(crate) fn war_haze(
         } else if !has || fresh {
             commands.entity(e).insert(DistanceFog {
                 color,
-                directional_light_color: Color::srgba(1.0, 0.72, 0.38, 0.30),
+                directional_light_color: glow,
                 directional_light_exponent: 9.0,
                 // (la même courbe que dans guerre.wgsl)
                 falloff: FogFalloff::ExponentialSquared { density: 1.732 / reach },

@@ -32,6 +32,8 @@ pub(crate) struct GarageEdit {
     hats: bool,
     /// Fenêtre des emotes ouverte : la voiture joue celle qu'on regarde
     emotes: bool,
+    /// Fenêtre des fonds de garage ouverte
+    rooms: bool,
     /// Emote regardée (place dans `EMOTES` + 1), et depuis quand elle joue (s)
     emote: u8,
     emote_time: f32,
@@ -55,7 +57,7 @@ pub(crate) struct GarageEdit {
     /// Dernier geste sur la voiture (s) : elle reprend sa rotation après
     pub(super) touched: f32,
     /// Téléphone debout : page ouverte (0 voitures, 1 couleurs, 2 chapeaux,
-    /// 3 jantes, 4 emotes)
+    /// 3 jantes, 4 emotes, 5 fonds de garage)
     page: u8,
     /// Échelle des pompiers sortie
     pub(crate) ladder: bool,
@@ -74,6 +76,7 @@ impl Default for GarageEdit {
             rims: false,
             hats: false,
             emotes: false,
+            rooms: false,
             emote: DANCE,
             emote_time: 0.0,
             on_picker: false,
@@ -195,6 +198,10 @@ pub(crate) enum GarageAction {
     /// En faire celle de la course, ou celle de la victoire
     EmoteRace,
     EmoteCheer,
+    /// Ouvrir ou fermer la fenêtre des fonds de garage
+    Rooms,
+    /// Prendre ce fond (place dans `ROOMS`)
+    Room(u8),
     /// Sortir ou ranger l'échelle (pompiers)
     Ladder,
     Delete,
@@ -222,7 +229,7 @@ pub(crate) fn open_garage(
     (edit.model, edit.look) = choice.car(&garage);
     edit.open(&garage, slot);
     field.clear();
-    booths.0 = vec![BoothView::default()];
+    booths.0 = vec![BoothView { room: garage.room(), ..default() }];
 }
 
 pub(crate) fn close_garage(mut commands: Commands, mut booths: ResMut<Booths>, mut field: ResMut<SmokeField>, puffs: Query<Entity, Or<(With<Volute>, With<Smoke>)>>) {
@@ -303,12 +310,21 @@ pub(crate) fn garage_actions(
             edit.tool = Tool::Gun;
         }
         GarageAction::Tool(t) => edit.tool = t,
-        GarageAction::Picker => (edit.picker, edit.rims, edit.hats, edit.emotes) = (!edit.picker, false, false, false),
-        GarageAction::Rims => (edit.rims, edit.picker, edit.hats, edit.emotes) = (!edit.rims, false, false, false),
-        GarageAction::Hats => (edit.hats, edit.rims, edit.picker, edit.emotes) = (!edit.hats, false, false, false),
-        GarageAction::Emotes => {
-            (edit.emotes, edit.hats, edit.rims, edit.picker) = (!edit.emotes, false, false, false);
+        // (une seule fenêtre à la fois)
+        GarageAction::Picker | GarageAction::Rims | GarageAction::Hats | GarageAction::Emotes | GarageAction::Rooms => {
+            let mine = [GarageAction::Picker, GarageAction::Rims, GarageAction::Hats, GarageAction::Emotes, GarageAction::Rooms].map(|a| a == action);
+            let mut all = [&mut edit.picker, &mut edit.rims, &mut edit.hats, &mut edit.emotes, &mut edit.rooms];
+            all.iter_mut().zip(mine).for_each(|(open, mine)| **open = mine && !**open);
             edit.emote_time = 0.0;
+        }
+        GarageAction::Room(n) if !garage.has_room(n) => {}
+        GarageAction::Room(n) => {
+            let r = &ROOMS[n as usize];
+            garage.room = r.id.to_string();
+            edit.note = match garage.save() {
+                Ok(()) => r.name.into(),
+                Err(e) => format!("Pas enregistré : {e}"),
+            };
         }
         GarageAction::Emote(n) => (edit.emote, edit.emote_time) = (n, 0.0),
         GarageAction::EmoteRace | GarageAction::EmoteCheer => {
@@ -353,7 +369,7 @@ pub(crate) fn garage_actions(
         GarageAction::Hat(h) if !garage.has_hat(h) => {}
         GarageAction::Hat(h) => edit.look.hat = h,
         GarageAction::Ladder => edit.ladder = !edit.ladder,
-        GarageAction::Page(k) => (edit.page, edit.rims, edit.emotes, edit.emote_time) = (k, k == 3, k == 4, 0.0),
+        GarageAction::Page(k) => (edit.page, edit.rims, edit.emotes, edit.rooms, edit.emote_time) = (k, k == 3, k == 4, k == 5, 0.0),
         GarageAction::Delete => {
             if garage.cars[edit.slot].is_none() {
                 edit.note = "Cette place est déjà vide".into();
@@ -376,7 +392,7 @@ pub(crate) fn garage_actions(
 /// Souris (glisser, molette) et stick droit : tourner la voiture, approcher
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn garage_turn(
-    time: Res<Time<Real>>,
+    (time, garage): (Res<Time<Real>>, Res<Garage>),
     (mouse, touches): (Res<ButtonInput<MouseButton>>, Res<Touches>),
     mut motion: EventReader<MouseMotion>,
     mut wheel: EventReader<MouseWheel>,
@@ -410,10 +426,20 @@ pub(crate) fn garage_turn(
     }
     let (now, dt) = (time.elapsed_secs(), time.delta_secs().min(0.1));
     let Some(view) = booths.0.first_mut() else { return };
+    view.room = garage.room();
     // (un coup de pistolet : la nouvelle couleur attend d'être cachée par la fumée)
     let other = view.car.is_none_or(|c| c.0 != edit.model);
     if view.car != Some((edit.model, edit.look)) && (other || now >= edit.show_at) {
         view.car = Some((edit.model, edit.look));
+    }
+    // BANC_ANGLE="hauteur,distance[,1]" : d'où l'on regarde ; 1 : sans voiture (banc d'essai)
+    #[cfg(feature = "banc")]
+    if let Ok(text) = std::env::var("BANC_ANGLE") {
+        let a: Vec<f32> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        if let [pitch, distance, ..] = a[..] {
+            (view.pitch, view.distance) = (pitch, distance);
+            view.car = view.car.filter(|_| a.len() < 3);
+        }
     }
     // (elle se range quand on passe à une voiture qui n'en a pas)
     if car_def(edit.model).ladder.is_none() {
@@ -582,12 +608,14 @@ pub(crate) fn garage_ui(
         ))
         .with_children(|root| {
             // ── À gauche : les six places, le nuancier ou les jantes ──
-            root.spawn(column(UiRect { left: Val::Px(16.0), top: Val::Px(16.0), right: Val::Auto, bottom: Val::Auto }, if edit.rims || edit.hats || edit.emotes { 372.0 } else { 216.0 }, 5.0)).with_children(|c| {
-                if edit.rims || edit.hats || edit.emotes {
+            root.spawn(column(UiRect { left: Val::Px(16.0), top: Val::Px(16.0), right: Val::Auto, bottom: Val::Auto }, if edit.rims || edit.hats || edit.emotes || edit.rooms { 372.0 } else { 216.0 }, 5.0)).with_children(|c| {
+                if edit.rims || edit.hats || edit.emotes || edit.rooms {
                     let (title, close) = if edit.rims {
                         ("Mes jantes", GarageAction::Rims)
                     } else if edit.hats {
                         ("Mes chapeaux", GarageAction::Hats)
+                    } else if edit.rooms {
+                        ("Mes garages", GarageAction::Rooms)
                     } else {
                         ("Mes emotes", GarageAction::Emotes)
                     };
@@ -600,10 +628,15 @@ pub(crate) fn garage_ui(
                             rim_cards(g, f, &pics, &garage, &edit, (84.0, 96.0));
                         } else if edit.hats {
                             hat_cards(g, f, &pics, &garage, look, (84.0, 96.0));
+                        } else if edit.rooms {
+                            room_cards(g, f, &pics, &garage, (174.0, 172.0));
                         } else {
                             emote_cards(g, f, &pics, &garage, &edit, (84.0, 96.0));
                         }
                     });
+                    if edit.rooms {
+                        room_about(c, f, &garage, 354.0);
+                    }
                     if edit.emotes {
                         let (key, pad_key) = (controls.keyboard[Action::Emote.index()], controls.pad[Action::Emote.index()]);
                         let key = if controls.device == InputDevice::Gamepad {
@@ -643,6 +676,14 @@ pub(crate) fn garage_ui(
                         }
                     });
                 }
+                button(c, GarageAction::Rooms, 196.0, 46.0, false, JustifyContent::SpaceBetween, |b| {
+                    let n = garage.room() as usize;
+                    b.spawn((ImageNode::new(pics.rooms[n].clone()), Node { width: Val::Px(36.0), height: Val::Px(36.0), flex_shrink: 0.0, ..default() }));
+                    b.spawn(Node { flex_direction: FlexDirection::Column, width: Val::Px(130.0), ..default() }).with_children(|b| {
+                        label(b, f, "Fond du garage", 15.0, Color::WHITE);
+                        small(b, f, ROOMS[n].name, 12.0, 130.0);
+                    });
+                });
             });
             // ── À droite : ce qu'on peint ──
             root.spawn(column(UiRect { right: Val::Px(16.0), top: Val::Px(16.0), left: Val::Auto, bottom: Val::Auto }, 236.0, 4.0)).with_children(|c| {
@@ -739,7 +780,9 @@ pub(crate) fn garage_ui(
                     let click = if edit.tool == Tool::Gun { "la peindre" } else { "prendre sa couleur" };
                     format!("Cliquer une pièce : {click} · glisser : tourner la voiture · molette : s'approcher · Ctrl+Z : annuler · Ctrl+Maj+Z : rétablir")
                 };
-                c.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..default() }).with_children(|c| {
+                // (un fond sombre : certains garages sont tout blancs)
+                let help = Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::axes(Val::Px(12.0), Val::Px(2.0)), ..default() };
+                c.spawn((help, BackgroundColor(PANEL), BorderRadius::all(Val::Px(8.0)))).with_children(|c| {
                     label(c, f, KEPT, 14.0, Color::WHITE);
                     label(c, f, &hint, 13.0, Color::srgba(1.0, 1.0, 1.0, 0.7));
                 });
@@ -876,12 +919,16 @@ fn tall_garage(commands: &mut Commands, f: &HudFonts, garage: &Garage, edit: &Ga
                         grid(c, &mut |g| emote_cards(g, f, pics, garage, edit, (106.0, 108.0)));
                         emote_choice(c, f, garage, edit, None, (WIDE, 56.0));
                     }
+                    5 => {
+                        grid(c, &mut |g| room_cards(g, f, pics, garage, (220.0, 128.0)));
+                        room_about(c, f, garage, WIDE);
+                    }
                     _ => grid(c, &mut |g| hat_cards(g, f, pics, garage, look, (106.0, 108.0))),
                 }
                 // (sous la page : ils ne bougent pas quand elle change de hauteur)
                 row(c, |r| {
-                    for (k, name) in ["Voitures", "Couleurs", "Chapeaux", "Jantes", "Emotes"].iter().enumerate() {
-                        button(r, GarageAction::Page(k as u8), 84.8, 54.0, edit.page == k as u8, mid, |b| label(b, f, name, 14.0, if edit.page == k as u8 { GOLD } else { Color::WHITE }));
+                    for (k, name) in ["Voitures", "Couleurs", "Chapeaux", "Jantes", "Emotes", "Garages"].iter().enumerate() {
+                        button(r, GarageAction::Page(k as u8), 69.6, 54.0, edit.page == k as u8, mid, |b| label(b, f, name, 12.5, if edit.page == k as u8 { GOLD } else { Color::WHITE }));
                     }
                 });
                 row(c, |r| {
@@ -931,6 +978,20 @@ fn emote_cards(p: &mut ChildBuilder, f: &HudFonts, pics: &PaintImages, garage: &
     for (n, e) in EMOTES.iter().enumerate().filter(|e| garage.has_emote(e.0 as u8 + 1)) {
         let k = n as u8 + 1;
         card(p, f, Some(&pics.emotes[n]), e.name, GarageAction::Emote(k), edit.emote == k, size);
+    }
+}
+
+fn room_cards(p: &mut ChildBuilder, f: &HudFonts, pics: &PaintImages, garage: &Garage, size: (f32, f32)) {
+    for (n, r) in ROOMS.iter().enumerate().filter(|r| garage.has_room(r.0 as u8)) {
+        card(p, f, Some(&pics.rooms[n]), r.name, GarageAction::Room(n as u8), garage.room() as usize == n, size);
+    }
+}
+
+/// Le garage choisi en une phrase, et s'il en reste à gagner
+fn room_about(p: &mut ChildBuilder, f: &HudFonts, garage: &Garage, width: f32) {
+    small(p, f, ROOMS[garage.room() as usize].about, 14.0, width);
+    if DROPS.iter().any(|d| !d.2.owned(garage)) {
+        small(p, f, "D'autres garages se gagnent en montant de niveau : voir la page Progression.", 13.0, width);
     }
 }
 

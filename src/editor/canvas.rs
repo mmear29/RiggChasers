@@ -371,6 +371,7 @@ fn interact(st: &mut EditorState, resp: &egui::Response, xf: &Xf) {
                             pos: [mouse.x, 0.0, mouse.y],
                             rot: [0.0; 3],
                             scale: 1.0,
+                            solids: Vec::new(),
                         });
                         let i = st.data.props.objects.len() - 1;
                         st.selected_object = Some(i);
@@ -1190,6 +1191,16 @@ fn draw(st: &mut EditorState, painter: &egui::Painter, xf: &Xf, hover: Option<Po
             painter.line_segment([p, p + d], line(2.0, egui::Color32::WHITE));
             if selected {
                 painter.rect_stroke(egui::Rect::from_center_size(p, egui::vec2(r * 1.6, r * 1.6)), 2.0, line(2.5, egui::Color32::WHITE), egui::StrokeKind::Outside);
+            }
+            // ses collisions
+            for s in solids_of(o) {
+                let red = egui::Color32::from_rgb(255, 90, 70);
+                let fill = egui::Color32::from_rgba_unmultiplied(255, 90, 70, if selected { 70 } else { 35 });
+                if s.round {
+                    painter.circle(xf.s(s.center), s.half.x * xf.zoom, fill, line(1.5, red));
+                } else {
+                    painter.add(egui::Shape::convex_polygon(s.corners().map(|c| xf.s(c)).to_vec(), fill, line(1.5, red)));
+                }
             }
         }
     }
