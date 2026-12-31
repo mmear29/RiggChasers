@@ -248,16 +248,14 @@ pub(crate) fn home_ui(
     let home = &mut *home;
     if home.skies.is_empty() {
         home.skies = SKIES.iter().map(|s| contexts.add_image(server.load(s.preview))).collect();
-        home.gifts = vec![None; all_gifts().len()];
+        home.gifts = vec![None; GIFTS.len()];
         home.emotes = vec![None; EMOTES.len()];
     }
     // (chaque image se calcule une fois : une seule par passage)
     let level = f.levels.solo.level;
-    let gifts = all_gifts();
-    let next = next_gift(level, &f.garage).and_then(|n| gifts.iter().position(|g| *g == n));
-    let wanted = next.filter(|n| home.gifts[*n].is_none()).or_else(|| home.gifts.iter().position(|g| g.is_none() && home.page == Page::Progress));
+    let wanted = next_gift(level).filter(|n| home.gifts[*n].is_none()).or_else(|| home.gifts.iter().position(|g| g.is_none() && home.page == Page::Progress));
     if let Some(n) = wanted {
-        home.gifts[n] = Some(contexts.add_image(gift_picture(&mut images, gifts[n].2)));
+        home.gifts[n] = Some(contexts.add_image(gift_picture(&mut images, GIFTS[n].1)));
     }
     let emote = (f.garage.race_emote() as usize).clamp(1, EMOTES.len()) - 1;
     if home.emotes[emote].is_none() {
@@ -739,20 +737,17 @@ fn progress_page(b: &mut Board, home: &Home, f: &Facts, (x, y, w, h): R, columns
         b.write((x + w - 28.0 - more_w, y + 76.0, more_w + 1.0, 28.0), &more, ink(17.0, SOFT), false);
     }
     let top = y + if under { 134.0 } else { 120.0 };
-    let gifts = all_gifts();
-    let (gap, rows) = (12.0, gifts.len().div_ceil(columns));
+    let (gap, rows) = (12.0, GIFTS.len().div_ceil(columns));
     let cw = (w - 56.0 - gap * (columns - 1) as f32) / columns as f32;
     let ch = ((y + h - 26.0 - top - gap * (rows - 1) as f32) / rows as f32).min(150.0);
-    let next = next_gift(t.level, &f.garage).and_then(|n| gifts.iter().position(|g| *g == n));
-    for (n, (from, to, gift)) in gifts.iter().enumerate() {
+    let next = next_gift(t.level);
+    for (n, (level, gift)) in GIFTS.iter().enumerate() {
         let r = (x + 28.0 + (n % columns) as f32 * (cw + gap), top + (n / columns) as f32 * (ch + gap), cw, ch);
-        let won = *to <= t.level || from != to && gift.owned(&f.garage);
-        // (un garage que chaque niveau peut maintenant donner)
-        let maybe = from != to && t.level + 1 >= *from;
-        let (state, color) = if won { ("Gagné", GREEN) } else if maybe { ("À trouver", GOLD) } else if next == Some(n) { ("Prochain", GOLD) } else { ("À gagner", SOFT) };
-        let near = won || maybe || next == Some(n);
+        let won = *level <= t.level;
+        let (state, color) = if won { ("Gagné", GREEN) } else if next == Some(n) { ("Prochain", GOLD) } else { ("À gagner", SOFT) };
+        let near = won || next == Some(n);
         b.panel(r, Color32::from_white_alpha(18), if near { color } else { thin() }, 2.0);
-        b.write((r.0 + 12.0, r.1 + 7.0, cw * 0.55, 22.0), &if from == to { format!("Niveau {to}") } else if under { format!("Niv. {from}-{to}") } else { format!("Niveaux {from} à {to}") }, ink(15.0, WHITE), false);
+        b.write((r.0 + 12.0, r.1 + 7.0, cw * 0.55, 22.0), &format!("Niveau {level}"), ink(15.0, WHITE), false);
         b.write((r.0 + cw * 0.55, r.1 + 7.0, cw * 0.45 - 12.0, 22.0), state, ink(14.0, color).end(), false);
         let side = (ch - 66.0).min(cw * 0.6);
         if let Some(id) = home.gifts[n] {
@@ -805,15 +800,15 @@ fn wide_page(b: &mut Board, f: &Facts, lobby: &Lobby, home: &mut Home, chat: &mu
     entry(b, "Quitter", Do::Quit, true, false);
     // ── Prochain cadeau, niveau ──
     let low = h - 720.0;
-    if let Some((from, to, gift)) = next_gift(f.levels.solo.level, &f.garage) {
-        let n = all_gifts().iter().position(|g| g.2 == gift).unwrap_or(0);
+    if let Some(n) = next_gift(f.levels.solo.level) {
+        let (level, gift) = GIFTS[n];
         let r = (14.0, low + 542.0, 240.0, 56.0);
         b.button(r, Do::Progress, true, Look::Bare);
         b.pen.rect(20.0, low + 548.0, 44.0, 44.0, 6.0, Color32::from_white_alpha(22));
         if let Some(id) = home.gifts[n] {
             b.pen.picture((22.0, low + 550.0, 40.0, 40.0), id);
         }
-        b.write((74.0, low + 547.0, 176.0, 20.0), &if from == to { format!("Prochain cadeau, niveau {to}") } else { format!("À trouver, niveaux {from} à {to}") }, ink(13.5, SOFT), false);
+        b.write((74.0, low + 547.0, 176.0, 20.0), &format!("Prochain cadeau, niveau {level}"), ink(13.5, SOFT), false);
         b.write((74.0, low + 567.0, 176.0, 24.0), &gift.short_label(), ink(18.0, GOLD), false);
     }
     level_row(b, f, (20.0, low + 621.0, 228.0, 48.0));

@@ -1131,9 +1131,6 @@ fn force_level(mut levels: ResMut<Levels>, mut garage: ResMut<Garage>, mut point
     give_gifts(level, &mut garage);
     if let Some(gain) = v.get(2) {
         points.show(levels.solo, *gain, "Victoire contre 3 PNJ".into());
-        // (le garage de la tranche, s'il y en a un : tiré à coup sûr)
-        let drops = crate::content::levels::draw_drops(level, levels.solo.plus(*gain).level, &mut garage, || 0.0);
-        points.gain.iter_mut().for_each(|g| g.drops = drops.clone());
     }
 }
 

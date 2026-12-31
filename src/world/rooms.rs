@@ -1,5 +1,5 @@
 //! Les fonds du Garage : le garage de salon (celui du début, `spawn_room` dans
-//! booth.rs), et ceux qui se gagnent avec les niveaux (`DROPS`,
+//! booth.rs), et ceux qui se gagnent avec les niveaux (`GIFTS`,
 //! content/levels.rs). Seulement pour l'œil : la voiture, son plateau et sa
 //! lumière sont les mêmes partout, pour que ses couleurs restent justes.
 //!
@@ -7,7 +7,7 @@
 //! le mur du fond (-z). On ne construit donc que le sol, le fond et les côtés.
 //!
 //! Nouveau garage : une ligne à la FIN de `ROOMS`, une fonction de décor, ses
-//! reflets dans `shine`, son image (`BANC_FOND`), et une ligne dans `DROPS`.
+//! reflets dans `shine`, son image (`BANC_FOND`), et une ligne dans `GIFTS`.
 
 use super::scenery::kit::{dice, noise, rgb, Kit, Shape, Spot};
 use crate::content::voxels::VoxelShape;

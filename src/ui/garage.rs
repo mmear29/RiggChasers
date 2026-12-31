@@ -990,7 +990,7 @@ fn room_cards(p: &mut ChildBuilder, f: &HudFonts, pics: &PaintImages, garage: &G
 /// Le garage choisi en une phrase, et s'il en reste à gagner
 fn room_about(p: &mut ChildBuilder, f: &HudFonts, garage: &Garage, width: f32) {
     small(p, f, ROOMS[garage.room() as usize].about, 14.0, width);
-    if DROPS.iter().any(|d| !d.2.owned(garage)) {
+    if (0..ROOMS.len() as u8).any(|n| !garage.has_room(n)) {
         small(p, f, "D'autres garages se gagnent en montant de niveau : voir la page Progression.", 13.0, width);
     }
 }

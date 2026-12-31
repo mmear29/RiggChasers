@@ -112,6 +112,7 @@ fn prepare_frame(
     ambient: Res<AmbientLight>,
     suns: Query<(&DirectionalLight, &Transform), Without<Camera3d>>,
     cams: Query<(&PlayerView, &Transform), With<Camera3d>>,
+    screen: Res<State<AppState>>,
     (views, cars): (Res<Views>, Query<&Transform, (Or<(With<DrivenCar>, With<RemoteCar>)>, Without<Camera3d>)>),
 ) {
     let shown = !field.is_empty() && graphics.smoke == SmokeSystem::Volumes;
@@ -126,8 +127,10 @@ fn prepare_frame(
         Vec4::new(c.red * k, c.green * k, c.blue * k, w)
     };
     let side = field.cell * B as f32;
+    // (au Garage, la voiture suivie est celle du bac à sable, loin en dessous)
+    let garage = *screen.get() == AppState::Garage;
     let watched = |v: &PlayerView| match views.0[v.0 as usize % MAX_SEATS] {
-        Watch::Car(e, _) => cars.get(e).ok(),
+        Watch::Car(e, _) if !garage => cars.get(e).ok(),
         _ => None,
     };
     // (hors de toutes les vues, avec une bonne marge : pas la peine de l'envoyer)
