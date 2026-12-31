@@ -34,6 +34,8 @@ pub(crate) enum Goal {
     Flee(Entity),
     /// Baril : garé au bord de la piste, moteur au repos
     Save,
+    /// Survie 2 : se garer à la station pour y prendre des modificateurs
+    Shop,
 }
 
 /// Ce que le PNJ sait de lui-même
@@ -47,6 +49,8 @@ pub(crate) struct SelfView<'a> {
     pub(crate) boosting: bool,
     /// Baril : part du réservoir qui reste
     pub(crate) fuel: f32,
+    /// Survie 2 : son or et ses affaires à la station
+    pub(crate) shop: Option<Errand>,
     /// Tire la boule du fléau
     pub(crate) towing: bool,
     /// Aucune roue au sol (saut)
@@ -55,6 +59,20 @@ pub(crate) struct SelfView<'a> {
     pub(crate) carried: usize,
     /// Ses voxels perdus qui traînent sur la piste (ramassables)
     pub(crate) loose: &'a [Vec2],
+}
+
+/// Ce que la boutique de Survie 2 change pour un PNJ
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Errand {
+    /// Il a une récompense à prendre, ou de quoi acheter : ça vaut le détour
+    pub(crate) worth: bool,
+    /// Il lui reste quelque chose à prendre (il ne repart pas avant)
+    pub(crate) more: bool,
+    /// Le camion achète les voxels en ce moment
+    pub(crate) market: bool,
+    /// Garé : sans collisions
+    pub(crate) parked: bool,
+    pub(crate) bag: usize,
 }
 
 pub(crate) struct BotBrain {
@@ -106,6 +124,10 @@ pub(crate) struct BotBrain {
     squat: Option<(Entity, f32)>,
     // garé sur le plateau sans être soigné (un autre est prioritaire) depuis...
     blocked_time: f32,
+    /// Survie 2 : temps passé à attendre la zone rouge sur le camion, et à
+    /// chercher une place (négatif : il a renoncé pour un moment)
+    market_wait: f32,
+    errand_time: f32,
     // itinéraire par les routes ajoutées (None : la piste d'origine)
     route: Option<Route>,
     /// Distance déjà parcourue dessus
@@ -169,6 +191,8 @@ impl BotBrain {
             tow_left: 0.0,
             squat: None,
             blocked_time: 0.0,
+            market_wait: 0.0,
+            errand_time: 0.0,
             route: None,
             at: 0.0,
             replan_in: 0.0,
@@ -286,7 +310,7 @@ impl BotBrain {
             Goal::Ball => self.drive_ball(p, me, world, dt),
             Goal::Score | Goal::Push => self.drive_truck(p, me, world, false, dt),
             Goal::Chase(target) => self.drive_chase(p, me, world, target, dt),
-            Goal::Fuel => self.drive_fuel(p, me, world, dt),
+            Goal::Fuel | Goal::Shop => self.drive_fuel(p, me, world, dt),
             Goal::Flee(target) => self.drive_flee(p, me, world, target, dt),
             Goal::Save => self.drive_save(me, dt),
         };
@@ -417,6 +441,15 @@ impl BotBrain {
             } else {
                 self.blocked_time = 0.0;
             }
+            // Survie 2 : il vend jusqu'au dernier voxel, quitte à attendre un peu
+            // que le camion arrive en zone rouge ; sans station, il achète là
+            if let Some(shop) = me.shop.filter(|s| me.carried > 0 || s.more && world.bays.is_empty()) {
+                self.market_wait = if shop.market || me.carried == 0 { 0.0 } else { self.market_wait + p.think_interval };
+                if !self.leaving && !me.health.heal_blocked && self.market_wait < 20.0 {
+                    self.note = if shop.market { "je vends mes voxels" } else { "j'attends la zone rouge" };
+                    return;
+                }
+            }
             let can_more = hp < MAX_HP.get() && (me.health.voxels_lost == 0 || me.health.heal_credit > 0.3 || me.carried > 0);
             if !self.leaving && (!can_more || hp >= p.heal_until) {
                 self.leaving = true;
@@ -425,6 +458,23 @@ impl BotBrain {
             return;
         }
 
+        // Survie 2 : à la station s'il y a de quoi, sinon vendre un sac bien
+        // rempli (il se soigne en même temps) ; il ramasse tout ce qui traîne
+        let shop = me.shop.unwrap_or_default();
+        self.errand_time += if self.goal == Goal::Shop && !shop.parked { p.think_interval } else if self.errand_time < 0.0 { p.think_interval } else { -self.errand_time };
+        if self.errand_time > 50.0 {
+            self.errand_time = -25.0;
+        }
+        let going = if self.goal == Goal::Shop { shop.worth || shop.more && shop.parked } else { shop.worth && self.errand_time >= 0.0 };
+        if going && self.errand_time >= 0.0 && !world.bays.is_empty() && !on_truck && (hp > p.heal_below || shop.parked) {
+            if self.goal != Goal::Shop {
+                self.note = "à la station : j'ai de quoi !";
+                self.bay = None;
+                self.retry = 0.0;
+            }
+            self.goal = Goal::Shop;
+            return;
+        }
         // (Chariot : c'est décidé plus haut, et le plateau est à celui qui pousse)
         let convoy = matches!(world.win, Some(WinRule::Convoy | WinRule::TruckTime));
         let taken = convoy && world.cars.iter().any(|c| c.entity != me.car.entity && c.on_truck);
@@ -440,7 +490,18 @@ impl BotBrain {
             }
         }
 
-        let collectable = me.health.voxels_lost > 0 && Self::nearest_loose(p, me).is_some();
+        let full = me.shop.is_some() && (me.carried * 3 >= shop.bag.min(75) || me.carried > 0 && self.goal == Goal::Heal);
+        let errand = shop.worth && world.bays.is_empty();
+        if (full || errand) && !taken && world.truck.is_some() {
+            if self.goal != Goal::Heal {
+                self.note = "je vais vendre mes voxels";
+                self.retry = 0.0;
+                self.market_wait = 0.0;
+            }
+            self.goal = Goal::Heal;
+            return;
+        }
+        let collectable = (me.health.voxels_lost > 0 || me.shop.is_some() && me.carried < shop.bag) && Self::nearest_loose(p, me).is_some();
         let wants_heal = hp < p.heal_below || (self.goal == Goal::Heal && hp < p.heal_until);
         if wants_heal && !taken && potential >= 8.0 && (!collectable || hp < 25) && world.truck.is_some() {
             if self.goal != Goal::Heal {
@@ -651,7 +712,7 @@ impl BotBrain {
                 Goal::Collect => goal = me.loose.iter().copied().min_by(|a, b| way_ahead(pos, *a).total_cmp(&way_ahead(pos, *b))),
                 Goal::Ball => goal = world.ball,
                 Goal::Chase(e) => goal = world.car(e).map(|c| c.pos2 + c.vel2 * (c.pos2.distance(pos) / 25.0).min(1.5)),
-                Goal::Fuel => {
+                Goal::Fuel | Goal::Shop => {
                     if let Some((bay, axis)) = self.pick_bay(pos, world) {
                         (goal, heading) = (Some(bay_gate(bay, axis)), Some(axis));
                     }
@@ -1039,11 +1100,14 @@ impl BotBrain {
 
     /// La place où faire le plein : celle déjà choisie tant qu'elle est libre
     fn pick_bay(&mut self, pos: Vec2, world: &Perception) -> Option<(Vec2, Vec2)> {
-        let kept = self.bay.and_then(|b| world.bays.iter().find(|x| x.0.distance(b) < 1.0).copied());
+        // (Survie 2 : toutes sont dans la liste, sauf celles d'une autre voiture)
+        let taken = |b: Vec2| world.win != Some(WinRule::Barrel) && world.cars.iter().any(|c| c.pos2.distance(b) < 3.0 && c.pos2.distance(pos) > 0.3);
+        let free: Vec<(Vec2, Vec2)> = world.bays.iter().filter(|b| !taken(b.0)).copied().collect();
+        let kept = self.bay.and_then(|b| free.iter().find(|x| x.0.distance(b) < 1.0).copied());
         // (tout près de la station : celle dont l'entrée est la plus proche)
         let gate = |b: &&(Vec2, Vec2)| (bay_gate(b.0, b.1).distance(pos) * 10.0) as i32;
-        let beside = || world.bays.iter().filter(|b| b.0.distance(pos) < 40.0).min_by_key(gate).copied();
-        let bay = kept.or_else(beside).or_else(|| nearest_bay(pos, world));
+        let beside = || free.iter().filter(|b| b.0.distance(pos) < 40.0).min_by_key(gate).copied();
+        let bay = kept.or_else(beside).or_else(|| nearest_bay(pos, &free));
         self.bay = bay.map(|b| b.0);
         bay
     }
@@ -1053,7 +1117,9 @@ impl BotBrain {
     /// on retourne à l'entrée (en reculant si elle est tout près).
     fn drive_fuel(&mut self, p: &BotProfile, me: &SelfView, world: &Perception, dt: f32) -> (f32, bool, bool, bool) {
         let pos = me.car.pos2;
-        let Some((bay, axis)) = self.pick_bay(pos, world) else { return self.drive_truck(p, me, world, false, dt) };
+        let Some((bay, axis)) = self.pick_bay(pos, world) else {
+            return if self.goal == Goal::Shop { self.drive_race(p, me, world, dt) } else { self.drive_truck(p, me, world, false, dt) };
+        };
         // (dans l'axe de la place : u devant, v sur le côté)
         let d = pos - bay;
         let (u, v) = (d.dot(axis), d.dot(Vec2::new(-axis.y, axis.x)));
@@ -1484,7 +1550,7 @@ impl BotBrain {
                 }
                 // pas encore dans l'axe : on tourne pour viser (si l'envie y est)
                 let off = signed_angle(fwd, to.normalize_or_zero()).abs();
-                if !(clear && miss < tolerance) && off < 0.6 && self.hunt.is_none() && !matches!(self.goal, Goal::Heal | Goal::Collect | Goal::Ball | Goal::Score | Goal::Push | Goal::Save) {
+                if !(clear && miss < tolerance) && off < 0.6 && self.hunt.is_none() && !matches!(self.goal, Goal::Heal | Goal::Collect | Goal::Ball | Goal::Score | Goal::Push | Goal::Save | Goal::Shop) {
                     let roll = self.rand();
                     if roll < p.aggression * 0.08 || Some(c.entity) == squatter {
                         self.hunt = Some(c.entity);
@@ -1854,12 +1920,12 @@ fn bay_gate(bay: Vec2, axis: Vec2) -> Vec2 {
 }
 
 /// La place de station libre la plus proche (milieu, et sens où se garer)
-fn nearest_bay(pos: Vec2, world: &Perception) -> Option<(Vec2, Vec2)> {
+fn nearest_bay(pos: Vec2, bays: &[(Vec2, Vec2)]) -> Option<(Vec2, Vec2)> {
     let way = |b: &&(Vec2, Vec2)| {
         let gap = if on_main_road(pos) && on_main_road(b.0) { arc_signed(pos, b.0) } else { -100.0 };
         (if gap > -6.0 { gap.abs() } else { way_ahead(pos, b.0) } * 10.0) as i32
     };
-    world.bays.iter().min_by_key(way).copied()
+    bays.iter().min_by_key(way).copied()
 }
 
 /// Ce que le compteur de tours compterait (rad) en suivant cette ligne

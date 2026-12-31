@@ -5,6 +5,9 @@
 //! - BANC_LOCAL_SALON=1 : reste au salon (le dernier joueur sans manette) ; 2 : au choix
 //!   du nombre de joueurs
 //! - BANC_LOCAL_MORTS="place:seconde,..." : élimine ces joueurs
+//! - BANC_LOCAL_STATION="s" : tous garés à la station jusqu'à s secondes de jeu (et
+//!   12 s de plus sans accélérer) ;
+//!   BANC_MODE et BANC_CIRCUIT : le mode et le circuit
 //! - BANC_LOCAL_DEBRANCHE="place:seconde" : débranche cette manette
 //! - BANC_LOCAL_SUITE=1 : après une partie, rejoue, met en pause, reprend,
 //!   puis retourne au salon et au menu
@@ -51,7 +54,8 @@ pub(super) fn local_match(
     mut setup: ResMut<MatchSetup>,
     (outcome, views, play, usual, mut tab): (Res<MatchOutcome>, Query<(), With<PlayerView>>, Res<LocalPlay>, Res<crate::config::controls::Controls>, ResMut<SettingsTab>),
     mut buttons: Query<(&MenuAction, &mut Interaction)>,
-    mut cars: Query<(&Seat, &Transform, &VehicleBody, &mut Health, &mut Lives, &DrivenCar)>,
+    mut cars: Query<(&Seat, &mut Transform, &VehicleBody, &mut Health, &mut Lives, &DrivenCar)>,
+    mut chosen: ResMut<crate::editor::SelectedCircuit>,
 ) {
     let s = &mut *s;
     *frame += 1;
@@ -62,6 +66,11 @@ pub(super) fn local_match(
         connections.send(ev.clone());
         RawGamepadEvent::Connection(ev)
     };
+    // (BANC_MODE : le mode ; BANC_CIRCUIT : le circuit, son identifiant)
+    if *screen.get() == AppState::LocalLobby {
+        chosen.mode = env_or("BANC_MODE", chosen.mode.clone());
+        chosen.id = env_or("BANC_CIRCUIT", chosen.id.clone());
+    }
     match *frame {
         10 => {
             for n in 0..players {
@@ -226,6 +235,16 @@ pub(super) fn local_match(
             raw.send(connect(s.pads[n], GamepadConnection::Disconnected));
         }
     }
+    // BANC_LOCAL_STATION="s" : tous garés à la station, de 1 s à s secondes de jeu
+    if s.playing > 1.0 && s.playing < env_or("BANC_LOCAL_STATION", 0.0_f32) {
+        if let Some(st) = layout().data.stations.first() {
+            for (seat, mut tf, ..) in &mut cars {
+                let (p, dir) = st.bay_middle(seat.0 as usize);
+                tf.translation = Vec3::new(p.x, tf.translation.y, p.y);
+                tf.rotation = Quat::from_rotation_y((-dir.x).atan2(-dir.y));
+            }
+        }
+    }
     for (seat, tf, body, mut health, mut lives, car) in &mut cars {
         let n = seat.0 as usize;
         if pairs("BANC_LOCAL_MORTS").iter().any(|(k, at)| *k == n && s.playing > *at) && once(format!("mort{n}")) {
@@ -238,6 +257,7 @@ pub(super) fn local_match(
         let target = track_point(track_angle(pos) + 12.0 / lane, lane);
         let steer = steer_towards(pos, body.forward().xz().normalize_or_zero(), target, 2.2, false);
         let (gas, _) = speed_control(body.speed, 20.0 - n as f32 * 2.0, 0.5);
+        let gas = gas && !(s.playing < env_or("BANC_LOCAL_STATION", 0.0_f32) + 12.0 && env_or("BANC_LOCAL_STATION", 0.0_f32) > 0.0);
         raw.send(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(*pad, GamepadAxis::LeftStickX, -steer.clamp(-1.0, 1.0))));
         raw.send(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(*pad, GamepadButton::RightTrigger2, if gas { 1.0 } else { 0.0 })));
     }

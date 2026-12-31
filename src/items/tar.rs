@@ -521,7 +521,7 @@ pub(crate) fn show_tar(
         }
     }
     for o in net.oil.iter().filter(|o| !seen.contains(&o.id)) {
-        let radius = OIL_RADIUS.get();
+        let radius = o.radius();
         let cells = puddle(o.kind, o.id, radius);
         let tf = Transform::from_xyz(o.pos.x, 0.0, o.pos.y).with_rotation(facing(o));
         let floor = corners(&cells, |p| height_from(&ground, &tf, p));
@@ -889,7 +889,7 @@ pub(crate) fn stretch_glue(
         let colors = Colors::now(OilKind::Glue);
         for (car, tf, model) in &cars {
             let view = crate::sphere::around(tf.translation.xz());
-            let glue: Vec<(u32, Vec2)> = net.oil.iter().filter(|o| o.kind == OilKind::Glue).map(|o| (o.id, view.see(o.pos))).filter(|o| o.1.distance(tf.translation.xz()) < OIL_RADIUS.get() + longest + 4.0).collect();
+            let glue: Vec<(u32, Vec2, f32)> = net.oil.iter().filter(|o| o.kind == OilKind::Glue).map(|o| (o.id, view.see(o.pos), o.radius())).filter(|o| o.1.distance(tf.translation.xz()) < o.2 + longest + 4.0).collect();
             if glue.is_empty() {
                 anchors.remove(&car);
                 continue;
@@ -899,7 +899,7 @@ pub(crate) fn stretch_glue(
             for (w, (x, z)) in car_dims(model.0).wheels.iter().enumerate().take(4) {
                 let p = tf.transform_point(Vec3::new(*x, 0.0, *z));
                 let low = p.y - ground.fixed_height(p.x, p.z);
-                if let Some((id, at)) = glue.iter().find(|o| o.1.distance(p.xz()) < OIL_RADIUS.get()).filter(|_| low < 0.35) {
+                if let Some((id, at, _)) = glue.iter().find(|o| o.1.distance(p.xz()) < o.2).filter(|_| low < 0.35) {
                     own[w] = Some((*id, p.xz() - *at));
                     continue;
                 }
@@ -970,7 +970,7 @@ mod tests {
     fn ribbons_match_the_slippery_part() {
         for id in 0..12 {
             let cells = puddle(OilKind::Rainbow, id, OIL_RADIUS.get());
-            let o = OilSlick { id, pos: Vec2::new(5.0, -3.0), dir: Vec2::from_angle(id as f32), kind: OilKind::Rainbow, spawned: Instant::now(), life: Duration::ZERO };
+            let o = OilSlick { id, pos: Vec2::new(5.0, -3.0), dir: Vec2::from_angle(id as f32), kind: OilKind::Rainbow, spawned: Instant::now(), life: Duration::ZERO, size: 1.0 };
             let spots = o.spots((o.pos, o.dir));
             for (c, r) in &spots {
                 for k in 0..12 {

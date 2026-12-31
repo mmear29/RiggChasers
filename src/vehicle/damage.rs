@@ -100,6 +100,8 @@ pub(crate) struct CarDamage {
     pub(crate) applied: u16,
     /// Voiture réparée (réapparition) : on reconstruit son apparence à neuf
     pub(crate) reset: bool,
+    /// ... après une vie perdue : son sac de voxels est perdu aussi
+    pub(crate) wrecked: bool,
 }
 
 /// Maillage propre à une voiture (copié du modèle partagé), qu'on peut
@@ -562,6 +564,7 @@ pub(crate) fn local_damage_rules(
         health.heal_credit = 0.0;
         dmg.mask = 0;
         dmg.reset = true;
+        dmg.wrecked = true;
         continue;
     }
     let mut mask = dmg.mask;
@@ -691,7 +694,7 @@ pub(crate) fn apply_damage_mask(
     parts: Query<(Entity, &CarPart, &Parent, &GlobalTransform)>,
     children: Query<&Children>,
     mut mats: Query<&mut MeshMaterial3d<StandardMaterial>>,
-    leftovers: Query<(Entity, Option<&DebrisOwner>, Option<&LooseVoxel>)>,
+    leftovers: Query<(Entity, Option<&DebrisOwner>, Option<&LooseVoxel>, Has<Trailing>)>,
     mut seed: Local<u32>,
 ) {
     for (car, mut dmg, (model, look), local, remote, body, motion) in &mut cars {
@@ -699,7 +702,7 @@ pub(crate) fn apply_damage_mask(
         // Voiture éliminée (plus aucune vie) : tout ce qu'elle avait semé
         // disparaît aussi
         if local.as_ref().is_some_and(|d| d.out) {
-            for (e, owner, loose) in &leftovers {
+            for (e, owner, loose, _) in &leftovers {
                 if owner.is_some_and(|o| o.0 == car) || loose.is_some_and(|l| l.owner == car) {
                     commands.entity(e).despawn_recursive();
                 }
@@ -710,7 +713,12 @@ pub(crate) fn apply_damage_mask(
             // Voiture remise à neuf (100 PV ou réapparition) : tout ce qu'elle
             // avait semé sur la piste disparaît (éclats de vitre et de
             // peinture, voxels, pare-chocs arrachés), pour tous les joueurs
-            for (e, owner, loose) in &leftovers {
+            // (Survie 2 : son sac, lui, reste à vendre, sauf si elle est morte)
+            let kept = shop_on() && !dmg.wrecked;
+            for (e, owner, loose, bag) in &leftovers {
+                if kept && bag {
+                    continue;
+                }
                 if owner.is_some_and(|o| o.0 == car) || loose.is_some_and(|l| l.owner == car) {
                     commands.entity(e).despawn_recursive();
                 }
@@ -724,6 +732,7 @@ pub(crate) fn apply_damage_mask(
                 l.body = new_body;
             }
             dmg.reset = false;
+            dmg.wrecked = false;
             dmg.applied = 0;
             continue;
         }

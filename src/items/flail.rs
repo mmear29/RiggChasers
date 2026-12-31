@@ -313,7 +313,7 @@ pub(crate) fn run_flails(
                     }
                     continue;
                 };
-                let long = FLAIL_TOW_TIME.get() > 0.0 && f.age > FLAIL_TOW_TIME.get();
+                let long = FLAIL_TOW_TIME.get() > 0.0 && f.age > FLAIL_TOW_TIME.get() * (1.0 + perk(car.slot, Stat::FlailTime));
                 let asked = state == Tow::Release && f.age >= FLAIL_HOLD.get();
                 // (remise en piste ou hors service : la boule reste où elle est)
                 if asked || long || gone || state == Tow::None {
@@ -424,7 +424,7 @@ pub(crate) fn run_flails(
                     }
                 }
                 for (e, mut ctf, mut body, model, mut health, mut lives, mut effects, mut snd, car) in &mut cars {
-                    if car.slot == f.owner || car.out || car.placed_as.is_none() {
+                    if car.slot == f.owner || car.out || car.placed_as.is_none() || parked(car.slot) {
                         continue;
                     }
                     let Some((n, depth)) = crate_contact(&ctf, &car_dims(model.0), f.pos, r) else { continue };
@@ -458,13 +458,13 @@ pub(crate) fn run_flails(
                         if active.carrier() == Some(car.slot) {
                             request_item_use(net, 5, ctf.translation.xz(), Vec2::ZERO, 0, car.slot);
                         }
-                        if health.damage(FLAIL_DAMAGE.get()) {
+                        if health.damage((FLAIL_DAMAGE.get() as f32 * (1.0 + perk(f.owner, Stat::FlailDamage))).round() as i32) {
                             knock_out(&mut lives, &mut effects);
                         }
                     }
                 }
                 // (celles des autres joueurs poussent la boule ; leur PC compte les dégâts)
-                for (tf, motion, car) in remotes.iter().filter(|c| c.2.index != f.owner) {
+                for (tf, motion, car) in remotes.iter().filter(|c| c.2.index != f.owner && !c.1.parked) {
                     let mut tf = *tf;
                     let mut vel = Vec3::new(motion.vel.x, 0.0, motion.vel.y);
                     let yaw = view.see_all(&mut tf.translation, &mut vel);

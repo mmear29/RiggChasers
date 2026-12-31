@@ -6,7 +6,7 @@ use crate::*;
 pub(crate) fn keyboard_controls(
     (usual, play): (Res<Actions>, Res<LocalPlay>),
     screen: Res<State<AppState>>,
-    mut q: Query<(&Seat, &mut VehicleControls, &Transform, &VehicleBody)>,
+    mut q: Query<(&Seat, &mut VehicleControls, &Transform, &VehicleBody, &Perks)>,
     sandbox: Res<crate::sandbox::Sandbox>,
     chat: Res<Chat>,
     mut touch: ResMut<crate::player::touch::TouchState>,
@@ -17,11 +17,17 @@ pub(crate) fn keyboard_controls(
         touch.select = None;
         touch.use_item = false;
     }
-    for (seat, mut c, tf, body) in &mut q {
+    for (seat, mut c, tf, body, perks) in &mut q {
         // Dans un menu (paramètres ouverts en pleine partie), ou en train
         // d'écrire dans le chat, ou avant le départ, on lâche tout
         if !at_wheel(screen.get()) || chat.typing || loading.on() {
             *c = VehicleControls::default();
+            continue;
+        }
+        // (écran de la station ouvert : ses touches y servent, la voiture attend)
+        if perks.open {
+            *c = VehicleControls { handbrake: true, ..default() };
+            (touch.select, touch.use_item) = (None, false);
             continue;
         }
         // (bac à sable, sur téléphone : elle va vers le doigt)

@@ -47,6 +47,8 @@ mod editor;
 mod content;
 mod social;
 mod teams;
+/// Survie 2 : or, paliers, modificateurs et boutique de la station
+mod shop;
 /// Le petit terrain vivant derrière le menu
 mod sandbox;
 /// La danse du vainqueur, à la fin de la partie
@@ -61,6 +63,7 @@ mod sphere;
 mod banc;
 
 // Tout le code du jeu voit tous les types et fonctions des modules.
+pub(crate) use shop::{can_sell, parked, perk, shop_on, Perks, Stat};
 pub(crate) use sandbox::{at_wheel, cars_live, in_sandbox, LobbyChoice, WORLD_SANDBOX};
 pub(crate) use content::car::*;
 pub(crate) use content::mode::*;

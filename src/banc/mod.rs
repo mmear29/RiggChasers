@@ -253,6 +253,7 @@ fn windowed() {
         app.add_systems(Update, crowd_log);
     }
     // BANC_HUD=1 : roquette choisie, messages dans le chat, éliminations
+    app.add_systems(Update, simulation::shop_log);
     if env_or("BANC_HUD", 0u8) == 1 {
         app.add_systems(Update, fill_hud);
     }
@@ -529,6 +530,10 @@ fn press_keys(time: Res<Time<Real>>, mut keys: ResMut<ButtonInput<KeyCode>>) {
             "v" => KeyCode::KeyV,
             "entree" => KeyCode::Enter,
             "tab" => KeyCode::Tab,
+            "haut" => KeyCode::ArrowUp,
+            "bas" => KeyCode::ArrowDown,
+            "gauche" => KeyCode::ArrowLeft,
+            "droite" => KeyCode::ArrowRight,
             _ => KeyCode::Escape,
         };
         // (Tab reste enfoncée : le tableau des scores ne se voit que pendant ce temps)

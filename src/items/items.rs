@@ -86,6 +86,8 @@ pub(crate) struct OilSlick {
     pub(crate) spawned: Instant,
     /// Durée de vie (les flaques lâchées par le camion sèchent plus vite)
     pub(crate) life: Duration,
+    /// Taille par rapport à `OIL_RADIUS` (1, sauf modificateurs de Survie 2)
+    pub(crate) size: f32,
 }
 
 /// La multicolore : un ruban en zigzag, fait de ronds (place à droite et en
@@ -100,10 +102,14 @@ pub(crate) fn ribbon(id: u32, size: f32) -> [(Vec2, f32); 10] {
 }
 
 impl OilSlick {
+    pub(crate) fn radius(&self) -> f32 {
+        OIL_RADIUS.get() * self.size
+    }
+
     /// Les ronds où l'on glisse (centre, rayon), la flaque étant en `at`,
     /// tournée vers `dir` (vue d'une voiture : voir `sphere`)
     pub(crate) fn spots(&self, (at, dir): (Vec2, Vec2)) -> Vec<(Vec2, f32)> {
-        let size = OIL_RADIUS.get();
+        let size = self.radius();
         if self.kind != OilKind::Rainbow {
             return vec![(at, size)];
         }
@@ -124,8 +130,10 @@ pub(crate) struct RocketObj {
     pub(crate) owner: u8,
     /// 1 simple, 2 double (deux roquettes), 3 chercheuse (`tiers.rs`)
     pub(crate) tier: u8,
-    /// Chercheuse, chez l'hôte : la voiture visée
+    /// Chercheuse, chez l'hôte : la voiture visée, et celle dont la fumée
+    /// l'a brouillée
     pub(crate) target: Option<u8>,
+    pub(crate) blind: Option<u8>,
 }
 
 /// Crée une flaque d'huile (subtype 1), une roquette (subtype 2) ou une mine
@@ -137,11 +145,11 @@ pub(crate) fn spawn_item(net: &mut Net, subtype: u8, pos: Vec2, dir: Vec2, style
     let id = net.next_item_id;
     net.next_item_id = net.next_item_id.wrapping_add(1);
     match subtype {
-        1 => net.oil.push(OilSlick { id, pos, dir: dir.try_normalize().unwrap_or(Vec2::NEG_Y), kind: OilKind::from_number(style), spawned: Instant::now(), life: OIL_LIFETIME.get() }),
+        1 => net.oil.push(OilSlick { id, pos, dir: dir.try_normalize().unwrap_or(Vec2::NEG_Y), kind: OilKind::from_number(style), spawned: Instant::now(), life: OIL_LIFETIME.get().mul_f32(1.0 + perk(owner, Stat::OilLife)), size: 1.0 + perk(owner, Stat::OilSize) }),
         2 => {
             let (style, tier) = unpack_rocket(style);
             for (k, pos) in muzzles(pos, dir, tier).into_iter().enumerate() {
-                net.rockets.push(RocketObj { id: id.wrapping_add(k as u32), pos, dir: dir.normalize_or_zero(), spawned: Instant::now(), style, owner, tier, target: None });
+                net.rockets.push(RocketObj { id: id.wrapping_add(k as u32), pos, dir: dir.normalize_or_zero(), spawned: Instant::now(), style, owner, tier, target: None, blind: None });
                 net.next_item_id = id.wrapping_add(k as u32 + 1);
             }
         }
@@ -208,24 +216,26 @@ pub(crate) fn host_simulate_items(
     time: Res<Time>,
     mut net: ResMut<Net>,
     ground: Res<Ground>,
-    driven: Query<(&Transform, &Health, &DrivenCar)>,
+    driven: Query<(&Transform, &Health, &DrivenCar, &ActiveEffects)>,
     game: Res<TeamGame>,
+    mut cover: Local<super::tiers::Cover>,
 ) {
     let net = &mut *net;
     if !matches!(net.role, Role::Host) {
         return;
     }
     let dt = time.delta_secs().min(0.05);
+    cover.pass(dt);
     // Voitures pouvant être touchées : celles simulées ici (le joueur, les
-    // PNJ) + celles des clients
+    // PNJ) + celles des clients (garée à la boutique, on passe à travers)
     let mut cars: Vec<Prey> = driven
         .iter()
-        .filter(|(_, h, d)| h.immune <= 0.0 && !d.out && d.placed_as.is_some())
-        .map(|(t, _, d)| Prey { slot: d.slot, pos: t.translation.xz() })
+        .filter(|(_, h, d, _)| h.immune <= 0.0 && !d.out && d.placed_as.is_some() && !parked(d.slot))
+        .map(|(t, _, d, e)| Prey { slot: d.slot, pos: t.translation.xz(), hidden: cover.hides(d.slot, e.smoke_time > 0.0) })
         .collect();
     for (slot, (s, _)) in &net.remote {
-        if ![STATUS_IMMUNE, STATUS_OUT].contains(&status_base(s[7])) {
-            cars.push(Prey { slot: *slot, pos: state_place(s).translation.xz() });
+        if ![STATUS_IMMUNE, STATUS_OUT].contains(&status_base(s[7])) && !state_parked(s) {
+            cars.push(Prey { slot: *slot, pos: state_place(s).translation.xz(), hidden: cover.hides(*slot, state_smoking(s)) });
         }
     }
     for r in net.rockets.iter_mut() {
@@ -358,11 +368,14 @@ pub(crate) fn apply_booms(
             let from = crate::sphere::around_far(me).see(b);
             // roquette : dégâts du mode dans le souffle ; mine : grosse perte
             // pour celle qui l'a déclenchée, moindre pour celles autour
+            // (plus fortes avec les modificateurs de qui les a tirées : Survie 2)
+            let more = |v: f32, stat: Stat| v * (1.0 + perk(owner, stat));
             let (radius, damage) = match boom.mine {
-                None => (BLAST_RADIUS.get(), active_mode().tuning.rocket_damage),
-                Some(v) if v == car.slot => (f32::INFINITY, MINE_TRIGGER_DAMAGE.get()),
-                Some(_) => (MINE_BLAST_RADIUS.get(), MINE_BLAST_DAMAGE.get()),
+                None => (more(BLAST_RADIUS.get(), Stat::RocketBlast), more(active_mode().tuning.rocket_damage as f32, Stat::RocketDamage)),
+                Some(v) if v == car.slot => (f32::INFINITY, more(MINE_TRIGGER_DAMAGE.get() as f32, Stat::MineDamage)),
+                Some(_) => (more(MINE_BLAST_RADIUS.get(), Stat::MineBlast), more(MINE_BLAST_DAMAGE.get() as f32, Stat::MineDamage)),
             };
+            let damage = damage.round() as i32;
             if me.distance(from) < radius && health.can_take_damage() {
                 health.hit_by(owner);
                 if health.damage(damage) {
@@ -406,7 +419,7 @@ pub(crate) fn apply_booms(
 pub(crate) fn spawn_oil_lasting(net: &mut Net, pos: Vec2, life: Duration) {
     let id = net.next_item_id;
     net.next_item_id = net.next_item_id.wrapping_add(1);
-    net.oil.push(OilSlick { id, pos, dir: Vec2::NEG_Y, kind: OilKind::Tar, spawned: Instant::now(), life });
+    net.oil.push(OilSlick { id, pos, dir: Vec2::NEG_Y, kind: OilKind::Tar, spawned: Instant::now(), life, size: 1.0 });
 }
 
 /// Chaque machine surveille ses propres voitures (le joueur, et les PNJ chez
@@ -443,7 +456,7 @@ pub(crate) fn detect_mine_triggers(
             let on_button = dims.wheels.iter().any(|&(wx, wz)| {
                 // bas de la roue (le repère de la voiture est au ras du sol)
                 let p = tf.transform_point(Vec3::new(wx, 0.0, wz));
-                p.xz().distance(at) < reach && p.y - ground_y < 0.35
+                p.xz().distance(at) < reach * (1.0 + perk(m.owner, Stat::MineReach)) && p.y - ground_y < 0.35
             });
             if on_button {
                 hits.push((m.id, car.slot));

@@ -43,6 +43,12 @@ pub(crate) struct Net {
     pub(crate) knocks: Vec<u8>,
     /// Boules des fléaux des autres joueurs, reçues depuis la dernière image
     pub(crate) flails: Vec<crate::items::flail::FlailNews>,
+    /// Modificateurs des autres joueurs (Survie 2 ; voir `shop`)
+    pub(crate) perks: HashMap<u8, u64>,
+    /// ... leurs voxels perdus, par joueur et par part de liste, et ceux des
+    /// nôtres qu'on nous demande (numéro, voiture)
+    pub(crate) loot: HashMap<(u8, u8), crate::shop::loot::LootList>,
+    pub(crate) claims: Vec<(u16, u8)>,
     /// Joueur : dernières nouvelles de l'hôte (camion, équipes ; voir `teams/sync.rs`)
     pub(crate) news: Option<(Vec<f32>, Instant)>,
     /// Réseau actif : en partie multijoueur, et dans le bac à sable d'un salon
@@ -79,6 +85,9 @@ impl Net {
             next_item_id: 0,
             booms: Vec::new(),
             flails: Vec::new(),
+            perks: HashMap::new(),
+            loot: HashMap::new(),
+            claims: Vec::new(),
             mines: Vec::new(),
             throws: Vec::new(),
             knocks: Vec::new(),
@@ -130,6 +139,9 @@ impl Net {
         self.bot_states.clear();
         self.throws.clear();
         self.knocks.clear();
+        self.perks.clear();
+        self.loot.clear();
+        self.claims.clear();
         self.news = None;
     }
 
@@ -207,6 +219,16 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
             }
             net.flails.extend(news.into_iter().filter(|n| if host { Some(n.0) == from } else { Some(n.0) != me }));
         }
+        // ── Les modificateurs de chacun (un joueur ne parle que des siens) ──
+        (host, TAG_PERKS) => {
+            let from = net.peers.get(&from).map(|p| p.index);
+            for (slot, taken) in crate::shop::read_perks(body) {
+                if if host { Some(slot) == from } else { Some(slot) != net.my_index } {
+                    net.perks.insert(slot, taken);
+                }
+            }
+        }
+        (_, TAG_LOOT) => crate::shop::loot::receive(net, data, from),
         // ── Hôte : un joueur utilise un objet (huile ou roquette) ──
         (true, TAG_USE_ITEM) if body.len() >= 17 => {
             let subtype = body[0];
@@ -248,13 +270,13 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
             i += 1;
             let mut oil = Vec::new();
             for _ in 0..oil_count {
-                if body.len() < i + 21 {
+                if body.len() < i + 22 {
                     break;
                 }
                 let id = u32::from_le_bytes(body[i..i + 4].try_into().unwrap());
                 let (pos, dir) = crate::sphere::from_wire_dir(Vec2::new(f(body, i + 4), f(body, i + 8)), Vec2::new(f(body, i + 12), f(body, i + 16)));
-                oil.push(OilSlick { id, pos, dir, kind: OilKind::from_number(body[i + 20]), spawned: Instant::now(), life: OIL_LIFETIME.get() });
-                i += 21;
+                oil.push(OilSlick { id, pos, dir, kind: OilKind::from_number(body[i + 20]), spawned: Instant::now(), life: OIL_LIFETIME.get(), size: body[i + 21] as f32 / 50.0 });
+                i += 22;
             }
             net.oil = oil;
 
@@ -269,7 +291,7 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
                 let pos = Vec2::new(f(body, i + 4), f(body, i + 8));
                 let (pos, dir) = crate::sphere::from_wire_dir(pos, Vec2::new(f(body, i + 12), f(body, i + 16)));
                 let (style, tier) = unpack_rocket(body[i + 20]);
-                rockets.push(RocketObj { id, pos, dir, spawned: Instant::now(), style, owner: KILLER_NONE, tier, target: None });
+                rockets.push(RocketObj { id, pos, dir, spawned: Instant::now(), style, owner: KILLER_NONE, tier, target: None, blind: None });
                 i += 21;
             }
             net.rockets = rockets;
@@ -345,6 +367,11 @@ pub(crate) fn state_gas(s: &CarState) -> bool {
 /// Ses roues arrière patinent-elles ?
 pub(crate) fn state_spinning(s: &CarState) -> bool {
     state_flag(s, STATE_SPIN_FLAG)
+}
+
+/// Garée à la boutique (Survie 2) : on passe à travers
+pub(crate) fn state_parked(s: &CarState) -> bool {
+    state_flag(s, STATE_PARKED_FLAG)
 }
 
 /// L'emote qu'elle joue (0 : aucune)

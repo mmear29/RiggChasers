@@ -41,7 +41,7 @@ pub(super) fn run() {
         .add_systems(Update, super::conduite::sim_conduite.in_set(GameSet::Input).after(sim_player))
         .add_systems(Update, sim_climb.in_set(GameSet::Input).after(sim_player))
         .add_systems(Update, sim_emotes.in_set(GameSet::Input).after(sim_player))
-        .add_systems(Update, sim_god)
+        .add_systems(Update, (sim_god, shop_log))
         .add_systems(Update, sim_killbot.after(GameSet::Physics))
         .add_systems(Update, sim_bot_idle.after(crate::ai::bot_think).before(GameSet::Physics))
         .add_systems(Last, (sim_census, sim_teams, sim_routes, sim_fuel));
@@ -1398,6 +1398,69 @@ fn sim_fuel(
             let part = |k: u32| 100.0 * k as f32 / n[0].max(1) as f32;
             let goals: Vec<String> = goals.iter().map(|(g, k)| format!("{g} {:.0}", part(*k))).collect();
             println!("[{:6.1}s] ESSENCE {slot} reste {:.0} % pleins {fills} en course {:.0} s gaz {:.0} s route {way:.0} m camion {:.0} % arrêt {:.0} % | {}", *f as f32 / 60.0, fuel * 100.0, n[0] as f32 / 60.0, n[1] as f32 / 60.0, part(n[2]), part(n[3]), goals.join(", "));
+        }
+    }
+}
+
+/// Survie 2 : BANC_OR=600 (or reçu à 1 s par notre voiture, et les PNJ avec
+/// BANC_OR_PNJ), BANC_PRIS="0,1,5" (modificateurs déjà pris, par leur numéro),
+/// et toutes les 30 s, une ligne BOUTIQUE par voiture : or, paliers,
+/// modificateurs, passages à la station, temps sur le camion, part de chaque but
+#[allow(clippy::type_complexity)]
+pub(super) fn shop_log(
+    time: Res<Time>,
+    state: Res<State<AppState>>,
+    mut cars: Query<(&DrivenCar, &mut Perks, &mut Health, &Lives, &VehicleBody, Option<&crate::ai::Bot>)>,
+    mut seen: Local<std::collections::BTreeMap<u8, (u32, u32, u32, bool, std::collections::BTreeMap<String, u32>)>>,
+    mut clock: Local<f32>,
+    (net, copies, loose): (Res<Net>, Query<&crate::shop::loot::LootCopy>, Query<(&LooseVoxel, Has<Trailing>)>),
+) {
+    if !shop_on() || *state.get() != AppState::Playing {
+        return;
+    }
+    let before = *clock;
+    *clock += time.delta_secs();
+    for (car, mut perks, mut health, _, body, bot) in &mut cars {
+        // BANC_COUPS=s : notre voiture prend 20 dégâts toutes les s secondes
+        let each = env_or("BANC_COUPS", 0.0_f32);
+        if each > 0.0 && bot.is_none() && (before / each).floor() != (*clock / each).floor() {
+            health.damage(20);
+        }
+        if before < 1.0 && *clock >= 1.0 {
+            let gold = env_or(if bot.is_some() { "BANC_OR_PNJ" } else { "BANC_OR" }, 0.0_f32);
+            if gold > 0.0 {
+                perks.earn(gold);
+            }
+            if bot.is_none() {
+                for k in env_or("BANC_PRIS", String::new()).split(',').filter_map(|k| k.parse::<u32>().ok()) {
+                    perks.taken |= 1 << k;
+                }
+                perks.claimed = env_or("BANC_PALIERS", perks.claimed);
+            }
+        }
+        let e = seen.entry(car.slot).or_default();
+        if let (true, Some(bot)) = (health.healing && env_or("SIM_DETAIL", 0u8) == 1 && e.0 % 60 == 0, bot) {
+            println!("[{:5.1}s] SUR LE CAMION {} vitesse {:.1} garé {} à prendre {} : {}", *clock, car.slot, body.speed, perks.parked, perks.pending(), bot.brain.trace());
+        }
+        e.0 += 1;
+        e.1 += health.healing as u32;
+        e.2 += (perks.parked && !e.3) as u32;
+        e.3 = perks.parked;
+        if let Some(bot) = bot {
+            *e.4.entry(format!("{:?}", bot.brain.goal).split('(').next().unwrap_or("").to_string()).or_default() += 1;
+        }
+    }
+    // (en réseau : voxels d'ici, copies de ceux des autres, sacs)
+    if net.enabled && (before / 3.0).floor() != (*clock / 3.0).floor() {
+        let bags: Vec<(u8, usize)> = cars.iter().map(|c| (c.0.slot, loose.iter().filter(|l| l.1 && cars.get(l.0.owner).is_ok_and(|o| o.0.slot == c.0.slot)).count())).collect();
+        println!("[{:5.1}s] VOXELS d'ici {} des autres {} sacs {bags:?} modificateurs reçus {:?}", *clock, loose.iter().filter(|l| !l.1).count(), copies.iter().count(), net.perks);
+    }
+    if (before / 30.0).floor() != (*clock / 30.0).floor() {
+        for (car, perks, health, lives, ..) in &cars {
+            let Some((n, truck, visits, _, goals)) = seen.get(&car.slot) else { continue };
+            let part = |k: u32| 100.0 * k as f32 / (*n).max(1) as f32;
+            let goals: Vec<String> = goals.iter().map(|(g, k)| format!("{g} {:.0}", part(*k))).collect();
+            println!("[{:5.0}s] BOUTIQUE {} or {:.0} gagné {:.0} palier {} (à prendre {}) modificateurs {} station {visits} fois camion {:.0} % PV {} vies {} | {}", *clock, car.slot, perks.gold, perks.earned, perks.tier(), perks.pending(), perks.taken.count_ones(), part(*truck), health.hp, lives.0, goals.join(", "));
         }
     }
 }

@@ -39,6 +39,8 @@ pub(crate) struct Health {
     /// Bouclier : temps restant (s). Tant qu'il dure, aucun dégât (chocs,
     /// roquettes, mines, caisse du camion)
     pub(crate) shield: f32,
+    /// Part des dégâts qu'elle ne prend pas (modificateurs de Survie 2)
+    pub(crate) armour: f32,
 }
 
 /// Le plateau ne soigne qu'une voiture à la fois : la première arrivée avec
@@ -56,7 +58,7 @@ impl Default for HealSlot {
 
 impl Default for Health {
     fn default() -> Self {
-        Health { hp: MAX_HP.get(), immune: 0.0, dead: false, dead_wait: 0.0, hit_cooldown: 0.0, heal_acc: 0.0, healing: false, platform_off: 0.0, voxels_lost: 0, heal_credit: 0.0, drop_pending: 0, just_restored: false, heal_blocked: false, last_hit: None, shield: 0.0 }
+        Health { hp: MAX_HP.get(), immune: 0.0, dead: false, dead_wait: 0.0, hit_cooldown: 0.0, heal_acc: 0.0, healing: false, platform_off: 0.0, voxels_lost: 0, heal_credit: 0.0, drop_pending: 0, just_restored: false, heal_blocked: false, last_hit: None, shield: 0.0, armour: 0.0 }
     }
 }
 
@@ -88,7 +90,7 @@ impl Health {
             return false;
         }
         // (le mode en cours peut rendre tous les dégâts plus ou moins forts)
-        let amount = (amount as f32 * active_mode().tuning.damage_mult).round() as i32;
+        let amount = (amount as f32 * active_mode().tuning.damage_mult * (1.0 - self.armour.clamp(0.0, 0.9))).round() as i32;
         let before = self.hp;
         self.hp = (self.hp - amount).max(0);
         // règle : chaque PV perdu fait tomber un voxel de la voiture au sol
@@ -99,6 +101,14 @@ impl Health {
             return true;
         }
         false
+    }
+
+    /// Rend des PV sans camion (modificateurs de Survie 2)
+    pub(crate) fn mend(&mut self, hp: i32) {
+        if hp > 0 && !self.dead && self.hp < MAX_HP.get() {
+            self.hp = (self.hp + hp).min(MAX_HP.get());
+            self.just_restored |= self.hp >= MAX_HP.get();
+        }
     }
 
     /// Choc contre un mur ou un véhicule, `speed` = vitesse d'impact

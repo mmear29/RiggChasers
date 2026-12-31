@@ -76,6 +76,8 @@ pub(crate) const TAG_LEAVE: u8 = 17; // l'un ou l'autre : "je quitte"
 pub(crate) const TAG_SCORES: u8 = 18; // hôte -> joueurs : tableau des scores et dernières éliminations
 pub(crate) const TAG_NEWS: u8 = 20; // hôte -> joueurs : le camion, et la partie en équipes
 pub(crate) const TAG_FLAIL: u8 = 21; // dans les deux sens : boules des fléaux
+pub(crate) const TAG_PERKS: u8 = 22; // dans les deux sens : modificateurs des voitures (Survie 2)
+pub(crate) const TAG_LOOT: u8 = 23; // dans les deux sens : voxels perdus, à ramasser par tous (Survie 2)
 pub(crate) const TRUCK_WOBBLE_RATE: f32 = 5.5; // rythme (rad/s) de la chasse du camion sur l'huile
 pub(crate) const TAG_CHATLOG: u8 = 19; // hôte -> joueurs : dernières lignes du chat
 pub(crate) const BODY_POINT_COUNT: usize = 18;
@@ -119,8 +121,10 @@ pub(crate) const STATE_SMOKE_FLAG: f32 = 128.0;
 pub(crate) const STATE_GAS_FLAG: f32 = 256.0;
 /// ... et quand ses roues arrière patinent (boue projetée)
 pub(crate) const STATE_SPIN_FLAG: f32 = 512.0;
-/// ... et l'emote qu'elle joue (0 à 7), au-dessus de tous les autres
+/// ... et l'emote qu'elle joue (0 à 7 : trois bits)
 pub(crate) const STATE_EMOTE_STEP: f32 = 1024.0;
+/// ... et quand elle est garée à la boutique (Survie 2), au-dessus de tout
+pub(crate) const STATE_PARKED_FLAG: f32 = 8192.0;
 
 // ───────────────────────── Réglages modifiables ─────────────────────────
 
@@ -697,6 +701,9 @@ crate::knobs! {
     FUMI_LIFE: KF = KF::new(15.0), [1.0, 60.0], Live,
         "Durée de vie",
         "Temps (s) avant que la fumée lâchée ait disparu, dispersion comprise.";
+    FUMI_COVER: KF = KF::new(2.5), [0.0, 30.0], Live,
+        "Protection : durée en plus",
+        "La voiture qui lâche de la fumée échappe aux roquettes à tête chercheuse, puis pendant encore ce temps (s). Celle qui la visait déjà est brouillée et passe à côté. 0 : la fumée ne protège pas.";
     FUMI_FADE: KF = KF::new(4.3), [0.2, 15.0], Live,
         "Durée de la dispersion",
         "Pendant ses dernières secondes, la fumée remue, monte et se défait.";
@@ -892,6 +899,44 @@ crate::knobs! {
     BOOST_PAD_FLARE_FADE: KF = KF::new(0.35), [0.02, 3.0], Live,
         "Halo au passage : durée",
         "Temps (s) que met le halo à retomber derrière la voiture.";
+
+    [Gameplay, "Survie 2 : or et station"]
+    SHOP_GOLD: KF = KF::new(10.0), [0.0, 200.0], Live,
+        "Or par voxel vendu",
+        "Pièces d'or gagnées pour chaque voxel vendu sur le plateau du camion, en zone rouge.";
+    SHOP_SELL_TIME: KF = KF::new(0.2), [0.02, 3.0], Live,
+        "Temps pour vendre un voxel",
+        "Temps (s) entre deux voxels vendus. Les modificateurs de vente le raccourcissent.";
+    SHOP_LOOT: KB = KB::new(true), [0.0, 1.0], Live,
+        "Ramasser les voxels des autres",
+        "Oui : on peut ramasser et vendre aussi les voxels tombés des autres voitures. Non : seulement les siens (une voiture intacte n'a alors rien à vendre).";
+    SHOP_TIER_FIRST: KF = KF::new(150.0), [10.0, 5000.0], Live,
+        "Or du premier palier",
+        "Or gagné en tout (même déjà dépensé) pour atteindre le palier 1.";
+    SHOP_TIER_STEP: KF = KF::new(75.0), [0.0, 5000.0], Live,
+        "Or en plus à chaque palier",
+        "Chaque palier demande tant d'or de plus que celui d'avant.";
+    SHOP_PRICE_1: KF = KF::new(100.0), [0.0, 9999.0], Live,
+        "Arbre : prix, force 1",
+        "Prix d'un modificateur de force 1 (premier de chaque branche).";
+    SHOP_PRICE_2: KF = KF::new(200.0), [0.0, 9999.0], Live,
+        "Arbre : prix, force 2",
+        "Prix d'un modificateur de force 2.";
+    SHOP_PRICE_3: KF = KF::new(400.0), [0.0, 9999.0], Live,
+        "Arbre : prix, force 3",
+        "Prix d'un modificateur de force 3.";
+    SHOP_PRICE_4: KF = KF::new(700.0), [0.0, 9999.0], Live,
+        "Arbre : prix, force 4",
+        "Prix d'un modificateur de force 4 (fond de l'arbre).";
+    SHOP_TREE_LOOK: KU = KU::new(1), [1.0, 3.0], Live,
+        "Aspect de l'arbre",
+        "1 : colonnes. 2 : étoile. 3 : une branche à la fois, en grand (d'office sur téléphone debout).";
+    SHOP_BOT_WAIT: KF = KF::new(1.1), [0.0, 10.0], Live,
+        "PNJ : temps par choix",
+        "Temps (s) que met un PNJ garé à la station pour chacun de ses choix.";
+    SHOP_VOLUME: KF = KF::new(0.6), [0.0, 1.5], Live,
+        "Volume des sons",
+        "Palier passé et modificateur pris. 0 : muet.";
 
     [Gameplay, "Voxels, ramassage et soins"]
     VOXEL_PICKUP_RADIUS: KF = KF::new(4.0), [0.0, 15.0], Live,

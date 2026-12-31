@@ -1,0 +1,37 @@
+{
+  "format": "ring_racers_mode",
+  "version": 1,
+  "id": "survie_2",
+  "name": "Survie 2",
+  "description": "Vends des voxels sur le camion en zone rouge : tu te soignes et tu gagnes de l'or. À la station, choisis des modificateurs. Le dernier en vie gagne.",
+  "author": "Ring Racers",
+  "rules": {
+    "win": "dernier_debout",
+    "lives": 3,
+    "laps": 0,
+    "goals": 5,
+    "convoy_laps": 3.0,
+    "hold_time": 45.0,
+    "fuse": 25.0,
+    "tank": 180.0,
+    "by_team": false,
+    "rounds": 1,
+    "items": {
+      "booster": true,
+      "oil": true,
+      "rocket": true,
+      "mine": true,
+      "shield": true,
+      "smoke": true,
+      "flail": true
+    },
+    "shop": true,
+    "truck_events": true
+  },
+  "tuning": {
+    "rocket_damage": 30,
+    "damage_mult": 1.0,
+    "heal_per_sec": 10.0
+  },
+  "assets": {}
+}

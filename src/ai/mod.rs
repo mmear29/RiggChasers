@@ -155,6 +155,7 @@ pub(crate) fn spawn_racer(
         Health::default(),
         Lives::default(),
         Inventory::default(),
+        Perks::default(),
         ActiveEffects::default(),
         RaceProgress::default(),
         SkidTrail::default(),
@@ -270,7 +271,7 @@ pub(crate) fn bot_think(
     net: Res<Net>,
     screen: Res<State<AppState>>,
     settings_return: Res<SettingsReturn>,
-    cars: Query<(Entity, &Transform, &VehicleBody, &Health, &DrivenCar, Option<&ActiveEffects>)>,
+    cars: Query<(Entity, &Transform, &VehicleBody, &Health, &DrivenCar, Option<&ActiveEffects>, &Perks)>,
     remote: Query<(Entity, &Transform, &RemoteMotion, &CarStatus, &RemoteCar)>,
     loose: Query<(&Transform, &LooseVoxel), Without<Trailing>>,
     trailing: Query<&LooseVoxel, With<Trailing>>,
@@ -294,7 +295,7 @@ pub(crate) fn bot_think(
     let win = active_mode().rules.win;
     let ball = (matches!(win, WinRule::Goals | WinRule::Barrel) && game.ball.phase == crate::teams::ball::BallPhase::Free).then(|| game.ball.pos.xz());
     let mut world = Perception { truck, win: Some(win), ball, ..default() };
-    for (entity, tf, body, health, driven, effects) in &cars {
+    for (entity, tf, body, health, driven, effects, perks) in &cars {
         if driven.out || driven.placed_as.is_none() {
             continue;
         }
@@ -308,7 +309,8 @@ pub(crate) fn bot_think(
             fwd: body.forward().xz().normalize_or_zero(),
             hp: health.hp,
             dead: health.dead,
-            immune: health.immune > 0.0,
+            // (garée à la station : rien ne la touche)
+            immune: health.immune > 0.0 || perks.ghost,
             shielded: health.shield > 0.0,
             boosting: effects.is_some_and(|e| e.boost.is_some()),
             flipped: body.flipped,
@@ -328,7 +330,7 @@ pub(crate) fn bot_think(
             fwd,
             hp: MAX_HP.get(),
             dead: status.0 == STATUS_DEAD || status.0 == STATUS_OUT,
-            immune: status.0 == STATUS_IMMUNE,
+            immune: status.0 == STATUS_IMMUNE || motion.parked,
             shielded: motion.shielded,
             boosting: motion.boosting,
             flipped: false,
@@ -342,6 +344,9 @@ pub(crate) fn bot_think(
             world.bays.extend(free.filter(|b| !world.cars.iter().any(|c| !c.has_ball && c.pos2.distance(b.0) < 3.5)));
         }
     }
+    if shop_on() {
+        world.bays = usable_stations(&active.data.stations).iter().flat_map(|s| (0..STATION_BAYS.len()).map(|b| s.bay_middle(b))).collect();
+    }
     world.rockets = net.rockets.iter().filter(|r| r.dir != Vec2::ZERO).map(|r| (r.id, r.pos, r.dir)).collect();
     // (le ruban multicolore : trois points sur sa longueur)
     world.oil = net.oil.iter().flat_map(|o| o.spots((o.pos, o.dir)).into_iter().step_by(4).map(|s| s.0)).collect();
@@ -352,7 +357,10 @@ pub(crate) fn bot_think(
 
     // (les voxels perdus, rangés une fois pour toutes par voiture)
     let mut lost: HashMap<Entity, Vec<Vec2>> = HashMap::default();
-    for (t, lv) in loose.iter().filter(|(_, lv)| lv.pickable_in <= 0.3) {
+    // (Survie 2 : ils sont à qui les ramasse)
+    let loot = shop_on() && SHOP_LOOT.get();
+    let everyone: Vec<Vec2> = loose.iter().filter(|(_, lv)| loot && lv.pickable_in <= 0.3).map(|(t, _)| t.translation.xz()).collect();
+    for (t, lv) in loose.iter().filter(|(_, lv)| !loot && lv.pickable_in <= 0.3) {
         lost.entry(lv.owner).or_default().push(t.translation.xz());
     }
     let mut dragged: HashMap<Entity, usize> = HashMap::default();
@@ -373,7 +381,7 @@ pub(crate) fn bot_think(
         .collect();
     crate::fx::smoke_field::share_out(&mut heads, 4, |_, ((entity, bot, controls, inv, race, effects), (my_loose, carried))| {
         let (entity, carried) = (*entity, *carried);
-        let my_loose = std::mem::take(my_loose);
+        let my_loose = if loot { everyone.clone() } else { std::mem::take(my_loose) };
         // Option de test « figer les PNJ », ou essai de boue : il ne fait plus rien
         if frozen {
             **controls = VehicleControls { handbrake: true, ..default() };
@@ -383,7 +391,7 @@ pub(crate) fn bot_think(
             **controls = VehicleControls::default();
             return;
         };
-        let Ok((_, _, body, health, _, _)) = cars.get(entity) else { return };
+        let Ok((_, _, body, health, driven, _, perks)) = cars.get(entity) else { return };
         let view = crate::sphere::around(me_view.pos2);
         let (seen, my_loose) = if view.same() {
             (None, my_loose)
@@ -402,6 +410,13 @@ pub(crate) fn bot_think(
             race,
             boosting: effects.boost.is_some(),
             fuel: cars.get(entity).ok().and_then(|c| game.gauge.get(&c.4.slot).copied()).unwrap_or(1.0),
+            shop: shop_on().then(|| Errand {
+                worth: perks.pending() > 0 || perks.gold >= SHOP_PRICE_3.get() && perks.wants_shop(),
+                more: perks.wants_shop(),
+                market: can_sell(driven.slot, race.zone),
+                parked: perks.parked,
+                bag: bag_size(driven.slot),
+            }),
             towing: effects.flail == Tow::On,
             airborne: body.no_wheel_time > 0.05,
             carried,

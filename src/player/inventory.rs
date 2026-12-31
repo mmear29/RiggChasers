@@ -28,37 +28,73 @@ pub(crate) struct Inventory {
     pub(crate) selected: ItemKind,
 }
 
+/// Ce que les modificateurs de Survie 2 ajoutent aux objets reçus (rien
+/// ailleurs) ; voir `shop`
+#[derive(Default)]
+pub(crate) struct Extras {
+    pub(crate) booster: u8,
+    pub(crate) booster_floor: u8,
+    pub(crate) booster_luck: f32,
+    pub(crate) oil: u8,
+    pub(crate) rocket: u8,
+    pub(crate) rocket_luck: f32,
+    pub(crate) mine: u8,
+    pub(crate) shield: u8,
+    pub(crate) smoke: u8,
+    pub(crate) flail: u8,
+}
+
+impl Extras {
+    pub(crate) fn of(slot: u8) -> Self {
+        let n = |s| perk(slot, s).round() as u8;
+        Extras {
+            booster: n(Stat::BoostCount),
+            booster_floor: n(Stat::BoostFloor),
+            booster_luck: perk(slot, Stat::BoostLuck),
+            oil: n(Stat::OilCount),
+            rocket: n(Stat::RocketCount),
+            rocket_luck: perk(slot, Stat::RocketLuck),
+            mine: n(Stat::MineCount),
+            shield: n(Stat::ShieldCount),
+            smoke: n(Stat::SmokeCount),
+            flail: n(Stat::FlailCount),
+        }
+    }
+}
+
 impl Inventory {
     /// Reçoit une huile : `fresh` (on entre dans la zone verte, ou il n'y en
     /// avait plus) tire sa sorte au sort
-    pub(crate) fn take_oil(&mut self, fresh: bool) {
+    /// (`more` : modificateurs de la voiture, Survie 2)
+    pub(crate) fn take_oil(&mut self, fresh: bool, more: &Extras) {
         if fresh || self.oil == 0 {
             self.oil_kind = OilKind::draw(rand01(&mut self.draws));
         }
-        self.oil = 1;
+        self.oil = 1 + more.oil;
     }
 
     /// Reçoit un booster, comme une huile ; meilleur et intact, on le garde
-    pub(crate) fn take_booster(&mut self, fresh: bool) {
+    pub(crate) fn take_booster(&mut self, fresh: bool, more: &Extras) {
         if !fresh && self.booster > 0 {
             return;
         }
-        let tier = draw_tier(rand01(&mut self.draws));
-        let intact = self.booster_time <= 0.0 && self.booster == if self.booster_tier == 2 { BOOST_CHARGES.get() as u8 } else { 1 };
+        let tier = draw_tier(rand01(&mut self.draws), more.booster_luck).max(more.booster_floor);
+        let full = |tier: u8| more.booster + if tier == 2 { BOOST_CHARGES.get() as u8 } else { 1 };
+        let intact = self.booster_time <= 0.0 && self.booster >= full(self.booster_tier);
         if intact && self.booster_tier > tier {
             return;
         }
         (self.booster_tier, self.booster_time) = (tier, 0.0);
-        self.booster = if tier == 2 { BOOST_CHARGES.get() as u8 } else { 1 };
+        self.booster = full(tier);
     }
 
-    pub(crate) fn take_rocket(&mut self, fresh: bool) {
+    pub(crate) fn take_rocket(&mut self, fresh: bool, more: &Extras) {
         if !fresh && self.rocket > 0 {
             return;
         }
-        let tier = draw_tier(rand01(&mut self.draws));
+        let tier = draw_tier(rand01(&mut self.draws), more.rocket_luck);
         self.rocket_tier = if self.rocket > 0 { tier.max(self.rocket_tier) } else { tier };
-        self.rocket = 1;
+        self.rocket = 1 + more.rocket;
     }
 
     /// Se sert du booster : une charge, ou le temps du tier 3 qui démarre

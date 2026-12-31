@@ -104,6 +104,10 @@ pub(crate) struct ModeRules {
     /// Objets reçus dans les zones vertes
     #[serde(default)]
     pub(crate) items: ItemRules,
+    /// Boutique (Survie 2, voir `shop`) : les voxels se vendent sur le camion,
+    /// et l'or achète des modificateurs à la station
+    #[serde(default)]
+    pub(crate) shop: bool,
     /// Les événements du camion (caisse, fumée, huile, invisible)
     #[serde(default = "yes")]
     pub(crate) truck_events: bool,
@@ -141,6 +145,7 @@ impl ModeRules {
             by_team: false,
             rounds: 1,
             items,
+            shop: false,
             truck_events: true,
         }
     }
@@ -320,7 +325,8 @@ impl ModeDef {
         let i = &self.rules.items;
         let items: Vec<&str> = [(i.booster, "booster"), (i.oil, "huile"), (i.rocket, "roquette"), (i.mine, "mine"), (i.shield, "bouclier"), (i.smoke, "fumée"), (i.flail, "fléau")].iter().filter(|x| x.0).map(|x| x.1).collect();
         let items = if items.is_empty() { "sans objets".to_string() } else { items.join(", ") };
-        format!("{win} · {lives} · {items}")
+        let shop = if self.rules.shop { " · boutique à la station" } else { "" };
+        format!("{win} · {lives} · {items}{shop}")
     }
 
     #[allow(dead_code)] // (servira à l'éditeur de voitures et de modes)
@@ -356,6 +362,13 @@ pub(crate) fn builtin_modes() -> Vec<ModeDef> {
             "Survie",
             "Trois vies. Le dernier joueur encore en vie gagne.",
             ModeRules { lives: START_LIVES, ..ModeRules::new(WinRule::LastStanding, all) },
+            ModeTuning::default(),
+        ),
+        new(
+            "survie_2",
+            "Survie 2",
+            "Vends des voxels sur le camion en zone rouge : tu te soignes et tu gagnes de l'or. À la station, choisis des modificateurs. Le dernier en vie gagne.",
+            ModeRules { lives: START_LIVES, shop: true, ..ModeRules::new(WinRule::LastStanding, all) },
             ModeTuning::default(),
         ),
         new(

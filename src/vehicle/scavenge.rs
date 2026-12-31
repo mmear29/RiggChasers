@@ -22,6 +22,12 @@ pub(crate) struct Trailing {
     pub(crate) vel: Vec3,
 }
 
+/// Le plus de voxels qu'une voiture peut traîner (les modificateurs de sac
+/// de Survie 2 sont les seuls à dépasser `VOXEL_BAG_MAX`)
+pub(crate) fn bag_size(slot: u8) -> usize {
+    VOXEL_BAG_MAX.get() + perk(slot, Stat::BagSize) as usize
+}
+
 /// Chaque voiture simulée ici aspire SES voxels qui traînent à portée
 pub(crate) fn collect_voxels(
     time: Res<Time>,
@@ -29,8 +35,8 @@ pub(crate) fn collect_voxels(
     sounds: Res<CarSounds>,
     settings: Res<Settings>,
     listener: Res<Listener>,
-    cars: Query<(&Transform, &Health), With<DrivenCar>>,
-    mut loose: Query<(Entity, &mut LooseVoxel, &Transform, &Debris), (Without<DrivenCar>, Without<Trailing>)>,
+    cars: Query<(Entity, &Transform, &Health, &DrivenCar)>,
+    mut loose: Query<(Entity, &mut LooseVoxel, &Transform, &Debris, Option<&mut DebrisOwner>), (Without<DrivenCar>, Without<Trailing>)>,
     bags: Query<&LooseVoxel, With<Trailing>>,
     mut sound_cd: Local<f32>,
 ) {
@@ -45,20 +51,29 @@ pub(crate) fn collect_voxels(
     for lv in &bags {
         *in_bag.entry(lv.owner).or_insert(0) += 1;
     }
-    for (e, mut lv, tf, debris) in &mut loose {
+    // Survie 2 : ils se vendent, donc chacun ramasse aussi ceux des autres
+    let loot = shop_on() && SHOP_LOOT.get();
+    for (e, mut lv, tf, debris, mark) in &mut loose {
         lv.pickable_in -= dt;
-        let Ok((car_tf, health)) = cars.get(lv.owner) else { continue };
-        if health.dead {
+        if lv.pickable_in > 0.0 {
             continue;
         }
-        let count = in_bag.entry(lv.owner).or_insert(0);
-        if *count >= VOXEL_BAG_MAX.get() {
-            continue; // sac plein
-        }
+        let bag = |car: Entity| in_bag.get(&car).copied().unwrap_or(0);
+        let takes = |(car, car_tf, health, driven): &(Entity, &Transform, &Health, &DrivenCar)| {
+            let reach = VOXEL_PICKUP_RADIUS.get() * (1.0 + perk(driven.slot, Stat::PickupRadius));
+            !health.dead && !driven.out && bag(*car) < bag_size(driven.slot) && tf.translation.distance(car_tf.translation + Vec3::Y * 0.6) <= reach
+        };
+        // (sa voiture d'abord, puis la plus proche)
+        let mine = cars.get(lv.owner).ok().filter(takes);
+        let far = |c: &(Entity, &Transform, &Health, &DrivenCar)| c.1.translation.distance_squared(tf.translation);
+        let taker = mine.or_else(|| cars.iter().filter(|c| loot && takes(c)).min_by(|a, b| far(a).total_cmp(&far(b))));
+        let Some((car, car_tf, ..)) = taker else { continue };
         let center = car_tf.translation + Vec3::Y * 0.6;
-        if lv.pickable_in > 0.0 || tf.translation.distance(center) > VOXEL_PICKUP_RADIUS.get() {
-            continue;
+        lv.owner = car;
+        if let Some(mut mark) = mark {
+            mark.0 = car;
         }
+        let count = in_bag.entry(car).or_insert(0);
         // (sa place dans la grappe est calculée par `trail_voxels`)
         commands.entity(e).remove::<Debris>().insert(Trailing { offset: Vec3::ZERO, vel: debris.vel });
         *count += 1;
@@ -132,7 +147,7 @@ pub(crate) fn consume_carried_voxels(
     sounds: Res<CarSounds>,
     settings: Res<Settings>,
     listener: Res<Listener>,
-    mut cars: Query<(Entity, &Transform, &mut Health), With<DrivenCar>>,
+    (mut cars, event): (Query<(Entity, &Transform, &mut Health, &DrivenCar, &RaceProgress, &mut Perks)>, Res<TruckEvent>),
     parts: Query<(Entity, &CarPart, &Parent)>,
     children: Query<&Children>,
     mut torn_q: Query<&mut TornVoxels>,
@@ -145,9 +160,13 @@ pub(crate) fn consume_carried_voxels(
     if dt <= 0.0 {
         return;
     }
-    for (car, car_tf, mut health) in &mut cars {
+    for (car, car_tf, mut health, driven, race, mut perks) in &mut cars {
+    let slot = driven.slot;
+    // (Survie 2 : ils se vendent, en zone rouge seulement)
+    let sells = shop_on();
+    let open = !sells || can_sell(slot, race.zone);
     let (timer, streak, idle) = state.entry(car).or_insert((0.0, 0, 0.0));
-    if !health.healing {
+    if !health.healing || !open {
         *idle += dt;
         if *idle > 1.0 {
             *streak = 0;
@@ -199,7 +218,13 @@ pub(crate) fn consume_carried_voxels(
         ));
     });
     // chaque voxel rapporté vaut un PV
-    health.heal_credit += HP_PER_VOXEL.get();
+    // (Survie 2, voiture intacte : seulement de l'or)
+    if !sells || health.hp < MAX_HP.get() {
+        health.heal_credit += HP_PER_VOXEL.get() * (1.0 + perk(slot, Stat::HealGain));
+    }
+    if sells {
+        perks.earn(SHOP_GOLD.get() * (1.0 + perk(slot, Stat::SellGold)) * event.reward());
+    }
     let gain = settings.sfx_gain() * listener.gain_at(car_tf.translation) * listener.heal_gain(car);
     if gain > 0.01 {
         commands.spawn((
@@ -210,7 +235,7 @@ pub(crate) fn consume_carried_voxels(
         ));
     }
     *streak += 1;
-    *timer = VOXEL_CONSUME_INTERVAL.get();
+    *timer = if sells { SHOP_SELL_TIME.get() / (1.0 + perk(slot, Stat::SellSpeed)) } else { VOXEL_CONSUME_INTERVAL.get() };
     }
 }
 
@@ -239,6 +264,7 @@ pub(crate) fn full_restore(
     // comme neuve : apparence reconstruite (voir `apply_damage_mask`)
     dmg.mask = 0;
     dmg.reset = true;
+    dmg.wrecked |= respawn;
     // (le sac et tous les débris de la voiture sont retirés de la piste par
     // `apply_damage_mask`, au moment où elle est reconstruite à neuf)
     // Éclat vert : une enveloppe lumineuse qui épouse la voiture, gonfle et

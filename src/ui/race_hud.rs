@@ -90,7 +90,11 @@ const ITEM_FILES: [(&str, &[u8]); 12] = [
 pub(crate) struct ItemIcons(Vec<egui::TextureHandle>);
 
 impl ItemIcons {
-    fn new(ctx: &egui::Context) -> ItemIcons {
+    pub(crate) fn ids(&self) -> Vec<egui::TextureId> {
+        self.0.iter().map(|t| t.id()).collect()
+    }
+
+    pub(crate) fn new(ctx: &egui::Context) -> ItemIcons {
         let names = ITEM_ORDER.iter().map(|k| if *k == ItemKind::Ball { "balle" } else { item_look(*k).1 }).chain(MORE_ICONS);
         ItemIcons(names.map(|n| ctx.load_texture(format!("objet {n}"), item_image(n), egui::TextureOptions::NEAREST)).collect())
     }
@@ -605,7 +609,7 @@ impl FuelGauge {
 
 /// Essence (seulement si le mode s'en sert), voxels (réserve) et or, à gauche
 /// au-dessus du compteur
-fn draw_gauges(pen: &Pen, voxels: usize, fuel: Option<FuelGauge>) {
+fn draw_gauges(pen: &Pen, voxels: f32, fuel: Option<FuelGauge>, purse: Option<&Purse>) {
     if let Some(f) = fuel {
         f.draw(pen);
     }
@@ -616,8 +620,7 @@ fn draw_gauges(pen: &Pen, voxels: usize, fuel: Option<FuelGauge>) {
         pen.cells((104.0, y + 32.0, 174.0, 14.0), 14, share, colors);
     };
 
-    let bag = VOXEL_BAG_MAX.get();
-    gauge(722.0, "Voxels", MINT, if bag == 0 { 0.0 } else { (voxels as f32 / bag as f32).min(1.0) }, &VOXELS);
+    gauge(722.0, "Voxels", MINT, voxels, &VOXELS);
     for (x, y) in [(60.0, 737.0), (76.0, 737.0), (60.0, 753.0), (76.0, 753.0)] {
         pen.rect(x, y, 12.0, 12.0, 2.0, MINT);
     }
@@ -626,7 +629,55 @@ fn draw_gauges(pen: &Pen, voxels: usize, fuel: Option<FuelGauge>) {
     pen.disc(65.0, 814.0, 21.0, Color32::from_rgb(0xFF, 0xD7, 0x5E));
     pen.line(&[(56.0, 804.0), (65.0, 798.0), (74.0, 804.0), (74.0, 824.0), (65.0, 830.0), (56.0, 824.0)], 3.0, Color32::from_rgb(0x7A, 0x52, 0x00), true);
     pen.text(98.0, 809.0, "Gold", ink(15.5, GOLD));
-    pen.text(98.0, 833.0, &thousands(HUD_GOLD.get()), ink(25.0, WHITE));
+    match purse {
+        Some(p) => p.draw(pen),
+        None => {
+            pen.text(98.0, 833.0, &thousands(HUD_GOLD.get()), ink(25.0, WHITE));
+        }
+    }
+}
+
+/// L'or de Survie 2 : en poche, chemin vers le palier suivant, récompenses qui
+/// attendent à la station, dernier gain
+pub(crate) struct Purse {
+    pub(crate) gold: usize,
+    tier: u32,
+    progress: f32,
+    pub(crate) waiting: u32,
+    gain: (f32, f32),
+    tier_age: f32,
+    time: f32,
+}
+
+impl Purse {
+    fn new(p: &Perks, time: f32) -> Self {
+        Purse { gold: p.gold as usize, tier: p.tier(), progress: p.progress(), waiting: p.pending(), gain: p.gain, tier_age: p.tier_age, time }
+    }
+
+    fn draw(&self, pen: &Pen) {
+        // le nombre grossit un instant à chaque vente
+        let pop = 1.0 + 0.25 * (1.0 - self.gain.1 / 0.18).max(0.0);
+        pen.text(98.0, 833.0, &thousands(self.gold), ink(25.0 * pop, if pop > 1.0 { GOLD } else { WHITE }));
+        // la barre jusqu'au palier suivant : pleine de lumière quand il passe
+        let fresh = (1.0 - self.tier_age / 2.5).max(0.0);
+        let beat = 0.5 + 0.5 * (self.time * 7.0).sin();
+        if self.waiting > 0 {
+            pen.rect(174.0, 794.0, 114.0, 46.0, 9.0, blend(&[Color32::from_rgb(0x4A, 0x36, 0x00), Color32::from_rgb(0xD8, 0x9A, 0x08)], beat * (0.45 + 0.55 * fresh)).gamma_multiply(0.92));
+        }
+        let name = if self.waiting > 1 { format!("Palier {} ×{}", self.tier, self.waiting) } else { format!("Palier {}", self.tier) };
+        pen.text(278.0, 811.0, &name, ink(16.5, if self.waiting > 0 { blend(&[GOLD, WHITE], beat) } else { MINT }).end());
+        pen.cells((180.0, 818.0, 98.0, 14.0), 8, if self.waiting > 0 && fresh > 0.0 { 1.0 } else { self.progress }, &[GOLD, ORANGE, PINK]);
+        if self.gain.1 < 1.2 && self.gain.0 >= 1.0 {
+            let up = self.gain.1 * 14.0;
+            let shown = ink(24.0, GOLD.gamma_multiply(((1.2 - self.gain.1) * 3.0).min(1.0)));
+            pen.text(300.0, 830.0 - up, &format!("+{:.0}", self.gain.0), shown);
+        }
+    }
+
+    /// Le conseil affiché au milieu, quand une récompense attend
+    fn note(&self) -> Option<String> {
+        (self.waiting > 0 && self.tier_age < 6.0).then(|| format!("Palier {} atteint : ta récompense t'attend à la station !", self.tier))
+    }
 }
 
 /// Compteur de vitesse : 30 barres en arc, de plus en plus longues
@@ -819,7 +870,7 @@ pub(crate) fn race_hud(
     (event, game, victory): (Res<TruckEvent>, Res<TeamGame>, Res<Victory>),
     (driven, local): (Query<CarData>, Query<(), With<LocalCar>>),
     remote: Query<(&GlobalTransform, &RemoteCar, &CarLook)>,
-    carried: Query<&LooseVoxel, With<Trailing>>,
+    (carried, perks): (Query<&LooseVoxel, With<Trailing>>, Query<&Perks>),
     truck: Query<&GlobalTransform, With<Truck>>,
     cams: Query<(&PlayerView, &Camera, &GlobalTransform), With<Camera3d>>,
     (mut geom, mut icons): (Local<Option<MiniGeom>>, Local<Option<ItemIcons>>),
@@ -852,7 +903,7 @@ pub(crate) fn race_hud(
         chat.typing = false;
         return;
     }
-    let ids: Vec<egui::TextureId> = icons.get_or_insert_with(|| ItemIcons::new(ctx)).0.iter().map(|t| t.id()).collect();
+    let ids: Vec<egui::TextureId> = icons.get_or_insert_with(|| ItemIcons::new(ctx)).ids();
     let on = HUD_ON.get();
     let playing = state == AppState::Playing;
     let lay = layout();
@@ -965,7 +1016,8 @@ pub(crate) fn race_hud(
             if touch.is_none() {
                 draw_items(&mut pen, inv, unlimited, &ids);
             }
-            if let Some(text) = alert(body, health) {
+            let purse = shop_on().then(|| perks.get(*e).ok()).flatten().map(|p| Purse::new(p, (ctx.input(|i| i.time) % 1000.0) as f32));
+            if let Some(text) = alert(body, health).or_else(|| purse.as_ref().and_then(Purse::note)) {
                 touch.as_ref().map(|t| t.banner(268.0)).as_ref().unwrap_or(&pen).text(960.0, 268.0, &text, ink(26.0, GOLD).mid());
             }
             // ── À gauche en bas : essence, voxels, or, vitesse ──
@@ -976,20 +1028,23 @@ pub(crate) fn race_hud(
                 let fill = if me.is_some() && game.carrier() == me { (game.ball.timer / crate::teams::ball::hold().max(0.05)).clamp(0.0, 1.0) } else { 0.0 };
                 FuelGauge::new(f, fill, (ctx.input(|i| i.time) % 1000.0) as f32)
             });
-            let voxels = carried.iter().filter(|lv| lv.owner == *e).count();
+            let voxels = (carried.iter().filter(|lv| lv.owner == *e).count() as f32 / bag_size(me.unwrap_or(0)).max(1) as f32).min(1.0);
             match &touch {
                 Some(t) if t.lay.portrait => {
-                    let bag = VOXEL_BAG_MAX.get().max(1);
                     let (lap, zone) = lap_and_zone(watched.as_ref().unwrap().7);
-                    t.lcd(fuel, (voxels as f32 / bag as f32).min(1.0), &thousands(HUD_GOLD.get()), &lap, zone);
+                    let gold = match &purse {
+                        Some(p) if p.waiting > 0 => format!("{} !", thousands(p.gold)),
+                        p => thousands(p.as_ref().map_or(HUD_GOLD.get(), |p| p.gold)),
+                    };
+                    t.lcd(fuel, voxels, &gold, &lap, zone);
                 }
                 Some(t) => {
-                    draw_gauges(&t.pen.lens((42.0, 653.0), (18.0, 106.0), 0.88), voxels, fuel);
+                    draw_gauges(&t.pen.lens((42.0, 653.0), (18.0, 106.0), 0.88), voxels, fuel, purse.as_ref());
                     let (lap, zone) = lap_and_zone(watched.as_ref().unwrap().7);
                     t.lap(&lap, zone);
                 }
                 None => {
-                    draw_gauges(&pen, voxels, fuel);
+                    draw_gauges(&pen, voxels, fuel, purse.as_ref());
                     draw_speed(&pen, body.speed.abs() * 3.6);
                 }
             }
@@ -1070,7 +1125,8 @@ pub(crate) fn race_hud(
         let mut top = bottom - 94.0;
         if settings.show_chat && !play.on() {
             // Entrée ouvre le chat (cette même touche n'envoie rien)
-            let opened = !chat.typing && (keys.just_pressed(KeyCode::Enter) || tapped) && playing;
+            // (à la station, Entrée sert à choisir)
+            let opened = !chat.typing && !crate::shop::screen_open() && (keys.just_pressed(KeyCode::Enter) || tapped) && playing;
             if opened {
                 chat.typing = true;
             }

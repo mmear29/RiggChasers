@@ -44,6 +44,7 @@ pub(crate) struct DriveItem {
     pub(crate) profile: Option<&'static PlayerProfile>,
     pub(crate) lights: &'static CarLights,
     pub(crate) emote: &'static EmoteFx,
+    pub(crate) perks: &'static Perks,
 }
 
 /// Fait rouler tous les véhicules simulés sur cette machine (le joueur local
@@ -82,11 +83,12 @@ pub(crate) fn drive(
     // véhicules simulés ici (chacun voit les autres, pas lui-même)
     let mut all: Vec<(Option<Entity>, OtherCar)> = remote
         .iter()
-        .filter(|(_, status, _, _)| status.0 != STATUS_IMMUNE && status.0 != STATUS_OUT)
+        // (garée à la boutique : on passe à travers)
+        .filter(|(_, status, motion, _)| status.0 != STATUS_IMMUNE && status.0 != STATUS_OUT && !motion.parked)
         .map(|(otf, _, motion, remote)| (None, OtherCar { pos: otf.translation, rot: otf.rotation, vel: motion.vel, model: remote.model, boosting: motion.boosting, entity: None, key: remote.index }))
         .collect();
     for c in q.iter() {
-        if c.health.immune <= 0.0 && !c.car.out && c.car.placed_as.is_some() {
+        if c.health.immune <= 0.0 && !c.car.out && c.car.placed_as.is_some() && !c.perks.ghost {
             all.push((Some(c.entity), OtherCar {
                 pos: c.tf.translation,
                 rot: c.tf.rotation,
@@ -386,32 +388,33 @@ fn plan(
         let allowed = active_mode().rules.items;
         // (son tier est tiré au sort en entrant)
         let fresh = zone_before != Zone::Pickup;
+        let more = Extras::of(index);
         if allowed.booster {
-            inv.take_booster(fresh);
+            inv.take_booster(fresh, &more);
         } else {
             inv.booster = 0;
         }
         if allowed.oil {
-            inv.take_oil(fresh);
+            inv.take_oil(fresh, &more);
         } else {
             inv.oil = 0;
         }
         if allowed.rocket {
-            inv.take_rocket(fresh);
+            inv.take_rocket(fresh, &more);
         } else {
             inv.rocket = 0;
         }
-        inv.mine = allowed.mine as u8;
-        inv.shield = allowed.shield as u8;
-        inv.smoke = allowed.smoke as u8;
-        inv.flail = allowed.flail as u8;
+        inv.mine = if allowed.mine { 1 + more.mine } else { 0 };
+        inv.shield = if allowed.shield { 1 + more.shield } else { 0 };
+        inv.smoke = if allowed.smoke { 1 + more.smoke } else { 0 };
+        inv.flail = if allowed.flail { 1 + more.flail } else { 0 };
     }
     // Profil « objets à volonté » : le stock se remplit aussitôt, avec tous
     // les objets (même ceux que le mode interdit)
     if powers.items_unlimited {
-        inv.take_booster(false);
-        inv.take_oil(false);
-        inv.take_rocket(false);
+        inv.take_booster(false, &default());
+        inv.take_oil(false, &default());
+        inv.take_rocket(false, &default());
         inv.mine = 1;
         inv.shield = 1;
         inv.smoke = 1;
@@ -426,7 +429,7 @@ fn plan(
     if inv.booster_time > 0.0 {
         inv.booster_time -= dt;
         if inv.booster_time <= 0.0 {
-            (inv.booster, inv.booster_time) = (0, 0.0);
+            (inv.booster, inv.booster_time) = (inv.booster.saturating_sub(1), 0.0);
         }
     }
     // Utilisation : clic gauche sur l'objet sélectionné, dans la zone rouge
@@ -459,12 +462,13 @@ fn plan(
             }
             ItemKind::Shield if inv.shield > 0 => {
                 inv.shield -= 1;
-                health.shield = SHIELD_DURATION.get();
+                health.shield = SHIELD_DURATION.get() * (1.0 + perk(index, Stat::ShieldTime));
+                health.mend(perk(index, Stat::ShieldHeal) as i32);
             }
             // (la fumée elle-même : fx/smoke_field.rs)
             ItemKind::Smoke if inv.smoke > 0 => {
                 inv.smoke -= 1;
-                effects.smoke_time = FUMI_TIME.get();
+                effects.smoke_time = FUMI_TIME.get() * (1.0 + perk(index, Stat::SmokeTime));
             }
             // (une seule boule à la fois : `items/flail.rs`)
             ItemKind::Flail if inv.flail > 0 && effects.flail == Tow::None => {
@@ -620,7 +624,7 @@ fn plan(
         in_oil,
         oil,
         glue,
-        collide_with_cars: health.immune <= 0.0,
+        collide_with_cars: health.immune <= 0.0 && !c.perks.ghost,
         donut,
         // plus elle est abîmée, moins elle roule bien (et elle tire d'un côté)
         wear: if dead { 0.0 } else { 1.0 - health.hp as f32 / MAX_HP.get() as f32 },
@@ -702,6 +706,7 @@ fn settle_step(
     let launch = |tf: &mut Transform, body: &mut VehicleBody, health: &mut Health, lives: &mut Lives, effects: &mut ActiveEffects, push: Vec2, franc: bool, by: u8| {
         health.hit_by(by);
         let dmg = if franc { BOOST_RAM_DAMAGE_FRANC.get() } else { BOOST_RAM_DAMAGE.get() };
+        let dmg = (dmg as f32 * (1.0 + perk(by, Stat::RamDamage))).round() as i32;
         // projetée dans le sens où fonçait l'autre, en l'air, en vrille
         let k = if franc { 1.0 } else { 0.6 };
         let fwd = body.forward().xz().normalize_or_zero();
@@ -1111,6 +1116,9 @@ fn settle_step(
     // (fumée : chacun la calcule chez lui)
     if effects.smoke_time > 0.0 {
         state[8] += STATE_SMOKE_FLAG;
+    }
+    if c.perks.ghost {
+        state[8] += STATE_PARKED_FLAG;
     }
     // (accélérateur : l'hôte compte l'essence, mode Baril)
     if crate::teams::uses_gas(&controls, body.speed) {

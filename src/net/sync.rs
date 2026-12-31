@@ -12,6 +12,8 @@ pub(crate) struct RemoteMotion {
     pub(crate) shielded: bool,
     /// Lâche de la fumée
     pub(crate) smoking: bool,
+    /// Garée à la boutique : on passe à travers
+    pub(crate) parked: bool,
     /// Accélère (elle brûle de l'essence)
     pub(crate) gas: bool,
     /// Ses roues arrière patinent (boue projetée)
@@ -103,6 +105,7 @@ pub(crate) fn net_send(time: Res<Time<Real>>, mut net: ResMut<Net>) {
                     items_msg.extend_from_slice(&v.to_le_bytes());
                 }
                 items_msg.push(o.kind as u8);
+                items_msg.push((o.size * 50.0).round().clamp(1.0, 255.0) as u8);
             }
             items_msg.push(net.rockets.len().min(255) as u8);
             for r in net.rockets.iter().take(255) {
@@ -178,6 +181,7 @@ pub(crate) fn sync_remote_cars(
                 motion.boosting = boosting;
                 motion.shielded = state_shielded(s);
                 motion.smoking = state_smoking(s);
+                motion.parked = state_parked(s);
                 motion.gas = state_gas(s);
                 motion.spinning = state_spinning(s);
                 motion.emote = state_emote(s);
@@ -238,6 +242,6 @@ pub(crate) fn sync_remote_cars(
             (look, index),
             transform,
         );
-        commands.entity(entity).insert((RemoteCar { index, model }, RemoteMotion { vel: Vec2::ZERO, boosting: false, shielded: false, smoking: false, gas: false, spinning: false, emote: 0 }));
+        commands.entity(entity).insert((RemoteCar { index, model }, RemoteMotion { vel: Vec2::ZERO, boosting: false, shielded: false, smoking: false, parked: false, gas: false, spinning: false, emote: 0 }));
     }
 }

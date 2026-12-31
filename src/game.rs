@@ -89,7 +89,7 @@ impl Plugin for GamePlugin {
                 crate::audio::SoundPlugin,
                 crate::ai::AiPlugin,
                 crate::teams::TeamPlugin,
-                (crate::sphere::SpherePlugin, crate::sandbox::SandboxPlugin),
+                (crate::sphere::SpherePlugin, crate::sandbox::SandboxPlugin, crate::shop::ShopPlugin),
             ))
             .add_plugins(crate::content::ContentPlugin)
             .add_plugins(crate::social::SocialPlugin)
@@ -305,6 +305,7 @@ pub(crate) fn setup(
         Health::default(),
         Lives::default(),
         Inventory::default(),
+        Perks::default(),
         ActiveEffects::default(),
         RaceProgress::default(),
         SkidTrail::default(),

@@ -732,6 +732,10 @@ pub(crate) fn escape_menu(
     if !pressed || picker.open.is_some() || victory.running() || loading.on() || chat.typing || rebinding.busy() || matches!(*screen.get(), AppState::Editor | AppState::Join | AppState::LocalLobby | AppState::Garage) {
         return;
     }
+    // (à la station, Échap ferme son écran : `shop/screen.rs`)
+    if crate::shop::screen_open() && *screen.get() == AppState::Playing && !actions.pad_menu {
+        return;
+    }
     // (à l'accueil, Échap ferme d'abord la fenêtre ouverte)
     if matches!(*screen.get(), AppState::MainMenu | AppState::Lobby) && (home.typing || home.page != super::home::Page::None) {
         return;
