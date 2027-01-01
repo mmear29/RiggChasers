@@ -41,6 +41,9 @@ pub(crate) struct Health {
     pub(crate) shield: f32,
     /// Part des dégâts qu'elle ne prend pas (modificateurs de Survie 2)
     pub(crate) armour: f32,
+    /// ... et la fraction de PV que l'arrondi lui doit encore : sans elle,
+    /// 5 % de moins sur un choc de 10 PV ne changerait rien
+    pub(crate) spared: f32,
 }
 
 /// Le plateau ne soigne qu'une voiture à la fois : la première arrivée avec
@@ -58,7 +61,7 @@ impl Default for HealSlot {
 
 impl Default for Health {
     fn default() -> Self {
-        Health { hp: MAX_HP.get(), immune: 0.0, dead: false, dead_wait: 0.0, hit_cooldown: 0.0, heal_acc: 0.0, healing: false, platform_off: 0.0, voxels_lost: 0, heal_credit: 0.0, drop_pending: 0, just_restored: false, heal_blocked: false, last_hit: None, shield: 0.0, armour: 0.0 }
+        Health { hp: MAX_HP.get(), immune: 0.0, dead: false, dead_wait: 0.0, hit_cooldown: 0.0, heal_acc: 0.0, healing: false, platform_off: 0.0, voxels_lost: 0, heal_credit: 0.0, drop_pending: 0, just_restored: false, heal_blocked: false, last_hit: None, shield: 0.0, armour: 0.0, spared: 0.0 }
     }
 }
 
@@ -90,9 +93,19 @@ impl Health {
             return false;
         }
         // (le mode en cours peut rendre tous les dégâts plus ou moins forts)
-        let amount = (amount as f32 * active_mode().tuning.damage_mult * (1.0 - self.armour.clamp(0.0, 0.9))).round() as i32;
+        let full = amount as f32 * active_mode().tuning.damage_mult;
+        let amount = if self.armour > 0.0 {
+            let exact = full * (1.0 - self.armour.min(0.9)) + self.spared;
+            let whole = exact.round();
+            self.spared = exact - whole;
+            whole as i32
+        } else {
+            full.round() as i32
+        };
         let before = self.hp;
         self.hp = (self.hp - amount).max(0);
+        #[cfg(feature = "banc")]
+        crate::banc::equilibre::hurt(self.last_hit, before - self.hp);
         // règle : chaque PV perdu fait tomber un voxel de la voiture au sol
         self.drop_pending += (before - self.hp).max(0) as u32;
         if self.hp == 0 {
@@ -169,5 +182,20 @@ pub(crate) fn knock_out(lives: &mut Lives, effects: &mut ActiveEffects) {
     effects.boost = None;
     if lives.0 != LIVES_UNLIMITED {
         lives.0 = lives.0.saturating_sub(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 5 % de dégâts en moins : vrai aussi sur une suite de petits chocs
+    #[test]
+    fn le_blindage_compte_sur_les_petits_chocs() {
+        let mut h = Health { armour: 0.05, hp: 1000, ..default() };
+        let mult = active_mode().tuning.damage_mult;
+        (0..40).for_each(|_| _ = h.damage(10));
+        let lost = (1000 - h.hp) as f32;
+        assert!((lost - 380.0 * mult).abs() <= 1.0, "{lost} PV perdus");
     }
 }

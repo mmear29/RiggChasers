@@ -147,6 +147,12 @@ pub(crate) struct BotBrain {
     calm: f32,
     /// Baril : temps passé à chercher ses voxels (s)
     search: f32,
+    /// Voxel qu'il vise de tout près : depuis combien de temps (s), et ce qu'il
+    /// avait alors dans le sac
+    reach: (f32, usize),
+    /// Voxel hors d'atteinte (contre un mur, sous un tremplin...) : où, et
+    /// pendant combien de temps il ne s'en occupe plus
+    shun: Option<(Vec2, f32)>,
     /// Station : depuis combien de temps il recule sans bouger (s) ; négatif,
     /// il avance pour se dégager
     jam: f32,
@@ -205,6 +211,8 @@ impl BotBrain {
             bay: None,
             calm: 0.0,
             search: 0.0,
+            reach: (0.0, 0),
+            shun: None,
             jam: 0.0,
             note: "",
             debug: [0.0; 3],
@@ -218,6 +226,7 @@ impl BotBrain {
             *p = to(*p);
         }
         self.bay = self.bay.map(&to);
+        self.shun = self.shun.map(|(p, t)| (to(p), t));
     }
 
     fn rand(&mut self) -> f32 {
@@ -274,6 +283,7 @@ impl BotBrain {
         {
             self.last_fwd = me.car.fwd;
         }
+        self.shun = self.shun.map(|(p, t)| (p, t - dt)).filter(|(_, t)| *t > 0.0);
         self.stroll_in -= dt;
         self.stroll = self.stroll.map(|(p, t)| (p, t - dt)).filter(|(p, t)| *t > 0.0 && p.distance(me.car.pos2) > 8.0);
         self.replan_in -= dt;
@@ -390,10 +400,15 @@ impl BotBrain {
         }
     }
 
+    /// Ses voxels perdus, sauf ceux qu'il a renoncé à atteindre
+    fn wanted<'a>(&self, me: &SelfView<'a>) -> impl Iterator<Item = &'a Vec2> {
+        let shun = self.shun;
+        me.loose.iter().filter(move |v| shun.is_none_or(|(at, _)| at.distance(**v) > SHUN_AROUND))
+    }
+
     /// Le plus proche de ses voxels perdus devant lui (le long de la piste)
-    fn nearest_loose(p: &BotProfile, me: &SelfView) -> Option<(Vec2, f32)> {
-        me.loose
-            .iter()
+    fn nearest_loose(&self, p: &BotProfile, me: &SelfView) -> Option<(Vec2, f32)> {
+        self.wanted(me)
             .map(|v| {
                 let d = me.car.pos2.distance(*v);
                 let arc = if d < 7.0 { d } else { way_ahead(me.car.pos2, *v) };
@@ -501,7 +516,7 @@ impl BotBrain {
             self.goal = Goal::Heal;
             return;
         }
-        let collectable = (me.health.voxels_lost > 0 || me.shop.is_some() && me.carried < shop.bag) && Self::nearest_loose(p, me).is_some();
+        let collectable = (me.health.voxels_lost > 0 || me.shop.is_some() && me.carried < shop.bag) && self.nearest_loose(p, me).is_some();
         let wants_heal = hp < p.heal_below || (self.goal == Goal::Heal && hp < p.heal_until);
         if wants_heal && !taken && potential >= 8.0 && (!collectable || hp < 25) && world.truck.is_some() {
             if self.goal != Goal::Heal {
@@ -639,7 +654,7 @@ impl BotBrain {
         }
         // Ses voxels perdus tout près : sans eux, le camion ne le soigne pas
         // (hors d'atteinte : on ne tourne pas autour pendant des heures)
-        let loose = Self::nearest_loose(p, me).is_some_and(|(_, d)| d < if low { 15.0 } else { 60.0 });
+        let loose = self.nearest_loose(p, me).is_some_and(|(_, d)| d < if low { 15.0 } else { 60.0 });
         let searching = self.goal == Goal::Collect;
         self.search = if searching { self.search + p.think_interval } else { (self.search - p.think_interval * 0.5).max(0.0) };
         if me.health.voxels_lost > 0 && loose && !me.car.on_truck && self.search < if searching { 7.0 } else { 2.0 } {
@@ -709,7 +724,7 @@ impl BotBrain {
             (goal, heading) = (Some(p), Some(dir));
         } else {
             match self.goal {
-                Goal::Collect => goal = me.loose.iter().copied().min_by(|a, b| way_ahead(pos, *a).total_cmp(&way_ahead(pos, *b))),
+                Goal::Collect => goal = self.wanted(me).copied().min_by(|a, b| way_ahead(pos, *a).total_cmp(&way_ahead(pos, *b))),
                 Goal::Ball => goal = world.ball,
                 Goal::Chase(e) => goal = world.car(e).map(|c| c.pos2 + c.vel2 * (c.pos2.distance(pos) / 25.0).min(1.5)),
                 Goal::Fuel | Goal::Shop => {
@@ -1013,10 +1028,20 @@ impl BotBrain {
     }
 
     fn drive_collect(&mut self, p: &BotProfile, me: &SelfView, world: &Perception, dt: f32) -> (f32, bool, bool, bool) {
-        let Some((v, arc)) = Self::nearest_loose(p, me) else {
+        let Some((v, arc)) = self.nearest_loose(p, me) else {
             return self.drive_race(p, me, world, dt);
         };
         let direct = arc < 14.0 && in_sight(me.car.pos2, v);
+        // tout près depuis trop longtemps sans rien ramasser : il y renonce
+        // (sinon il fonce, recule et recommence jusqu'à la fin de la partie)
+        if me.carried > self.reach.1 {
+            self.reach.0 = 0.0;
+        }
+        self.reach = (if direct { self.reach.0 + dt } else { (self.reach.0 - dt).max(0.0) }, me.carried);
+        if self.reach.0 > BOT_PICK_TIME.get() {
+            self.reach.0 = 0.0;
+            self.shun = Some((v, SHUN_TIME));
+        }
         let steer = if direct {
             steer_towards(me.car.pos2, me.car.fwd, v, 2.4, false)
         } else {
@@ -1881,6 +1906,11 @@ impl BotBrain {
         }
     }
 }
+
+/// Voxel hors d'atteinte : il oublie aussi ceux d'autour (m), et pendant
+/// combien de temps (s)
+const SHUN_AROUND: f32 = 5.0;
+const SHUN_TIME: f32 = 20.0;
 
 /// Sur la piste d'origine (et non sur une route ajoutée) ?
 fn on_main_road(p: Vec2) -> bool {

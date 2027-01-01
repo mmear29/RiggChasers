@@ -62,7 +62,7 @@ pub(crate) fn track_my_laps(mut net: ResMut<Net>, local: Query<&RaceProgress, Wi
 
 /// (vraie heure : pendant le chargement, jeu en pause, les autres voitures
 /// doivent déjà arriver)
-pub(crate) fn net_send(time: Res<Time<Real>>, mut net: ResMut<Net>) {
+pub(crate) fn net_send(time: Res<Time<Real>>, mut net: ResMut<Net>, mut laid: Local<(u64, u8)>) {
     let net = &mut *net;
     if !net.enabled || net.world == 0 {
         return;
@@ -117,8 +117,15 @@ pub(crate) fn net_send(time: Res<Time<Real>>, mut net: ResMut<Net>) {
                 items_msg.extend_from_slice(&dir.y.to_le_bytes());
                 items_msg.push(pack_rocket(r.style, r.tier));
             }
-            items_msg.push(net.mines.len().min(255) as u8);
-            for m in net.mines.iter().take(255) {
+            // (les mines ne bougent pas : leur liste part quand elle change,
+            // puis deux fois par seconde ; absente, les joueurs gardent la leur)
+            let print = net.mines.iter().fold(net.mines.len() as u64 + 1, |h, m| h.wrapping_mul(0x0100_0000_01b3) ^ m.id as u64);
+            *laid = if laid.0 == print { (print, (laid.1 + 1) % 15) } else { (print, 0) };
+            let told = laid.1 < 3;
+            if told {
+                items_msg.push(net.mines.len().min(255) as u8);
+            }
+            for m in net.mines.iter().take(if told { 255 } else { 0 }) {
                 items_msg.extend_from_slice(&m.id.to_le_bytes());
                 let pos = crate::sphere::to_wire(m.pos).0;
                 items_msg.extend_from_slice(&pos.x.to_le_bytes());

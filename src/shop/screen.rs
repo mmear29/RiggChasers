@@ -323,13 +323,13 @@ pub(crate) fn tag(perk: usize) -> String {
     let (stat, v) = PERKS[perk].first();
     match stat {
         Stat::RocketLuck | Stat::BoostLuck => format!("x{:.0}", v + 1.0),
-        Stat::RocketCount | Stat::MineCount | Stat::OilCount | Stat::ShieldCount | Stat::SmokeCount | Stat::BoostCount | Stat::FlailCount | Stat::BagSize => format!("+{v:.0}"),
+        Stat::RocketCount | Stat::MineCount | Stat::OilCount | Stat::SmokeCount | Stat::BoostCount | Stat::FlailCount | Stat::BagSize => format!("+{v:.0}"),
         Stat::ShieldHeal | Stat::StationHeal => format!("+{v:.0} PV"),
         Stat::SmokeCover => format!("+{v:.0} s"),
-        Stat::Bounty => format!("+{v:.0}"),
+        Stat::Bounty | Stat::Tip => format!("+{v:.0}"),
         Stat::Unseen | Stat::SellAnywhere => "∞".into(),
         Stat::ExtraLife => "+1 vie".into(),
-        Stat::Armour => format!("-{:.0}%", v * 100.0),
+        Stat::Armour | Stat::Guard => format!("-{:.0}%", v * 100.0),
         _ => format!("+{:.0}%", v * 100.0),
     }
 }
@@ -414,7 +414,7 @@ impl Art<'_> {
         emblem(&faint, x + h * 0.36, s.at.y - h * 0.10, h * 0.42, branch(k), self.icons);
         gems(&faint, x + h * 0.36, y + h * 0.80, 5.0, force(k));
         faint.text(x + h * 0.72, y + big * 1.4, perk.name, ink(big, color));
-        wrapped(&faint, (x + h * 0.72, y + big * 1.4 + text * 1.25, s.half.x * 2.0 - h * 0.72 - 14.0), perk.text, ink(text, WHITE).edge(0.0));
+        wrapped(&faint, (x + h * 0.72, y + big * 1.4 + text * 1.25, s.half.x * 2.0 - h * 0.72 - 14.0), &perk.text(), ink(text, WHITE).edge(0.0));
         let right = s.at.x + s.half.x - 14.0;
         match st {
             Step::Taken => tick(pen, right - 8.0, y + 20.0, 12.0),
@@ -443,7 +443,7 @@ impl Art<'_> {
             gems(pen, x + 64.0, y + h * 0.80, 7.0, force(k));
             pen.text(x + 144.0, y + 40.0, perk.name, ink(26.0, color));
             pen.letters(x + 144.0, y + 64.0, &branch(k).name().to_uppercase(), ink(16.0, PALE).edge(0.0));
-            wrapped(pen, (x + 144.0, y + 94.0, w - 160.0), perk.text, ink(20.0, WHITE).edge(0.0));
+            wrapped(pen, (x + 144.0, y + 94.0, w - 160.0), &perk.text(), ink(20.0, WHITE).edge(0.0));
         } else {
             pen.shade((x + 3.0, y + 20.0, w - 6.0, 230.0), &[(0.0, color.gamma_multiply(0.32)), (1.0, Color32::TRANSPARENT)]);
             pen.disc(s.at.x, y + 130.0, 84.0, NAVY);
@@ -454,7 +454,7 @@ impl Art<'_> {
             let base = ink(36.0, color).mid();
             let size = 36.0 * ((w - 30.0) / pen.width(perk.name, base).max(1.0)).min(1.0);
             pen.text(s.at.x, y + 340.0, perk.name, Ink { size, ..base });
-            wrapped(pen, (s.at.x, y + 386.0, w - 50.0), perk.text, ink(25.0, WHITE).mid().edge(0.0));
+            wrapped(pen, (s.at.x, y + 386.0, w - 50.0), &perk.text(), ink(25.0, WHITE).mid().edge(0.0));
             if seen {
                 pen.rect(x + 60.0, y + h - 68.0, w - 120.0, 48.0, 24.0, color);
                 pen.text(s.at.x, y + h - 35.0, "CHOISIR", ink(25.0, NAVY).mid().edge(0.0));
@@ -724,7 +724,7 @@ fn draw_tree(pen: &Pen, p: &Perks, look: Look, art: &Art, all: &[Spot]) {
     emblem(pen, 154.0, y + 50.0, 70.0, branch(k), art.icons);
     gems(pen, 154.0, y + 104.0, 7.0, force(k));
     pen.text(222.0, y + 48.0, PERKS[k].name, ink(35.0, color));
-    wrapped(pen, (222.0, y + 82.0, 800.0), PERKS[k].text, ink(25.0, WHITE).edge(0.0));
+    wrapped(pen, (222.0, y + 82.0, 800.0), &PERKS[k].text(), ink(25.0, WHITE).edge(0.0));
     match st {
         Step::Taken => {
             tick(pen, 1150.0, y + 63.0, 20.0);

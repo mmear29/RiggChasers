@@ -4748,6 +4748,7 @@
       "add": true
     }
   ],
+  "paint_round": 3.0,
   "stations": [
     {
       "x": 28.29,
@@ -4771,5 +4772,5 @@
       "width": 20.0
     }
   ],
-  "sky": "lagon"
+  "sky": "lune"
 }

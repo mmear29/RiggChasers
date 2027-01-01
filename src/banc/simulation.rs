@@ -46,6 +46,7 @@ pub(super) fn run() {
         .add_systems(Update, sim_bot_idle.after(crate::ai::bot_think).before(GameSet::Physics))
         .add_systems(Last, (sim_census, sim_teams, sim_routes, sim_fuel));
     super::sound(&mut app);
+    super::equilibre::plug(&mut app);
     app.run();
 }
 
@@ -1405,12 +1406,14 @@ fn sim_fuel(
 /// Survie 2 : BANC_OR=600 (or reçu à 1 s par notre voiture, et les PNJ avec
 /// BANC_OR_PNJ), BANC_PRIS="0,1,5" (modificateurs déjà pris, par leur numéro),
 /// et toutes les 30 s, une ligne BOUTIQUE par voiture : or, paliers,
-/// modificateurs, passages à la station, temps sur le camion, part de chaque but
+/// modificateurs, passages à la station, temps sur le camion, part de chaque but ;
+/// SIM_DETAIL=1 : une ligne VENTE par vente
 #[allow(clippy::type_complexity)]
 pub(super) fn shop_log(
     time: Res<Time>,
     state: Res<State<AppState>>,
-    mut cars: Query<(&DrivenCar, &mut Perks, &mut Health, &Lives, &VehicleBody, Option<&crate::ai::Bot>)>,
+    mut cars: Query<(&DrivenCar, &mut Perks, &mut Health, &Lives, &VehicleBody, Option<&crate::ai::Bot>, &Inventory)>,
+    mut sales: Local<HashMap<u8, (f32, f32)>>,
     mut seen: Local<std::collections::BTreeMap<u8, (u32, u32, u32, bool, std::collections::BTreeMap<String, u32>)>>,
     mut clock: Local<f32>,
     (net, copies, loose): (Res<Net>, Query<&crate::shop::loot::LootCopy>, Query<(&LooseVoxel, Has<Trailing>)>),
@@ -1420,7 +1423,7 @@ pub(super) fn shop_log(
     }
     let before = *clock;
     *clock += time.delta_secs();
-    for (car, mut perks, mut health, _, body, bot) in &mut cars {
+    for (car, mut perks, mut health, _, body, bot, inv) in &mut cars {
         // BANC_COUPS=s : notre voiture prend 20 dégâts toutes les s secondes
         let each = env_or("BANC_COUPS", 0.0_f32);
         if each > 0.0 && bot.is_none() && (before / each).floor() != (*clock / each).floor() {
@@ -1437,6 +1440,11 @@ pub(super) fn shop_log(
                 }
                 perks.claimed = env_or("BANC_PALIERS", perks.claimed);
             }
+        }
+        // SIM_DETAIL=1 : chaque vente d'un coup, et chaque changement de protection
+        let was = sales.insert(car.slot, (perks.earned, health.armour)).unwrap_or((perks.earned, health.armour));
+        if env_or("SIM_DETAIL", 0u8) == 1 && (perks.earned - was.0 > 0.5 || health.armour != was.1) {
+            println!("[{:6.2}s] VENTE {} or +{:.0} booster {} (tier {}) protection {:.0} % PV {}", *clock, car.slot, perks.earned - was.0, inv.booster, inv.booster_tier, health.armour * 100.0, health.hp);
         }
         let e = seen.entry(car.slot).or_default();
         if let (true, Some(bot)) = (health.healing && env_or("SIM_DETAIL", 0u8) == 1 && e.0 % 60 == 0, bot) {

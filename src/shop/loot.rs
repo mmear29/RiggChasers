@@ -106,6 +106,7 @@ pub(super) fn share_loot(
     mut next: Local<u16>,
     mut given: Local<Vec<(u16, u8, f32)>>,
     mut clock: Local<(f32, u16)>,
+    mut sent: Local<[(u64, u8); PARTS as usize]>,
 ) {
     let claims = std::mem::take(&mut net.claims);
     if !net.enabled || !SHOP_LOOT.get() {
@@ -147,6 +148,13 @@ pub(super) fn share_loot(
         list.voxels.push((id.0, at, rgb));
     }
     let msg = write_list(me, part as u8, &list);
+    // (rien n'a bougé : après trois envois, un seul toutes les 2 s)
+    let print = content_hash(&msg);
+    let old = &mut sent[part as usize];
+    *old = if old.0 == print { (print, (old.1 + 1) % 11) } else { (print, 0) };
+    if old.1 > 2 {
+        return;
+    }
     match net.role {
         Role::Host => net.peers.keys().for_each(|a| net.send(&msg, *a)),
         Role::Client(host) => net.send(&msg, host),

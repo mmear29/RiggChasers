@@ -127,33 +127,10 @@ pub(crate) fn top_bar(ui: &mut egui::Ui, st: &mut EditorState) -> Action {
             }
             return;
         }
-        if ui.button(egui::RichText::new("▶ Jouer seul").strong()).on_hover_text("Essayer ce circuit sans aucun PNJ").clicked() {
-            action = Action::Test(0);
+        let test = ui.button(egui::RichText::new("▶ Tester").strong()).on_hover_text("Essayer ce circuit : choisir le mode et le nombre de PNJ");
+        if test.clicked() {
+            st.test_panel = if st.test_panel.is_some() { None } else { Some(test.rect.left_bottom() + egui::vec2(0.0, 8.0)) };
         }
-        // (on choisit d'abord leur nombre : la partie se lance ensuite)
-        ui.menu_button(egui::RichText::new("▶ Avec PNJ").strong(), |ui| {
-            ui.label("Combien de PNJ ?");
-            for n in 1..=crate::ui::menus::MAX_SOLO_BOTS {
-                if ui.button(format!("{n} PNJ")).clicked() {
-                    action = Action::Test(n);
-                    ui.close_menu();
-                }
-            }
-            ui.separator();
-            // un autre nombre, tapé au clavier (Entrée lance l'essai)
-            ui.horizontal(|ui| {
-                let most = crate::ai::MAX_TEST_BOTS;
-                let typed = ui.add(egui::TextEdit::singleline(&mut st.test_bots).desired_width(44.0).char_limit(3).hint_text("20"));
-                st.test_bots.retain(|c| c.is_ascii_digit());
-                let count = st.test_bots.parse::<u16>().ok().filter(|n| *n > 0).map(|n| n.min(most as u16) as u8);
-                let enter = typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let go = ui.add_enabled(count.is_some(), egui::Button::new("PNJ ▶")).on_hover_text(format!("Essayer avec ce nombre de PNJ ({most} au plus)")).clicked();
-                if let Some(n) = count.filter(|_| go || enter) {
-                    action = Action::Test(n);
-                    ui.close_menu();
-                }
-            });
-        });
         if ui.button("Quitter").clicked() {
             if st.unsaved() {
                 st.confirm_quit = true;
@@ -288,7 +265,7 @@ fn season_panel(ui: &mut egui::Ui, st: &mut EditorState) {
 /// Ciel du circuit : une vignette par panorama. La lumière suit le ciel.
 fn sky_panel(ui: &mut egui::Ui, st: &mut EditorState) {
     ui.label(egui::RichText::new("Ciel du circuit").strong());
-    ui.small("Le soleil, les ombres et la lumière ambiante s'accordent au ciel choisi. « ▶ Jouer seul » pour voir le résultat.");
+    ui.small("Le soleil, les ombres et la lumière ambiante s'accordent au ciel choisi. « ▶ Tester » pour voir le résultat.");
     ui.add_space(6.0);
     let current = circuit_sky(&st.data).map(|s| s.id);
     let mut pick: Option<&'static str> = None;
@@ -326,10 +303,7 @@ fn shape_panel(ui: &mut egui::Ui, st: &mut EditorState) {
             let selected = st.data.shape.preset == p.id();
             if ui.selectable_label(selected, p.label()).clicked() {
                 st.preset = p;
-                st.size = 1.0;
-                st.stretch = 1.0;
-                st.shape_base = p.points(1.0, 1.0);
-                st.set_points(&st.shape_base.clone());
+                st.set_points(&p.points(1.0, 1.0));
                 st.data.shape.preset = p.id().into();
                 st.view.fit_pending = true;
                 st.freehand = false;
@@ -340,17 +314,13 @@ fn shape_panel(ui: &mut egui::Ui, st: &mut EditorState) {
         }
     });
     ui.add_space(6.0);
-    let mut changed = false;
-    changed |= ui.add(egui::Slider::new(&mut st.size, 0.5..=3.0).text("Taille")).changed();
-    changed |= ui.add(egui::Slider::new(&mut st.stretch, 0.4..=2.5).text("Étirement")).changed();
-    if changed {
-        let c = st.shape_base.iter().fold(Vec2::ZERO, |a, p| a + *p) / st.shape_base.len().max(1) as f32;
-        let sx = st.size * st.stretch.sqrt();
-        let sz = st.size / st.stretch.sqrt();
-        let pts: Vec<Vec2> = st.shape_base.iter().map(|p| c + Vec2::new((p.x - c.x) * sx, (p.y - c.y) * sz)).collect();
-        st.set_points(&pts);
+    ui.add(egui::Slider::new(&mut st.stretch, 0.4..=2.5).text("Étirement")).on_hover_text("Plus long d'un côté, plus court de l'autre ; routes ajoutées et déployables suivent");
+    // (routes ajoutées : trop long à recalculer à chaque image)
+    if !typing(ui.ctx()) && (!ui.input(|i| i.pointer.any_down()) || st.data.paint.is_empty() && st.size == st.applied.0) {
+        st.apply_scale();
     }
-    ui.add(egui::Slider::new(&mut st.data.track_width, 8.0..=40.0).text("Largeur de piste (m)"));
+    ui.add(free_slider(&mut st.data.track_width, 8.0..=60.0).text("Largeur de piste (m)"));
+    ui.small("Taille du circuit entier : curseur « Échelle » en bas.");
     ui.add_space(6.0);
     ui.separator();
     ui.label(egui::RichText::new("Dessin à main levée").strong());
@@ -410,6 +380,12 @@ pub(crate) fn reverse_direction(c: &mut CircuitData) {
         b.at = flip(b.at);
         b.offset = -b.offset;
     }
+}
+
+/// Curseur qui ne ramène pas dans ses bornes une valeur déjà au-delà (circuit
+/// agrandi) tant qu'on n'y touche pas
+fn free_slider(v: &mut f32, range: std::ops::RangeInclusive<f32>) -> egui::Slider<'_> {
+    egui::Slider::new(v, range).clamping(egui::SliderClamping::Edits)
 }
 
 fn pct(ui: &mut egui::Ui, v: &mut f32, text: &str) -> bool {
@@ -621,8 +597,8 @@ fn bumps_panel(ui: &mut egui::Ui, st: &mut EditorState) {
         let t = &mut st.data.tremplins[i];
         ui.label(egui::RichText::new(format!("Tremplin n° {}", i + 1)).strong());
         ui.add(egui::Slider::new(&mut t.height, TREMPLIN_HEIGHTS.0..=TREMPLIN_HEIGHTS.1).text("Hauteur (m)"));
-        ui.add(egui::Slider::new(&mut t.length, TREMPLIN_LENGTHS.0..=TREMPLIN_LENGTHS.1).text("Longueur (m)"));
-        ui.add(egui::Slider::new(&mut t.width, TREMPLIN_WIDTHS.0..=TREMPLIN_WIDTHS.1).text("Largeur (m)"));
+        ui.add(free_slider(&mut t.length, TREMPLIN_LENGTHS.0..=20.0).text("Longueur (m)"));
+        ui.add(free_slider(&mut t.width, TREMPLIN_WIDTHS.0..=20.0).text("Largeur (m)"));
         ui.add(egui::Slider::new(&mut t.yaw, -180.0..=180.0).text("Orientation (°)"));
         ui.horizontal(|ui| {
             if ui.button("Aligner sur la piste").clicked() {
@@ -657,8 +633,8 @@ fn bumps_panel(ui: &mut egui::Ui, st: &mut EditorState) {
         let lay = st.layout.clone();
         let b = &mut st.data.boosters[i];
         ui.label(egui::RichText::new(format!("Booster n° {}", i + 1)).strong());
-        ui.add(egui::Slider::new(&mut b.length, BOOST_PAD_LENGTHS.0..=BOOST_PAD_LENGTHS.1).text("Longueur (m)"));
-        ui.add(egui::Slider::new(&mut b.width, BOOST_PAD_WIDTHS.0..=BOOST_PAD_WIDTHS.1).text("Largeur (m)"));
+        ui.add(free_slider(&mut b.length, BOOST_PAD_LENGTHS.0..=40.0).text("Longueur (m)"));
+        ui.add(free_slider(&mut b.width, BOOST_PAD_WIDTHS.0..=20.0).text("Largeur (m)"));
         ui.add(egui::Slider::new(&mut b.yaw, -180.0..=180.0).text("Orientation (°)"));
         ui.horizontal(|ui| {
             if ui.button("Aligner sur la piste").clicked() {
@@ -687,13 +663,13 @@ fn bumps_panel(ui: &mut egui::Ui, st: &mut EditorState) {
             ui.radio_value(&mut dip, true, "Creux");
         });
         let mut h = b.height.abs();
-        ui.add(egui::Slider::new(&mut h, 0.05..=4.0).text(if dip { "Profondeur (m)" } else { "Hauteur (m)" }));
+        ui.add(free_slider(&mut h, 0.05..=4.0).text(if dip { "Profondeur (m)" } else { "Hauteur (m)" }));
         b.height = if dip { -h } else { h };
-        ui.add(egui::Slider::new(&mut b.length, 1.0..=60.0).text("Longueur (m)"));
-        ui.add(egui::Slider::new(&mut b.width, 1.0_f32..=(hw * 2.0 + 20.0)).text("Largeur (m)"));
+        ui.add(free_slider(&mut b.length, 1.0..=60.0).text("Longueur (m)"));
+        ui.add(free_slider(&mut b.width, 1.0..=(hw * 2.0 + 20.0)).text("Largeur (m)"));
         pct(ui, &mut b.at, "Position");
         let reach = if free { hw + 60.0 } else { hw };
-        ui.add(egui::Slider::new(&mut b.offset, -reach..=reach).text("Décalage (m)"));
+        ui.add(free_slider(&mut b.offset, -reach..=reach).text("Décalage (m)"));
         if ui.button("Toute la largeur").clicked() {
             b.width = hw * 2.0 + 20.0;
             b.offset = 0.0;
@@ -875,6 +851,51 @@ fn solids_ui(ui: &mut egui::Ui, lay: &TrackLayout, o: &mut PropObject) -> bool {
 }
 
 /// Fenêtres de confirmation
+/// Panneau « Tester » : mode, nombre de PNJ, lancer, fermer (vrai : on lance)
+pub(crate) fn test_panel(ctx: &egui::Context, st: &mut EditorState) -> bool {
+    let Some(at) = st.test_panel else { return false };
+    let (mut go, mut close) = (false, ctx.input(|i| i.key_pressed(egui::Key::Escape)));
+    let most = crate::ai::MAX_TEST_BOTS;
+    egui::Window::new("Tester le circuit").collapsible(false).resizable(false).default_pos(at).default_width(300.0).show(ctx, |ui| {
+        ui.label(egui::RichText::new("Mode de jeu").strong());
+        let list = modes();
+        for pair in list.chunks(2) {
+            ui.horizontal(|ui| {
+                for m in pair {
+                    if ui.add_sized([146.0, 24.0], egui::SelectableLabel::new(m.id == st.test_mode, &m.name)).clicked() {
+                        st.test_mode = m.id.clone();
+                    }
+                }
+            });
+        }
+        if let Some(m) = list.iter().find(|m| m.id == st.test_mode) {
+            // (place fixe : les boutons ne bougent pas d'un mode à l'autre)
+            ui.allocate_ui_with_layout(egui::vec2(300.0, 48.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_min_height(48.0);
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(egui::RichText::new(&m.description).small()).wrap());
+            });
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("PNJ").strong());
+            for n in [0, 1, 3, 5, 20] {
+                ui.selectable_value(&mut st.test_bots, n, n.to_string());
+            }
+            ui.add(egui::DragValue::new(&mut st.test_bots).range(0..=most)).on_hover_text(format!("Un autre nombre : tape-le, ou glisse ({most} au plus)"));
+        });
+        ui.separator();
+        ui.horizontal(|ui| {
+            go = ui.add_sized([146.0, 32.0], egui::Button::new(egui::RichText::new("▶ Lancer").strong())).clicked();
+            close |= ui.add_sized([146.0, 32.0], egui::Button::new("Fermer")).clicked();
+        });
+    });
+    if close {
+        st.test_panel = None;
+    }
+    go
+}
+
 pub(crate) fn dialogs(ctx: &egui::Context, st: &mut EditorState) -> Action {
     let mut action = Action::None;
     if st.confirm_delete {

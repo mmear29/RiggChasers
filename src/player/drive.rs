@@ -405,7 +405,7 @@ fn plan(
             inv.rocket = 0;
         }
         inv.mine = if allowed.mine { 1 + more.mine } else { 0 };
-        inv.shield = if allowed.shield { 1 + more.shield } else { 0 };
+        inv.shield = allowed.shield as u8;
         inv.smoke = if allowed.smoke { 1 + more.smoke } else { 0 };
         inv.flail = if allowed.flail { 1 + more.flail } else { 0 };
     }
@@ -705,6 +705,8 @@ fn settle_step(
     let mut struck = false; // on vient de subir une attaque au boost
     let launch = |tf: &mut Transform, body: &mut VehicleBody, health: &mut Health, lives: &mut Lives, effects: &mut ActiveEffects, push: Vec2, franc: bool, by: u8| {
         health.hit_by(by);
+        #[cfg(feature = "banc")]
+        crate::banc::equilibre::cause("belier");
         let dmg = if franc { BOOST_RAM_DAMAGE_FRANC.get() } else { BOOST_RAM_DAMAGE.get() };
         let dmg = (dmg as f32 * (1.0 + perk(by, Stat::RamDamage))).round() as i32;
         // projetée dans le sens où fonçait l'autre, en l'air, en vrille

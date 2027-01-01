@@ -89,7 +89,7 @@ impl TrackBrush {
 
 /// Rayon des raccords arrondis d'un circuit neuf (m), et le plus grand permis
 pub(crate) const PAINT_ROUND: f32 = 3.0;
-pub(crate) const PAINT_ROUND_MAX: f32 = 5.0;
+pub(crate) const PAINT_ROUND_MAX: f32 = 12.0;
 
 pub(crate) fn default_round() -> f32 {
     PAINT_ROUND
@@ -97,6 +97,8 @@ pub(crate) fn default_round() -> f32 {
 
 /// Taille d'une case de la grille de peinture (m)
 pub(crate) const PAINT_CELL: f32 = 0.25;
+/// Au-delà, la peinture serait trop lourde à calculer : elle est ignorée
+pub(crate) const PAINT_CELLS_MAX: usize = 6_000_000;
 /// Autour des coups de pinceau, la grille va jusqu'à cette marge (m)
 const GRID_MARGIN: f32 = 7.0;
 /// Zone « touchée » : à moins de cette marge (m) d'un coup de pinceau, c'est
@@ -154,7 +156,7 @@ impl PaintMask {
         let w = ((hi.x - lo.x) / PAINT_CELL).ceil() as usize + 1;
         let h = ((hi.y - lo.y) / PAINT_CELL).ceil() as usize + 1;
         // (garde-fou : une grille démesurée resterait utilisable mais lente)
-        if w * h > 6_000_000 {
+        if w * h > PAINT_CELLS_MAX {
             warn!("Pinceau : zone peinte trop grande ({w} x {h} cases), ignorée");
             return None;
         }

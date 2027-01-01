@@ -3,7 +3,7 @@
   "version": 1,
   "id": "survie_2",
   "name": "Survie 2",
-  "description": "Vends des voxels sur le camion en zone rouge : tu te soignes et tu gagnes de l'or. À la station, choisis des modificateurs. Le dernier en vie gagne.",
+  "description": "Tiens une seconde sur le camion en zone rouge : tous tes voxels se vendent, en PV et en or. À la station, choisis des modificateurs. Le dernier en vie gagne.",
   "author": "Ring Racers",
   "rules": {
     "win": "dernier_debout",

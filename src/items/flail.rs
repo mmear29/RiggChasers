@@ -454,6 +454,8 @@ pub(crate) fn run_flails(
                     if health.can_take_damage() {
                         snd.impact = snd.impact.max(BIG_IMPACT_SPEED.get());
                         health.hit_by(f.owner);
+                        #[cfg(feature = "banc")]
+                        crate::banc::equilibre::cause("fleau");
                         // (balle et baril sautent du sac)
                         if active.carrier() == Some(car.slot) {
                             request_item_use(net, 5, ctf.translation.xz(), Vec2::ZERO, 0, car.slot);

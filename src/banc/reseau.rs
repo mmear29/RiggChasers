@@ -94,3 +94,16 @@ pub(super) fn network_match(
         println!("VOITURE {now:.3} {slot} {ours} {:.3} {:.3} {:.3} {y:.3}", p.x, tf.translation.y, p.y);
     }
 }
+
+/// Une ligne `TERRE` toutes les demi-secondes : mines et voxels perdus, à nous
+/// et venus des autres PC. Les deux jeux doivent en voir autant.
+pub(super) fn ground_items(net: Res<Net>, screen: Res<State<AppState>>, loose: Query<&LooseVoxel, Without<Trailing>>, copies: Query<&crate::shop::loot::LootCopy>, mut last: Local<f64>) {
+    let now = clock();
+    if *screen.get() != AppState::Playing || now - *last < 0.5 {
+        return;
+    }
+    *last = now;
+    let mut mines: Vec<u32> = net.mines.iter().map(|m| m.id).collect();
+    mines.sort();
+    println!("TERRE {now:.1} mines {mines:?} voxels d'ici {} d'ailleurs {}", loose.iter().count(), copies.iter().count());
+}

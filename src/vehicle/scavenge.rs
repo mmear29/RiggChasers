@@ -137,6 +137,9 @@ pub(crate) fn trail_voxels(
     }
 }
 
+/// Vente d'un coup : temps que met tout le sac à s'envoler (s)
+const BAG_FLIGHT: f32 = 0.5;
+
 /// Sur le plateau du camion, la voiture consomme sa grappe : chaque voxel
 /// file reprendre sa place dans la carrosserie (ou s'y fond s'il n'y a plus
 /// de trou) et rapporte sa part de PV
@@ -147,7 +150,7 @@ pub(crate) fn consume_carried_voxels(
     sounds: Res<CarSounds>,
     settings: Res<Settings>,
     listener: Res<Listener>,
-    (mut cars, event): (Query<(Entity, &Transform, &mut Health, &DrivenCar, &RaceProgress, &mut Perks)>, Res<TruckEvent>),
+    (mut cars, event): (Query<(Entity, &Transform, &mut Health, &DrivenCar, &RaceProgress, &mut Perks, &mut Inventory)>, Res<TruckEvent>),
     parts: Query<(Entity, &CarPart, &Parent)>,
     children: Query<&Children>,
     mut torn_q: Query<&mut TornVoxels>,
@@ -160,13 +163,18 @@ pub(crate) fn consume_carried_voxels(
     if dt <= 0.0 {
         return;
     }
-    for (car, car_tf, mut health, driven, race, mut perks) in &mut cars {
+    for (car, car_tf, mut health, driven, race, mut perks, mut inv) in &mut cars {
     let slot = driven.slot;
     // (Survie 2 : ils se vendent, en zone rouge seulement)
     let sells = shop_on();
     let open = !sells || can_sell(slot, race.zone);
-    let (timer, streak, idle) = state.entry(car).or_insert((0.0, 0, 0.0));
+    // (vente d'un coup : tenir assez longtemps, puis tout le sac part ensemble)
+    let hold = if sells { SHOP_SELL_HOLD.get() } else { 0.0 };
+    let (timer, streak, idle) = state.entry(car).or_insert((hold, 0, 0.0));
     if !health.healing || !open {
+        if hold > 0.0 {
+            *timer = hold;
+        }
         *idle += dt;
         if *idle > 1.0 {
             *streak = 0;
@@ -174,11 +182,21 @@ pub(crate) fn consume_carried_voxels(
         continue;
     }
     *idle = 0.0;
+    if sells && !trailing.iter().any(|(_, _, _, lv)| lv.owner == car) {
+        *timer = hold;
+        continue;
+    }
+    if sells {
+        perks.selling();
+    }
     *timer -= dt;
     if *timer > 0.0 {
         continue;
     }
-    let Some((voxel, voxel_tf, mat, _)) = trailing.iter().find(|(_, _, _, lv)| lv.owner == car) else { continue };
+    let bag: Vec<_> = trailing.iter().filter(|(_, _, _, lv)| lv.owner == car).take(if hold > 0.0 { usize::MAX } else { 1 }).collect();
+    if bag.is_empty() {
+        continue;
+    }
     let meshes: Vec<Entity> = parts
         .iter()
         .filter(|(_, part, parent)| parent.get() == car && part.kind.is_sheet_metal())
@@ -186,44 +204,71 @@ pub(crate) fn consume_carried_voxels(
         .filter(|e| mesh_q.get(*e).is_ok())
         .collect();
     let Some(&first) = meshes.first() else { continue };
-    // un trou à reboucher (le plus haut d'abord), sinon le voxel se fond dans la caisse
-    let mut target: Option<(Entity, TornCell)> = None;
-    for &m in &meshes {
-        let Ok(mut torn) = torn_q.get_mut(m) else { continue };
-        if let Some(best) = torn
-            .0
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.center.y.partial_cmp(&b.1.center.y).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|(i, _)| i)
-        {
-            target = Some((m, torn.0.swap_remove(best)));
-            break;
+    let count = bag.len();
+    let mut sold = 0;
+    for (i, (voxel, voxel_tf, mat, _)) in bag.into_iter().enumerate() {
+        // (tout un sac : ils s'envolent l'un après l'autre, pour l'œil seulement)
+        let wait = -(i as f32 / count as f32) * BAG_FLIGHT / REPAIR_FLIGHT.get();
+        // un trou à reboucher (le plus haut d'abord), sinon le voxel se fond dans la caisse
+        let mut target: Option<(Entity, TornCell)> = None;
+        for &m in &meshes {
+            let Ok(mut torn) = torn_q.get_mut(m) else { continue };
+            if let Some(best) = torn
+                .0
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.center.y.partial_cmp(&b.1.center.y).unwrap_or(std::cmp::Ordering::Equal))
+                .map(|(i, _)| i)
+            {
+                target = Some((m, torn.0.swap_remove(best)));
+                break;
+            }
         }
+        let (mesh_e, to, tris) = match target {
+            Some((m, cell)) => (m, cell.center, cell.tris),
+            None => (first, Vec3::new(0.0, 0.9, 0.0), Vec::new()),
+        };
+        let Ok(mesh_gt) = mesh_q.get(mesh_e) else { continue };
+        let from = mesh_gt.affine().inverse().transform_point3(voxel_tf.translation);
+        let mat = mat.0.clone();
+        commands.entity(voxel).despawn_recursive();
+        commands.entity(mesh_e).with_children(|p| {
+            p.spawn((
+                Mesh3d(fx.voxel_mesh.clone()),
+                MeshMaterial3d(mat),
+                Transform::from_translation(from),
+                RegenVoxel { tris, from, to, t: wait },
+            ));
+        });
+        // chaque voxel rapporté vaut un PV
+        // (Survie 2, voiture intacte : seulement de l'or)
+        if !sells || health.hp < MAX_HP.get() {
+            health.heal_credit += HP_PER_VOXEL.get() * (1.0 + perk(slot, Stat::HealGain));
+        }
+        if sells {
+            perks.earn(SHOP_GOLD.get() * (1.0 + perk(slot, Stat::SellGold)) * event.reward());
+        }
+        sold += 1;
     }
-    let (mesh_e, to, tris) = match target {
-        Some((m, cell)) => (m, cell.center, cell.tris),
-        None => (first, Vec3::new(0.0, 0.9, 0.0), Vec::new()),
-    };
-    let Ok(mesh_gt) = mesh_q.get(mesh_e) else { continue };
-    let from = mesh_gt.affine().inverse().transform_point3(voxel_tf.translation);
-    let mat = mat.0.clone();
-    commands.entity(voxel).despawn_recursive();
-    commands.entity(mesh_e).with_children(|p| {
-        p.spawn((
-            Mesh3d(fx.voxel_mesh.clone()),
-            MeshMaterial3d(mat),
-            Transform::from_translation(from),
-            RegenVoxel { tris, from, to, t: 0.0 },
-        ));
-    });
-    // chaque voxel rapporté vaut un PV
-    // (Survie 2, voiture intacte : seulement de l'or)
-    if !sells || health.hp < MAX_HP.get() {
-        health.heal_credit += HP_PER_VOXEL.get() * (1.0 + perk(slot, Stat::HealGain));
+    if sold == 0 {
+        continue;
     }
-    if sells {
-        perks.earn(SHOP_GOLD.get() * (1.0 + perk(slot, Stat::SellGold)) * event.reward());
+    if hold > 0.0 {
+        // les soins arrivent avec l'or, sans attendre sur le plateau
+        let hp = (health.heal_credit + 1e-3).floor();
+        health.heal_credit = (health.heal_credit - hp).max(0.0);
+        health.mend(hp as i32);
+    }
+    // grosse vente : pourboire et booster offert (voxel par voxel : au n-ième d'affilée)
+    let big = SHOP_BIG_SALE.get().max(1) as u32;
+    if sells && if hold > 0.0 { sold >= big } else { *streak + 1 == big } {
+        let tip = perk(slot, Stat::Tip) * event.reward();
+        if tip > 0.0 {
+            perks.earn(tip);
+        }
+        if active_mode().rules.items.allows(ItemKind::Booster) {
+            inv.gift_booster((perk(slot, Stat::SaleBoost) * event.reward()).round() as u8);
+        }
     }
     let gain = settings.sfx_gain() * listener.gain_at(car_tf.translation) * listener.heal_gain(car);
     if gain > 0.01 {
@@ -235,7 +280,7 @@ pub(crate) fn consume_carried_voxels(
         ));
     }
     *streak += 1;
-    *timer = if sells { SHOP_SELL_TIME.get() / (1.0 + perk(slot, Stat::SellSpeed)) } else { VOXEL_CONSUME_INTERVAL.get() };
+    *timer = if hold > 0.0 { hold } else if sells { SHOP_SELL_TIME.get() } else { VOXEL_CONSUME_INTERVAL.get() };
     }
 }
 

@@ -27,7 +27,7 @@ use std::sync::Arc;
 pub(crate) const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// À augmenter à chaque changement des messages réseau ou des règles de jeu
 /// partagées : deux versions différentes ne jouent pas ensemble.
-pub(crate) const NET_PROTOCOL: u32 = 35;
+pub(crate) const NET_PROTOCOL: u32 = 36;
 /// Joueurs au plus dans une partie (hôte compris)
 pub(crate) const MAX_PLAYERS: usize = 8;
 /// PNJ au plus dans une partie en réseau (pour l'instant)
@@ -36,6 +36,9 @@ pub(crate) const MAX_NET_BOTS: u8 = 2;
 const LOBBY_HZ: f32 = 4.0;
 /// Taille d'un morceau de contenu (octets)
 const CHUNK: usize = 1000;
+/// Morceaux envoyés à chaque demande : à l'aise dans la mémoire de réception
+/// d'un PC (64 Ko sous Windows, au-delà les paquets sont perdus)
+const BURST: usize = 48;
 /// Contenus envoyés par l'hôte, et leur taille maximale : circuit, mode,
 /// voitures, config de jeu, bac à sable
 pub(crate) const BLOB_KINDS: usize = 5;
@@ -175,6 +178,25 @@ struct Assembly {
     data: Vec<u8>,
     got: Vec<bool>,
     asked: Instant,
+    /// Morceaux demandés qui doivent encore arriver
+    left: usize,
+}
+
+impl Assembly {
+    fn new(hash: u64, total: usize) -> Self {
+        let count = total.div_ceil(CHUNK);
+        Assembly { hash, data: vec![0; total], got: vec![false; count], asked: Instant::now(), left: count.min(BURST) }
+    }
+
+    /// Demande à l'hôte les prochains morceaux qui manquent (taille encore
+    /// inconnue : les premiers)
+    fn ask(&mut self, kind: usize) -> Vec<u8> {
+        let missing: Vec<u16> = (0..self.got.len()).filter(|k| !self.got[*k]).take(BURST).map(|k| k as u16).collect();
+        (self.asked, self.left) = (Instant::now(), missing.len());
+        let mut m = vec![TAG_BLOB_REQ, kind as u8];
+        missing.iter().for_each(|k| m.extend_from_slice(&k.to_le_bytes()));
+        m
+    }
 }
 
 /// Ce que l'hôte sait d'un joueur
@@ -558,7 +580,13 @@ pub(crate) fn handle_lobby_packet(net: &mut Net, lobby: &mut Lobby, (chat, board
             }
             let blob = lobby.blobs[kind as usize].clone();
             let hash = lobby.info.hashes[kind as usize];
-            for (k, chunk) in blob.chunks(CHUNK).enumerate() {
+            // (il dit quels morceaux lui manquent ; au début, les premiers)
+            let mut wanted: Vec<usize> = body[1..].chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).collect();
+            if wanted.is_empty() {
+                wanted = (0..BURST).collect();
+            }
+            for k in wanted.into_iter().take(BURST) {
+                let Some(chunk) = blob.chunks(CHUNK).nth(k) else { continue };
                 let mut m = Vec::with_capacity(chunk.len() + 18);
                 m.push(TAG_BLOB);
                 m.push(kind);
@@ -622,15 +650,21 @@ pub(crate) fn handle_lobby_packet(net: &mut Net, lobby: &mut Lobby, (chat, board
             let total = u32::from_le_bytes(body[9..13].try_into().unwrap()) as usize;
             let offset = u32::from_le_bytes(body[13..17].try_into().unwrap()) as usize;
             let chunk = &body[17..];
-            if kind >= BLOB_KINDS || hash != lobby.info.hashes[kind] || total > BLOB_LIMITS[kind] || offset % CHUNK != 0 || offset + chunk.len() > total {
+            if kind >= BLOB_KINDS || hash != lobby.info.hashes[kind] || total > BLOB_LIMITS[kind] || offset % CHUNK != 0 || chunk.is_empty() || offset + chunk.len() > total {
                 return true;
             }
-            let a = lobby.asm[kind].get_or_insert_with(|| Assembly { hash, data: Vec::new(), got: Vec::new(), asked: Instant::now() });
+            // (déjà reçu en entier : un morceau redemandé pour rien)
+            if lobby.have[kind].as_ref().is_some_and(|h| h.0 == hash) {
+                return true;
+            }
+            let a = lobby.asm[kind].get_or_insert_with(|| Assembly::new(hash, total));
             if a.hash != hash || a.data.len() != total {
-                *a = Assembly { hash, data: vec![0; total], got: vec![false; total.div_ceil(CHUNK).max(1)], asked: Instant::now() };
+                *a = Assembly::new(hash, total);
             }
             a.data[offset..offset + chunk.len()].copy_from_slice(chunk);
-            a.got[offset / CHUNK] = true;
+            if !std::mem::replace(&mut a.got[offset / CHUNK], true) {
+                a.left = a.left.saturating_sub(1);
+            }
             if a.got.iter().all(|g| *g) {
                 if content_hash(&a.data) == hash {
                     let data = std::mem::take(&mut a.data);
@@ -638,6 +672,9 @@ pub(crate) fn handle_lobby_packet(net: &mut Net, lobby: &mut Lobby, (chat, board
                     info!("Contenu reçu de l'hôte : {} ({} octets)", BLOB_NAMES[kind], total);
                 }
                 lobby.asm[kind] = None;
+            } else if a.left == 0 {
+                // (tout ce qu'on avait demandé est là : la suite)
+                net.send(&a.ask(kind), from);
             }
         }
         TAG_JOIN | TAG_JOIN_OK | TAG_REFUSE | TAG_LOBBY | TAG_ME | TAG_BLOB_REQ | TAG_BLOB | TAG_LEAVE | TAG_SCORES | TAG_CHATLOG => {}
@@ -768,16 +805,17 @@ pub(crate) fn lobby_tick(
                     continue;
                 }
                 let ask = match &lobby.asm[k] {
-                    Some(a) => a.hash != want || a.asked.elapsed() > Duration::from_secs(1),
+                    // (perdus en route : redemandés)
+                    Some(a) => a.hash != want || a.asked.elapsed() > Duration::from_millis(400),
                     None => true,
                 };
                 if ask {
-                    if let Some(a) = lobby.asm[k].as_mut().filter(|a| a.hash == want) {
-                        a.asked = Instant::now();
-                    } else {
-                        lobby.asm[k] = Some(Assembly { hash: want, data: Vec::new(), got: Vec::new(), asked: Instant::now() });
+                    if lobby.asm[k].as_ref().is_none_or(|a| a.hash != want) {
+                        lobby.asm[k] = Some(Assembly::new(want, 0));
                     }
-                    net.send(&[TAG_BLOB_REQ, k as u8], host);
+                    if let Some(a) = &mut lobby.asm[k] {
+                        net.send(&a.ask(k), host);
+                    }
                 }
             }
         }

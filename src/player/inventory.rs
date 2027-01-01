@@ -39,7 +39,6 @@ pub(crate) struct Extras {
     pub(crate) rocket: u8,
     pub(crate) rocket_luck: f32,
     pub(crate) mine: u8,
-    pub(crate) shield: u8,
     pub(crate) smoke: u8,
     pub(crate) flail: u8,
 }
@@ -55,7 +54,6 @@ impl Extras {
             rocket: n(Stat::RocketCount),
             rocket_luck: perk(slot, Stat::RocketLuck),
             mine: n(Stat::MineCount),
-            shield: n(Stat::ShieldCount),
             smoke: n(Stat::SmokeCount),
             flail: n(Stat::FlailCount),
         }
@@ -84,8 +82,18 @@ impl Inventory {
         if intact && self.booster_tier > tier {
             return;
         }
+        // (du même tier, avec des boosters offerts en plus : on les garde)
+        let kept = if intact && self.booster_tier == tier { self.booster } else { 0 };
         (self.booster_tier, self.booster_time) = (tier, 0.0);
-        self.booster = full(tier);
+        self.booster = full(tier).max(kept);
+    }
+
+    /// Booster offert, en plus de ce qu'elle a (modificateur de Survie 2)
+    pub(crate) fn gift_booster(&mut self, n: u8) {
+        if n > 0 && self.booster == 0 {
+            (self.booster_tier, self.booster_time) = (1, 0.0);
+        }
+        self.booster = self.booster.saturating_add(n);
     }
 
     pub(crate) fn take_rocket(&mut self, fresh: bool, more: &Extras) {
@@ -172,4 +180,28 @@ pub(crate) struct ActiveEffects {
     pub(crate) on_pad: bool,
     /// Fumée que font les pneus (0 : aucune, 1 : donut)
     pub(crate) tire_smoke: f32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Un booster offert s'ajoute toujours, et la zone verte ne le reprend pas
+    #[test]
+    fn un_booster_offert_ne_se_perd_pas() {
+        let mut inv = Inventory::default();
+        inv.gift_booster(1);
+        assert_eq!((inv.booster, inv.booster_tier), (1, 1));
+        inv.gift_booster(1);
+        assert_eq!(inv.booster, 2);
+        for _ in 0..50 {
+            let before = (inv.booster_tier, inv.booster);
+            inv.take_booster(true, &default());
+            assert!((inv.booster_tier, inv.booster) >= before);
+        }
+        // (plus rien : il repart d'un booster simple)
+        (inv.booster, inv.booster_tier, inv.booster_time) = (0, 3, 0.0);
+        inv.gift_booster(1);
+        assert_eq!((inv.booster, inv.booster_tier), (1, 1));
+    }
 }

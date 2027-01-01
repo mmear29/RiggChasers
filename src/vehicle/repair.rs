@@ -12,7 +12,7 @@ pub(crate) struct RegenVoxel {
     pub(crate) tris: Vec<u32>,
     pub(crate) from: Vec3,
     pub(crate) to: Vec3,
-    /// Avancement (0..1)
+    /// Avancement (0..1 ; négatif : il n'est pas encore parti)
     pub(crate) t: f32,
 }
 
@@ -62,6 +62,10 @@ pub(crate) fn animate_voxel_repairs(
     let dt = time.delta_secs().min(0.05);
     for (e, mut v, mut tf, parent) in &mut voxels {
         v.t += dt / REPAIR_FLIGHT.get();
+        // (pas encore parti : il attend son tour dans le sac)
+        if v.t < 0.0 {
+            continue;
+        }
         let t = v.t.min(1.0);
         // trajectoire « ease-out-back » : il file vers sa place, la dépasse
         // un peu et revient s'y clipser
@@ -77,7 +81,8 @@ pub(crate) fn animate_voxel_repairs(
         }
         // arrivé : il redevient une partie de la carrosserie
         if let Ok((mesh3d, gt)) = mesh_q.get(parent.get()) {
-            if let Some(mesh) = meshes.get_mut(&mesh3d.0) {
+            // (aucun trou à reboucher : le maillage ne change pas)
+            if let Some(mesh) = meshes.get_mut(&mesh3d.0).filter(|_| !v.tris.is_empty()) {
                 let mut idx: Vec<u32> = mesh.indices().map(|i| i.iter().map(|k| k as u32).collect()).unwrap_or_default();
                 idx.extend_from_slice(&v.tris);
                 mesh.insert_indices(Indices::U32(idx));

@@ -273,7 +273,7 @@ pub(crate) fn bot_think(
     settings_return: Res<SettingsReturn>,
     cars: Query<(Entity, &Transform, &VehicleBody, &Health, &DrivenCar, Option<&ActiveEffects>, &Perks)>,
     remote: Query<(Entity, &Transform, &RemoteMotion, &CarStatus, &RemoteCar)>,
-    loose: Query<(&Transform, &LooseVoxel), Without<Trailing>>,
+    (loose, copies): (Query<(&Transform, &LooseVoxel), Without<Trailing>>, Query<&Transform, With<crate::shop::loot::LootCopy>>),
     trailing: Query<&LooseVoxel, With<Trailing>>,
     mut bots: Query<(Entity, &mut Bot, &mut VehicleControls, &Inventory, &RaceProgress, &ActiveEffects)>,
     settings: Res<Settings>,
@@ -357,9 +357,10 @@ pub(crate) fn bot_think(
 
     // (les voxels perdus, rangés une fois pour toutes par voiture)
     let mut lost: HashMap<Entity, Vec<Vec2>> = HashMap::default();
-    // (Survie 2 : ils sont à qui les ramasse)
+    // (Survie 2 : ils sont à qui les ramasse, ceux des autres PC compris)
     let loot = shop_on() && SHOP_LOOT.get();
-    let everyone: Vec<Vec2> = loose.iter().filter(|(_, lv)| loot && lv.pickable_in <= 0.3).map(|(t, _)| t.translation.xz()).collect();
+    let mut everyone: Vec<Vec2> = loose.iter().filter(|(_, lv)| loot && lv.pickable_in <= 0.3).map(|(t, _)| t.translation.xz()).collect();
+    everyone.extend(copies.iter().map(|t| t.translation.xz()));
     for (t, lv) in loose.iter().filter(|(_, lv)| !loot && lv.pickable_in <= 0.3) {
         lost.entry(lv.owner).or_default().push(t.translation.xz());
     }

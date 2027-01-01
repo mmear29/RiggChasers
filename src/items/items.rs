@@ -213,7 +213,7 @@ pub(crate) fn host_boom(net: &mut Net, boom: Boom) {
 /// mur, du camion ou de n'importe quelle voiture (sauf une voiture
 /// invulnérable, que les roquettes traversent).
 pub(crate) fn host_simulate_items(
-    time: Res<Time>,
+    (time, real): (Res<Time>, Res<Time<Real>>),
     mut net: ResMut<Net>,
     ground: Res<Ground>,
     driven: Query<(&Transform, &Health, &DrivenCar, &ActiveEffects)>,
@@ -225,6 +225,10 @@ pub(crate) fn host_simulate_items(
         return;
     }
     let dt = time.delta_secs().min(0.05);
+    // (jeu en pause : les objets ne vieillissent pas)
+    let (late, early) = (real.delta().saturating_sub(time.delta()), time.delta().saturating_sub(real.delta()));
+    let births = net.rockets.iter_mut().map(|r| &mut r.spawned).chain(net.oil.iter_mut().map(|o| &mut o.spawned));
+    births.for_each(|t| *t = (*t + late).checked_sub(early).unwrap_or(*t));
     cover.pass(dt);
     // Voitures pouvant être touchées : celles simulées ici (le joueur, les
     // PNJ) + celles des clients (garée à la boutique, on passe à travers)
@@ -378,6 +382,8 @@ pub(crate) fn apply_booms(
             let damage = damage.round() as i32;
             if me.distance(from) < radius && health.can_take_damage() {
                 health.hit_by(owner);
+                #[cfg(feature = "banc")]
+                crate::banc::equilibre::cause(if owner == car.slot { "soi" } else if boom.mine.is_some() { "mine" } else { "roquette" });
                 if health.damage(damage) {
                     knock_out(&mut lives, &mut effects);
                 }

@@ -175,7 +175,7 @@ impl Terrain {
 
     /// Hauteur du ruban (la grille déformable) en (x, z) ; hors du ruban, la
     /// valeur du bord
-    fn ribbon_height(&self, heights: &[f32], x: f32, z: f32) -> f32 {
+    pub(crate) fn ribbon_height(&self, heights: &[f32], x: f32, z: f32) -> f32 {
         let (fa, fr) = self.grid_pos(x, z);
         let ia0 = (fa.floor() as usize) % self.na;
         let ia1 = (ia0 + 1) % self.na;

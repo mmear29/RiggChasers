@@ -56,7 +56,9 @@ fn spot(t: &Terrain, mask: &PaintMask, grid: Vec2) -> Spot {
     let soil = lay.soil_mix_xy(grid, u, r);
     // (juste au bord, la case voisine est vide : elle prend le sol de la piste)
     let soil = if added || mask.colored() { soil } else { [0.0, 1.0, 0.0] };
-    let trail = if soil[0] > 0.0 && lay.truck_path.is_some() { dirt_trail(lay.truck_off(grid), u) } else { 0.0 };
+    // (calcul long, donc seulement là où ce sol peut se voir)
+    let seen = added || beyond > -2.0 * COARSE && mask.touched(grid);
+    let trail = if seen && soil[0] > 0.0 && lay.truck_path.is_some() { dirt_trail(lay.truck_off(grid), u) } else { 0.0 };
     let soft = if on_boost_pad(lay, grid, 1.0) { 0.0 } else { soil[0] * SOIL_GREEN.get() + soil[1] * SOIL_GREY.get() + soil[2] * SOIL_RED.get() };
     Spot { grid, cut: beyond + UNDER, added, near: beyond < JOIN + 0.01, base: t.origin_height(grid), soil, trail, soft: if soft > 0.001 { soft } else { 0.0 } }
 }
@@ -200,12 +202,18 @@ impl Terrain {
 }
 
 /// Cette case (son coin, son côté) laisse-t-elle voir un interstice de la piste ?
-fn slit(t: &Terrain, corner: Vec2, step: f32) -> bool {
+/// (`cuts` : `cut` de ses coins, dans l'ordre de `patch_mesh` ; on ne compte
+/// alors que ce que la découpe ordinaire laisserait vide)
+fn slit(t: &Terrain, corner: Vec2, step: f32, cuts: Option<[f32; 4]>) -> bool {
     let lay = &t.layout;
     let Some(mask) = &lay.mask else { return false };
     (0..=8).any(|i| {
         (0..=8).any(|j| {
-            let p = corner + Vec2::new(i as f32, j as f32) * step / 8.0;
+            let (x, y) = (i as f32 / 8.0, j as f32 / 8.0);
+            if cuts.is_some_and(|c| (c[0] * (1.0 - x) + c[3] * x) * (1.0 - y) + (c[1] * (1.0 - x) + c[2] * x) * y > UNDER * 0.9) {
+                return false;
+            }
+            let p = corner + Vec2::new(x, y) * step;
             (lay.uv(p).1 - lay.mid_r).abs() > lay.half_w && mask.touched(p) && mask.state(p).is_some_and(|s| s != CELL_EMPTY)
         })
     })
@@ -246,7 +254,9 @@ fn patch_mesh(t: &Terrain, spots: &[Spot], step: f32, n: usize, dug: Option<(&[f
             let corners = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)].map(|(i, j)| j * side + i);
             // un interstice plus fin que la case, entre deux parties de la piste
             // qui se frôlent : toute la case, juste sous le sol
-            let slit = corners.iter().all(|k| !spots[*k].added && spots[*k].cut > -step) && slit(t, spots[corners[0]].grid, step);
+            let slit = corners.iter().all(|k| !spots[*k].added && spots[*k].cut > -step) && slit(t, spots[corners[0]].grid, step, None);
+            // (pareil dans un coin serré, où une partie de la case est sur la route ajoutée)
+            let mixed = !slit && corners.iter().any(|k| spots[*k].added) && corners.iter().any(|k| spots[*k].cut <= 0.0) && self::slit(t, spots[corners[0]].grid, step, Some(corners.map(|k| spots[k].cut)));
             if !(slit || corners.iter().any(|k| spots[*k].added)) || cut(i - 1, j - 1) {
                 continue;
             }
@@ -255,7 +265,11 @@ fn patch_mesh(t: &Terrain, spots: &[Spot], step: f32, n: usize, dug: Option<(&[f
             let mut shape: Vec<u32> = Vec::with_capacity(6);
             for c in 0..4 {
                 let (a, b) = (corners[c], corners[(c + 1) % 4]);
-                let (da, db) = if slit { (UNDER * 0.5, UNDER * 0.5) } else { (spots[a].cut, spots[b].cut) };
+                let (da, db) = match (slit, mixed) {
+                    (true, _) => (UNDER * 0.5, UNDER * 0.5),
+                    (_, true) => (spots[a].cut.max(UNDER * 0.5), spots[b].cut.max(UNDER * 0.5)),
+                    _ => (spots[a].cut, spots[b].cut),
+                };
                 if da > 0.0 {
                     shape.push(*known.entry((a, a)).or_insert_with(|| {
                         let s = &spots[a];
@@ -331,8 +345,11 @@ pub(crate) fn spawn_side_ground(commands: &mut Commands, t: &Terrain, mask: &Pai
     let size = TILE * TILES_PER_BLOCK as f32;
     let (lo, hi) = mask.bounds();
     let count = ((hi - lo) / size).ceil().as_ivec2();
-    for block in (0..count.x).flat_map(|i| (0..count.y).map(move |j| (i, j))) {
-        let Some(mesh) = block_mesh(t, mask, block) else { continue };
+    // (sur tous les cœurs : un grand circuit prenait plus de dix secondes)
+    let mut blocks: Vec<(Key, Option<Mesh>)> = (0..count.x).flat_map(|i| (0..count.y).map(move |j| ((i, j), None))).collect();
+    crate::fx::smoke_field::share_out(&mut blocks, 2, |_, (block, mesh)| *mesh = block_mesh(t, mask, *block));
+    for (block, mesh) in blocks {
+        let Some(mesh) = mesh else { continue };
         let corner = lo + Vec2::new(block.0 as f32, block.1 as f32) * size;
         commands.spawn((room(corner, size, &mesh), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material.clone()), Transform::default(), SideBlock(block), CircuitEntity));
     }
@@ -502,7 +519,8 @@ mod cover {
         let (lo, hi) = mask.bounds();
         let count = ((hi - lo) / 24.0).ceil().as_ivec2();
         for i in 0..count.x { for j in 0..count.y { if let Some(m) = block_mesh(&t, &mask, (i, j)) { add(m) } } }
-        for key in t.side.changed.clone() { add(tile_mesh(&t, key).unwrap()); }
+        // (une tuile sans rien à dessiner : le jeu la laisse au sol lisse)
+        for key in t.side.changed.clone() { if let Some(m) = tile_mesh(&t, key) { add(m) } }
         let (mut holes, mut total) = (Vec::new(), 0);
         for k in 0..40_000 {
             for side in [-1.0, 1.0] {

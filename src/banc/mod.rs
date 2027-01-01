@@ -8,6 +8,7 @@
 
 mod fuites;
 mod conduite;
+pub(crate) mod equilibre;
 mod local;
 mod icones;
 mod photo;
@@ -140,6 +141,7 @@ fn windowed() {
     // BANC_RESEAU=hote ou joueur : partie en réseau entre deux jeux de ce PC
     if std::env::var("BANC_RESEAU").is_ok() {
         app.add_systems(Update, reseau::network_match);
+        app.add_systems(Last, reseau::ground_items);
     }
     if std::env::var("BANC_PHOTOS").is_ok() {
         app.add_systems(Update, photo::timed);

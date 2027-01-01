@@ -906,7 +906,16 @@ crate::knobs! {
         "Pièces d'or gagnées pour chaque voxel vendu sur le plateau du camion, en zone rouge.";
     SHOP_SELL_TIME: KF = KF::new(0.2), [0.02, 3.0], Live,
         "Temps pour vendre un voxel",
-        "Temps (s) entre deux voxels vendus. Les modificateurs de vente le raccourcissent.";
+        "Temps (s) entre deux voxels vendus (seulement si « Vente d'un coup » est à 0).";
+    SHOP_SELL_HOLD: KF = KF::new(1.0), [0.0, 10.0], Live,
+        "Vente d'un coup : temps sur le camion",
+        "Temps (s) à tenir sur le plateau, en zone rouge, pour vendre tout son sac d'un coup : or et soins arrivent ensemble. Descendre avant ne rapporte rien. 0 : les voxels se vendent un par un.";
+    SHOP_BIG_SALE: KU = KU::new(30), [1.0, 500.0], Live,
+        "Grosse vente : voxels",
+        "Nombre de voxels vendus d'un coup à partir duquel « Pourboire » et « Roi du marché » donnent leur bonus.";
+    SHOP_GUARD_TIME: KF = KF::new(3.0), [0.0, 30.0], Live,
+        "Garde du corps : durée après la vente",
+        "Temps (s) où la protection de « Garde du corps » dure encore une fois le sac vendu.";
     SHOP_LOOT: KB = KB::new(true), [0.0, 1.0], Live,
         "Ramasser les voxels des autres",
         "Oui : on peut ramasser et vendre aussi les voxels tombés des autres voitures. Non : seulement les siens (une voiture intacte n'a alors rien à vendre).";
@@ -1457,6 +1466,9 @@ crate::knobs! {
     BOT_STROLL: KF = KF::new(0.35), [0.0, 1.0], Live,
         "Envie de flâner",
         "Hors des courses en tours, chance qu'un PNJ sans but précis fasse un détour par une route ajoutée (tirée toutes les 8 s environ). 0 : jamais.";
+    BOT_PICK_TIME: KF = KF::new(5.0), [1.0, 60.0], Live,
+        "Patience pour un voxel",
+        "Un PNJ tout près d'un voxel, mais qui n'arrive pas à le ramasser (contre un mur...), y renonce au bout de ce temps (s).";
     BOT_ROAD_GRIP: KF = KF::new(14.0), [3.0, 40.0], Live,
         "Allure dans les carrefours",
         "Accélération de côté (m/s²) que les PNJ s'autorisent dans les virages des routes ajoutées. Plus bas : ils ralentissent davantage.";

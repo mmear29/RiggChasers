@@ -12,6 +12,7 @@
 
 mod canvas;
 mod panels;
+mod scale;
 pub(crate) mod strokes;
 
 use crate::*;
@@ -189,15 +190,24 @@ pub(crate) struct EditorState {
     pub(crate) fill_cache: Option<(Arc<TrackLayout>, Arc<Vec<bool>>)>,
     pub(crate) tool: Tool,
     pub(crate) view: View,
-    /// Essai « Avec PNJ » : le nombre tapé
-    pub(crate) test_bots: String,
+    /// Panneau « Tester » : ouvert ici (coin), mode et nombre de PNJ choisis
+    pub(crate) test_panel: Option<egui::Pos2>,
+    pub(crate) test_mode: String,
+    pub(crate) test_bots: u8,
+    /// Un essai a déjà été lancé
+    pub(crate) tried: bool,
     pub(crate) drag: Drag,
     pub(crate) drag_last: Vec2,
     // forme
     pub(crate) preset: ShapePreset,
-    pub(crate) shape_base: Vec<Vec2>,
+    // échelle et étirement (scale.rs) : le circuit de départ, ce qu'on en a
+    // tiré la dernière fois, les choix, ceux déjà appliqués, les échelles permises
+    pub(crate) base: CircuitData,
+    pub(crate) based: CircuitData,
     pub(crate) size: f32,
     pub(crate) stretch: f32,
+    pub(crate) applied: (f32, f32),
+    pub(crate) sizes: (f32, f32),
     pub(crate) freehand: bool,
     pub(crate) drawing: Vec<Vec2>,
     pub(crate) influence: f32,
@@ -258,8 +268,9 @@ impl Default for EditorState {
         let mut data = CircuitData::base();
         data.name = "Mon circuit".into();
         let layout = Arc::new(TrackLayout::build(&data));
-        let shape_base = data.shape.points.iter().map(|p| Vec2::new(p[0], p[1])).collect();
         EditorState {
+            base: data.clone(),
+            based: data.clone(),
             saved: data.clone(),
             committed: data.clone(),
             problems: layout.problems(),
@@ -272,13 +283,17 @@ impl Default for EditorState {
             redo: Vec::new(),
             tool: Tool::Shape,
             view: View { center: Vec2::ZERO, zoom: 4.0, fit_pending: true },
-            test_bots: "20".into(),
+            test_panel: None,
+            test_mode: DEFAULT_MODE_ID.into(),
+            test_bots: 3,
+            tried: false,
             drag: Drag::None,
             drag_last: Vec2::ZERO,
             preset: ShapePreset::Ring,
-            shape_base,
             size: 1.0,
             stretch: 1.0,
+            applied: (1.0, 1.0),
+            sizes: (1.0, 1.0),
             freehand: false,
             drawing: Vec::new(),
             influence: 12.0,
@@ -363,12 +378,6 @@ impl EditorState {
         self.selected_zone = None;
         self.view.fit_pending = true;
         self.refresh_layout();
-    }
-
-    pub(crate) fn reset_shape_base(&mut self) {
-        self.shape_base = self.data.shape.points.iter().map(|p| Vec2::new(p[0], p[1])).collect();
-        self.size = 1.0;
-        self.stretch = 1.0;
     }
 
     pub(crate) fn set_points(&mut self, pts: &[Vec2]) {
@@ -691,7 +700,11 @@ fn typing(ctx: &egui::Context) -> bool {
     ctx.memory(|m| m.focused()).is_some_and(|id| egui::widgets::text_edit::TextEditState::load(ctx, id).is_some())
 }
 
-fn enter_editor(mut st: ResMut<EditorState>, profile: Res<PlayerIdentity>) {
+fn enter_editor(mut st: ResMut<EditorState>, profile: Res<PlayerIdentity>, sel: Res<SelectedCircuit>) {
+    // (d'abord le mode choisi à l'accueil ; ensuite, le dernier essayé)
+    if !st.tried {
+        st.test_mode = sel.mode.clone();
+    }
     st.author_tag = profile.author_tag();
     crate::sandbox::try_sandbox(None);
     // (l'éditeur garde ce qu'on y faisait, sauf en passant des circuits au bac)
@@ -718,7 +731,7 @@ fn editor_ui(
     mut test: ResMut<EditorTest>,
     mut net: ResMut<Net>,
     mut setup: ResMut<MatchSetup>,
-    mut choice: ResMut<CarChoice>,
+    (mut choice, mut mode): (ResMut<CarChoice>, ResMut<ActiveModeId>),
     mut local: Query<(&mut DrivenCar, &mut PlayerProfile), With<LocalCar>>,
     keys: Res<ButtonInput<KeyCode>>,
     asset_server: Res<AssetServer>,
@@ -758,15 +771,33 @@ fn editor_ui(
     egui::TopBottomPanel::top("editor_top").show(ctx, |ui| {
         action = panels::top_bar(ui, st);
     });
-    egui::TopBottomPanel::bottom("editor_status").show(ctx, |ui| panels::status_bar(ui, st));
+    egui::TopBottomPanel::bottom("editor_status").show(ctx, |ui| {
+        scale::scale_bar(ui, st);
+        ui.separator();
+        panels::status_bar(ui, st);
+    });
     egui::SidePanel::left("editor_tools").resizable(false).exact_width(310.0).show(ctx, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| panels::tool_panel(ui, st));
     });
     egui::CentralPanel::default()
         .frame(egui::Frame::default().fill(egui::Color32::from_rgb(34, 70, 38)))
-        .show(ctx, |ui| canvas::canvas(ui, st));
+        .show(ctx, |ui| {
+            let (k, mid) = (st.preview(), scale::middle(&st.data));
+            if k == 1.0 {
+                return canvas::canvas(ui, st);
+            }
+            // (échelle en train de changer : la même image, vue de plus près)
+            let (center, zoom) = (st.view.center, st.view.zoom);
+            (st.view.center, st.view.zoom) = (mid + (center - mid) / k, zoom * k);
+            canvas::canvas(ui, st);
+            (st.view.center, st.view.zoom) = (center, zoom);
+        });
+    let launch = panels::test_panel(ctx, st);
     if let panels::Action::None = action {
         action = panels::dialogs(ctx, st);
+    }
+    if launch {
+        action = panels::Action::Test(st.test_bots);
     }
 
     // la forme a pu changer : tracé à jour
@@ -806,6 +837,9 @@ fn editor_ui(
                 // changement de voiture en roulant)
                 profile.0 = ProfileKind::Dieu;
             }
+            // (le mode avant que les vies soient distribuées)
+            mode.set(&st.test_mode);
+            (st.test_panel, st.tried) = (None, true);
             set_testing(true);
             *test = EditorTest(true, (setup.npc, setup.bots));
             setup.npc = bots > 0;

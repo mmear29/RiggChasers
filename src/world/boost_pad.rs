@@ -17,8 +17,8 @@ use bevy::render::render_resource::{AsBindGroup, ShaderRef, ShaderType};
 use serde::{Deserialize, Serialize};
 
 /// Tailles permises (m)
-pub(crate) const BOOST_PAD_LENGTHS: (f32, f32) = (1.5, 40.0);
-pub(crate) const BOOST_PAD_WIDTHS: (f32, f32) = (1.5, 20.0);
+pub(crate) const BOOST_PAD_LENGTHS: (f32, f32) = (1.5, 100.0);
+pub(crate) const BOOST_PAD_WIDTHS: (f32, f32) = (1.5, 60.0);
 /// Une flèche tous les 8 voxels, épaisse de 3
 const STEP: i32 = 8;
 const THICK: i32 = 3;

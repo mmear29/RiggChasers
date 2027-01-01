@@ -47,6 +47,8 @@ pub(crate) struct Perks {
     /// Dernier gain et son âge (s), et depuis quand un palier est passé (HUD)
     pub(crate) gain: (f32, f32),
     pub(crate) tier_age: f32,
+    /// « Garde du corps » : temps de protection qu'il reste (s)
+    guard: f32,
     kills: Option<u32>,
     life: bool,
     mending: f32,
@@ -65,6 +67,16 @@ impl Perks {
         if self.tier() > before {
             self.tier_age = 0.0;
         }
+    }
+
+    /// Elle vend en ce moment : protégée, et encore un peu après
+    pub(crate) fn selling(&mut self) {
+        self.guard = SHOP_GUARD_TIME.get().max(0.1);
+    }
+
+    /// Part des dégâts qu'elle ne prend pas
+    fn armour(&self) -> f32 {
+        total(self.taken, Stat::Armour) + if self.guard > 0.0 { total(self.taken, Stat::Guard) } else { 0.0 }
     }
 
     pub(crate) fn tier(&self) -> u32 {
@@ -173,12 +185,13 @@ impl Plugin for ShopPlugin {
             .add_systems(Update, open_book.after(crate::ai::manage_bots).before(GameSet::Input))
             .add_systems(
                 Update,
-                (park, earn_bounties, run_shop, bots_shop, screen::shop_keys)
+                (park, earn_bounties, run_shop, bots_shop, screen::shop_keys.run_if(in_state(AppState::Playing)))
                     .chain()
                     .after(crate::world::station::detect_parking)
                     .before(GameSet::Hud)
                     .run_if(shop_on)
-                    .run_if(in_state(AppState::Playing)),
+                    // (paramètres ouverts : en ligne, la partie continue)
+                    .run_if(|screen: Res<State<AppState>>, ret: Res<SettingsReturn>| *screen.get() == AppState::Playing || ret.in_game(&screen)),
             )
             .add_systems(Update, screen::draw_shop.after(crate::ui::race_hud::race_hud).run_if(resource_exists::<bevy_egui::EguiUserTextures>))
             .add_systems(Update, (send_perks, loot::share_loot).in_set(GameSet::NetSend).run_if(shop_on))
@@ -225,7 +238,7 @@ fn open_book(setup: Res<MatchSetup>, mut net: ResMut<Net>, mut all: ParamSet<(Qu
     SCREEN.store(screen, Relaxed);
     for (car, perks, mut health) in &mut cars {
         BOOK[car.slot as usize].store(perks.taken | if perks.ghost { PARKED } else { 0 }, Relaxed);
-        health.armour = perk(car.slot, Stat::Armour);
+        health.armour = perks.armour();
     }
 }
 
@@ -236,14 +249,14 @@ fn park(
     active: Res<ActiveCircuit>,
     mut cars: Query<(Entity, &Transform, &DrivenCar, &Health, &VehicleBody, Option<&crate::world::station::ParkState>, &mut Perks)>,
     remotes: Query<(&Transform, &RemoteMotion), (With<RemoteCar>, Without<DrivenCar>)>,
-    (mut stops, time, ground): (Local<Option<(usize, bool)>>, Res<Time>, Res<Ground>),
+    (mut stops, setup, time, ground): (Local<Option<(u32, usize, bool)>>, Res<MatchSetup>, Res<Time>, Res<Ground>),
 ) {
     // (stations utilisables : comptées une fois par circuit)
     let known = std::sync::Arc::as_ptr(&layout()) as usize;
-    if stops.is_none_or(|s| s.0 != known) {
-        *stops = Some((known, !usable_stations(&active.data.stations).is_empty()));
+    if stops.is_none_or(|s| (s.0, s.1) != (setup.epoch, known)) {
+        *stops = Some((setup.epoch, known, !usable_stations(&active.data.stations).is_empty()));
     }
-    let station = stops.is_some_and(|s| s.1);
+    let station = stops.is_some_and(|s| s.2);
     let solid: Vec<(Entity, Vec3)> = cars.iter().filter(|c| !c.2.out && !c.6.parked).map(|c| (c.0, c.1.translation)).collect();
     let far: Vec<Vec3> = remotes.iter().filter(|r| !r.1.parked).map(|r| r.0.translation).collect();
     for (e, tf, car, health, body, bay, mut perks) in &mut cars {
@@ -262,6 +275,7 @@ fn park(
         }
         perks.gain.1 += time.delta_secs();
         perks.tier_age += time.delta_secs();
+        perks.guard = (perks.guard - time.delta_secs()).max(0.0);
     }
 }
 
@@ -437,6 +451,24 @@ mod tests {
         assert!(p.buy(k) && !p.buy(k));
         assert_eq!((gold - p.gold) as u32, price(k));
         assert_eq!(p.tier(), 2);
+    }
+
+    /// « Garde du corps » ne protège que pendant la vente et un peu après
+    #[test]
+    fn la_vente_est_gardee() {
+        let guard = PERKS.iter().position(|p| p.first().0 == Stat::Guard).unwrap();
+        let mut p = Perks { taken: 1 << guard, ..default() };
+        assert_eq!(p.armour(), 0.0);
+        p.selling();
+        assert_eq!(p.armour(), PERKS[guard].first().1);
+        assert_eq!(Perks { guard: 1.0, ..default() }.armour(), 0.0, "sans le modificateur, rien");
+    }
+
+    /// Les textes donnent les vrais réglages
+    #[test]
+    fn les_textes_sont_complets() {
+        assert!(PERKS.iter().all(|p| !p.text().contains('{')));
+        assert!(PERKS.iter().any(|p| p.text().contains(&format!("{} voxels", SHOP_BIG_SALE.get()))));
     }
 
     #[test]

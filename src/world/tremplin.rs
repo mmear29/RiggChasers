@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Tailles permises (m) : longueur au sol, largeur, hauteur
-pub(crate) const TREMPLIN_LENGTHS: (f32, f32) = (2.0, 20.0);
-pub(crate) const TREMPLIN_WIDTHS: (f32, f32) = (1.5, 20.0);
+pub(crate) const TREMPLIN_LENGTHS: (f32, f32) = (2.0, 40.0);
+pub(crate) const TREMPLIN_WIDTHS: (f32, f32) = (1.5, 40.0);
 pub(crate) const TREMPLIN_HEIGHTS: (f32, f32) = (0.3, 8.0);
 /// Au-delà de cette pente (degrés), l'éditeur prévient
 pub(crate) const TREMPLIN_STEEP: f32 = 30.0;

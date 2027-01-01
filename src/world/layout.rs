@@ -27,6 +27,8 @@ pub(crate) const CIRCUITS_DIR: &str = "assets/circuits";
 /// Dossier des objets importables (.glb, .gltf, .obj)
 pub(crate) const PROPS_DIR: &str = "assets/props";
 /// Nom réservé du circuit de base (non modifiable, non supprimable)
+/// Demi-largeur de piste la plus grande (m)
+pub(crate) const HALF_WIDTH_MAX: f32 = 60.0;
 pub(crate) const BASE_CIRCUIT_ID: &str = "base";
 /// La planète (`src/sphere`) : elle aussi vient du code, sans fichier
 pub(crate) const PLANET_CIRCUIT_ID: &str = "planete";
@@ -930,7 +932,7 @@ impl TrackLayout {
             })
             .collect();
         let mid_r = length / TAU;
-        let half_w = (data.track_width * 0.5).clamp(3.0, 30.0);
+        let half_w = (data.track_width * 0.5).clamp(3.0, HALF_WIDTH_MAX);
         let to_u = |f: f32| f.rem_euclid(1.0) * TAU;
         let (zones, bumps) = Self::spans(data);
         // grille du terrain : ~26 cm le long, 25 cm en travers

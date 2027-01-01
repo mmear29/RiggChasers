@@ -367,7 +367,7 @@ pub(crate) fn builtin_modes() -> Vec<ModeDef> {
         new(
             "survie_2",
             "Survie 2",
-            "Vends des voxels sur le camion en zone rouge : tu te soignes et tu gagnes de l'or. À la station, choisis des modificateurs. Le dernier en vie gagne.",
+            "Tiens une seconde sur le camion en zone rouge : tous tes voxels se vendent, en PV et en or. À la station, choisis des modificateurs. Le dernier en vie gagne.",
             ModeRules { lives: START_LIVES, shop: true, ..ModeRules::new(WinRule::LastStanding, all) },
             ModeTuning::default(),
         ),

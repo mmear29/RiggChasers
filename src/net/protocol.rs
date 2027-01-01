@@ -167,6 +167,12 @@ pub(crate) fn read_state(b: &[u8]) -> CarState {
     [f(0), f(4), f(8), f(12), f(16), f(20), f(24), f(28), f(32), f(36)]
 }
 
+/// Un état abîmé (nombre infini, rotation vide) ferait disparaître la voiture,
+/// et tout ce qu'elle touche
+fn sound(s: &CarState) -> bool {
+    s.iter().all(|v| v.is_finite()) && s[3..7].iter().any(|v| v.abs() > 0.01)
+}
+
 pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
     let Some(&tag) = data.first() else { return };
     let body = &data[1..];
@@ -184,8 +190,9 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
                 peer.last_seen = Instant::now();
                 let index = peer.index;
                 // (lui au bac, nous en course : on ne se voit pas)
-                if body[0] == net.world {
-                    net.remote.insert(index, (read_state(&body[1..]), Instant::now()));
+                let state = read_state(&body[1..]);
+                if body[0] == net.world && sound(&state) {
+                    net.remote.insert(index, (state, Instant::now()));
                 }
             }
         }
@@ -198,9 +205,9 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
             }
             for chunk in body.chunks_exact(STATE_BYTES + 1) {
                 let index = chunk[0];
-                if Some(index) != net.my_index {
-                    net.remote
-                        .insert(index, (read_state(&chunk[1..]), Instant::now()));
+                let state = read_state(&chunk[1..]);
+                if Some(index) != net.my_index && sound(&state) {
+                    net.remote.insert(index, (state, Instant::now()));
                 }
             }
         }
@@ -296,7 +303,7 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
             }
             net.rockets = rockets;
 
-            // mines (absentes chez un hôte d'une version plus ancienne)
+            // mines (absentes : rien de neuf)
             let Some(&mine_count) = body.get(i) else { return };
             i += 1;
             let mut mines = Vec::new();

@@ -30,7 +30,6 @@ pub(crate) enum Stat {
     ShieldTime,
     /// PV rendus en l'utilisant (nombre)
     ShieldHeal,
-    ShieldCount,
     SmokeTime,
     /// Secondes de protection en plus contre les chercheuses (nombre)
     SmokeCover,
@@ -46,12 +45,16 @@ pub(crate) enum Stat {
     FlailDamage,
     FlailTime,
     FlailCount,
-    /// Voxels vendus par seconde
-    SellSpeed,
     /// Or par voxel
     SellGold,
     /// Vend aussi hors de la zone rouge (0 ou 1)
     SellAnywhere,
+    /// Or en plus à chaque grosse vente (`SHOP_BIG_SALE` voxels ; nombre)
+    Tip,
+    /// Boosters offerts à chaque grosse vente (nombre)
+    SaleBoost,
+    /// Part des dégâts qu'on ne prend pas pendant la vente et un peu après
+    Guard,
     PickupRadius,
     /// Voxels en plus dans le sac (nombre)
     BagSize,
@@ -120,7 +123,7 @@ impl Branch {
 
 pub(crate) struct Perk {
     pub(crate) name: &'static str,
-    pub(crate) text: &'static str,
+    text: &'static str,
     gives: &'static [(Stat, f32)],
 }
 
@@ -129,6 +132,11 @@ const fn p(name: &'static str, text: &'static str, gives: &'static [(Stat, f32)]
 }
 
 impl Perk {
+    /// Ce qu'il fait, avec les réglages du moment ({sac}, {garde})
+    pub(crate) fn text(&self) -> String {
+        self.text.replace("{sac}", &SHOP_BIG_SALE.get().to_string()).replace("{garde}", &SHOP_GUARD_TIME.get().to_string())
+    }
+
     /// Son effet principal
     pub(crate) fn first(&self) -> (Stat, f32) {
         self.gives[0]
@@ -162,7 +170,7 @@ pub(crate) const PERKS: [Perk; BRANCHES.len() * DEPTH] = [
     p("Pile neuve", "Bouclier 10 % plus long.", &[(ShieldTime, 0.10)]),
     p("Grosse batterie", "Bouclier 25 % plus long.", &[(ShieldTime, 0.25)]),
     p("Bouclier soigneur", "Allumer le bouclier rend 6 PV.", &[(ShieldHeal, 6.0)]),
-    p("Double bouclier", "Un bouclier de plus à chaque zone verte.", &[(ShieldCount, 1.0)]),
+    p("Bouclier renforcé", "Bouclier 40 % plus long, qui rend 8 PV.", &[(ShieldTime, 0.40), (ShieldHeal, 8.0)]),
     p("Forteresse", "Bouclier 60 % plus long, qui rend 15 PV.", &[(ShieldTime, 0.60), (ShieldHeal, 15.0)]),
     // Fumée
     p("Fumée dense", "Traînée de fumée 20 % plus longue.", &[(SmokeTime, 0.20)]),
@@ -183,11 +191,11 @@ pub(crate) const PERKS: [Perk; BRANCHES.len() * DEPTH] = [
     p("Boule de secours", "Un fléau de plus à chaque zone verte.", &[(FlailCount, 1.0)]),
     p("Boulet royal", "Fléau : +60 % de dégâts, accroché 60 % plus longtemps.", &[(FlailDamage, 0.60), (FlailTime, 0.60)]),
     // Vente
-    p("Vendeur pressé", "Tu vends 20 % plus vite sur le camion.", &[(SellSpeed, 0.20)]),
+    p("Pourboire", "30 pièces d'or de plus à chaque vente d'au moins {sac} voxels.", &[(Tip, 30.0)]),
     p("Bon prix", "+15 % d'or par voxel.", &[(SellGold, 0.15)]),
-    p("Deux caisses", "Tu vends 40 % plus vite sur le camion.", &[(SellSpeed, 0.40)]),
+    p("Garde du corps", "40 % de dégâts en moins pendant que tu vends, et {garde} s après.", &[(Guard, 0.40)]),
     p("Marché libre", "Tu vends sur le camion dans toutes les zones, pas seulement la rouge.", &[(SellAnywhere, 1.0)]),
-    p("Roi du marché", "+40 % d'or par voxel, vendus 50 % plus vite.", &[(SellGold, 0.40), (SellSpeed, 0.50)]),
+    p("Roi du marché", "+40 % d'or par voxel, et un booster offert à chaque vente d'au moins {sac} voxels.", &[(SellGold, 0.40), (SaleBoost, 1.0)]),
     // Butin
     p("Aimant", "Tu ramasses les voxels 25 % plus loin.", &[(PickupRadius, 0.25)]),
     p("Grand sac", "30 voxels de plus dans le sac.", &[(BagSize, 30.0)]),
