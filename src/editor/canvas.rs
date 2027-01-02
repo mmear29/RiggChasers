@@ -1039,7 +1039,7 @@ fn draw(st: &mut EditorState, painter: &egui::Painter, xf: &Xf, hover: Option<Po
         painter.text(c, egui::Align2::CENTER_CENTER, format!("{:+.1} m", b.height), egui::FontId::proportional(13.0), egui::Color32::WHITE);
     }
 
-    // stations essence : emprise, îlot, places numérotées
+    // stations essence : emprise, îlot, sol où l'on se gare
     for (i, s) in lay.data.stations.iter().enumerate() {
         let selected = st.tool == Tool::Bumps && (st.selected_station == Some(i) || st.selection.contains(&Sel::Station(i)));
         let ok = station_on_track(&lay, s);
@@ -1049,12 +1049,10 @@ fn draw(st: &mut EditorState, painter: &egui::Painter, xf: &Xf, hover: Option<Po
         let quad = |a0: f32, a1: f32, b0: f32, b1: f32| vec![xf.s(s.world(a0, b0)), xf.s(s.world(a1, b0)), xf.s(s.world(a1, b1)), xf.s(s.world(a0, b1))];
         painter.add(egui::Shape::convex_polygon(quad(-5.5, 5.5, -0.75, 0.75), egui::Color32::from_rgb(200, 60, 50), egui::Stroke::NONE));
         painter.add(egui::Shape::convex_polygon(quad(-3.75, 3.75, 5.5, 8.5), egui::Color32::from_rgb(230, 230, 225), egui::Stroke::NONE));
-        for (k, (a0, a1, b0, b1)) in STATION_BAYS.iter().enumerate() {
-            let mut q = quad(*a0, *a1, *b0, *b1);
-            q.push(q[0]);
-            painter.add(egui::Shape::line(q, line(1.0, egui::Color32::WHITE)));
-            painter.text(xf.s(s.world((a0 + a1) * 0.5, (b0 + b1) * 0.5)), egui::Align2::CENTER_CENTER, format!("{}", k + 1), egui::FontId::proportional(12.0), egui::Color32::WHITE);
-        }
+        // (on se gare partout sur ce sol)
+        let mut q = quad(STATION_A.0 + 1.0, STATION_A.1 - 1.0, STATION_B.0 + 1.0, STATION_B.1 - 1.0);
+        q.push(q[0]);
+        painter.add(egui::Shape::line(q, line(1.0, egui::Color32::WHITE)));
         painter.text(xf.s(s.world(0.0, -5.8)), egui::Align2::CENTER_CENTER, "STATION", egui::FontId::proportional(13.0), egui::Color32::WHITE);
         // (sens de circulation)
         let tip = xf.s(s.world(9.5, 0.0));

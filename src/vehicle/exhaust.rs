@@ -67,6 +67,11 @@ pub(crate) struct BoostFlame {
     phase: f32,
 }
 
+/// Une flamme vacille (aussi celle des roquettes)
+pub(crate) fn flicker(t: f32) -> f32 {
+    0.93 + 0.07 * (t * 31.0).sin() * (t * 47.0).cos()
+}
+
 /// Allume, suit et éteint les flammes des voitures sous booster
 #[allow(clippy::type_complexity)]
 pub(crate) fn boost_flames(
@@ -92,9 +97,7 @@ pub(crate) fn boost_flames(
             commands.entity(e).despawn();
             continue;
         };
-        let t = time.elapsed_secs() + f.phase;
-        let flicker = 0.93 + 0.07 * (t * 31.0).sin() * (t * 47.0).cos();
-        let k = f.heat * flicker;
+        let k = f.heat * flicker(time.elapsed_secs() + f.phase);
         let tilt = ECHAP_FLAME_TILT.get().to_radians();
         v.pos = car.transform_point(f.tip);
         v.axis = car.rotation * Vec3::new(0.0, tilt.sin(), tilt.cos());

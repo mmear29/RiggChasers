@@ -577,7 +577,7 @@ fn bumps_panel(ui: &mut egui::Ui, st: &mut EditorState) {
             s.yaw = StationData::yaw_along(&lay, s.center());
         }
         if !station_on_track(&lay, s) {
-            ui.label(egui::RichText::new("⚠ Hors de la piste : ses places de stationnement seront ignorées").color(egui::Color32::from_rgb(255, 170, 60)));
+            ui.label(egui::RichText::new("⚠ Hors de la piste : on ne pourra pas s'y garer").color(egui::Color32::from_rgb(255, 170, 60)));
         }
         if station_on_truck_path(&lay, s) {
             ui.label(egui::RichText::new("⚠ Sur le chemin du camion : il passerait à travers").color(egui::Color32::from_rgb(255, 170, 60)));

@@ -602,11 +602,11 @@ pub(crate) fn truck_smokes(
 }
 
 /// Sillage des roquettes : des bouffées tous les `ROCKET_SMOKE_SPACING`
-/// mètres, le long du chemin de la tuyère depuis l'image précédente
+/// mètres, le long du chemin du bout de la flamme depuis l'image précédente
 pub(crate) fn rocket_smokes(mut smoke: SmokeMaker, models: Res<RocketModels>, mut q: Query<(&mut RocketVisual, &Transform)>) {
     for (mut rv, tf) in &mut q {
         let Some(model) = models.models.get(rv.style as usize) else { continue };
-        let nozzle = tf.transform_point(model.nozzle);
+        let nozzle = crate::items::visuals::flame_end(tf, model.nozzle);
         if let Some(prev) = rv.last_nozzle {
             let seg = nozzle - prev;
             let len = seg.length();

@@ -401,9 +401,10 @@ pub(crate) fn update_volutes(
     let dt = time.delta_secs();
     let extra = q.iter().len().saturating_sub(MAX);
     if extra > 0 {
-        let mut ages: Vec<_> = q.iter().map(|(e, v)| (v.age, e)).collect();
+        // (pas les flammes : elles durent tant que leur booster ou leur roquette)
+        let mut ages: Vec<_> = q.iter().filter(|(_, v)| !matches!(v.sheet, Sheet::Jet(_))).map(|(e, v)| (v.age, e)).collect();
         ages.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for (_, e) in &ages[..extra] {
+        for (_, e) in ages.iter().take(extra) {
             commands.entity(*e).despawn();
         }
     }

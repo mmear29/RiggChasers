@@ -618,22 +618,22 @@ fn sim_station(
     active: Res<ActiveCircuit>,
     mut f: Local<u32>,
     mut parked: EventReader<CarParked>,
-    mut left: EventReader<CarLeftBay>,
+    mut left: EventReader<CarLeftStation>,
 ) {
     if env_or("SIM_SCENARIO", "race".to_string()) != "station" { return; }
     *f += 1;
-    for p in parked.read() { println!("f{} GARE slot={} station={} place={}", *f, p.slot, p.station, p.bay + 1); }
-    for p in left.read() { println!("f{} PARTI slot={} place={}", *f, p.slot, p.bay + 1); }
+    for p in parked.read() { println!("f{} GARE slot={} station={}", *f, p.slot, p.station); }
+    for p in left.read() { println!("f{} PARTI slot={} station={}", *f, p.slot, p.station); }
     let Ok((mut tf, mut body, hp)) = me.get_single_mut() else { return };
     let Some(s) = active.data.stations.first().cloned() else { return };
     let yaw_car = |dir: Vec2| (-dir.x).atan2(-dir.y);
     let (ea, _) = s.axes();
     let lay = layout();
-    // 1) garé dans la place 2, à l'arrêt
+    // 1) garé de travers, à cheval sur deux places
     if *f == 200 {
-        let p = s.world(2.75, 2.4);
+        let p = s.world(0.0, 3.0);
         println!("station sur la piste={} sol station={:.2} sol piste={:.2}", station_on_track(&lay, &s), ground_height_at(&ground, p.x, p.y), ground.terrain.height(p.x, p.y));
-        body.place(&mut tf, Vec3::new(p.x, ground_height_at(&ground, p.x, p.y) + 0.5, p.y), yaw_car(ea));
+        body.place(&mut tf, Vec3::new(p.x, ground_height_at(&ground, p.x, p.y) + 0.5, p.y), yaw_car(ea) + 0.4);
     }
     // 2) on repart en avançant, puis droit dans une pompe (de côté)
     if *f == 400 {
@@ -1428,6 +1428,12 @@ pub(super) fn shop_log(
         let each = env_or("BANC_COUPS", 0.0_f32);
         if each > 0.0 && bot.is_none() && (before / each).floor() != (*clock / each).floor() {
             health.damage(20);
+        }
+        // BANC_VENTES=s : à mi-chemin entre deux coups, 24 PV et 240 d'or
+        let each = env_or("BANC_VENTES", 0.0_f32);
+        if each > 0.0 && bot.is_none() && (before / each + 0.5).floor() != (*clock / each + 0.5).floor() {
+            health.mend(24);
+            perks.earn(240.0);
         }
         if before < 1.0 && *clock >= 1.0 {
             let gold = env_or(if bot.is_some() { "BANC_OR_PNJ" } else { "BANC_OR" }, 0.0_f32);

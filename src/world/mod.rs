@@ -63,7 +63,7 @@ impl Plugin for WorldPlugin {
             .add_systems(Update, reset::reset_world_on_new_match.after(crate::ai::manage_bots).before(GameSet::Input).run_if(crate::ui::loading::not_held))
             .add_systems(Update, animate_grass.in_set(GameSet::Terrain).after(update_terrain_meshes))
             .add_event::<station::CarParked>()
-            .add_event::<station::CarLeftBay>()
+            .add_event::<station::CarLeftStation>()
             .add_systems(Update, (station::detect_parking, station::announce_parking).chain().after(GameSet::Physics).run_if(in_state(AppState::Playing)));
     }
 }

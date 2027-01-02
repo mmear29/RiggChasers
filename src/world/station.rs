@@ -1,12 +1,10 @@
 //! Station essence : un décor en voxels posé sur la piste (éditeur, onglet
 //! « Déployables »), avec ses collisions (îlot, pompes, piliers, auvent,
-//! boutique...), une petite plateforme de 20 cm entourée de rampes, et 4
-//! places de stationnement autour des deux pompes.
+//! boutique...) et une petite plateforme de 20 cm entourée de rampes.
 //!
-//! Une voiture qui s'arrête les 4 roues dans une place déclenche l'évènement
-//! `CarParked` (et `CarLeftBay` quand elle en sort) : la base pour de futures
-//! règles (faire le plein, réparer...). Une station posée hors de la piste
-//! est ignorée (ses places ne comptent pas).
+//! Une voiture est garée quand elle a les 4 roues sur cette plateforme, où
+//! qu'elle soit, pendant une seconde (`holds`, évènements `CarParked` et
+//! `CarLeftStation`). Une station posée hors de la piste est ignorée.
 //!
 //! Le modèle (assets/models/station_essence.glb) vient de Blender
 //! (sources_blender/stations_essence.blend, texte « rr_station_voxels.py ») :
@@ -35,7 +33,8 @@ pub(crate) const STATION_A: (f32, f32) = (-8.0, 8.0);
 pub(crate) const STATION_B: (f32, f32) = (-7.5, 8.5);
 /// Longueur des rampes tout autour de la plateforme (m)
 const RAMP: f32 = 1.0;
-/// Places de stationnement : (a0, a1, b0, b1), numérotées 1 à 4
+/// Les 4 places peintes au sol, (a0, a1, b0, b1) : là où visent les PNJ, rien
+/// de plus (tout le sol de la station sert à se garer)
 pub(crate) const STATION_BAYS: [(f32, f32, f32, f32); 4] = [(-5.5, 0.0, 0.9, 3.9), (0.0, 5.5, 0.9, 3.9), (-5.5, 0.0, -3.9, -0.9), (0.0, 5.5, -3.9, -0.9)];
 
 /// Blocs de collision posés sur la plateforme : (a0, a1, b0, b1, dessus, épaisseur),
@@ -87,18 +86,17 @@ impl StationData {
         let d = p - self.center();
         (d.dot(ea), d.dot(eb))
     }
-    /// Place (0..3) qui contient ce point, s'il y en a une
-    pub(crate) fn bay_at(&self, p: Vec2) -> Option<usize> {
+    /// Ce point est-il au-dessus de la plateforme (sans ses rampes) ?
+    fn floor_at(&self, p: Vec2) -> bool {
         let (a, b) = self.local(p);
-        STATION_BAYS.iter().position(|(a0, a1, b0, b1)| a >= *a0 && a <= *a1 && b >= *b0 && b <= *b1)
+        (STATION_A.0 + RAMP..=STATION_A.1 - RAMP).contains(&a) && (STATION_B.0 + RAMP..=STATION_B.1 - RAMP).contains(&b)
     }
-    /// Place où cette voiture a ses 4 roues, s'il y en a une
-    pub(crate) fn bay_of(&self, car: &Transform, model: u8) -> Option<usize> {
-        if self.center().distance(car.translation.xz()) > 20.0 {
-            return None;
-        }
-        let bays = car_dims(model).wheels.map(|(wx, wz)| self.bay_at(car.transform_point(Vec3::new(wx, 0.0, wz)).xz()));
-        bays[0].filter(|b| bays.iter().all(|x| *x == Some(*b)))
+    /// Cette voiture a-t-elle ses 4 roues sur le sol de la station ?
+    pub(crate) fn holds(&self, lay: &TrackLayout, car: &Transform, model: u8) -> bool {
+        // (ni sur l'auvent, ni en train de sauter par-dessus)
+        self.center().distance(car.translation.xz()) < 20.0
+            && car.translation.y < station_base(lay, self) + STATION_PLATFORM + 2.0
+            && car_dims(model).wheels.iter().all(|(wx, wz)| self.floor_at(car.transform_point(Vec3::new(*wx, 0.0, *wz)).xz()))
     }
     /// Milieu d'une place, et sens de la voiture qui s'y gare
     pub(crate) fn bay_middle(&self, bay: usize) -> (Vec2, Vec2) {
@@ -126,7 +124,7 @@ fn station_base(lay: &TrackLayout, s: &StationData) -> f32 {
     lay.base_height(u, r)
 }
 
-/// La station est-elle sur la piste ? (sinon ses places sont ignorées)
+/// La station est-elle sur la piste ? (sinon on ne peut pas s'y garer)
 pub(crate) fn station_on_track(lay: &TrackLayout, s: &StationData) -> bool {
     lay.drivable(s.center())
 }
@@ -250,40 +248,39 @@ pub(crate) fn spawn_stations(commands: &mut Commands, lay: &TrackLayout, asset_s
     }
 }
 
-// ───────────────────────────── Places de stationnement ─────────────────────────────
+// ───────────────────────────── Se garer ─────────────────────────────
 
-/// Une voiture vient de s'arrêter les 4 roues dans une place
+/// Une voiture vient de se garer : ses 4 roues sont sur le sol de la station
+/// depuis `STATION_PARK_TIME`
 #[derive(Event, Clone, Copy, Debug)]
 pub(crate) struct CarParked {
     pub(crate) car: Entity,
     /// Numéro de la voiture (joueurs 0-7, PNJ ensuite)
     pub(crate) slot: u8,
-    /// Station (index dans le circuit) et place (0..3)
+    /// Station (index dans le circuit)
     pub(crate) station: usize,
-    pub(crate) bay: usize,
 }
 
-/// La voiture garée est repartie (ou n'est plus entièrement dans sa place)
+/// La voiture garée est repartie (une roue au moins a quitté le sol de la station)
 #[derive(Event, Clone, Copy, Debug)]
-pub(crate) struct CarLeftBay {
-    pub(crate) car: Entity,
+pub(crate) struct CarLeftStation {
     pub(crate) slot: u8,
     pub(crate) station: usize,
-    pub(crate) bay: usize,
 }
 
-/// Où en est une voiture avec les places de stationnement
+/// Où en est une voiture avec les stations
 #[derive(Component, Default)]
 pub(crate) struct ParkState {
-    /// Place où sont ses 4 roues en ce moment (station, place)
-    pub(crate) inside: Option<(usize, usize)>,
-    /// Temps passé arrêtée dans cette place
-    pub(crate) still: f32,
+    /// Station où sont ses 4 roues en ce moment
+    pub(crate) inside: Option<usize>,
+    /// Temps passé dessus
+    pub(crate) since: f32,
     /// Garée (évènement envoyé)
     pub(crate) parked: bool,
 }
 
-/// Détecte les voitures garées dans une place (les 4 roues dedans, à l'arrêt)
+/// Détecte les voitures garées : les 4 roues sur le sol d'une station, n'importe
+/// où et dans n'importe quel sens, assez longtemps
 #[allow(clippy::type_complexity)]
 pub(crate) fn detect_parking(
     mut commands: Commands,
@@ -291,9 +288,8 @@ pub(crate) fn detect_parking(
     active: Res<ActiveCircuit>,
     mut cars: Query<(Entity, &Transform, &VehicleBody, &DrivenCar, &CarModel, Option<&mut ParkState>)>,
     mut parked: EventWriter<CarParked>,
-    mut left: EventWriter<CarLeftBay>,
+    mut left: EventWriter<CarLeftStation>,
 ) {
-    let dt = time.delta_secs();
     let lay = layout();
     let stations = &active.data.stations;
     // (stations hors de la piste : ignorées)
@@ -303,73 +299,58 @@ pub(crate) fn detect_parking(
             commands.entity(e).insert(ParkState::default());
             continue;
         };
-        let mut inside = None;
-        if !stations.is_empty() && !body.flipped {
-            let wheels: Vec<Vec2> = car_dims(model.0)
-                .wheels
-                .iter()
-                .map(|(wx, wz)| {
-                    let p = tf.transform_point(Vec3::new(*wx, 0.0, *wz));
-                    Vec2::new(p.x, p.z)
-                })
-                .collect();
-            for (si, s) in stations.iter().enumerate() {
-                if !usable[si] || s.center().distance(wheels[0]) > 20.0 {
-                    continue;
-                }
-                let bays: Vec<Option<usize>> = wheels.iter().map(|w| s.bay_at(*w)).collect();
-                if let Some(b) = bays[0].filter(|b| bays.iter().all(|x| *x == Some(*b))) {
-                    inside = Some((si, b));
-                    break;
-                }
-            }
-        }
+        let inside = if body.flipped { None } else { (0..stations.len()).find(|k| usable[*k] && stations[*k].holds(&lay, tf, model.0)) };
         if inside != state.inside {
-            if state.parked {
-                if let Some((station, bay)) = state.inside {
-                    left.send(CarLeftBay { car: e, slot: car.slot, station, bay });
-                }
+            if let (true, Some(station)) = (state.parked, state.inside) {
+                left.send(CarLeftStation { slot: car.slot, station });
             }
-            state.inside = inside;
-            state.still = 0.0;
-            state.parked = false;
+            *state = ParkState { inside, ..default() };
         }
-        let Some((station, bay)) = state.inside else { continue };
-        let speed = Vec2::new(body.vel.x, body.vel.z).length();
-        if speed < STATION_PARK_SPEED.get() {
-            state.still += dt;
-        } else {
-            state.still = 0.0;
-            if state.parked && speed > STATION_PARK_SPEED.get() * 3.0 {
-                state.parked = false;
-                left.send(CarLeftBay { car: e, slot: car.slot, station, bay });
-            }
-        }
-        if !state.parked && state.still >= STATION_PARK_TIME.get() {
+        let Some(station) = state.inside else { continue };
+        state.since += time.delta_secs();
+        if !state.parked && state.since >= STATION_PARK_TIME.get() {
             state.parked = true;
-            parked.send(CarParked { car: e, slot: car.slot, station, bay });
+            parked.send(CarParked { car: e, slot: car.slot, station });
         }
     }
 }
 
-/// Pour l'instant : un message dans le chat (et le journal) quand une
-/// voiture se gare ou repart
-pub(crate) fn announce_parking(
-    mut parked: EventReader<CarParked>,
-    mut left: EventReader<CarLeftBay>,
-    local: Query<(), With<LocalCar>>,
-    mut chat: ResMut<Chat>,
-) {
+/// Un message dans le chat (et le journal) quand une voiture se gare
+pub(crate) fn announce_parking(mut parked: EventReader<CarParked>, mut left: EventReader<CarLeftStation>, local: Query<(), With<LocalCar>>, mut chat: ResMut<Chat>) {
     for p in parked.read() {
-        info!("Voiture {} garée : station {}, place {}", p.slot, p.station + 1, p.bay + 1);
+        info!("Voiture {} garée à la station {}", p.slot, p.station + 1);
         if local.get(p.car).is_ok() {
-            chat.system(&format!("Garé à la station, place {}", p.bay + 1));
+            chat.system("Garé à la station");
         }
     }
     for p in left.read() {
-        info!("Voiture {} repartie de la station {}, place {}", p.slot, p.station + 1, p.bay + 1);
-        if local.get(p.car).is_ok() {
-            chat.system(&format!("Place {} libérée", p.bay + 1));
+        info!("Voiture {} repartie de la station {}", p.slot, p.station + 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Toute la plateforme compte, dans tous les sens ; ni les rampes, ni le
+    /// dessus de l'auvent
+    #[test]
+    fn the_whole_floor_is_a_parking() {
+        let s = StationData { x: 12.0, z: -30.0, yaw: 35.0 };
+        let lay = layout();
+        let car = |a: f32, b: f32, turn: f32, up: f32| {
+            let p = s.world(a, b);
+            Transform::from_xyz(p.x, station_base(&lay, &s) + STATION_PLATFORM + 0.4 + up, p.y).with_rotation(Quat::from_rotation_y(turn))
+        };
+        for model in 0..cars().len() as u8 {
+            // au milieu d'une place, à cheval sur deux, de travers, côté boutique
+            for (a, b, turn) in [(2.75, 2.4, 0.0), (0.0, 2.4, 0.0), (-3.0, -3.9, 1.0), (0.0, -4.0, 2.5)] {
+                assert!(s.holds(&lay, &car(a, b, s.psi() - FRAC_PI_2 + turn, 0.0), model), "voiture {model} en {a}, {b}");
+            }
+            // à cheval sur le bord, à côté, sur le toit
+            for (a, b, up) in [(7.0, 2.4, 0.0), (0.0, -6.5, 0.0), (20.0, 0.0, 0.0), (0.0, 2.4, 6.5)] {
+                assert!(!s.holds(&lay, &car(a, b, s.psi() - FRAC_PI_2, up), model), "voiture {model} en {a}, {b}");
+            }
         }
     }
 }

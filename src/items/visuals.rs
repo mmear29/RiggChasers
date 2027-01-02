@@ -1,6 +1,8 @@
 //! Affichage des objets posés ou en vol.
 
+use crate::fx::volutes::{Volute, JETS};
 use crate::items::mine_model::MineModel;
+use crate::vehicle::exhaust::flicker;
 use crate::*;
 
 /// Une roquette en vol (affichage) : son modèle, la distance parcourue (elle
@@ -24,9 +26,14 @@ impl RocketVisual {
     }
 }
 
-/// La flamme d'une roquette : elle vacille
+/// La flamme d'une roquette en vol : celle du booster (`vehicle/exhaust.rs`)
 #[derive(Component)]
-pub(crate) struct RocketFlame;
+pub(crate) struct RocketFlame {
+    rocket: Entity,
+    /// 0 : éteinte, 1 : à fond
+    heat: f32,
+    phase: f32,
+}
 
 /// Explosions récentes (position, âge en s), pour faire voler en éclats la
 /// roquette qui a explosé là
@@ -45,8 +52,8 @@ pub(crate) fn sync_item_visuals(
     mut commands: Commands,
     net: Res<Net>,
     ground: Res<Ground>,
-    mut rocket_q: Query<(Entity, &mut RocketVisual, &mut Transform), Without<RocketFlame>>,
-    mut flames: Query<(&mut Transform, &Parent), (With<RocketFlame>, Without<RocketVisual>)>,
+    mut rocket_q: Query<(Entity, &mut RocketVisual, &mut Transform)>,
+    mut seed: Local<u32>,
     time: Res<Time>,
     rocket_models: Res<RocketModels>,
     mut vanished: ResMut<VanishedRockets>,
@@ -78,18 +85,12 @@ pub(crate) fn sync_item_visuals(
             }
         }
     }
-    // la flamme vacille
-    let t = time.elapsed_secs();
-    for (mut ftf, parent) in &mut flames {
-        let k = (parent.index() as f32) * 1.7;
-        ftf.scale = Vec3::new(1.0, 1.0, 0.85 + 0.3 * ((t * 41.0 + k).sin() * 0.5 + 0.5) + 0.1 * (t * 67.0 + k).sin());
-    }
     for r in net.rockets.iter().filter(|r| !seen_rocket.contains(&r.id)) {
         let style = (r.style as usize).min(rocket_models.models.len().saturating_sub(1));
         let Some(model) = rocket_models.models.get(style) else { continue };
         let p = Vec3::new(r.pos.x, ground.terrain.height(r.pos.x, r.pos.y) + ROCKET_HOVER.get(), r.pos.y);
         let dir = Vec3::new(r.dir.x, 0.0, r.dir.y).normalize_or(Vec3::NEG_Z);
-        commands
+        let rocket = commands
             .spawn((
                 // (la chercheuse, plus grosse, se reconnaît de loin)
                 Transform::from_translation(p).looking_to(dir, Vec3::Y).with_scale(Vec3::splat(if r.tier == 3 { HOMING_SIZE.get() } else { 1.0 })),
@@ -98,14 +99,54 @@ pub(crate) fn sync_item_visuals(
             ))
             .with_children(|c| {
                 c.spawn((Mesh3d(model.body.clone()), MeshMaterial3d(rocket_models.body_mat.clone()), Transform::default()));
-                c.spawn((
-                    Mesh3d(model.flame.clone()),
-                    MeshMaterial3d(rocket_models.flame_mat.clone()),
-                    Transform::from_translation(model.nozzle),
-                    RocketFlame,
-                    bevy::pbr::NotShadowCaster,
-                ));
-            });
+            })
+            .id();
+        *seed ^= time.elapsed().subsec_micros();
+        let phase = rand01(&mut seed);
+        commands.spawn((
+            RocketFlame { rocket, heat: 0.0, phase },
+            Volute::jet((rand01(&mut seed) * JETS as f32) as u8 % JETS, phase),
+            Transform::default(),
+            PointLight { color: Color::srgb(1.0, 0.55, 0.2), intensity: 0.0, range: 9.0, shadows_enabled: false, ..default() },
+        ));
+    }
+}
+
+/// Direction de la flamme : vers l'arrière, un peu relevée (la roquette vrille,
+/// pas sa flamme)
+fn flame_axis(rocket: &Transform) -> Vec3 {
+    let (up, back) = ROCKET_FLAME_TILT.get().to_radians().sin_cos();
+    (rocket.back() * back + Vec3::Y * up).normalize_or(Vec3::Y)
+}
+
+/// Là où la flamme finit et où la fumée commence : elle ne la cache pas
+pub(crate) fn flame_end(rocket: &Transform, nozzle: Vec3) -> Vec3 {
+    rocket.transform_point(nozzle) + rocket.back() * ROCKET_FLAME_SIZE.get() * rocket.scale.x * 0.6
+}
+
+/// La flamme suit la tuyère de sa roquette, et disparaît avec elle
+pub(crate) fn rocket_flames(
+    time: Res<Time>,
+    mut commands: Commands,
+    models: Res<RocketModels>,
+    rockets: Query<(&RocketVisual, &Transform, &Visibility), Without<RocketFlame>>,
+    mut flames: Query<(Entity, &mut RocketFlame, &mut Volute, &mut Transform, &mut PointLight)>,
+) {
+    for (e, mut f, mut v, mut tf, mut light) in &mut flames {
+        let Some((model, rocket)) = rockets.get(f.rocket).ok().filter(|r| *r.2 != Visibility::Hidden).and_then(|(r, tf, _)| Some((models.models.get(r.style as usize)?, tf))) else {
+            commands.entity(e).despawn();
+            continue;
+        };
+        f.heat = (f.heat + time.delta_secs() / 0.07).min(1.0);
+        let k = f.heat * flicker(time.elapsed_secs() + f.phase);
+        // (la chercheuse est plus grosse : sa flamme aussi)
+        let size = ROCKET_FLAME_SIZE.get() * rocket.scale.x * (0.35 + 0.65 * k);
+        v.pos = rocket.transform_point(model.nozzle);
+        v.axis = flame_axis(rocket);
+        v.size = (size, size);
+        v.opacity = (f.heat * 2.0).min(1.0);
+        tf.translation = v.pos + v.axis * size * 0.3;
+        light.intensity = ROCKET_FLAME_LIGHT.get() * 1.0e6 * k * k;
     }
 }
 

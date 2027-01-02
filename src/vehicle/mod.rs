@@ -34,7 +34,7 @@ impl Plugin for VehiclePlugin {
             (update_wheel_suspension, update_wheel_rotation).chain().in_set(GameSet::VehicleVisuals),
         )
         .add_systems(Update, tyres::dirty_tyres.after(GameSet::Terrain))
-        .add_systems(Update, exhaust::boost_flames.after(GameSet::Camera).before(volutes::update_volutes))
+        .add_systems(Update, (exhaust::boost_flames, crate::items::visuals::rocket_flames).after(GameSet::Camera).before(volutes::update_volutes))
         .add_systems(Update, (lights::toggle_lights, lights::update_car_lights.after(booth::update_booths), lights::update_beacons).chain().after(GameSet::NetReceive))
         // Allure du Garage : couleurs des pièces, chapeau (les modèles arrivent
         // entre Update et PostUpdate : repeints avant d'être vus)

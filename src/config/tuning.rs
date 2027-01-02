@@ -821,12 +821,9 @@ crate::knobs! {
         "Chance, à chaque décision, qu'un PNJ sorte la boule quand un adversaire le suit de près.";
 
     [Gameplay, "Station essence"]
-    STATION_PARK_SPEED: KF = KF::new(0.6), [0.05, 5.0], Live,
-        "Garé : vitesse max",
-        "En dessous de cette vitesse (m/s), une voiture dont les 4 roues sont dans une place de la station compte comme arrêtée.";
-    STATION_PARK_TIME: KF = KF::new(0.5), [0.0, 5.0], Live,
-        "Garé : temps d'arrêt",
-        "Temps (s) à rester arrêté, les 4 roues dans la place, pour être « garé » (message dans le chat pour l'instant).";
+    STATION_PARK_TIME: KF = KF::new(1.0), [0.0, 5.0], Live,
+        "Temps pour être garé (s)",
+        "Temps (s) à passer les 4 roues sur le sol de la station, n'importe où, pour être garé. En Survie 2, l'écran de la station s'ouvre alors.";
 
     [Gameplay, "Tremplins"]
     TREMPLIN_LENGTH: KF = KF::new(5.4), [2.0, 20.0], Next,
@@ -1200,10 +1197,10 @@ crate::knobs! {
         "Temps (s) avant qu'un nouveau baril arrive, après un plein.";
     BARREL_FILL_TIME: KF = KF::new(1.0), [0.0, 15.0], Live,
         "Temps pour faire le plein (s)",
-        "Temps (s) à rester garé dans une place de station avec le baril. Sans station sur le circuit : sur le plateau du camion.";
+        "Temps (s) à rester arrêté sur le sol de la station, 4 roues dessus, avec le baril. Sans station sur le circuit : sur le plateau du camion.";
     BARREL_PARK_SPEED: KF = KF::new(1.5), [0.1, 10.0], Live,
         "Vitesse pour être garé",
-        "En dessous de cette vitesse (m/s), les 4 roues dans une place, la voiture est garée.";
+        "En dessous de cette vitesse (m/s), les 4 roues sur le sol de la station, la voiture fait le plein.";
     BARREL_IDLE: KF = KF::new(0.0), [0.0, 1.0], Live,
         "Consommation sans accélérer",
         "Essence brûlée sans accélérer, par rapport à l'accélérateur à fond. 0 : rien du tout (rester immobile ne coûte rien).";
@@ -1625,6 +1622,32 @@ crate::knobs! {
     HUD_GOLD: KU = KU::new(1250), [0.0, 99999.0], Live,
         "Or affiché",
         "Valeur fixe, sans effet sur le jeu : l'or n'existe pas encore.";
+
+    [Graphics, "Chiffres au-dessus des voitures"]
+    NUMBERS_ON: KB = KB::new(true), [0.0, 1.0], Live,
+        "Afficher les chiffres",
+        "PV perdus en rouge, PV rendus en vert, or gagné en doré, en cubes au-dessus de chaque voiture.";
+    NUMBERS_TIME: KF = KF::new(1.0), [0.2, 4.0], Live,
+        "Durée",
+        "Temps (s) entre l'apparition du chiffre et la disparition de ses derniers cubes.";
+    NUMBERS_SIZE: KF = KF::new(0.9), [0.2, 4.0], Live,
+        "Taille",
+        "Hauteur (m) d'un chiffre. Un gros dégât est écrit plus gros ; de loin, il reste toujours lisible.";
+    NUMBERS_HEIGHT: KF = KF::new(2.1), [0.0, 8.0], Live,
+        "Hauteur au-dessus de la voiture",
+        "Distance (m) entre la voiture et le bas du chiffre.";
+    NUMBERS_FAR: KF = KF::new(90.0), [10.0, 400.0], Live,
+        "Visibles jusqu'à",
+        "Au-delà de cette distance (m), les chiffres des autres voitures ne sont pas affichés.";
+    NUMBERS_HIT: KC = KC::color(1.0, 0.23, 0.23), [0.0, 1.0], Live,
+        "Couleur : dégâts",
+        "Couleur des PV perdus.";
+    NUMBERS_HEAL: KC = KC::color(0.27, 0.88, 0.35), [0.0, 1.0], Live,
+        "Couleur : soins",
+        "Couleur des PV rendus.";
+    NUMBERS_GOLD: KC = KC::color(1.0, 0.82, 0.24), [0.0, 1.0], Live,
+        "Couleur : or",
+        "Couleur de l'or gagné (Survie 2).";
 
     [Graphics, "Station essence : lumières"]
     STATION_SIGN_COLOR: KC = KC::color(1.0, 0.8, 0.12), [0.0, 1.0], Live,
@@ -3004,6 +3027,15 @@ crate::knobs! {
     ROCKET_ROLL_DISTANCE: KF = KF::new(10.0), [0.0, 60.0], Live,
         "Vrille",
         "La roquette fait un tour sur elle-même tous les tant de mètres (0 = pas de vrille).";
+    ROCKET_FLAME_SIZE: KF = KF::new(3.0), [0.0, 10.0], Live,
+        "Flamme : longueur",
+        "Longueur (m) de la flamme derrière la roquette : la même que celle du booster (sa largeur et ses carrés se règlent dans « Pot d'échappement »). 0 : aucune.";
+    ROCKET_FLAME_TILT: KF = KF::new(15.0), [-20.0, 80.0], Live,
+        "Flamme : inclinaison",
+        "Angle vers le haut (degrés) : plus c'est haut, mieux on la voit derrière la roquette.";
+    ROCKET_FLAME_LIGHT: KF = KF::new(0.6), [0.0, 10.0], Live,
+        "Flamme : lueur",
+        "Lumière jetée autour par la flamme (millions de lumens).";
     ROCKET_BURST_CHIPS: KU = KU::new(90), [0.0, 600.0], Live,
         "Éclats à l'explosion",
         "Nombre maximal d'éclats de voxels projetés à l'explosion.";

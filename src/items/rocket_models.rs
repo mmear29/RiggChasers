@@ -5,8 +5,7 @@
 //! roquette jaune et noire (la voiture d'origine tire la classique).
 //!
 //! Repère d'une roquette : nez vers -Z (l'avant dans Bevy), dessus vers +Y,
-//! origine au milieu du corps. Le corps et la flamme sont deux maillages :
-//! la flamme brille (sans ombrage) et vacille.
+//! origine au milieu du corps. La flamme est celle du booster (`visuals.rs`).
 
 use crate::content::voxels::voxels_mesh;
 use crate::*;
@@ -29,14 +28,10 @@ const OLIVE_F: [f32; 3] = [0.17, 0.21, 0.09];
 const JAUNE: [f32; 3] = [0.95, 0.75, 0.08];
 const JAUNE_C: [f32; 3] = [0.98, 0.78, 0.06];
 const ACIER: [f32; 3] = [0.55, 0.57, 0.6];
-const FEU_J: [f32; 3] = [1.0, 0.85, 0.2];
-const FEU_O: [f32; 3] = [1.0, 0.4, 0.05];
-const FEU_R: [f32; 3] = [0.9, 0.12, 0.02];
-const FEU_BLEU: [f32; 3] = [0.3, 0.6, 1.0];
 
 /// Un voxel de roquette : (le long de l'axe, de côté, vers le haut) dans la
-/// grille du modèle Blender, sa couleur, et s'il fait partie de la flamme
-type Cells = HashMap<(i32, i32, i32), ([f32; 3], bool)>;
+/// grille du modèle Blender, et sa couleur
+type Cells = HashMap<(i32, i32, i32), [f32; 3]>;
 
 /// Disque de voxels de rayon `r` autour de l'axe (comme dans Blender)
 fn disc(r: f32) -> Vec<(i32, i32)> {
@@ -50,14 +45,6 @@ fn disc(r: f32) -> Vec<(i32, i32)> {
         }
     }
     out
-}
-
-fn flame(c: &mut Cells, rings: &[(i32, f32, [f32; 3])]) {
-    for &(i, r, col) in rings {
-        for (j, k) in disc(r) {
-            c.insert((i, j, k), (col, true));
-        }
-    }
 }
 
 const CROSS: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -77,26 +64,25 @@ fn classic() -> (Cells, i32) {
             } else {
                 BLANC
             };
-            c.insert((i, j, k), (col, false));
+            c.insert((i, j, k), col);
         }
     }
     // hublot sur le dessus
     for (di, dj) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-        c.insert((7 + di, dj, 3), (NOIR, false));
+        c.insert((7 + di, dj, 3), NOIR);
     }
     // 4 ailerons en croix
     for i in 0..5 {
         for t in 4..4 + (4 - i / 2) {
             for (dj, dk) in CROSS {
-                c.insert((i, dj * t, dk * t), (ROUGE, false));
+                c.insert((i, dj * t, dk * t), ROUGE);
             }
         }
     }
     // tuyère
     for (j, k) in disc(2.0) {
-        c.insert((-1, j, k), (NOIR, false));
+        c.insert((-1, j, k), NOIR);
     }
-    flame(&mut c, &[(-2, 1.8, FEU_J), (-3, 1.6, FEU_J), (-4, 1.4, FEU_O), (-5, 1.2, FEU_O), (-6, 1.0, FEU_O), (-7, 0.8, FEU_R), (-8, 0.5, FEU_R)]);
     (c, len)
 }
 
@@ -120,7 +106,7 @@ fn missile() -> (Cells, i32) {
             if i == 0 {
                 col = NOIR;
             }
-            c.insert((i, j, k), (col, false));
+            c.insert((i, j, k), col);
         }
     }
     // grands ailerons de queue en X
@@ -128,7 +114,7 @@ fn missile() -> (Cells, i32) {
         let span = 3 + (6 - i) / 2;
         for t in 1..=span {
             for (sj, sk) in DIAG {
-                c.entry((i, sj * t, sk * t)).or_insert((OLIVE_F, false));
+                c.entry((i, sj * t, sk * t)).or_insert(OLIVE_F);
             }
         }
     }
@@ -137,15 +123,14 @@ fn missile() -> (Cells, i32) {
         let ts: &[i32] = if i == 13 { &[1, 2, 3] } else { &[1, 2] };
         for &t in ts {
             for (sj, sk) in DIAG {
-                c.entry((i, sj * t, sk * t)).or_insert((ACIER, false));
+                c.entry((i, sj * t, sk * t)).or_insert(ACIER);
             }
         }
     }
     // inscription : tirets noirs sur le dessus
     for i in 6..11 {
-        c.insert((i, 0, 2), (if i % 2 == 0 { NOIR } else { OLIVE }, false));
+        c.insert((i, 0, 2), if i % 2 == 0 { NOIR } else { OLIVE });
     }
-    flame(&mut c, &[(-1, 1.4, FEU_BLEU), (-2, 1.2, FEU_BLEU), (-3, 1.0, FEU_J), (-4, 0.6, FEU_O)]);
     (c, len)
 }
 
@@ -163,7 +148,7 @@ fn yellow() -> (Cells, i32) {
             } else {
                 JAUNE_C
             };
-            c.insert((i, j, k), (col, false));
+            c.insert((i, j, k), col);
         }
     }
     // 4 ailerons noirs en flèche, en croix
@@ -174,7 +159,7 @@ fn yellow() -> (Cells, i32) {
                 continue;
             }
             for (dj, dk) in CROSS {
-                c.entry((i, dj * t, dk * t)).or_insert((NOIR, false));
+                c.entry((i, dj * t, dk * t)).or_insert(NOIR);
             }
         }
     }
@@ -182,26 +167,23 @@ fn yellow() -> (Cells, i32) {
     for i in [10, 11] {
         for (sj, sk) in DIAG {
             for t in [1, 2] {
-                c.entry((i, sj * t, sk * t)).or_insert((ACIER, false));
+                c.entry((i, sj * t, sk * t)).or_insert(ACIER);
             }
         }
     }
     // tuyère
     for (j, k) in disc(1.8) {
-        c.insert((-1, j, k), (GRIS, false));
+        c.insert((-1, j, k), GRIS);
     }
     for (j, k) in disc(1.0) {
-        c.insert((-1, j, k), (NOIR, false));
+        c.insert((-1, j, k), NOIR);
     }
-    flame(&mut c, &[(-2, 1.6, FEU_J), (-3, 1.5, FEU_J), (-4, 1.3, FEU_O), (-5, 1.1, FEU_O), (-6, 0.9, FEU_R), (-7, 0.5, FEU_R)]);
     (c, len)
 }
 
 /// Un modèle de roquette prêt à afficher
 pub(crate) struct RocketModel {
     pub(crate) body: Handle<Mesh>,
-    /// Flamme, dans le repère de la tuyère (posée en `nozzle`)
-    pub(crate) flame: Handle<Mesh>,
     /// Sortie de la tuyère (repère de la roquette) : la fumée part de là
     pub(crate) nozzle: Vec3,
     /// Voxels du corps (centre dans le repère de la roquette, couleur) : ils
@@ -213,7 +195,6 @@ pub(crate) struct RocketModel {
 pub(crate) struct RocketModels {
     pub(crate) models: Vec<RocketModel>,
     pub(crate) body_mat: Handle<StandardMaterial>,
-    pub(crate) flame_mat: Handle<StandardMaterial>,
 }
 
 /// Case de la grille Blender (i le long de l'axe, j de côté, k vers le haut)
@@ -222,10 +203,10 @@ fn to_local(i: f32, j: f32, k: f32, mid: f32) -> Vec3 {
     Vec3::new(-j, k, -(i - mid)) * ROCKET_VOXEL.get()
 }
 
-/// Maillage d'un groupe de voxels (corps ou flamme)
-fn rocket_mesh(cells: &Cells, flame: bool, mid: f32, offset: Vec3) -> Mesh {
-    let shape = cells.iter().filter(|(_, c)| c.1 == flame).map(|(&(i, j, k), c)| (IVec3::new(-j, k, -i), c.0)).collect();
-    voxels_mesh(&shape, ROCKET_VOXEL.get()).translated_by(Vec3::Z * mid * ROCKET_VOXEL.get() - offset)
+/// Maillage du corps
+fn rocket_mesh(cells: &Cells, mid: f32) -> Mesh {
+    let shape = cells.iter().map(|(&(i, j, k), c)| (IVec3::new(-j, k, -i), *c)).collect();
+    voxels_mesh(&shape, ROCKET_VOXEL.get()).translated_by(Vec3::Z * mid * ROCKET_VOXEL.get())
 }
 
 pub(crate) fn setup_rocket_models(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
@@ -236,12 +217,10 @@ pub(crate) fn setup_rocket_models(mut commands: Commands, mut meshes: ResMut<Ass
         let nozzle = to_local(-1.5, 0.0, 0.0, mid);
         let body_cells = cells
             .iter()
-            .filter(|(_, v)| !v.1)
-            .map(|(&(i, j, k), v)| (to_local(i as f32, j as f32, k as f32, mid), v.0))
+            .map(|(&(i, j, k), v)| (to_local(i as f32, j as f32, k as f32, mid), *v))
             .collect();
         models.push(RocketModel {
-            body: meshes.add(rocket_mesh(&cells, false, mid, Vec3::ZERO)),
-            flame: meshes.add(rocket_mesh(&cells, true, mid, nozzle)),
+            body: meshes.add(rocket_mesh(&cells, mid)),
             nozzle,
             cells: body_cells,
         });
@@ -249,6 +228,5 @@ pub(crate) fn setup_rocket_models(mut commands: Commands, mut meshes: ResMut<Ass
     commands.insert_resource(RocketModels {
         models,
         body_mat: materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.55, ..default() }),
-        flame_mat: materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() }),
     });
 }

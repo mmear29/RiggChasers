@@ -102,6 +102,8 @@ fn windowed() {
     })
     .add_systems(Startup, simulation::sim_circuit)
     .add_systems(Update, bench)
+    // (aussi avant ce qui se dessine par-dessus la 3D, comme les chiffres des voitures)
+    .add_systems(Update, (fixed_camera, attached_camera).chain().after(GameSet::Hud).before(crate::ui::numbers::car_numbers))
     .add_systems(PostUpdate, (fixed_camera, attached_camera).chain().before(bevy::transform::TransformSystem::TransformPropagate).before(crate::world::station_lights::update_mirror));
     #[cfg(target_os = "android")]
     // (les commandes tactiles viennent déjà avec PlayerPlugin)
@@ -954,6 +956,14 @@ fn keys(
                             let (p, dir) = st.bay_middle(0);
                             tf.translation = Vec3::new(p.x, tf.translation.y, p.y);
                             tf.rotation = Quat::from_rotation_y((-dir.x).atan2(-dir.y));
+                        }
+                    }
+                    // pareil, mais de travers et à cheval sur deux places
+                    "travers" => {
+                        if let Some(st) = layout().data.stations.first() {
+                            let (p, dir) = (st.world(0.0, -3.8), st.axes().0);
+                            tf.translation = Vec3::new(p.x, tf.translation.y, p.y);
+                            tf.rotation = Quat::from_rotation_y((-dir.x).atan2(-dir.y) + 0.5);
                         }
                     }
                     "gaz" => c.throttle = true,

@@ -289,7 +289,7 @@ pub(crate) fn run_team_game(
     let stations = usable_stations(&active.data.stations);
     // (sans station sur le circuit, le plateau du camion sert de pompe)
     let scoring = |tf: &Transform, vel: Vec2, model: u8, bed: bool| match rules.win {
-        WinRule::Barrel if !stations.is_empty() => vel.length() < BARREL_PARK_SPEED.get() && stations.iter().any(|s| s.bay_of(tf, model).is_some()),
+        WinRule::Barrel if !stations.is_empty() => vel.length() < BARREL_PARK_SPEED.get() && stations.iter().any(|s| s.holds(&layout(), tf, model)),
         _ => bed,
     };
     let mut cars: Vec<Player> = driven

@@ -4,7 +4,7 @@
 //! choisir parmi trois. L'or qu'on a en poche achète des modificateurs dans un
 //! arbre de compétences (`perks.rs`).
 //!
-//! Garé dans une place de station, on n'a plus de collisions, et l'écran de la
+//! Garé à la station (4 roues sur son sol, une seconde), on n'a plus de collisions, et l'écran de la
 //! station s'ouvre (`screen.rs`). Sur un circuit sans station (la planète), il
 //! s'ouvre sur le plateau du camion, à l'arrêt, s'il y a quelque chose à prendre.
 //!

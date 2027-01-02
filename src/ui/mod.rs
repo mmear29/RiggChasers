@@ -18,6 +18,7 @@ pub(crate) mod lobby;
 pub(crate) mod overlay;
 pub(crate) mod pen;
 pub(crate) mod race_hud;
+pub(crate) mod numbers;
 pub(crate) mod team_hud;
 pub(crate) mod touch_hud;
 pub(crate) mod touch_keys;
@@ -52,6 +53,8 @@ impl Plugin for UiPlugin {
             .add_systems(Update, lobby::join_ui.run_if(in_state(AppState::Join)))
             // l'accueil : menu principal et salon en ligne
             .add_plugins(home::HomePlugin)
+            // (avant le HUD : ils passent dessous)
+            .add_systems(Update, numbers::car_numbers.after(GameSet::Hud).before(race_hud::race_hud).run_if(resource_exists::<bevy_egui::EguiUserTextures>))
             .add_systems(Update, race_hud::race_hud.after(GameSet::Hud).run_if(resource_exists::<bevy_egui::EguiUserTextures>))
             // écran de chargement (absent des simulations sans fenêtre)
             .init_resource::<loading::Loading>()
