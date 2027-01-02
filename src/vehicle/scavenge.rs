@@ -253,6 +253,9 @@ pub(crate) fn consume_carried_voxels(
     if sold == 0 {
         continue;
     }
+    if sells && (hold > 0.0 || *streak == 0) {
+        perks.sold();
+    }
     if hold > 0.0 {
         // les soins arrivent avec l'or, sans attendre sur le plateau
         let hp = (health.heal_credit + 1e-3).floor();

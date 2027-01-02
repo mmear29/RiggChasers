@@ -1,5 +1,7 @@
-//! Sons des voitures : moteur, crissements, chocs.
+//! Sons des voitures : moteur, crissements, chocs. Les anciens sons sont ici,
+//! les nouveaux dans `engine.rs` ; `CAR_SOUNDS` (F1) choisit.
 
+use super::engine::{real_sounds, Heard, RealSounds, RealVoice};
 use crate::*;
 
 /// Ce que la conduite laisse aux sons pour cette image (voir `car_audio`) :
@@ -22,6 +24,13 @@ pub(crate) struct CarAudioState {
     pub(crate) mud_hit: f32,
     /// Le booster vient d'être déclenché
     pub(crate) boost_start: bool,
+    // (nouveaux sons, `engine.rs`)
+    /// Pneus qui glissent, freins, vitesse sur le sol (0..1)
+    pub(crate) slide: f32,
+    pub(crate) brake: f32,
+    pub(crate) roll: f32,
+    /// Sol sous les roues : 0 dur, 1 terre ou boue
+    pub(crate) soft: f32,
 }
 
 // ───────────────────────── Sons des voitures ─────────────────────────
@@ -49,6 +58,8 @@ pub(crate) struct CarSounds {
     pub(crate) scrape: Handle<AudioSource>,
     pub(crate) deck: Handle<AudioSource>,
     pub(crate) mud: Handle<AudioSource>,
+    /// Les nouveaux sons
+    pub(crate) real: RealSounds,
 }
 
 pub(crate) fn load_car_sounds(asset_server: &AssetServer) -> CarSounds {
@@ -64,6 +75,7 @@ pub(crate) fn load_car_sounds(asset_server: &AssetServer) -> CarSounds {
         scrape: asset_server.load(asset_path("sounds/frottement.ogg")),
         deck: asset_server.load(asset_path("sounds/plateau.ogg")),
         mud: asset_server.load(asset_path("sounds/boue.ogg")),
+        real: RealSounds::load(asset_server),
     }
 }
 
@@ -105,11 +117,11 @@ pub(crate) fn update_listener(mut listener: ResMut<Listener>, cars: Query<(Entit
 /// reconstruire ses pièces à tout moment), et leurs réglages lissés
 #[derive(Component)]
 pub(crate) struct CarVoice {
-    pub(crate) engine: Entity,
-    pub(crate) skid: Entity,
-    pub(crate) scrape: Entity,
-    pub(crate) deck: Entity,
-    pub(crate) mud: Entity,
+    /// Anciens sons : moteur, crissement, frottement, plateau, boue (absents
+    /// quand on a choisi les nouveaux)
+    old: Option<[Entity; 5]>,
+    pub(crate) real: RealVoice,
+    parent: Option<Entity>,
     /// [moteur vol, moteur hauteur, crissement, frottement, plateau, boue]
     smooth: [f32; 6],
     cooldown: f32,
@@ -123,6 +135,22 @@ impl CarVoice {
 
     /// Même chose, boucles rangées sous `parent` (elles disparaissent avec lui)
     pub(crate) fn spawn_under(commands: &mut Commands, sounds: &CarSounds, parent: Option<Entity>) -> Self {
+        let mut voice = CarVoice { old: None, real: default(), parent, smooth: [0.0, 0.65, 0.0, 0.0, 0.0, 0.0], cooldown: 0.0 };
+        voice.choose(commands, sounds);
+        voice
+    }
+
+    /// Les boucles de la sorte choisie dans F1 (les nouvelles naissent quand
+    /// on les entend)
+    fn choose(&mut self, commands: &mut Commands, sounds: &CarSounds) {
+        if real_sounds() != self.old.is_some() {
+            return;
+        }
+        self.despawn(commands);
+        if real_sounds() {
+            return;
+        }
+        let parent = self.parent;
         let mut looped = |h: &Handle<AudioSource>| {
             let e = commands.spawn((AudioPlayer::new(h.clone()), PlaybackSettings::LOOP.with_volume(Volume::new(0.0)))).id();
             if let Some(p) = parent {
@@ -130,23 +158,16 @@ impl CarVoice {
             }
             e
         };
-        CarVoice {
-            engine: looped(&sounds.engine),
-            skid: looped(&sounds.skid),
-            scrape: looped(&sounds.scrape),
-            deck: looped(&sounds.deck),
-            mud: looped(&sounds.mud),
-            smooth: [0.0, 0.65, 0.0, 0.0, 0.0, 0.0],
-            cooldown: 0.0,
-        }
+        self.old = Some([&sounds.engine, &sounds.skid, &sounds.scrape, &sounds.deck, &sounds.mud].map(&mut looped));
     }
 
-    pub(crate) fn despawn(&self, commands: &mut Commands) {
-        for e in [self.engine, self.skid, self.scrape, self.deck, self.mud] {
-            if let Some(mut ec) = commands.get_entity(e) {
-                ec.despawn();
+    pub(crate) fn despawn(&mut self, commands: &mut Commands) {
+        for e in self.old.take().into_iter().flatten() {
+            if let Some(ec) = commands.get_entity(e) {
+                ec.despawn_recursive();
             }
         }
+        self.real.despawn(commands);
     }
 }
 
@@ -159,8 +180,9 @@ pub(crate) fn car_audio(
     listener: Res<Listener>,
     (screen, ret): (Res<State<AppState>>, Res<SettingsReturn>),
     items: Res<ItemSounds>,
-    mut cars: Query<(&mut CarVoice, &mut CarAudioState, Option<&Health>, &SpinSpeed, &Transform, Option<&DrivenCar>, Option<&CarStatus>)>,
+    mut cars: Query<(&mut CarVoice, &mut CarAudioState, Option<&Health>, &SpinSpeed, &Transform, Option<&DrivenCar>, Option<&CarStatus>, Option<&CarModel>, Option<&RemoteCar>)>,
     sinks: Query<&AudioSink>,
+    mut seed: Local<u32>,
 ) {
     let dt = time.delta_secs().min(0.05);
     let playing = cars_live(screen.get(), &ret);
@@ -178,10 +200,11 @@ pub(crate) fn car_audio(
             sink.set_speed(speed);
         }
     };
-    for (mut voice, mut snd, health, spin, tf, driven, status) in &mut cars {
+    for (mut voice, mut snd, health, spin, tf, driven, status, model, remote) in &mut cars {
         // (les autres voitures : moins fort avec la distance)
         let sfx = settings.sfx_gain() * listener.gain_at(tf.translation);
         let voice = &mut *voice;
+        voice.choose(&mut commands, &sounds);
         voice.cooldown -= dt;
         let smooth = &mut voice.smooth;
         // (voitures des autres joueurs : on ne connaît que leur statut réseau)
@@ -194,6 +217,13 @@ pub(crate) fn car_audio(
         let ratio = (spin.0.abs() / MAX_SPEED.get()).clamp(0.0, 1.5);
         let throttle = if snd.throttle { 1.0 } else { 0.0 };
         let engine_on = alive && !dead;
+        let Some(loops) = voice.old else {
+            let model = model.map_or_else(|| remote.map_or(0, |r| r.model), |m| m.0);
+            let car = Heard { ratio, gain: sfx, alive, engine: engine_on, tone: 0.93 + 0.035 * (model * 3 % 5) as f32, luck: rand01(&mut seed) };
+            voice.real.play(&mut commands, &sounds.real, &sinks, voice.parent, &snd, car, dt);
+            (snd.boost_start, snd.impact, snd.deck_hit, snd.mud_hit, snd.land) = (false, 0.0, 0.0, 0.0, 0.0);
+            continue;
+        };
         let target_vol = if engine_on { 0.25 + 0.15 * throttle + 0.15 * ratio.min(1.0) } else { 0.0 };
         let target_pitch = 0.65 + 1.25 * ratio + 0.08 * throttle;
         let k_vol = 1.0 - (-6.0 * dt).exp();
@@ -213,11 +243,11 @@ pub(crate) fn car_audio(
         let mud_target = if alive { snd.mud * 0.5 } else { 0.0 };
         smooth[5] += (mud_target - smooth[5]) * (1.0 - (-10.0 * dt).exp());
 
-        tune(voice.engine, smooth[0] * sfx, smooth[1].max(0.3));
-        tune(voice.skid, smooth[2] * sfx, 0.9 + 0.25 * snd.skid);
-        tune(voice.deck, smooth[4] * sfx, 0.8 + 0.4 * snd.deck);
-        tune(voice.scrape, smooth[3] * sfx, 0.75 + 0.5 * snd.scrape);
-        tune(voice.mud, smooth[5] * sfx, 0.8 + 0.5 * snd.mud);
+        tune(loops[0], smooth[0] * sfx, smooth[1].max(0.3));
+        tune(loops[1], smooth[2] * sfx, 0.9 + 0.25 * snd.skid);
+        tune(loops[3], smooth[4] * sfx, 0.8 + 0.4 * snd.deck);
+        tune(loops[2], smooth[3] * sfx, 0.75 + 0.5 * snd.scrape);
+        tune(loops[4], smooth[5] * sfx, 0.8 + 0.5 * snd.mud);
 
         // Sons joués une fois : chocs (petit / gros, comme les dégâts) et atterrissage
         if playing && voice.cooldown <= 0.0 && sfx > 0.001 {

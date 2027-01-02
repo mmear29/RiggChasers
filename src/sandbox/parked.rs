@@ -26,7 +26,7 @@ pub(super) fn park_bots(
     (mut setup, mut lobby, mut net): (ResMut<MatchSetup>, ResMut<Lobby>, ResMut<Net>),
     (models, sounds, ground): (Res<CarModels>, Res<CarSounds>, Res<Ground>),
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
-    parked: Query<(Entity, &Parked, &DrivenCar, &CarModel, &Bot, &CarVoice)>,
+    mut parked: Query<(Entity, &Parked, &DrivenCar, &CarModel, &Bot, &mut CarVoice)>,
     cars: Query<&Transform, Or<(With<DrivenCar>, With<RemoteCar>)>>,
 ) {
     if !sandbox_shown(screen.get(), &ret) || !in_sandbox() {
@@ -39,7 +39,7 @@ pub(super) fn park_bots(
         lobby.info.bot_names = wanted.iter().map(|w| w.name.clone()).collect();
     }
     let mut there = vec![false; wanted.len()];
-    for (e, p, car, model, bot, voice) in &parked {
+    for (e, p, car, model, bot, mut voice) in &mut parked {
         let n = p.0 as usize;
         if car.slot == first + p.0 && wanted.get(n).is_some_and(|w| w.model == model.0 && w.name == bot.name) {
             there[n] = true;

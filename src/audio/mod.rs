@@ -1,6 +1,7 @@
 //! Sons et musiques.
 
 pub(crate) mod car;
+pub(crate) mod engine;
 pub(crate) mod ambience;
 pub(crate) mod sfx;
 

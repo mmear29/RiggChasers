@@ -453,7 +453,7 @@ pub(crate) fn run_flails(
                     impacts.send(VehicleImpact { entity: e, position: at, normal: -n, speed: -rel, kind: ImpactKind::Truck });
                     if health.can_take_damage() {
                         snd.impact = snd.impact.max(BIG_IMPACT_SPEED.get());
-                        health.hit_by(f.owner);
+                        health.hit_with(f.owner, crate::shop::prizes::Blow::Flail, None);
                         #[cfg(feature = "banc")]
                         crate::banc::equilibre::cause("fleau");
                         // (balle et baril sautent du sac)

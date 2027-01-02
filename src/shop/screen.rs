@@ -45,7 +45,8 @@ pub(crate) enum Look {
 fn look() -> Look {
     match SHOP_TREE_LOOK.get() {
         _ if touch_portrait() => Look::Tall,
-        2 => Look::Star,
+        // (téléphone couché : trop petite, les colonnes)
+        2 if !touch_on() => Look::Star,
         3 => Look::One,
         _ => Look::Columns,
     }

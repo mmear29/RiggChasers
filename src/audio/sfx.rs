@@ -180,12 +180,14 @@ pub(crate) struct TruckVoice {
     engine: Option<Entity>,
     ramps: Option<Entity>,
     smooth: [f32; 2],
+    /// Moteur des nouveaux sons (`CAR_SOUNDS`)
+    real: bool,
 }
 
 pub(crate) fn truck_audio(
     mut commands: Commands,
     time: Res<Time<Real>>,
-    sounds: Res<TruckSounds>,
+    (sounds, cars): (Res<TruckSounds>, Res<CarSounds>),
     settings: Res<Settings>,
     listener: Res<Listener>,
     screen: Res<State<AppState>>,
@@ -195,11 +197,19 @@ pub(crate) fn truck_audio(
     mut voice: Local<TruckVoice>,
 ) {
     let Ok((tf, truck)) = truck.get_single() else { return };
+    let real = crate::audio::engine::real_sounds();
+    if voice.real != real {
+        // (on vient de changer de sons dans F1)
+        for e in [voice.engine.take(), voice.ramps.take()].into_iter().flatten() {
+            commands.entity(e).despawn_recursive();
+        }
+        voice.real = real;
+    }
     if voice.engine.is_none() {
         let mut looped = |h: &Handle<AudioSource>| {
             commands.spawn((AudioPlayer::new(h.clone()), PlaybackSettings::LOOP.with_volume(Volume::new(0.0)))).id()
         };
-        voice.engine = Some(looped(&sounds.engine));
+        voice.engine = Some(looped(if real { &cars.real.truck } else { &sounds.engine }));
         voice.ramps = Some(looped(&sounds.ramps));
     }
     let dt = time.delta_secs().min(0.05);
@@ -283,6 +293,9 @@ pub(crate) fn remote_car_audio(
         let on_station = raised && !on_truck;
         snd.throttle = flat.dot(fwd) > 2.0 && (flat - before.xz()).dot(fwd) >= 0.0;
         snd.skid = if on_ground { ((lat - 2.5) / 8.0).clamp(0.0, 1.0) } else { 0.0 };
+        (snd.slide, snd.brake) = (snd.skid, 0.0);
+        snd.roll = if on_ground { (speed / MAX_SPEED.get()).min(1.2) } else { 0.0 };
+        snd.soft = if raised { 0.0 } else { soil_softness_at(p.xz()).clamp(0.0, 1.0) };
         snd.mud = if on_ground && !on_truck && !on_station { (speed / 25.0).clamp(0.0, 1.0) * soil_softness_at(p.xz()).min(1.0) } else { 0.0 };
         snd.deck = if on_truck { (speed / 12.0).clamp(0.0, 1.0) } else { 0.0 };
         // brusque changement de vitesse à l'horizontale : un choc

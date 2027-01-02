@@ -177,12 +177,12 @@ pub(crate) fn manage_bots(
     sounds: Res<CarSounds>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    bots: Query<(Entity, &DrivenCar, &CarVoice, Has<Guest>), Or<(With<Bot>, With<Guest>)>>,
+    mut bots: Query<(Entity, &DrivenCar, &mut CarVoice, Has<Guest>), Or<(With<Bot>, With<Guest>)>>,
     leftovers: Query<(Entity, Option<&DebrisOwner>, Option<&LooseVoxel>)>,
     mut last_epoch: Local<u32>,
 ) {
     let new_match = setup.epoch != *last_epoch;
-    for (e, driven, voice, guest) in &bots {
+    for (e, driven, mut voice, guest) in &mut bots {
         // (un joueur local éliminé garde sa voiture, cachée : il a encore sa place)
         if new_match || (driven.out && !guest) {
             if driven.out && !new_match {

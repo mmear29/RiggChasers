@@ -1,5 +1,6 @@
 //! Objets (huile, roquettes, mines...) : apparition, utilisation, explosions.
 
+use crate::shop::prizes::Blow;
 use crate::*;
 
 /// Les objets ramassables dans la zone verte.
@@ -75,6 +76,8 @@ pub(crate) struct Boom {
     pub(crate) owner: u8,
     /// Mine : la voiture qui l'a déclenchée (`None` : roquette)
     pub(crate) mine: Option<u8>,
+    /// Numéro de la roquette ou de la mine
+    pub(crate) id: u32,
 }
 
 pub(crate) struct OilSlick {
@@ -88,6 +91,9 @@ pub(crate) struct OilSlick {
     pub(crate) life: Duration,
     /// Taille par rapport à `OIL_RADIUS` (1, sauf modificateurs de Survie 2)
     pub(crate) size: f32,
+    /// Qui l'a lâchée, et ce qui a roulé dedans (chez l'hôte)
+    pub(crate) owner: u8,
+    pub(crate) wear: super::puddles::Wear,
 }
 
 /// La multicolore : un ruban en zigzag, fait de ronds (place à droite et en
@@ -145,7 +151,7 @@ pub(crate) fn spawn_item(net: &mut Net, subtype: u8, pos: Vec2, dir: Vec2, style
     let id = net.next_item_id;
     net.next_item_id = net.next_item_id.wrapping_add(1);
     match subtype {
-        1 => net.oil.push(OilSlick { id, pos, dir: dir.try_normalize().unwrap_or(Vec2::NEG_Y), kind: OilKind::from_number(style), spawned: Instant::now(), life: OIL_LIFETIME.get().mul_f32(1.0 + perk(owner, Stat::OilLife)), size: 1.0 + perk(owner, Stat::OilSize) }),
+        1 => net.oil.push(OilSlick { id, pos, dir: dir.try_normalize().unwrap_or(Vec2::NEG_Y), kind: OilKind::from_number(style), spawned: Instant::now(), life: OIL_LIFETIME.get().mul_f32(1.0 + perk(owner, Stat::OilLife)), size: 1.0 + perk(owner, Stat::OilSize), owner, wear: default() }),
         2 => {
             let (style, tier) = unpack_rocket(style);
             for (k, pos) in muzzles(pos, dir, tier).into_iter().enumerate() {
@@ -184,8 +190,8 @@ pub(crate) fn request_item_use(net: &mut Net, subtype: u8, pos: Vec2, dir: Vec2,
 
 /// Hôte uniquement : une roquette explose en `pos`. On la traite localement
 /// et on prévient tous les clients, qui feront de même chez eux.
-pub(crate) fn host_explode(net: &mut Net, pos: Vec2, owner: u8) {
-    host_boom(net, Boom { pos, owner, mine: None });
+pub(crate) fn host_explode(net: &mut Net, pos: Vec2, owner: u8, id: u32) {
+    host_boom(net, Boom { pos, owner, mine: None, id });
 }
 
 /// Hôte uniquement : une explosion (roquette ou mine), traitée ici et chez
@@ -202,6 +208,7 @@ pub(crate) fn host_boom(net: &mut Net, boom: Boom) {
         Some(victim) => msg.extend_from_slice(&[1, victim]),
         None => msg.extend_from_slice(&[0, KILLER_NONE]),
     }
+    msg.extend_from_slice(&boom.id.to_le_bytes());
     for addr in net.peers.keys() {
         net.send(&msg, *addr);
     }
@@ -251,7 +258,7 @@ pub(crate) fn host_simulate_items(
         r.dir = crate::sphere::turned(r.dir, yaw);
     }
     let now = Instant::now();
-    let mut booms: Vec<(Vec2, u8)> = Vec::new();
+    let mut booms: Vec<(Vec2, u8, u32)> = Vec::new();
     let lay = layout();
     net.rockets.retain(|r| {
         let hit_wall = lay.wall_clamp(r.pos, 0.2).is_some();
@@ -267,14 +274,14 @@ pub(crate) fn host_simulate_items(
             }
         });
         if hit_wall || hit_car || hit_truck {
-            booms.push((r.pos, r.owner));
+            booms.push((r.pos, r.owner, r.id));
             false
         } else {
             now.duration_since(r.spawned) < if r.tier == 3 { HOMING_LIFE.get() } else { ROCKET_LIFETIME.get() }
         }
     });
     for b in booms {
-        host_explode(net, b.0, b.1);
+        host_explode(net, b.0, b.1, b.2);
     }
     net.oil.retain(|o| now.duration_since(o.spawned) < o.life);
 }
@@ -381,7 +388,7 @@ pub(crate) fn apply_booms(
             };
             let damage = damage.round() as i32;
             if me.distance(from) < radius && health.can_take_damage() {
-                health.hit_by(owner);
+                health.hit_with(owner, if boom.mine.is_some() { Blow::Mine } else { Blow::Rocket }, Some(boom.id));
                 #[cfg(feature = "banc")]
                 crate::banc::equilibre::cause(if owner == car.slot { "soi" } else if boom.mine.is_some() { "mine" } else { "roquette" });
                 if health.damage(damage) {
@@ -425,7 +432,7 @@ pub(crate) fn apply_booms(
 pub(crate) fn spawn_oil_lasting(net: &mut Net, pos: Vec2, life: Duration) {
     let id = net.next_item_id;
     net.next_item_id = net.next_item_id.wrapping_add(1);
-    net.oil.push(OilSlick { id, pos, dir: Vec2::NEG_Y, kind: OilKind::Tar, spawned: Instant::now(), life, size: 1.0 });
+    net.oil.push(OilSlick { id, pos, dir: Vec2::NEG_Y, kind: OilKind::Tar, spawned: Instant::now(), life, size: 1.0, owner: KILLER_TRUCK, wear: default() });
 }
 
 /// Chaque machine surveille ses propres voitures (le joueur, et les PNJ chez
@@ -497,7 +504,7 @@ pub(crate) fn detect_mine_triggers(
 pub(crate) fn host_trigger_mine(net: &mut Net, id: u32, victim: u8) {
     let Some(i) = net.mines.iter().position(|m| m.id == id) else { return };
     let m = net.mines.swap_remove(i);
-    host_boom(net, Boom { pos: m.pos, owner: m.owner, mine: Some(victim) });
+    host_boom(net, Boom { pos: m.pos, owner: m.owner, mine: Some(victim), id: m.id });
 }
 
 /// Donne à chaque nouvelle voiture sa graine de tirage (vrai hasard, sauf

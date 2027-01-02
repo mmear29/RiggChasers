@@ -44,6 +44,9 @@ pub(crate) struct Health {
     /// ... et la fraction de PV que l'arrondi lui doit encore : sans elle,
     /// 5 % de moins sur un choc de 10 PV ne changerait rien
     pub(crate) spared: f32,
+    /// Coups reçus d'autres voitures, pas encore comptés (Survie 2 ;
+    /// `shop/prizes.rs`)
+    pub(crate) blows: Vec<(u8, crate::shop::prizes::Blow, Option<u32>)>,
 }
 
 /// Le plateau ne soigne qu'une voiture à la fois : la première arrivée avec
@@ -61,7 +64,7 @@ impl Default for HealSlot {
 
 impl Default for Health {
     fn default() -> Self {
-        Health { hp: MAX_HP.get(), immune: 0.0, dead: false, dead_wait: 0.0, hit_cooldown: 0.0, heal_acc: 0.0, healing: false, platform_off: 0.0, voxels_lost: 0, heal_credit: 0.0, drop_pending: 0, just_restored: false, heal_blocked: false, last_hit: None, shield: 0.0, armour: 0.0, spared: 0.0 }
+        Health { hp: MAX_HP.get(), immune: 0.0, dead: false, dead_wait: 0.0, hit_cooldown: 0.0, heal_acc: 0.0, healing: false, platform_off: 0.0, voxels_lost: 0, heal_credit: 0.0, drop_pending: 0, just_restored: false, heal_blocked: false, last_hit: None, shield: 0.0, armour: 0.0, spared: 0.0, blows: Vec::new() }
     }
 }
 
@@ -71,6 +74,14 @@ impl Health {
     pub(crate) fn hit_by(&mut self, who: u8) {
         if who != KILLER_NONE {
             self.last_hit = Some((who, 0.0));
+        }
+    }
+
+    /// Pareil, d'un coup qui rapporte de l'or à son auteur (pas sous bouclier)
+    pub(crate) fn hit_with(&mut self, who: u8, blow: crate::shop::prizes::Blow, id: Option<u32>) {
+        self.hit_by(who);
+        if shop_on() && self.can_take_damage() {
+            self.blows.push((who, blow, id));
         }
     }
 

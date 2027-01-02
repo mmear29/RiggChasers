@@ -1,6 +1,7 @@
 //! Écran « Garage » : la voiture tourne en 3D au milieu (world/booth.rs), les
 //! réglages autour. À gauche, les six voitures enregistrées ; à droite, ce
-//! qu'on peint ; en bas, le modèle, les couleurs et les chapeaux. On choisit
+//! qu'on peint, puis « Personnaliser » (jantes, chapeau, emotes, fond du
+//! garage) ; en bas, le modèle et les couleurs. On choisit
 //! une couleur, puis on touche ce qu'on veut peindre, sur la voiture ou dans
 //! la liste (paintshop.rs). Glisser la souris (ou le stick droit) fait
 //! tourner la voiture.
@@ -676,49 +677,44 @@ pub(crate) fn garage_ui(
                         }
                     });
                 }
-                button(c, GarageAction::Rooms, 196.0, 46.0, false, JustifyContent::SpaceBetween, |b| {
-                    let n = garage.room() as usize;
-                    b.spawn((ImageNode::new(pics.rooms[n].clone()), Node { width: Val::Px(36.0), height: Val::Px(36.0), flex_shrink: 0.0, ..default() }));
-                    b.spawn(Node { flex_direction: FlexDirection::Column, width: Val::Px(130.0), ..default() }).with_children(|b| {
-                        label(b, f, "Fond du garage", 15.0, Color::WHITE);
-                        small(b, f, ROOMS[n].name, 12.0, 130.0);
-                    });
-                });
             });
-            // ── À droite : ce qu'on peint ──
-            root.spawn(column(UiRect { right: Val::Px(16.0), top: Val::Px(16.0), left: Val::Auto, bottom: Val::Auto }, 236.0, 4.0)).with_children(|c| {
+            // ── À droite : ce qu'on peint, puis ce qu'on ajoute ──
+            let side = Node { position_type: PositionType::Absolute, right: Val::Px(16.0), top: Val::Px(16.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(8.0), ..default() };
+            let panel = || {
+                let node = Node { width: Val::Px(236.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), padding: UiRect::all(Val::Px(8.0)), ..default() };
+                (node, BackgroundColor(PANEL), BorderRadius::all(Val::Px(12.0)))
+            };
+            root.spawn(side).with_children(|side| {
+            side.spawn(panel()).with_children(|c| {
                 label(c, f, if edit.tool == Tool::Gun { "Peindre" } else { "Prendre la couleur" }, 20.0, Color::WHITE);
                 for k in targets(edit.model) {
-                    button(c, GarageAction::Target(k as u8), 216.0, 26.0, false, JustifyContent::SpaceBetween, |b| {
+                    button(c, GarageAction::Target(k as u8), 216.0, 22.0, false, JustifyContent::SpaceBetween, |b| {
                         label(b, f, target_name(k), 14.0, Color::WHITE);
-                        swatch(b, garage_color(look.target(k)).map(|c| c.1), 34.0, 18.0);
+                        swatch(b, garage_color(look.target(k)).map(|c| c.1), 34.0, 14.0);
                     });
                 }
-                button(c, GarageAction::Glass, 216.0, 26.0, false, JustifyContent::Center, |b| {
+                button(c, GarageAction::Glass, 216.0, 22.0, false, JustifyContent::Center, |b| {
                     label(b, f, if look.solid_glass { "Vitres : couleur pleine" } else { "Vitres : teintées" }, 14.0, Color::WHITE);
                 });
-                button(c, GarageAction::Rims, 216.0, 42.0, edit.rims, JustifyContent::SpaceBetween, |b| {
-                    let n = rim_of(edit.model, Some(look)) as usize;
-                    label(b, f, "Jantes", 16.0, Color::WHITE);
-                    small(b, f, RIMS[n].name, 12.0, 74.0);
-                    b.spawn((ImageNode::new(pics.rims[n].clone()), Node { width: Val::Px(34.0), height: Val::Px(34.0), flex_shrink: 0.0, ..default() }));
+            });
+            side.spawn(panel()).with_children(|c| {
+                label(c, f, "Personnaliser", 20.0, Color::WHITE);
+                let hat = (look.hat as usize).checked_sub(1).filter(|h| *h < HATS.len());
+                let (rim, emote, place) = (rim_of(edit.model, Some(look)) as usize, garage.race_emote() as usize - 1, garage.room() as usize);
+                let room = ROOMS[place].name;
+                let room = room.strip_prefix("Garage de ").or(room.strip_prefix("Garage ")).unwrap_or(room);
+                let all = [
+                    (GarageAction::Rims, edit.rims, "Jantes", RIMS[rim].name, Some(&pics.rims[rim])),
+                    (GarageAction::Hats, edit.hats, "Chapeau", hat.map_or("aucun", |h| HATS[h]), hat.map(|h| &pics.hats[h])),
+                    (GarageAction::Emotes, edit.emotes, "Emotes", EMOTES[emote].name, Some(&pics.emotes[emote])),
+                    (GarageAction::Rooms, edit.rooms, "Garage", room, Some(&pics.rooms[place])),
+                ];
+                c.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(6.0), row_gap: Val::Px(6.0), ..default() }).with_children(|g| {
+                    for (action, open, title, name, image) in all {
+                        custom(g, f, action, open, (title, name), image);
+                    }
                 });
-                button(c, GarageAction::Hats, 216.0, 42.0, edit.hats, JustifyContent::SpaceBetween, |b| {
-                    let hat = (look.hat as usize).checked_sub(1).filter(|h| *h < HATS.len());
-                    label(b, f, "Chapeaux", 16.0, Color::WHITE);
-                    small(b, f, hat.map_or("aucun", |h| HATS[h]), 12.0, 70.0);
-                    let picture = Node { width: Val::Px(34.0), height: Val::Px(34.0), flex_shrink: 0.0, ..default() };
-                    match hat {
-                        Some(h) => b.spawn((ImageNode::new(pics.hats[h].clone()), picture)),
-                        None => b.spawn(picture),
-                    };
-                });
-                button(c, GarageAction::Emotes, 216.0, 42.0, edit.emotes, JustifyContent::SpaceBetween, |b| {
-                    let n = garage.race_emote() as usize - 1;
-                    label(b, f, "Emotes", 16.0, Color::WHITE);
-                    small(b, f, EMOTES[n].name, 12.0, 74.0);
-                    b.spawn((ImageNode::new(pics.emotes[n].clone()), Node { width: Val::Px(34.0), height: Val::Px(34.0), flex_shrink: 0.0, ..default() }));
-                });
+            });
             });
             // ── En bas : modèle et couleurs ──
             root.spawn(Node {
@@ -1008,6 +1004,22 @@ fn emote_choice(p: &mut ChildBuilder, f: &HudFonts, garage: &Garage, edit: &Gara
                 label(b, f, if on { "choisie" } else { "choisir" }, 14.0, if on { GOLD } else { Color::srgba(1.0, 1.0, 1.0, 0.65) });
             });
         }
+    });
+}
+
+/// Un bouton de « Personnaliser » : ce que c'est, son image, et ce qu'on a choisi
+fn custom(p: &mut ChildBuilder, f: &HudFonts, action: GarageAction, open: bool, (title, name): (&str, &str), image: Option<&Handle<Image>>) {
+    button(p, action, 106.0, 55.0, open, JustifyContent::Center, |b| {
+        b.spawn(Node { width: Val::Px(92.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), ..default() }).with_children(|c| {
+            c.spawn(Node { height: Val::Px(32.0), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }).with_children(|r| {
+                label(r, f, title, 13.5, if open { GOLD } else { Color::WHITE });
+                if let Some(image) = image {
+                    r.spawn((ImageNode::new(image.clone()), Node { width: Val::Px(32.0), height: Val::Px(32.0), flex_shrink: 0.0, ..default() }));
+                }
+            });
+            // (une ligne : un nom trop long est coupé)
+            c.spawn(Node { width: Val::Px(92.0), height: Val::Px(15.0), overflow: Overflow::clip(), ..default() }).with_children(|n| label(n, f, name, 11.0, Color::srgba(1.0, 1.0, 1.0, 0.75)));
+        });
     });
 }
 

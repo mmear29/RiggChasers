@@ -13,8 +13,10 @@
 //! instant : l'effet d'une roquette dépend de qui l'a tirée. Tout repart de
 //! zéro à chaque partie et à chaque manche.
 
+pub(crate) mod beam;
 pub(crate) mod loot;
 pub(crate) mod perks;
+pub(crate) mod prizes;
 pub(crate) mod screen;
 
 use crate::*;
@@ -49,6 +51,10 @@ pub(crate) struct Perks {
     pub(crate) tier_age: f32,
     /// « Garde du corps » : temps de protection qu'il reste (s)
     guard: f32,
+    /// Ventes faites, de 1 à 15 puis de nouveau 1 (0 : aucune)
+    sales: u8,
+    /// Primes déjà reçues (`prizes.rs`)
+    prized: Option<u32>,
     kills: Option<u32>,
     life: bool,
     mending: f32,
@@ -72,6 +78,11 @@ impl Perks {
     /// Elle vend en ce moment : protégée, et encore un peu après
     pub(crate) fn selling(&mut self) {
         self.guard = SHOP_GUARD_TIME.get().max(0.1);
+    }
+
+    /// Un sac vendu : tout le circuit le voit (`beam.rs`)
+    pub(crate) fn sold(&mut self) {
+        self.sales = self.sales % 15 + 1;
     }
 
     /// Part des dégâts qu'elle ne prend pas
@@ -139,6 +150,8 @@ static ON: AtomicBool = AtomicBool::new(false);
 /// dit qu'elle est garée
 static BOOK: [AtomicU64; 256] = [const { AtomicU64::new(0) }; 256];
 const PARKED: u64 = 1 << 63;
+/// ... et quatre autres, combien de sacs elle a vendus (`Perks::sales`)
+const SALES: u32 = 56;
 /// Un écran de station est ouvert pour un joueur d'ici : Échap le ferme, et
 /// Entrée y sert à choisir
 static SCREEN: AtomicBool = AtomicBool::new(false);
@@ -160,6 +173,11 @@ pub(crate) fn perk(slot: u8, stat: Stat) -> f32 {
     }
 }
 
+/// Combien de sacs cette voiture a vendus (de 1 à 15, puis de nouveau 1)
+pub(crate) fn sales(slot: u8) -> u8 {
+    (BOOK[slot as usize].load(Relaxed) >> SALES) as u8 & 15
+}
+
 /// Garée à la boutique : on passe à travers
 pub(crate) fn parked(slot: u8) -> bool {
     BOOK[slot as usize].load(Relaxed) & PARKED != 0
@@ -172,7 +190,7 @@ pub(crate) fn can_sell(slot: u8, zone: Zone) -> bool {
 
 /// Des modificateurs reçus du réseau (voiture, puis huit octets)
 pub(crate) fn read_perks(body: &[u8]) -> Vec<(u8, u64)> {
-    body.chunks_exact(9).map(|b| (b[0], u64::from_le_bytes(b[1..9].try_into().unwrap()) & EVERY)).collect()
+    body.chunks_exact(9).map(|b| (b[0], u64::from_le_bytes(b[1..9].try_into().unwrap()) & (EVERY | 15 << SALES))).collect()
 }
 
 // ───────────────────────── Système ─────────────────────────
@@ -194,6 +212,8 @@ impl Plugin for ShopPlugin {
                     .run_if(|screen: Res<State<AppState>>, ret: Res<SettingsReturn>| *screen.get() == AppState::Playing || ret.in_game(&screen)),
             )
             .add_systems(Update, screen::draw_shop.after(crate::ui::race_hud::race_hud).run_if(resource_exists::<bevy_egui::EguiUserTextures>))
+            .add_systems(Update, prizes::share_prizes.after(GameSet::Items).before(GameSet::Hud).run_if(shop_on))
+            .add_systems(Update, beam::sale_beams.after(run_shop).after(GameSet::NetReceive).before(GameSet::Hud).run_if(resource_exists::<FxAssets>))
             .add_systems(Update, (send_perks, loot::share_loot).in_set(GameSet::NetSend).run_if(shop_on))
             .add_systems(Update, loot::show_loot.after(GameSet::NetReceive).before(GameSet::Truck).run_if(resource_exists::<FxAssets>));
     }
@@ -237,7 +257,7 @@ fn open_book(setup: Res<MatchSetup>, mut net: ResMut<Net>, mut all: ParamSet<(Qu
     }
     SCREEN.store(screen, Relaxed);
     for (car, perks, mut health) in &mut cars {
-        BOOK[car.slot as usize].store(perks.taken | if perks.ghost { PARKED } else { 0 }, Relaxed);
+        BOOK[car.slot as usize].store(perks.taken | (perks.sales as u64) << SALES | if perks.ghost { PARKED } else { 0 }, Relaxed);
         health.armour = perks.armour();
     }
 }
@@ -378,7 +398,7 @@ fn send_perks(time: Res<Time<Real>>, net: Res<Net>, cars: Query<(&DrivenCar, &Pe
     if !net.enabled || net.world == 0 || net.world == WORLD_SANDBOX {
         return;
     }
-    let mut all: Vec<(u8, u64)> = cars.iter().filter(|c| c.0.placed_as.is_some()).map(|(c, p)| (c.slot, p.taken)).collect();
+    let mut all: Vec<(u8, u64)> = cars.iter().filter(|c| c.0.placed_as.is_some()).map(|(c, p)| (c.slot, p.taken | (p.sales as u64) << SALES)).collect();
     if matches!(net.role, Role::Host) {
         all.extend(net.perks.iter().map(|(s, t)| (*s, *t)));
     }

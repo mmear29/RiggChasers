@@ -151,7 +151,7 @@ fn sim_control(
     }
     if scenario == "kill" && f > 200 && f % 120 == 0 {
         if let Ok((_, btf, ..)) = bots.get_single() {
-            net.booms.push(Boom { pos: btf.translation.xz() + Vec2::X * 0.5, owner: env_or("SIM_AUTEUR", KILLER_NONE), mine: None });
+            net.booms.push(Boom { pos: btf.translation.xz() + Vec2::X * 0.5, owner: env_or("SIM_AUTEUR", KILLER_NONE), mine: None, id: 0 });
             println!("[{:6.2}s] BOOM", f as f32 / 60.0);
         }
     }
@@ -172,7 +172,7 @@ fn sim_control(
     }
     // SIM_COFFRE=1 : elle a aussi perdu coffre et pot, à lui rendre sur le camion
     if scenario == "heal" && f == 260 && env_or("SIM_COFFRE", 0u8) == 1 {
-        net.booms.push(Boom { pos: btf.transform_point(Vec3::new(0.0, 0.0, 2.8)).xz(), owner: KILLER_NONE, mine: None });
+        net.booms.push(Boom { pos: btf.transform_point(Vec3::new(0.0, 0.0, 2.8)).xz(), owner: KILLER_NONE, mine: None, id: 0 });
     }
     if scenario == "flap" && f == 200 {
         bhealth.hp = 56;
@@ -191,7 +191,7 @@ fn sim_control(
         if f == 318 {
             let ps: Vec<Vec2> = net.rockets.iter().map(|r| r.pos).collect();
             net.rockets.clear();
-            for p in ps { host_explode(&mut net, p, KILLER_NONE); }
+            for p in ps { host_explode(&mut net, p, KILLER_NONE, 0); }
             println!("BOOM");
         }
     }
@@ -208,7 +208,7 @@ fn sim_control(
             if f == frame - 2 { bhealth.hp = 60; bhealth.immune = 0.0; }
             if f == frame {
                 let p = btf.transform_point(off);
-                net.booms.push(Boom { pos: p.xz(), owner: KILLER_NONE, mine: None });
+                net.booms.push(Boom { pos: p.xz(), owner: KILLER_NONE, mine: None, id: 0 });
                 println!("[{:6.2}s] roquette côté {}", f as f32 / 60.0, name);
             }
         }
@@ -1434,6 +1434,7 @@ pub(super) fn shop_log(
         if each > 0.0 && bot.is_none() && (before / each + 0.5).floor() != (*clock / each + 0.5).floor() {
             health.mend(24);
             perks.earn(240.0);
+            perks.sold();
         }
         if before < 1.0 && *clock >= 1.0 {
             let gold = env_or(if bot.is_some() { "BANC_OR_PNJ" } else { "BANC_OR" }, 0.0_f32);
@@ -1664,7 +1665,7 @@ pub(crate) fn smoke_script(
         spawn_item(&mut net, 2, (mid - right * 12.0).xz(), right.xz(), 0, KILLER_NONE);
     }
     if at(10.0) {
-        net.booms.push(Boom { pos: mid.xz(), owner: KILLER_NONE, mine: None });
+        net.booms.push(Boom { pos: mid.xz(), owner: KILLER_NONE, mine: None, id: 0 });
     }
     if (now * 4.0).floor() != (before * 4.0).floor() && now > 1.0 {
         let c = height(mid);

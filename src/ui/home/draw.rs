@@ -409,7 +409,7 @@ fn draw_tags(b: &Board, mut tags: Vec<Tag>) {
     tags.sort_by(|a, c| a.at.1.total_cmp(&c.at.1).then(a.name.cmp(&c.name)));
     let mut put: Vec<R> = Vec::new();
     for t in &tags {
-        let w = b.pen.letters_width(&t.name, ink(15.0, WHITE)) + if t.ready { 36.0 } else { 18.0 };
+        let w = b.pen.letters_width(&t.name, ink(15.0, WHITE)) + if t.ready { 42.0 } else { 18.0 };
         let mut r = (t.at.0 - w * 0.5, t.at.1 - 50.0, w, 22.0);
         for q in &put {
             if (r.0 - q.0) < q.2 && (q.0 - r.0) < r.2 && (r.1 - q.1).abs() < 23.0 {
@@ -418,11 +418,15 @@ fn draw_tags(b: &Board, mut tags: Vec<Tag>) {
         }
         put.push(r);
         b.pen.painter.rect_filled(b.area(r), 5.0 * b.pen.s, plate());
-        let line = if t.mine { CYAN } else { Color32::from_white_alpha(80) };
+        let line = if t.ready { GREEN } else if t.mine { CYAN } else { Color32::from_white_alpha(80) };
         b.pen.painter.rect_stroke(b.area(r), 5.0 * b.pen.s, Stroke::new(1.5 * b.pen.s, line), StrokeKind::Inside);
         b.write((r.0 + 9.0, r.1, w, 22.0), &t.name, ink(15.0, if t.mine { CYAN } else { WHITE }), false);
         if t.ready {
-            b.check(r.0 + w - 16.0, r.1 + 11.0, 1.0, GREEN);
+            // (prêt : une grosse pastille verte, qui déborde du cadre)
+            let (x, y) = (r.0 + w - 14.0, r.1 + 11.0);
+            b.pen.disc(x, y, 13.0, Color32::from_rgb(0x0C, 0x24, 0x18));
+            b.pen.disc(x, y, 11.0, GREEN);
+            b.check(x, y, 1.15, Color32::WHITE);
         }
     }
 }

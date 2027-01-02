@@ -41,6 +41,10 @@ pub(crate) struct Net {
     /// Voitures qui viennent de subir une attaque au boost sans bouclier :
     /// elles lâchent la balle (mode Foot, chez l'hôte)
     pub(crate) knocks: Vec<u8>,
+    /// Coups portés à compter (chez l'hôte), et l'or qu'ils ont rapporté à
+    /// chacun depuis le début (Survie 2 ; voir `shop/prizes.rs`)
+    pub(crate) strikes: Vec<crate::shop::prizes::Strike>,
+    pub(crate) prizes: HashMap<u8, u32>,
     /// Boules des fléaux des autres joueurs, reçues depuis la dernière image
     pub(crate) flails: Vec<crate::items::flail::FlailNews>,
     /// Modificateurs des autres joueurs (Survie 2 ; voir `shop`)
@@ -84,6 +88,8 @@ impl Net {
             rockets: Vec::new(),
             next_item_id: 0,
             booms: Vec::new(),
+            strikes: Vec::new(),
+            prizes: HashMap::new(),
             flails: Vec::new(),
             perks: HashMap::new(),
             loot: HashMap::new(),
@@ -139,6 +145,8 @@ impl Net {
         self.bot_states.clear();
         self.throws.clear();
         self.knocks.clear();
+        self.strikes.clear();
+        self.prizes.clear();
         self.perks.clear();
         self.loot.clear();
         self.claims.clear();
@@ -235,6 +243,7 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
                 }
             }
         }
+        (_, TAG_PRIZES) => crate::shop::prizes::receive(net, body, from),
         (_, TAG_LOOT) => crate::shop::loot::receive(net, data, from),
         // ── Hôte : un joueur utilise un objet (huile ou roquette) ──
         (true, TAG_USE_ITEM) if body.len() >= 17 => {
@@ -266,7 +275,7 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
             let f = |i: usize| f32::from_le_bytes(body[i..i + 4].try_into().unwrap());
             let owner = body.get(8).copied().unwrap_or(KILLER_NONE);
             let mine = (body.get(9) == Some(&1)).then(|| body.get(10).copied().unwrap_or(KILLER_NONE));
-            net.booms.push(Boom { pos: crate::sphere::from_wire(Vec2::new(f(0), f(4))).0, owner, mine });
+            net.booms.push(Boom { pos: crate::sphere::from_wire(Vec2::new(f(0), f(4))).0, owner, mine, id: body.get(11..15).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap())) });
         }
         // ── Client : liste à jour des flaques d'huile et des roquettes ──
         (false, TAG_ITEMS) => {
@@ -282,7 +291,7 @@ pub(crate) fn handle_packet(net: &mut Net, data: &[u8], from: SocketAddr) {
                 }
                 let id = u32::from_le_bytes(body[i..i + 4].try_into().unwrap());
                 let (pos, dir) = crate::sphere::from_wire_dir(Vec2::new(f(body, i + 4), f(body, i + 8)), Vec2::new(f(body, i + 12), f(body, i + 16)));
-                oil.push(OilSlick { id, pos, dir, kind: OilKind::from_number(body[i + 20]), spawned: Instant::now(), life: OIL_LIFETIME.get(), size: body[i + 21] as f32 / 50.0 });
+                oil.push(OilSlick { id, pos, dir, kind: OilKind::from_number(body[i + 20]), spawned: Instant::now(), life: OIL_LIFETIME.get(), size: body[i + 21] as f32 / 50.0, owner: KILLER_NONE, wear: default() });
                 i += 22;
             }
             net.oil = oil;

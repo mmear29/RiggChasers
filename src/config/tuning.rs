@@ -79,6 +79,7 @@ pub(crate) const TAG_FLAIL: u8 = 21; // dans les deux sens : boules des fléaux
 pub(crate) const TAG_PERKS: u8 = 22; // dans les deux sens : modificateurs des voitures (Survie 2)
 pub(crate) const TAG_LOOT: u8 = 23; // dans les deux sens : voxels perdus, à ramasser par tous (Survie 2)
 pub(crate) const TRUCK_WOBBLE_RATE: f32 = 5.5; // rythme (rad/s) de la chasse du camion sur l'huile
+pub(crate) const TAG_PRIZES: u8 = 24; // dans les deux sens : coups portés, et l'or qu'ils rapportent (Survie 2)
 pub(crate) const TAG_CHATLOG: u8 = 19; // hôte -> joueurs : dernières lignes du chat
 pub(crate) const BODY_POINT_COUNT: usize = 18;
 /// Mode de contact d'un point de la voiture avec un obstacle (camion),
@@ -355,6 +356,19 @@ crate::knobs! {
         "Direction faussée",
         "La voiture très abîmée tire d'un côté : part de direction ajoutée à 0 PV.";
 
+    [Driving, "Sons des voitures"]
+    CAR_SOUNDS: KU = KU::new(2), [1.0, 2.0], Live,
+        "Sons : 1 anciens, 2 nouveaux",
+        "Moteur, pneus, freins, chocs, booster et moteur du camion. 1 : les sons d'origine. 2 : les nouveaux, avec des vitesses qui passent. Change aussitôt, pendant la course.";
+    CAR_ENGINE_VOLUME: KF = KF::new(1.0), [0.0, 2.0], Live,
+        "Nouveaux sons : moteur",
+        "Volume du moteur et du booster (nouveaux sons seulement).";
+    CAR_TYRE_VOLUME: KF = KF::new(1.0), [0.0, 2.0], Live,
+        "Nouveaux sons : pneus et freins",
+        "Volume du roulement, des dérapages, des freins et de la boue (nouveaux sons seulement).";
+    CAR_HIT_VOLUME: KF = KF::new(1.0), [0.0, 2.0], Live,
+        "Nouveaux sons : chocs",
+        "Volume des chocs, des atterrissages et de la tôle qui racle (nouveaux sons seulement).";
     [Driving, "Carrosserie et dégâts visibles"]
     DENT_DEPTH: KF = KF::new(0.22), [0.0, 1.0], Live,
         "Profondeur des bosses",
@@ -536,6 +550,9 @@ crate::knobs! {
     OIL_LIFETIME: KD = KD::new(20.0), [1.0, 120.0], Live,
         "Durée de la flaque",
         "Temps (s) avant que la flaque posée disparaisse.";
+    OIL_LINGER: KF = KF::new(1.0), [0.0, 120.0], Live,
+        "Disparaît après passage",
+        "Temps (s) avant que la flaque disparaisse, une fois que la première voiture qui a roulé dedans en est sortie. Qui y passe entre-temps la subit aussi.";
     OIL_EFFECT_TIME: KF = KF::new(2.5), [0.0, 10.0], Live,
         "Glissade après la flaque",
         "Temps (s) pendant lequel la voiture glisse encore après être sortie de la flaque.";
@@ -934,15 +951,36 @@ crate::knobs! {
     SHOP_PRICE_4: KF = KF::new(700.0), [0.0, 9999.0], Live,
         "Arbre : prix, force 4",
         "Prix d'un modificateur de force 4 (fond de l'arbre).";
-    SHOP_TREE_LOOK: KU = KU::new(1), [1.0, 3.0], Live,
+    SHOP_TREE_LOOK: KU = KU::new(2), [1.0, 3.0], Live,
         "Aspect de l'arbre",
-        "1 : colonnes. 2 : étoile. 3 : une branche à la fois, en grand (d'office sur téléphone debout).";
+        "1 : colonnes. 2 : étoile (colonnes sur téléphone). 3 : une branche à la fois, en grand (d'office sur téléphone debout).";
     SHOP_BOT_WAIT: KF = KF::new(1.1), [0.0, 10.0], Live,
         "PNJ : temps par choix",
         "Temps (s) que met un PNJ garé à la station pour chacun de ses choix.";
     SHOP_VOLUME: KF = KF::new(0.6), [0.0, 1.5], Live,
         "Volume des sons",
         "Palier passé et modificateur pris. 0 : muet.";
+    PRIZE_HIT: KI = KI::new(5), [0.0, 200.0], Live,
+        "Or par voiture touchée",
+        "Or gagné en touchant une autre voiture : une seule fois par flaque, par roquette et par mine, et à chaque coup de fléau. Une voiture sous bouclier ne rapporte rien, sauf dans une flaque (elle y glisse quand même).";
+    PRIZE_BOOST: KI = KI::new(10), [0.0, 200.0], Live,
+        "Or par coup de booster",
+        "Or gagné en percutant une autre voiture au booster.";
+    SALE_BEAM_TIME: KF = KF::new(3.2), [0.0, 15.0], Live,
+        "Vente : durée du rayon (s)",
+        "La spirale verte et dorée qui monte au ciel quand une voiture vend ses voxels sur le camion. 0 : aucune.";
+    SALE_BEAM_HEIGHT: KF = KF::new(85.0), [5.0, 300.0], Live,
+        "Vente : hauteur du rayon",
+        "Hauteur (m) de cette spirale : plus haute, elle se voit de plus loin.";
+    SALE_BEAM_WIDTH: KF = KF::new(1.0), [0.2, 5.0], Live,
+        "Vente : largeur du rayon",
+        "1 : 3 m de large en bas, 7 m en haut.";
+    SALE_BEAM_SPIN: KF = KF::new(7.0), [0.0, 30.0], Live,
+        "Vente : vitesse de rotation",
+        "Vitesse (rad/s) à laquelle elle tourne.";
+    SALE_BEAM_LIGHT: KF = KF::new(1.3), [0.2, 6.0], Live,
+        "Vente : éclat du rayon",
+        "Au-dessus de 1, elle fait naître un halo lumineux.";
 
     [Gameplay, "Voxels, ramassage et soins"]
     VOXEL_PICKUP_RADIUS: KF = KF::new(4.0), [0.0, 15.0], Live,

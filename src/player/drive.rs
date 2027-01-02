@@ -704,7 +704,7 @@ fn settle_step(
     let mut rammed = false; // ce choc a déjà été compté (pas de dégâts de choc en plus)
     let mut struck = false; // on vient de subir une attaque au boost
     let launch = |tf: &mut Transform, body: &mut VehicleBody, health: &mut Health, lives: &mut Lives, effects: &mut ActiveEffects, push: Vec2, franc: bool, by: u8| {
-        health.hit_by(by);
+        health.hit_with(by, crate::shop::prizes::Blow::Boost, None);
         #[cfg(feature = "banc")]
         crate::banc::equilibre::cause("belier");
         let dmg = if franc { BOOST_RAM_DAMAGE_FRANC.get() } else { BOOST_RAM_DAMAGE.get() };
@@ -743,7 +743,7 @@ fn settle_step(
             }
             RamKind::Clash if effects.ram_cooldown <= 0.0 => {
                 struck = true;
-                health.hit_by(r.by);
+                health.hit_with(r.by, crate::shop::prizes::Blow::Boost, None);
                 if health.damage(BOOST_CLASH_DAMAGE.get()) {
                     knock_out(lives, effects);
                 }
@@ -789,7 +789,7 @@ fn settle_step(
         // les deux en plein boost, droit l'un sur l'autre : -20 PV chacune
         if boosting && other.boosting && my_aim >= BOOST_RAM_FRANC_AIM.get() && other_aim >= BOOST_RAM_FRANC_AIM.get() {
             struck = true;
-            health.hit_by(other.key);
+            health.hit_with(other.key, crate::shop::prizes::Blow::Boost, None);
             if health.damage(BOOST_CLASH_DAMAGE.get()) {
                 knock_out(lives, effects);
             }
@@ -932,10 +932,16 @@ fn settle_step(
             0.0
         };
         snd.skid = if on_wheels { slide.max(braking) } else { 0.0 };
+        // (roues bloquées ou qui patinent : elles glissent)
+        let locked = burnout || handbrake;
+        snd.slide = if !on_wheels { 0.0 } else if locked { slide.max(braking) } else { slide };
+        snd.brake = if on_wheels && !locked { braking } else { 0.0 };
+        snd.roll = if on_wheels { (rel.length() / MAX_SPEED.get()).min(1.2) } else { 0.0 };
         let rubbing = if body_contact { (rel.length() / 15.0).clamp(0.0, 1.0) } else { 0.0 };
         // Sur le camion : roulement sourd sur la tôle du plateau (selon la
         // vitesse par rapport au camion), et pas de raclement métallique
         let on_deck = wheel_contact.iter().zip(wheel_on_platform.iter()).any(|(c, p)| *c && *p);
+        snd.soft = if on_deck { 0.0 } else { soil_softness_at(pos.xz()).clamp(0.0, 1.0) };
         if on_deck {
             snd.deck = (rel.length() / 12.0).clamp(0.0, 1.0).max(rubbing * 0.5);
             snd.scrape = 0.0;

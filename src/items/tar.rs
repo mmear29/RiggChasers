@@ -464,9 +464,9 @@ pub(crate) struct OilVisual {
 
 /// Une de ces roues touche-t-elle une huile, et laquelle ? (`see` : la place d'une flaque
 /// vue de cette voiture, pour la planète)
-fn wheel_in(net: &Net, ground: &Ground, tf: &Transform, model: u8, see: impl Fn(Vec2, Vec2) -> (Vec2, Vec2)) -> Option<OilKind> {
+fn wheel_in<'a>(slicks: impl Iterator<Item = &'a OilSlick>, ground: &Ground, tf: &Transform, model: u8, see: impl Fn(Vec2, Vec2) -> (Vec2, Vec2)) -> Option<OilKind> {
     let around = |o: &(Vec2, f32, OilKind)| o.0.distance(tf.translation.xz()) < o.1 + 4.0;
-    let near: Vec<(Vec2, f32, OilKind)> = net.oil.iter().flat_map(|o| o.spots(see(o.pos, o.dir)).into_iter().map(|(p, r)| (p, r, o.kind))).filter(around).collect();
+    let near: Vec<(Vec2, f32, OilKind)> = slicks.flat_map(|o| o.spots(see(o.pos, o.dir)).into_iter().map(|(p, r)| (p, r, o.kind))).filter(around).collect();
     if near.is_empty() {
         return None;
     }
@@ -479,7 +479,12 @@ fn wheel_in(net: &Net, ground: &Ground, tf: &Transform, model: u8, see: impl Fn(
 
 /// La voiture en cours de calcul (`drive_one`) roule-t-elle dans une huile ?
 pub(crate) fn touches(net: &Net, ground: &Ground, tf: &Transform, model: u8) -> Option<OilKind> {
-    wheel_in(net, ground, tf, model, crate::sphere::seen_dir)
+    wheel_in(net.oil.iter(), ground, tf, model, crate::sphere::seen_dir)
+}
+
+/// Cette voiture a-t-elle une roue dans cette flaque ?
+pub(crate) fn rolls_on(o: &OilSlick, ground: &Ground, tf: &Transform, model: u8, see: impl Fn(Vec2, Vec2) -> (Vec2, Vec2)) -> bool {
+    wheel_in(std::iter::once(o), ground, tf, model, see).is_some()
 }
 
 /// Affiche les flaques de la liste synchronisée dans `Net`, et fait sécher
@@ -635,7 +640,7 @@ pub(crate) fn stick_tar(
     let hurt: HashSet<Entity> = hits.read().map(|h| h.entity).chain(blasts.read().map(|b| b.entity)).collect();
     for (car, tf, model, body, motion, mut tar) in &mut cars {
         let view = crate::sphere::around(tf.translation.xz());
-        let puddle = wheel_in(&net, &ground, tf, model.0, |p, dir| view.see_dir(p, dir));
+        let puddle = wheel_in(net.oil.iter(), &ground, tf, model.0, |p, dir| view.see_dir(p, dir));
         if tar.inside != puddle.is_some() {
             tar.inside = puddle.is_some();
         }
@@ -970,7 +975,7 @@ mod tests {
     fn ribbons_match_the_slippery_part() {
         for id in 0..12 {
             let cells = puddle(OilKind::Rainbow, id, OIL_RADIUS.get());
-            let o = OilSlick { id, pos: Vec2::new(5.0, -3.0), dir: Vec2::from_angle(id as f32), kind: OilKind::Rainbow, spawned: Instant::now(), life: Duration::ZERO, size: 1.0 };
+            let o = OilSlick { id, pos: Vec2::new(5.0, -3.0), dir: Vec2::from_angle(id as f32), kind: OilKind::Rainbow, spawned: Instant::now(), life: Duration::ZERO, size: 1.0, owner: 0, wear: default() };
             let spots = o.spots((o.pos, o.dir));
             for (c, r) in &spots {
                 for k in 0..12 {

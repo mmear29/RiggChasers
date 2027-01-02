@@ -214,6 +214,10 @@ fn windowed() {
     if std::env::var("BANC_MINE").is_ok() || std::env::var("BANC_HUILE").is_ok() {
         app.add_systems(Update, lay_mine);
     }
+    // BANC_PRIMES=s (avec BANC_RESEAU=hote, Survie 2) : les primes entre deux jeux
+    if std::env::var("BANC_PRIMES").is_ok() {
+        app.add_systems(Update, prize_test);
+    }
     // BANC_NIVEAU="niveau,points[,gain]"
     if std::env::var("BANC_NIVEAU").is_ok() {
         app.add_systems(PostStartup, force_level);
@@ -550,14 +554,10 @@ fn press_keys(time: Res<Time<Real>>, mut keys: ResMut<ButtonInput<KeyCode>>) {
     }
 }
 
-/// BANC_JOUEUR=1 : boucles de son en marche (les autres sont en pause), et celles de notre voiture
+/// BANC_JOUEUR=1 : boucles de son qui existent, et celles de notre voiture
 fn voices(cars: Query<(&crate::audio::car::CarVoice, Has<LocalCar>)>, sinks: Query<&AudioSink>) {
-    let on = |e: Entity| sinks.get(e).is_ok_and(|s| !s.is_paused());
-    let all = |v: &crate::audio::car::CarVoice| [v.engine, v.skid, v.scrape, v.deck, v.mud].map(on);
-    let count: usize = cars.iter().map(|(v, _)| all(v).into_iter().filter(|x| *x).count()).sum();
     if let Some((mine, _)) = cars.iter().find(|c| c.1) {
-        let volume = |e: Entity| sinks.get(e).map_or(0.0, |s| s.volume());
-        println!("BOUCLES {count} sur {} ; la nôtre : moteur {:.4} pneus {:.4} boue {:.4} {:?}", cars.iter().count() * 5, volume(mine.engine), volume(mine.skid), volume(mine.mud), all(mine));
+        println!("BOUCLES {} en marche sur {} ; la nôtre : {}", sinks.iter().filter(|s| !s.is_paused()).count(), sinks.iter().count(), mine.real.report());
     }
 }
 
@@ -1030,7 +1030,7 @@ fn explosions(
     if *playing >= 2.0 && ((before - 2.0) / every).floor() != ((*playing - 2.0) / every).floor() && v.len() >= 2 {
         let Ok((_, tf)) = me.get_single() else { return };
         let pos = tf.translation.xz() + tf.forward().xz().normalize_or_zero() * v[0] + tf.right().xz().normalize_or_zero() * v[1];
-        net.booms.push(Boom { pos, owner: KILLER_NONE, mine: None });
+        net.booms.push(Boom { pos, owner: KILLER_NONE, mine: None, id: 0 });
     }
     if before < 0.5 && *playing >= 0.5 {
         for (mut h, _) in &mut me {
@@ -1057,7 +1057,7 @@ fn craters(mut playing: Local<f32>, mut done: Local<u32>, time: Res<Time>, state
     for p in env_or("BANC_CRATERES", String::new()).split(';') {
         let v: Vec<f32> = p.split(',').filter_map(|x| x.trim().parse().ok()).collect();
         if let [x, z] = v[..] {
-            net.booms.push(Boom { pos: Vec2::new(x, z), owner: KILLER_NONE, mine: None });
+            net.booms.push(Boom { pos: Vec2::new(x, z), owner: KILLER_NONE, mine: None, id: 0 });
         }
     }
 }
@@ -1100,6 +1100,25 @@ fn lay_mine(mut playing: Local<f32>, time: Res<Time>, state: Res<State<AppState>
         net.mines.push(MineObj { id: 900_000, pos, owner: 0 });
     } else {
         spawn_item(&mut net, 1, pos, tf.forward().xz(), v.get(3).map_or(0, |k| *k as u8), KILLER_NONE);
+    }
+}
+
+/// BANC_PRIMES=s : sous notre voiture, une mine de l'autre joueur ; sous la
+/// sienne, une flaque à nous. Écrit le nombre de flaques à chaque changement
+fn prize_test(mut playing: Local<f32>, time: Res<Time>, state: Res<State<AppState>>, mut net: ResMut<Net>, me: Query<(&Transform, &DrivenCar, &CarModel), With<LocalCar>>, other: Query<(&Transform, &RemoteCar)>, mut puddles: Local<usize>) {
+    if *state.get() != AppState::Playing {
+        return;
+    }
+    let (before, at) = (*playing, env_or("BANC_PRIMES", 3.0));
+    *playing += time.delta_secs();
+    if let (true, Ok((tf, car, model)), Some((there, his))) = (before < at && *playing >= at, me.get_single(), other.iter().next()) {
+        let (x, z) = car_dims(model.0).wheels[0];
+        net.mines.push(MineObj { id: 900_001, pos: tf.transform_point(Vec3::new(x, 0.0, z)).xz(), owner: his.index });
+        spawn_item(&mut net, 1, there.translation.xz(), Vec2::X, 0, car.slot);
+    }
+    if *puddles != net.oil.len() {
+        *puddles = net.oil.len();
+        println!("FLAQUES {} à {:.2} s", *puddles, *playing);
     }
 }
 

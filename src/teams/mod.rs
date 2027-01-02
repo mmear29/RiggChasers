@@ -371,7 +371,7 @@ pub(crate) fn run_team_game(
             if let Some(slot) = potato::play(game, &cars, rules.fuse, dt) {
                 // (l'explosion secoue aussi ceux qui sont tout près)
                 if let Some(c) = cars.iter().find(|c| c.slot == slot) {
-                    host_explode(net, c.pos.xz(), KILLER_NONE);
+                    host_explode(net, c.pos.xz(), KILLER_NONE, 0);
                 }
                 chat.system(&format!("{} avait la patate : éliminé !", board.name(slot)));
             }

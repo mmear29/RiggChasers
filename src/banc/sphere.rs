@@ -70,7 +70,7 @@ fn script(
     *t += time.delta_secs().clamp(1e-4, 0.05);
     let boom = env_or("BANC_SPHERE_BOUM", 0.0);
     if before < boom && *t >= boom {
-        net.booms.push(Boom { pos: tf.transform_point(Vec3::new(1.5, 0.0, -2.5)).xz(), owner: KILLER_NONE, mine: None });
+        net.booms.push(Boom { pos: tf.transform_point(Vec3::new(1.5, 0.0, -2.5)).xz(), owner: KILLER_NONE, mine: None, id: 0 });
     }
     match env_or("BANC_SPHERE_PLACE", 1) {
         8 => put_on_truck(Vec3::new(env_or("BANC_SPHERE_COTE", 6.0), 0.0, -9.0), truck, (&mut tf, &mut body, &mut trail)),
@@ -535,7 +535,7 @@ fn damage(
     }
     if at(19.0) {
         m.hp = health.hp;
-        net.booms.push(Boom { pos: tf.translation.xz() + Vec2::X * 2.5, owner: KILLER_NONE, mine: None });
+        net.booms.push(Boom { pos: tf.translation.xz() + Vec2::X * 2.5, owner: KILLER_NONE, mine: None, id: 0 });
     }
     if at(21.0) {
         println!("SPHERE explosion à 2,5 m : de {} à {} PV, {} voxels par terre", m.hp, health.hp, loose.iter().count());
