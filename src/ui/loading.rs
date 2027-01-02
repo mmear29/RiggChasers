@@ -146,6 +146,7 @@ pub(crate) struct Needs<'w, 's> {
     cars: Query<'w, 's, (&'static DrivenCar, Has<LocalCar>, Has<Seat>)>,
     play: Res<'w, LocalPlay>,
     views: Query<'w, 's, Has<Skybox>, With<PlayerView>>,
+    reflections: Query<'w, 's, (), (With<PlayerView>, With<crate::fx::reflections::ReflectionsComing>)>,
     scenes: Query<'w, 's, (&'static SceneRoot, Option<&'static SceneInstance>)>,
     meshes: Query<'w, 's, &'static Mesh3d>,
 }
@@ -162,8 +163,8 @@ impl Needs<'_, '_> {
         let seats = self.cars.iter().filter(|c| c.2).count();
         let placed = self.cars.iter().all(|c| c.0.placed_as.is_some() || c.0.out) && self.cars.iter().any(|c| c.1);
         let track = !self.chunks.is_empty() && placed && seats >= self.play.seats.len() && self.views.iter().count() >= self.play.views();
-        // le ciel, et les images de son décor, quel qu'il soit
-        let sky = (current_sky().is_none() || self.views.iter().all(|s| s)) && !crate::world::scenery::images_arriving(&self.server);
+        // le ciel, ses reflets, et les images de son décor, quel qu'il soit
+        let sky = (current_sky().is_none() || self.views.iter().all(|s| s)) && self.reflections.is_empty() && !crate::world::scenery::images_arriving(&self.server);
         // voitures, camion, station, objets du circuit
         let (mut models, mut there) = (0, 0);
         for (root, instance) in &self.scenes {

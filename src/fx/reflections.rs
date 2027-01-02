@@ -23,6 +23,10 @@ const SHARE: [f32; LEVELS] = [1.0, 1.0, 0.75, 0.15, 0.0, 0.0, 0.0];
 /// Part du ciel qui reste dans son image retournée, sous l'horizon
 const UPSIDE: f32 = 0.5;
 
+/// Images à attendre avant de poser un cube tout neuf : tant que la carte
+/// graphique ne l'a pas reçu, Bevy fait comme s'il n'y avait aucun reflet
+const SENT: u32 = 3;
+
 type Face = Vec<[f32; 3]>;
 type Cube = [Face; 6];
 
@@ -39,10 +43,20 @@ pub(crate) struct Reflected {
     sky: Option<AssetId<Image>>,
     task: Option<Task<Vec<u8>>>,
     map: Option<Handle<Image>>,
+    /// Images passées depuis qu'il est prêt (voir `SENT`)
+    age: u32,
     /// Cube noir : le ciel n'ajoute pas de lumière ambiante
     black: Option<Handle<Image>>,
     studio: Studio,
 }
+
+/// Les vrais reflets de cette caméra se calculent encore : elle en porte des
+/// noirs en attendant. Avoir des reflets ou non change tous les programmes de
+/// la carte graphique ; les poser en pleine partie les ferait tous refaire, et
+/// en DirectX 12 le sol et les voitures disparaissaient plusieurs secondes.
+/// L'écran de chargement attend aussi les vrais (`Needs`).
+#[derive(Component)]
+pub(crate) struct ReflectionsComing;
 
 /// Le studio a des reflets (l'écran de chargement du Garage les attend)
 pub(crate) fn studio_shines(graphics: &Graphics) -> bool {
@@ -216,6 +230,8 @@ pub(crate) fn update_reflections(
     (screen, ret, booths, garage): (Res<State<AppState>>, Res<SettingsReturn>, Res<Booths>, Res<Garage>),
 ) {
     let Some(mut images) = images else { return };
+    // (créé dès le lancement : la carte graphique doit l'avoir avant la partie)
+    let black = state.black.get_or_insert_with(|| images.add(cube_image(1, 1, [0, 0, 0, 255].repeat(6)))).clone();
     // le Garage : préparé dès le menu, pour être là quand on y entre
     let room = booths.0.first().map_or(garage.room(), |v| v.room);
     if !state.studio.maps.contains_key(&room) && studio_shines(&graphics) {
@@ -229,27 +245,40 @@ pub(crate) fn update_reflections(
     }
     if crate::world::booth::in_studio(screen.get()) && studio_shines(&graphics) {
         let Some(specular_map) = state.studio.maps.get(&room).cloned() else { return };
-        let diffuse_map = state.black.get_or_insert_with(|| images.add(cube_image(1, 1, [0, 0, 0, 255].repeat(6)))).clone();
         let intensity = GARAGE_SHINE.get() * GARAGE_SHOW.get() * 1500.0;
         for (e, _, lit) in &cams {
             if lit.is_none_or(|l| l.specular_map != specular_map || l.intensity != intensity) {
-                commands.entity(e).insert(EnvironmentMapLight { diffuse_map: diffuse_map.clone(), specular_map: specular_map.clone(), intensity, rotation: Quat::IDENTITY });
+                commands.entity(e).insert(EnvironmentMapLight { diffuse_map: black.clone(), specular_map: specular_map.clone(), intensity, rotation: Quat::IDENTITY }).remove::<ReflectionsComing>();
             }
         }
         return;
     }
     let force = SKY_REFLECT.get();
-    let sky = cams.iter().find_map(|(_, s, _)| s).filter(|_| graphics.reflections && force > 0.0 && world_running(screen, ret));
-    let Some(sky) = sky else {
+    let sky = cams.iter().find_map(|(_, s, _)| s);
+    if !graphics.reflections || force <= 0.0 || (sky.is_none() && current_sky().is_none()) || !world_running(screen, ret) {
         for (e, _, lit) in &cams {
             if lit.is_some() {
-                commands.entity(e).remove::<EnvironmentMapLight>();
+                commands.entity(e).remove::<(EnvironmentMapLight, ReflectionsComing)>();
             }
         }
         return;
-    };
+    }
+    // des reflets noirs, jusqu'aux vrais (voir `ReflectionsComing`)
+    for (e, own, lit) in &cams {
+        if lit.is_none() || (own.is_none() && lit.is_some_and(|l| l.specular_map != black)) {
+            commands.entity(e).insert((EnvironmentMapLight { diffuse_map: black.clone(), specular_map: black.clone(), intensity: 0.0, rotation: Quat::IDENTITY }, ReflectionsComing));
+        }
+    }
+    let Some(sky) = sky else { return };
     if state.sky != Some(sky.image.id()) {
-        let Some(mut cube) = images.get(&sky.image).and_then(reduced) else { return };
+        let Some(image) = images.get(&sky.image) else { return };
+        let Some(mut cube) = reduced(image) else {
+            // (format inattendu : pas de reflets, et personne ne les attend)
+            for (e, ..) in &cams {
+                commands.entity(e).remove::<ReflectionsComing>();
+            }
+            return;
+        };
         state.sky = Some(sky.image.id());
         state.map = None;
         state.task = Some(AsyncComputeTaskPool::get().spawn(async move {
@@ -260,14 +289,18 @@ pub(crate) fn update_reflections(
     if let Some(data) = state.task.as_mut().and_then(|t| block_on(poll_once(t))) {
         state.task = None;
         state.map = Some(images.add(cube_image(SIDE, LEVELS, data)));
+        state.age = 0;
+    }
+    state.age = state.age.saturating_add(1);
+    if state.age <= SENT {
+        return;
     }
     let Some(specular_map) = state.map.clone() else { return };
-    let diffuse_map = state.black.get_or_insert_with(|| images.add(cube_image(1, 1, [0, 0, 0, 255].repeat(6)))).clone();
     for (e, sky, lit) in &cams {
         let Some(sky) = sky else { continue };
         let intensity = sky.brightness * force;
         if lit.is_none_or(|l| l.specular_map != specular_map || l.intensity != intensity || l.rotation != sky.rotation) {
-            commands.entity(e).insert(EnvironmentMapLight { diffuse_map: diffuse_map.clone(), specular_map: specular_map.clone(), intensity, rotation: sky.rotation });
+            commands.entity(e).insert(EnvironmentMapLight { diffuse_map: black.clone(), specular_map: specular_map.clone(), intensity, rotation: sky.rotation }).remove::<ReflectionsComing>();
         }
     }
 }
@@ -314,7 +347,7 @@ pub(crate) fn polish_vehicles(
     fresh: Query<(Entity, &MeshMaterial3d<StandardMaterial>), Changed<MeshMaterial3d<StandardMaterial>>>,
     parents: Query<&Parent>,
     vehicles: Query<(), Or<(With<CarModel>, With<Truck>)>>,
-    cams: Query<(), (With<PlayerView>, With<EnvironmentMapLight>)>,
+    cams: Query<(), (With<PlayerView>, With<EnvironmentMapLight>, Without<ReflectionsComing>)>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut known: Local<HashMap<AssetId<StandardMaterial>, (Shiny, (f32, f32))>>,
     mut last: Local<(bool, f32, f32)>,
